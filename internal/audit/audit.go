@@ -37,6 +37,7 @@ type Writer struct {
 	mu     sync.Mutex
 	stderr io.Writer
 	file   *os.File
+	closed bool
 }
 
 // NewWriter opens an audit writer. fileOut may be empty to skip file output.
@@ -63,6 +64,9 @@ func (w *Writer) Emit(ev Event) {
 	line = append(line, '\n')
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.closed {
+		return
+	}
 	_, _ = w.stderr.Write(line)
 	if w.file != nil {
 		_, _ = w.file.Write(line)
@@ -70,7 +74,11 @@ func (w *Writer) Emit(ev Event) {
 }
 
 // Close flushes and closes the file sink if one is open.
+// It is safe to call concurrently with Emit.
 func (w *Writer) Close() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.closed = true
 	if w.file != nil {
 		return w.file.Close()
 	}

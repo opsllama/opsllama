@@ -72,9 +72,15 @@ func TruncateForModel(data any, maxBytes int) (json.RawMessage, bool) {
 		}
 	}
 
-	// Fallback: return a JSON string that describes the truncation.
-	note, _ := json.Marshal(fmt.Sprintf("(response exceeds limit: %d bytes, limit %d)", len(b), maxBytes))
-	return json.RawMessage(note), true
+	// Fallback: return a JSON string that describes the truncation,
+	// but ensure the note itself respects maxBytes.
+	note := fmt.Sprintf("(response exceeds limit: %d bytes, limit %d)", len(b), maxBytes)
+	encoded, _ := json.Marshal(note)
+	if len(encoded) > maxBytes {
+		// The note itself is too large; return the smallest valid JSON value.
+		return json.RawMessage(`null`), true
+	}
+	return json.RawMessage(encoded), true
 }
 
 // scrubPatterns are regex patterns matched against log lines.

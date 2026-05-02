@@ -8,6 +8,7 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -124,7 +125,11 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 		LogFormat:    cfg.LogFormat,
 		OTelEndpoint: v.GetString("otel-endpoint"),
 	})
-	defer tel.Shutdown(ctx)
+	defer func() {
+		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		tel.Shutdown(shutCtx)
+	}()
 	logger := tel.Logger.With("run_id", runID)
 
 	// --- Ollama preflight ---

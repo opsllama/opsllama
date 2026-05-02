@@ -88,10 +88,10 @@ func NewKubeClientsFromKubeconfig(kubeconfigPath, contextName string) (*KubeClie
 func validateKubeconfig(cfg *clientcmdapi.Config) error {
 	for name, authInfo := range cfg.AuthInfos {
 		if authInfo.Exec != nil {
-			return fmt.Errorf("kube: context %q uses exec plugin which is not allowed; use --cluster/--region instead", name)
+			return fmt.Errorf("kube: user %q uses exec plugin which is not allowed; use --cluster/--region instead", name)
 		}
 		if authInfo.AuthProvider != nil {
-			return fmt.Errorf("kube: context %q uses deprecated auth-provider which is not allowed; use --cluster/--region instead", name)
+			return fmt.Errorf("kube: user %q uses deprecated auth-provider which is not allowed; use --cluster/--region instead", name)
 		}
 	}
 	for name, cluster := range cfg.Clusters {

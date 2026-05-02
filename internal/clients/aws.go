@@ -3,7 +3,6 @@ package clients
 import (
 	"context"
 	"fmt"
-	"os"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
@@ -70,22 +69,4 @@ func (a *AWSClients) DescribeCluster(ctx context.Context, name string) (*eksType
 		return nil, fmt.Errorf("eks: describe cluster %q: %w", name, err)
 	}
 	return out.Cluster, nil
-}
-
-// ListProfiles returns the names of profiles found in the shared AWS config/credentials files.
-func ListProfiles() []string {
-	// Use the standard config path; no shelling out required.
-	home, _ := os.UserHomeDir()
-	for _, path := range []string{
-		home + "/.aws/config",
-		home + "/.aws/credentials",
-	} {
-		if _, err := os.Stat(path); err == nil {
-			// Parse is handled by the AWS SDK at load time; just confirm files exist.
-			_ = path
-		}
-	}
-	// Profile listing is done via the SDK; return empty here and let the caller
-	// use LoadDefaultConfig with WithSharedConfigProfile to validate.
-	return nil
 }

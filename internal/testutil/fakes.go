@@ -31,11 +31,34 @@ type LogRecord struct {
 	Attrs   map[string]any
 }
 
+// captureStore is the shared backing store for a CaptureHandler tree.
+// All handlers derived from the same root via WithAttrs share a single store,
+// so assertions on the root CaptureHandler see records emitted by child loggers.
+type captureStore struct {
+	mu      sync.Mutex
+	records []LogRecord
+}
+
+func (s *captureStore) append(r LogRecord) {
+	s.mu.Lock()
+	s.records = append(s.records, r)
+	s.mu.Unlock()
+}
+
 // CaptureHandler captures slog records for test assertions.
 type CaptureHandler struct {
-	mu      sync.Mutex
-	Records []LogRecord
-	attrs   []slog.Attr
+	store *captureStore
+	attrs []slog.Attr
+}
+
+// Records returns a snapshot of all captured log records, including those
+// written through any logger derived via logger.With(…).
+func (h *CaptureHandler) Records() []LogRecord {
+	h.store.mu.Lock()
+	defer h.store.mu.Unlock()
+	out := make([]LogRecord, len(h.store.records))
+	copy(out, h.store.records)
+	return out
 }
 
 // Enabled reports whether the handler handles records at the given level.
@@ -51,16 +74,17 @@ func (h *CaptureHandler) Handle(_ context.Context, r slog.Record) error {
 		m[a.Key] = a.Value.Any()
 		return true
 	})
-	h.mu.Lock()
-	h.Records = append(h.Records, LogRecord{Level: r.Level, Message: r.Message, Attrs: m})
-	h.mu.Unlock()
+	h.store.append(LogRecord{Level: r.Level, Message: r.Message, Attrs: m})
 	return nil
 }
 
-// WithAttrs returns a new CaptureHandler with the additional attrs.
+// WithAttrs returns a child handler sharing the same backing store so that
+// records written via logger.With(…) are visible on the root CaptureHandler.
 func (h *CaptureHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
-	newH := &CaptureHandler{attrs: append(h.attrs, attrs...)}
-	return newH
+	return &CaptureHandler{
+		store: h.store,
+		attrs: append(append([]slog.Attr(nil), h.attrs...), attrs...),
+	}
 }
 
 // WithGroup returns the handler unchanged (groups are not tracked in the capture handler).
@@ -68,7 +92,7 @@ func (h *CaptureHandler) WithGroup(_ string) slog.Handler { return h }
 
 // NewCaptureLogger returns a logger backed by a CaptureHandler.
 func NewCaptureLogger() (*slog.Logger, *CaptureHandler) {
-	h := &CaptureHandler{}
+	h := &CaptureHandler{store: &captureStore{}}
 	return slog.New(h), h
 }
 
