@@ -300,7 +300,9 @@ func (GetPodRestartEvidenceTool) Execute(ctx context.Context, args any, deps too
 		return tools.Envelope{}, evErr
 	}
 
-	// Best-effort previous logs (100 lines max)
+	// Best-effort previous logs (100 lines max).
+	// Context cancellation/deadline is propagated immediately; other stream
+	// errors (e.g. container not restarted yet) are treated as best-effort.
 	var prevLogs string
 	tailLines := int64(100)
 	logReq := deps.Kube.CoreV1().Pods(a.Namespace).GetLogs(a.Pod, &corev1.PodLogOptions{
@@ -308,9 +310,18 @@ func (GetPodRestartEvidenceTool) Execute(ctx context.Context, args any, deps too
 		Previous:  true,
 		TailLines: &tailLines,
 	})
-	if stream, lerr := logReq.Stream(ctx); lerr == nil {
+	stream, lerr := logReq.Stream(ctx)
+	if lerr != nil {
+		if errors.Is(lerr, context.Canceled) || errors.Is(lerr, context.DeadlineExceeded) {
+			return tools.Envelope{}, lerr
+		}
+		// non-fatal: pod may not have a previous container yet
+	} else {
 		defer func() { _ = stream.Close() }()
-		data, _ := io.ReadAll(io.LimitReader(stream, 64*1024))
+		data, rerr := io.ReadAll(io.LimitReader(stream, 64*1024))
+		if rerr != nil && (errors.Is(rerr, context.Canceled) || errors.Is(rerr, context.DeadlineExceeded)) {
+			return tools.Envelope{}, rerr
+		}
 		prevLogs = tools.ScrubRedact(string(data))
 	}
 
