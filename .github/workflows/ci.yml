@@ -1,0 +1,97 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - initial
+
+permissions:
+  contents: read
+
+jobs:
+  # ─── Lint ───────────────────────────────────────────────────────────────────
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@v6
+        with:
+          version: latest
+
+      - name: Forbidden exec usage
+        run: |
+          if grep -rn '"os/exec"\|syscall\.Exec\|syscall\.ForkExec' internal/tools internal/agent; then
+            echo "ERROR: forbidden exec/syscall usage found in tool or agent packages"
+            exit 1
+          fi
+          echo "ok — no forbidden exec/syscall usage found"
+
+  # ─── Test ───────────────────────────────────────────────────────────────────
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Format check
+        run: |
+          go fmt ./...
+          git diff --exit-code
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Build
+        run: go build ./...
+
+      - name: Test
+        run: go test ./...
+
+      - name: Race detector (critical packages)
+        run: |
+          go test -race \
+            github.com/thiago-gonzaga/sre-agent/internal/agent \
+            github.com/thiago-gonzaga/sre-agent/internal/guard \
+            github.com/thiago-gonzaga/sre-agent/internal/audit
+
+      - name: Module hygiene
+        run: |
+          go mod tidy
+          git diff --exit-code go.mod go.sum
+          go mod verify
+
+  # ─── Security ───────────────────────────────────────────────────────────────
+  # continue-on-error: true — known vulnerability in github.com/ollama/ollama;
+  # remove this flag once an unaffected version is available upstream.
+  security:
+    name: Security (warning)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install govulncheck
+        run: go install golang.org/x/vuln/cmd/govulncheck@latest
+
+      - name: govulncheck
+        run: govulncheck ./...
