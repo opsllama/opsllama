@@ -1,2 +1,2 @@
-// Package tools is part of the sre-agent project.
+// Package tools is part of the opsllama project.
 package tools

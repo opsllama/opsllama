@@ -14,9 +14,9 @@ run $GO fmt ./...
 run $GO vet ./...
 run $GO test ./...
 run $GO test -race \
-  github.com/thiago-gonzaga/sre-agent/internal/agent \
-  github.com/thiago-gonzaga/sre-agent/internal/guard \
-  github.com/thiago-gonzaga/sre-agent/internal/audit
+  github.com/devops-thiago/opsllama/internal/agent \
+  github.com/devops-thiago/opsllama/internal/guard \
+  github.com/devops-thiago/opsllama/internal/audit
 
 # Verify go.mod/go.sum are tidy
 cp go.mod go.mod.bak && cp go.sum go.sum.bak 2>/dev/null || true

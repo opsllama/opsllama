@@ -1,2 +1,2 @@
-// Package cli is part of the sre-agent project.
+// Package cli is part of the opsllama project.
 package cli

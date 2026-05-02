@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/thiago-gonzaga/sre-agent/internal/audit"
+	"github.com/devops-thiago/opsllama/internal/audit"
 )
 
 func TestWriter_EmitsJSONL(t *testing.T) {

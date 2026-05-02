@@ -1,11 +1,11 @@
-// Package main is the entry point for the sre-agent CLI.
+// Package main is the entry point for the opsllama CLI.
 package main
 
 import (
 	"fmt"
 	"os"
 
-	"github.com/thiago-gonzaga/sre-agent/internal/cli"
+	"github.com/devops-thiago/opsllama/internal/cli"
 )
 
 func main() {

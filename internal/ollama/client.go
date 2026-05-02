@@ -9,7 +9,7 @@ import (
 	ollamaapi "github.com/ollama/ollama/api"
 	ollamamodel "github.com/ollama/ollama/types/model"
 
-	"github.com/thiago-gonzaga/sre-agent/internal/tools"
+	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
 // Client wraps the Ollama API client with SRE-agent-specific logic.

@@ -1,2 +1,2 @@
-// Package guard is part of the sre-agent project.
+// Package guard is part of the opsllama project.
 package guard

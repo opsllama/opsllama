@@ -10,7 +10,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/thiago-gonzaga/sre-agent/internal/tools"
+	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
 // ─── k8s_list_unhealthy_pods ─────────────────────────────────────────────────

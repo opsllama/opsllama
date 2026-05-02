@@ -6,7 +6,7 @@
 
 **Module:** `github.com/ollama/ollama`  
 **Affects:** Ollama *server* — missing authentication on management endpoints.  
-**Impact on sre-agent:** None. sre-agent is an **API client** that calls an existing Ollama server.
+**Impact on opsllama:** None. opsllama is an **API client** that calls an existing Ollama server.
 It imports `github.com/ollama/ollama/api` for client types only; it does not host or expose any Ollama server endpoints.  
 **Status:** `v0.22.1` is the latest available release. No patched client version exists yet.
 Track upstream: https://github.com/ollama/ollama/security/advisories  

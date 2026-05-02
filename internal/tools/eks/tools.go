@@ -7,8 +7,8 @@ import (
 
 	eksTypes "github.com/aws/aws-sdk-go-v2/service/eks/types"
 
-	"github.com/thiago-gonzaga/sre-agent/internal/guard"
-	"github.com/thiago-gonzaga/sre-agent/internal/tools"
+	"github.com/devops-thiago/opsllama/internal/guard"
+	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
 // ─── eks_list_clusters ────────────────────────────────────────────────────────

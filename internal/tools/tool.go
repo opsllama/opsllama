@@ -13,9 +13,9 @@ import (
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 
-	"github.com/thiago-gonzaga/sre-agent/internal/audit"
-	"github.com/thiago-gonzaga/sre-agent/internal/clients"
-	"github.com/thiago-gonzaga/sre-agent/internal/guard"
+	"github.com/devops-thiago/opsllama/internal/audit"
+	"github.com/devops-thiago/opsllama/internal/clients"
+	"github.com/devops-thiago/opsllama/internal/guard"
 )
 
 // Tool is the interface every mapped tool must implement.

@@ -6,12 +6,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	agentpkg "github.com/thiago-gonzaga/sre-agent/internal/agent"
-	ekstools "github.com/thiago-gonzaga/sre-agent/internal/tools/eks"
-	k8stools "github.com/thiago-gonzaga/sre-agent/internal/tools/k8s"
-	"github.com/thiago-gonzaga/sre-agent/internal/tools/preflight"
+	agentpkg "github.com/devops-thiago/opsllama/internal/agent"
+	ekstools "github.com/devops-thiago/opsllama/internal/tools/eks"
+	k8stools "github.com/devops-thiago/opsllama/internal/tools/k8s"
+	"github.com/devops-thiago/opsllama/internal/tools/preflight"
 
-	"github.com/thiago-gonzaga/sre-agent/internal/tools"
+	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
 // buildStandardRegistry mirrors the registration in internal/cli/root.go

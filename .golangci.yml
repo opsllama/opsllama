@@ -31,7 +31,7 @@ linters-settings:
     excludes:
       - G304
   goimports:
-    local-prefixes: github.com/thiago-gonzaga/sre-agent
+    local-prefixes: github.com/devops-thiago/opsllama
 
   # Deny os/exec and syscall execution helpers inside tool and agent packages.
   # All external interactions must go through mapped Go SDK clients.

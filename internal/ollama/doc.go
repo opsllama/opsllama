@@ -1,2 +1,2 @@
-// Package ollama is part of the sre-agent project.
+// Package ollama is part of the opsllama project.
 package ollama

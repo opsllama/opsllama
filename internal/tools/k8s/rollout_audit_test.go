@@ -10,9 +10,9 @@ import (
 	k8sfake "k8s.io/client-go/kubernetes/fake"
 	metricsfake "k8s.io/metrics/pkg/client/clientset/versioned/fake"
 
-	"github.com/thiago-gonzaga/sre-agent/internal/testutil"
-	"github.com/thiago-gonzaga/sre-agent/internal/tools"
-	k8stools "github.com/thiago-gonzaga/sre-agent/internal/tools/k8s"
+	"github.com/devops-thiago/opsllama/internal/testutil"
+	"github.com/devops-thiago/opsllama/internal/tools"
+	k8stools "github.com/devops-thiago/opsllama/internal/tools/k8s"
 )
 
 func buildDepsWithAudit(auditSink *testutil.CaptureAudit) tools.Deps {

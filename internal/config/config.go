@@ -7,7 +7,7 @@ import (
 
 	"github.com/spf13/viper"
 
-	"github.com/thiago-gonzaga/sre-agent/internal/guard"
+	"github.com/devops-thiago/opsllama/internal/guard"
 )
 
 // DefaultModel is the default Ollama model used when no model flag is provided.

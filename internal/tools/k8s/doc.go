@@ -1,2 +1,2 @@
-// Package k8s is part of the sre-agent project.
+// Package k8s is part of the opsllama project.
 package k8s

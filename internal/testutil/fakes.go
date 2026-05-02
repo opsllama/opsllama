@@ -1,4 +1,4 @@
-// Package testutil provides test helpers for the sre-agent test suite.
+// Package testutil provides test helpers for the opsllama test suite.
 package testutil
 
 import (
@@ -18,8 +18,8 @@ import (
 	k8sfake "k8s.io/client-go/kubernetes/fake"
 	metricsfake "k8s.io/metrics/pkg/client/clientset/versioned/fake"
 
-	"github.com/thiago-gonzaga/sre-agent/internal/audit"
-	"github.com/thiago-gonzaga/sre-agent/internal/tools"
+	"github.com/devops-thiago/opsllama/internal/audit"
+	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
 // ─── slog capture ────────────────────────────────────────────────────────────

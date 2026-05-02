@@ -1,4 +1,4 @@
-# sre-agent
+# opsllama
 
 An autonomous EKS/Kubernetes SRE diagnostic CLI powered by Ollama tool calling.
 The agent uses only mapped Go tools — no shell commands, no `kubectl exec`, no arbitrary code execution.
@@ -73,9 +73,9 @@ aws eks associate-access-policy \
 ```yaml
 mapUsers:
   - userarn: arn:aws:iam::<account>:user/<user>
-    username: sre-agent
+    username: opsllama
     groups:
-      - sre-agent-readonly      # or sre-agent-recovery for rollout restart
+      - opsllama-readonly      # or opsllama-recovery for rollout restart
 ```
 
 ### 5. Kubernetes RBAC
@@ -88,7 +88,7 @@ Apply the diagnostic ClusterRole and optionally the recovery Role.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: sre-agent-readonly
+  name: opsllama-readonly
 rules:
   - apiGroups: [""]
     resources: ["pods", "pods/log", "nodes", "namespaces", "events"]
@@ -106,14 +106,14 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: sre-agent-readonly
+  name: opsllama-readonly
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: sre-agent-readonly
+  name: opsllama-readonly
 subjects:
   - kind: Group
-    name: sre-agent-readonly
+    name: opsllama-readonly
     apiGroup: rbac.authorization.k8s.io
 ```
 
@@ -123,7 +123,7 @@ subjects:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: sre-agent-recovery
+  name: opsllama-recovery
   namespace: <target-namespace>
 rules:
   - apiGroups: ["apps"]
@@ -133,15 +133,15 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: sre-agent-recovery
+  name: opsllama-recovery
   namespace: <target-namespace>
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: sre-agent-recovery
+  name: opsllama-recovery
 subjects:
   - kind: Group
-    name: sre-agent-recovery
+    name: opsllama-recovery
     apiGroup: rbac.authorization.k8s.io
 ```
 
@@ -151,9 +151,9 @@ metric tools return a clear "unavailable" result and the agent continues with ot
 ## Installation
 
 ```bash
-go install github.com/thiago-gonzaga/sre-agent/cmd/sre-agent@latest
+go install github.com/devops-thiago/opsllama/cmd/opsllama@latest
 # or build from source:
-git clone <repo> && cd sre-agent && go build -o sre-agent ./cmd/sre-agent
+git clone <repo> && cd opsllama && go build -o opsllama ./cmd/opsllama
 ```
 
 ## Preflight checks
@@ -184,49 +184,49 @@ kubectl top nodes
 
 ```bash
 # Diagnose all workloads in a namespace
-sre-agent "Are there any unhealthy pods or recent restarts in the payments namespace?" \
+opsllama "Are there any unhealthy pods or recent restarts in the payments namespace?" \
   --cluster my-cluster --region us-east-1 --namespace payments
 
 # Diagnose a specific workload
-sre-agent "Why is checkout-api crashing?" \
+opsllama "Why is checkout-api crashing?" \
   --cluster my-cluster --region us-east-1 --namespace default --workload checkout-api
 
 # Use a smaller model
-sre-agent "Check for OOM kills in prod" \
+opsllama "Check for OOM kills in prod" \
   --cluster prod --region us-west-2 --model qwen3.6:27b
 
 # JSON output for automation
-sre-agent "Summarise the health of the monitoring namespace" \
+opsllama "Summarise the health of the monitoring namespace" \
   --cluster my-cluster --region eu-west-1 --namespace monitoring --json
 
 # Write audit log to a file (also emitted to stderr)
-sre-agent "Restart the api deployment if it is crashlooping" \
+opsllama "Restart the api deployment if it is crashlooping" \
   --cluster my-cluster --region us-east-1 --namespace api \
   --enable-rollout-restart \
-  --audit-file /var/log/sre-agent-audit.jsonl
+  --audit-file /var/log/opsllama-audit.jsonl
 ```
 
 ## Configuration
 
-All flags can be set via environment variables (prefix `SRE_AGENT_`, hyphens become underscores)
-or via `~/.sre-agent.yaml` / `./sre-agent.yaml`.
+All flags can be set via environment variables (prefix `OPSLLAMA_`, hyphens become underscores)
+or via `~/.opsllama.yaml` / `./opsllama.yaml`.
 
 Precedence: **CLI flag → env var → config file → compiled default**.
 
 | Flag | Env | Default |
 |------|-----|---------|
-| `--model` | `SRE_AGENT_MODEL` | `qwen3.6:35b` |
-| `--ollama-host` | `SRE_AGENT_OLLAMA_HOST` | `http://localhost:11434` |
-| `--cluster` | `SRE_AGENT_CLUSTER` | — |
-| `--region` | `SRE_AGENT_REGION` | — |
-| `--profile` | `SRE_AGENT_PROFILE` | — |
-| `--namespace` | `SRE_AGENT_NAMESPACE` | (all) |
-| `--enable-rollout-restart` | `SRE_AGENT_ENABLE_ROLLOUT_RESTART` | `false` |
-| `--max-iterations` | `SRE_AGENT_MAX_ITERATIONS` | `30` |
-| `--max-tool-calls` | `SRE_AGENT_MAX_TOOL_CALLS` | `60` |
-| `--max-duration` | `SRE_AGENT_MAX_DURATION` | `15m` |
-| `--log-format` | `SRE_AGENT_LOG_FORMAT` | `json` |
-| `--otel-endpoint` | `SRE_AGENT_OTEL_ENDPOINT` | — |
+| `--model` | `OPSLLAMA_MODEL` | `qwen3.6:35b` |
+| `--ollama-host` | `OPSLLAMA_OLLAMA_HOST` | `http://localhost:11434` |
+| `--cluster` | `OPSLLAMA_CLUSTER` | — |
+| `--region` | `OPSLLAMA_REGION` | — |
+| `--profile` | `OPSLLAMA_PROFILE` | — |
+| `--namespace` | `OPSLLAMA_NAMESPACE` | (all) |
+| `--enable-rollout-restart` | `OPSLLAMA_ENABLE_ROLLOUT_RESTART` | `false` |
+| `--max-iterations` | `OPSLLAMA_MAX_ITERATIONS` | `30` |
+| `--max-tool-calls` | `OPSLLAMA_MAX_TOOL_CALLS` | `60` |
+| `--max-duration` | `OPSLLAMA_MAX_DURATION` | `15m` |
+| `--log-format` | `OPSLLAMA_LOG_FORMAT` | `json` |
+| `--otel-endpoint` | `OPSLLAMA_OTEL_ENDPOINT` | — |
 
 ### Capability gates
 

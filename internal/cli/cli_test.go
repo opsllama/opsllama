@@ -6,7 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/thiago-gonzaga/sre-agent/internal/cli"
+	"github.com/devops-thiago/opsllama/internal/cli"
 )
 
 // TestRootCmd_UsesPositionalArg verifies the root command uses a positional arg
@@ -15,7 +15,7 @@ func TestRootCmd_UsesPositionalArg(t *testing.T) {
 	root := cli.NewRootCmd()
 
 	// The command should accept exactly one positional arg; no subcommands.
-	assert.Equal(t, "sre-agent <task>", root.Use)
+	assert.Equal(t, "opsllama <task>", root.Use)
 	assert.Equal(t, 0, len(root.Commands()), "root should have no subcommands")
 }
 

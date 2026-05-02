@@ -1,2 +1,2 @@
-// Package eks is part of the sre-agent project.
+// Package eks is part of the opsllama project.
 package eks

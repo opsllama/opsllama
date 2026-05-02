@@ -19,7 +19,7 @@ import (
 	semconv "go.opentelemetry.io/otel/semconv/v1.26.0"
 	"go.opentelemetry.io/otel/trace"
 
-	"github.com/thiago-gonzaga/sre-agent/internal/build"
+	"github.com/devops-thiago/opsllama/internal/build"
 )
 
 // Config controls telemetry initialisation.
@@ -48,7 +48,7 @@ type Providers struct {
 // to stderr and a noop provider is substituted.
 func Setup(ctx context.Context, cfg Config) Providers {
 	if cfg.ServiceName == "" {
-		cfg.ServiceName = "sre-agent"
+		cfg.ServiceName = "opsllama"
 	}
 	if cfg.ServiceVersion == "" {
 		cfg.ServiceVersion = build.Version

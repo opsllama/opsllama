@@ -14,47 +14,47 @@ import (
 	"github.com/spf13/viper"
 	"k8s.io/client-go/tools/clientcmd"
 
-	agentpkg "github.com/thiago-gonzaga/sre-agent/internal/agent"
-	"github.com/thiago-gonzaga/sre-agent/internal/audit"
-	"github.com/thiago-gonzaga/sre-agent/internal/clients"
-	"github.com/thiago-gonzaga/sre-agent/internal/config"
-	"github.com/thiago-gonzaga/sre-agent/internal/guard"
-	"github.com/thiago-gonzaga/sre-agent/internal/ollama"
-	"github.com/thiago-gonzaga/sre-agent/internal/prompt"
-	"github.com/thiago-gonzaga/sre-agent/internal/telemetry"
-	"github.com/thiago-gonzaga/sre-agent/internal/tools"
-	ekstools "github.com/thiago-gonzaga/sre-agent/internal/tools/eks"
-	k8stools "github.com/thiago-gonzaga/sre-agent/internal/tools/k8s"
-	"github.com/thiago-gonzaga/sre-agent/internal/tools/preflight"
+	agentpkg "github.com/devops-thiago/opsllama/internal/agent"
+	"github.com/devops-thiago/opsllama/internal/audit"
+	"github.com/devops-thiago/opsllama/internal/clients"
+	"github.com/devops-thiago/opsllama/internal/config"
+	"github.com/devops-thiago/opsllama/internal/guard"
+	"github.com/devops-thiago/opsllama/internal/ollama"
+	"github.com/devops-thiago/opsllama/internal/prompt"
+	"github.com/devops-thiago/opsllama/internal/telemetry"
+	"github.com/devops-thiago/opsllama/internal/tools"
+	ekstools "github.com/devops-thiago/opsllama/internal/tools/eks"
+	k8stools "github.com/devops-thiago/opsllama/internal/tools/k8s"
+	"github.com/devops-thiago/opsllama/internal/tools/preflight"
 
 	"github.com/google/uuid"
 )
 
 // NewRootCmd builds the root command.
-// Usage: sre-agent "<task>" [flags]
+// Usage: opsllama "<task>" [flags]
 func NewRootCmd() *cobra.Command {
 	v := viper.New()
 	config.SetDefaults(v)
 
-	v.SetEnvPrefix("SRE_AGENT")
+	v.SetEnvPrefix("OPSLLAMA")
 	v.SetEnvKeyReplacer(strings.NewReplacer("-", "_"))
 	v.AutomaticEnv()
 
-	v.SetConfigName("sre-agent")
+	v.SetConfigName("opsllama")
 	v.SetConfigType("yaml")
 	v.AddConfigPath("$HOME")
 	v.AddConfigPath(".")
 	_ = v.ReadInConfig()
 
 	root := &cobra.Command{
-		Use:   "sre-agent <task>",
+		Use:   "opsllama <task>",
 		Short: "EKS/Kubernetes SRE diagnostic agent powered by Ollama",
-		Long: `sre-agent is a fully autonomous SRE CLI that uses Ollama tool calling
+		Long: `opsllama is a fully autonomous SRE CLI that uses Ollama tool calling
 to diagnose EKS/Kubernetes issues without running arbitrary shell commands.
 
 Example:
-  sre-agent "Why is checkout-api crashlooping?" --cluster prod --region us-east-1
-  sre-agent "Check all unhealthy pods" --kubeconfig ~/.kube/config --namespace sre-demo`,
+  opsllama "Why is checkout-api crashlooping?" --cluster prod --region us-east-1
+  opsllama "Check all unhealthy pods" --kubeconfig ~/.kube/config --namespace sre-demo`,
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {

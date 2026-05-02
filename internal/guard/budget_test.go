@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/thiago-gonzaga/sre-agent/internal/guard"
+	"github.com/devops-thiago/opsllama/internal/guard"
 )
 
 func TestBudget_Iterations(t *testing.T) {

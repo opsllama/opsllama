@@ -1,4 +1,4 @@
-module github.com/thiago-gonzaga/sre-agent
+module github.com/devops-thiago/opsllama
 
 go 1.26.2
 

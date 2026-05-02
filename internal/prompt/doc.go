@@ -1,2 +1,2 @@
-// Package prompt is part of the sre-agent project.
+// Package prompt is part of the opsllama project.
 package prompt

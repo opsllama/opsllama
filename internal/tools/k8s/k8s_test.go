@@ -11,8 +11,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
 
-	"github.com/thiago-gonzaga/sre-agent/internal/tools"
-	k8stools "github.com/thiago-gonzaga/sre-agent/internal/tools/k8s"
+	"github.com/devops-thiago/opsllama/internal/tools"
+	k8stools "github.com/devops-thiago/opsllama/internal/tools/k8s"
 )
 
 func makeDeps(kube *fake.Clientset) tools.Deps {

@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/devops-thiago/opsllama/internal/tools"
 	"github.com/stretchr/testify/assert"
-	"github.com/thiago-gonzaga/sre-agent/internal/tools"
 )
 
 func TestEquivalentCallKey_StableAndCanonical(t *testing.T) {

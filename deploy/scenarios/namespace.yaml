@@ -3,4 +3,4 @@ kind: Namespace
 metadata:
   name: sre-demo
   labels:
-    purpose: sre-agent-testing
+    purpose: opsllama-testing

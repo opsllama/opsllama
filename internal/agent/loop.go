@@ -11,10 +11,10 @@ import (
 
 	ollamaapi "github.com/ollama/ollama/api"
 
-	"github.com/thiago-gonzaga/sre-agent/internal/guard"
-	"github.com/thiago-gonzaga/sre-agent/internal/ollama"
-	"github.com/thiago-gonzaga/sre-agent/internal/tools"
-	"github.com/thiago-gonzaga/sre-agent/internal/tools/preflight"
+	"github.com/devops-thiago/opsllama/internal/guard"
+	"github.com/devops-thiago/opsllama/internal/ollama"
+	"github.com/devops-thiago/opsllama/internal/tools"
+	"github.com/devops-thiago/opsllama/internal/tools/preflight"
 )
 
 const finalReportTool = "final_report"

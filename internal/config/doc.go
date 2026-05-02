@@ -1,2 +1,2 @@
-// Package config is part of the sre-agent project.
+// Package config is part of the opsllama project.
 package config

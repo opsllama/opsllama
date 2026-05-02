@@ -10,12 +10,12 @@ import (
 	k8sfake "k8s.io/client-go/kubernetes/fake"
 	metricsfake "k8s.io/metrics/pkg/client/clientset/versioned/fake"
 
-	"github.com/thiago-gonzaga/sre-agent/internal/agent"
-	"github.com/thiago-gonzaga/sre-agent/internal/guard"
-	"github.com/thiago-gonzaga/sre-agent/internal/ollama"
-	"github.com/thiago-gonzaga/sre-agent/internal/prompt"
-	"github.com/thiago-gonzaga/sre-agent/internal/testutil"
-	"github.com/thiago-gonzaga/sre-agent/internal/tools"
+	"github.com/devops-thiago/opsllama/internal/agent"
+	"github.com/devops-thiago/opsllama/internal/guard"
+	"github.com/devops-thiago/opsllama/internal/ollama"
+	"github.com/devops-thiago/opsllama/internal/prompt"
+	"github.com/devops-thiago/opsllama/internal/testutil"
+	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
