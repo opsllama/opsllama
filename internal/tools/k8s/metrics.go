@@ -31,6 +31,9 @@ type containerMetric struct {
 // metricsAvailable returns true if metrics-server is reachable, caching the result.
 // The result is stored in deps.State so it persists across sequential tool calls.
 func metricsAvailable(ctx context.Context, deps tools.Deps) bool {
+	if deps.Metrics == nil {
+		return false
+	}
 	if deps.State != nil && deps.State.MetricsAvailable != nil {
 		return *deps.State.MetricsAvailable
 	}

@@ -80,13 +80,26 @@ func Load(v *viper.Viper) (*Config, error) {
 	}
 
 	// CLI flags default to 0 (meaning "not set"); substitute compiled defaults
-	// so config.validate does not reject them.
+	// so config.validate does not reject them and safety limits are not silently
+	// disabled. This applies to every budget field, not just the validated ones.
 	def := guard.DefaultBudget()
 	if cfg.Budget.MaxIterations == 0 {
 		cfg.Budget.MaxIterations = def.MaxIterations
 	}
 	if cfg.Budget.MaxToolCalls == 0 {
 		cfg.Budget.MaxToolCalls = def.MaxToolCalls
+	}
+	if cfg.Budget.MaxRepeatedKey == 0 {
+		cfg.Budget.MaxRepeatedKey = def.MaxRepeatedKey
+	}
+	if cfg.Budget.MaxWallClock == 0 {
+		cfg.Budget.MaxWallClock = def.MaxWallClock
+	}
+	if cfg.Budget.MaxToolBytes == 0 {
+		cfg.Budget.MaxToolBytes = def.MaxToolBytes
+	}
+	if cfg.Budget.MaxContextTokens == 0 {
+		cfg.Budget.MaxContextTokens = def.MaxContextTokens
 	}
 
 	return cfg, cfg.validate()

@@ -31,8 +31,7 @@ func Render(w io.Writer, r FinalReport, jsonMode bool) error {
 	if jsonMode {
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
-		_ = enc.Encode(r)
-		return nil
+		return enc.Encode(r)
 	}
 
 	statusEmoji := map[FinalStatus]string{

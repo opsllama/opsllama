@@ -36,3 +36,6 @@ jobs:
         uses: github/codeql-action/analyze@v3
         with:
           category: /language:go
+          # SARIF upload requires GitHub Advanced Security (private repos).
+          # Run analysis locally for the CI check without uploading results.
+          upload: never

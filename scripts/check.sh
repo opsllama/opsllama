@@ -30,7 +30,7 @@ run $GO mod verify
 
 # Safety gate: no os/exec or syscall.Exec in tool/agent packages
 echo "==> checking for forbidden exec usage in internal/tools and internal/agent"
-if grep -rn '"os/exec"\|syscall\.Exec\|syscall\.ForkExec' \
+if grep -rEn '"os/exec"|syscall\.Exec|syscall\.ForkExec' \
     "$ROOT/internal/tools" "$ROOT/internal/agent" 2>/dev/null; then
   echo "ERROR: forbidden exec/syscall usage found in tool or agent packages"
   FAIL=1

@@ -183,6 +183,12 @@ func (WatchRolloutStatusTool) Validate(raw json.RawMessage) (any, *tools.Envelop
 	if a.PollIntervalSecs <= 0 {
 		a.PollIntervalSecs = 5
 	}
+	if a.PollIntervalSecs > 60 {
+		a.PollIntervalSecs = 60
+	}
+	if a.PollIntervalSecs > a.TimeoutSecs {
+		a.PollIntervalSecs = a.TimeoutSecs
+	}
 	return a, nil
 }
 

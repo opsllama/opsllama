@@ -63,7 +63,7 @@ const finalReportSchema = `{
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
   "required": ["status", "summary", "next_action", "confidence"],
-  "additionalProperties": true,
+  "additionalProperties": false,
   "properties": {
     "status": {
       "type": "string",

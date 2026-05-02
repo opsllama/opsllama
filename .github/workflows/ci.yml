@@ -31,7 +31,7 @@ jobs:
 
       - name: Forbidden exec usage
         run: |
-          if grep -rn '"os/exec"\|syscall\.Exec\|syscall\.ForkExec' internal/tools internal/agent; then
+          if grep -rEn '"os/exec"|syscall\.Exec|syscall\.ForkExec' internal/tools internal/agent; then
             echo "ERROR: forbidden exec/syscall usage found in tool or agent packages"
             exit 1
           fi

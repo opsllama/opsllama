@@ -51,20 +51,30 @@ func normalizeValue(v any) any {
 	}
 }
 
-// normalizeScope replaces explicit cluster/namespace values with a sentinel so
-// two calls that differ only in how the scope was expressed hash the same.
+// normalizeScope replaces cluster/namespace values in known scope keys with
+// sentinels so two calls that differ only in how scope was expressed hash the
+// same. Replacement is restricted to the "cluster", "namespace", "region", and
+// "profile" keys to avoid false-positive collisions with unrelated fields
+// (e.g. a workload named the same as the namespace).
 func normalizeScope(v any, cluster, namespace string) any {
 	m, ok := v.(map[string]any)
 	if !ok {
 		return v
 	}
+	scopeKeys := map[string]bool{
+		"cluster": true, "namespace": true, "region": true, "profile": true,
+	}
 	out := make(map[string]any, len(m))
 	for k, val := range m {
 		s, isStr := val.(string)
-		if isStr && cluster != "" && s == cluster {
-			out[k] = "__cluster__"
-		} else if isStr && namespace != "" && s == namespace {
-			out[k] = "__namespace__"
+		if isStr && scopeKeys[k] {
+			if cluster != "" && s == cluster {
+				out[k] = "__cluster__"
+			} else if namespace != "" && s == namespace {
+				out[k] = "__namespace__"
+			} else {
+				out[k] = val
+			}
 		} else {
 			out[k] = val
 		}

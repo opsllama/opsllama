@@ -88,8 +88,8 @@ func Run(
 
 		turn, err := client.Chat(ctx, msgs, reg, isFinalTurn)
 		if err != nil {
-			if errors.Is(err, context.Canceled) {
-				return FinalReport{}, context.Canceled
+			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				return FinalReport{}, err
 			}
 			logger.ErrorContext(ctx, "ollama chat error", "error", err, "iteration", budget.Iterations)
 			return forceReport(StatusBlocked,
@@ -272,9 +272,9 @@ func executeTool(ctx context.Context, name string, raw json.RawMessage, reg *too
 
 	env, err := t.Execute(ctx, parsed, deps)
 	if err != nil {
-		// Propagate context.Canceled so the loop exits immediately.
-		if errors.Is(err, context.Canceled) {
-			return tools.Envelope{}, context.Canceled
+		// Propagate context errors so the loop exits immediately.
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return tools.Envelope{}, err
 		}
 		return tools.Envelope{Outcome: tools.OutcomeError, Summary: err.Error(), Error: err.Error(), Retryable: true}, nil
 	}
