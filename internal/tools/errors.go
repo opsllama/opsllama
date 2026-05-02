@@ -17,6 +17,9 @@ func internalErr(msg string) Envelope {
 // MapKubeError converts a Kubernetes API error to an Envelope.
 // Callers should return (env, nil) — not (env, err) — so the agent
 // can feed the result back to the model.
+//
+// Panics if called with a context error; use TryMapKubeError from tool
+// Execute methods where context cancellation is possible.
 func MapKubeError(err error) Envelope {
 	if err == nil {
 		return internalErr("MapKubeError called with nil error")
@@ -25,6 +28,23 @@ func MapKubeError(err error) Envelope {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		panic(fmt.Sprintf("tools: context error must not be wrapped as tool envelope: %v", err))
 	}
+	return mapKubeErrorInner(err)
+}
+
+// TryMapKubeError is the safe variant for use inside tool Execute methods.
+// If err is a context error it is returned as-is so the agent loop can
+// propagate cancellation; all other Kubernetes errors are mapped to an Envelope.
+func TryMapKubeError(err error) (Envelope, error) {
+	if err == nil {
+		return internalErr("TryMapKubeError called with nil error"), nil
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return Envelope{}, err
+	}
+	return mapKubeErrorInner(err), nil
+}
+
+func mapKubeErrorInner(err error) Envelope {
 	if k8serrors.IsForbidden(err) || k8serrors.IsUnauthorized(err) {
 		return Envelope{Outcome: OutcomeBlocked, Summary: "access denied", Error: err.Error(), Retryable: false}
 	}

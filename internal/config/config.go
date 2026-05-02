@@ -79,6 +79,16 @@ func Load(v *viper.Viper) (*Config, error) {
 		cfg.Model = DefaultModel
 	}
 
+	// CLI flags default to 0 (meaning "not set"); substitute compiled defaults
+	// so config.validate does not reject them.
+	def := guard.DefaultBudget()
+	if cfg.Budget.MaxIterations == 0 {
+		cfg.Budget.MaxIterations = def.MaxIterations
+	}
+	if cfg.Budget.MaxToolCalls == 0 {
+		cfg.Budget.MaxToolCalls = def.MaxToolCalls
+	}
+
 	return cfg, cfg.validate()
 }
 

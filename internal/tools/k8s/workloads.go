@@ -79,14 +79,14 @@ func (GetWorkloadStatusTool) Execute(ctx context.Context, args any, deps tools.D
 	case "Deployment":
 		d, err := deps.Kube.AppsV1().Deployments(a.Namespace).Get(ctx, a.Name, metav1.GetOptions{})
 		if err != nil {
-			return tools.MapKubeError(err), nil
+			return tools.TryMapKubeError(err)
 		}
 		s.DesiredReplicas = derefInt32(d.Spec.Replicas)
 		s.ReadyReplicas, s.UpdatedReplicas, s.AvailableReplicas = d.Status.ReadyReplicas, d.Status.UpdatedReplicas, d.Status.AvailableReplicas
 	case "DaemonSet":
 		d, err := deps.Kube.AppsV1().DaemonSets(a.Namespace).Get(ctx, a.Name, metav1.GetOptions{})
 		if err != nil {
-			return tools.MapKubeError(err), nil
+			return tools.TryMapKubeError(err)
 		}
 		s.DesiredReplicas = d.Status.DesiredNumberScheduled
 		s.ReadyReplicas = d.Status.NumberReady
@@ -95,7 +95,7 @@ func (GetWorkloadStatusTool) Execute(ctx context.Context, args any, deps tools.D
 	case "StatefulSet":
 		d, err := deps.Kube.AppsV1().StatefulSets(a.Namespace).Get(ctx, a.Name, metav1.GetOptions{})
 		if err != nil {
-			return tools.MapKubeError(err), nil
+			return tools.TryMapKubeError(err)
 		}
 		s.DesiredReplicas = derefInt32(d.Spec.Replicas)
 		s.ReadyReplicas = d.Status.ReadyReplicas

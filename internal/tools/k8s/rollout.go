@@ -90,7 +90,11 @@ func (RolloutRestartTool) Execute(ctx context.Context, args any, deps tools.Deps
 
 	var env tools.Envelope
 	if patchErr != nil {
-		env = tools.MapKubeError(patchErr)
+		var execErr error
+		env, execErr = tools.TryMapKubeError(patchErr)
+		if execErr != nil {
+			return tools.Envelope{}, execErr
+		}
 	} else {
 		env = tools.Envelope{
 			Outcome: tools.OutcomeOK,
@@ -186,10 +190,12 @@ func (WatchRolloutStatusTool) Validate(raw json.RawMessage) (any, *tools.Envelop
 func (WatchRolloutStatusTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(WatchRolloutStatusArgs)
 	deadline := deps.Clock.Now().Add(time.Duration(a.TimeoutSecs) * time.Second)
+	ticker := time.NewTicker(time.Duration(a.PollIntervalSecs) * time.Second)
+	defer ticker.Stop()
 	for {
 		ready, desired, current, err := rolloutReady(ctx, deps, a.Kind, a.Namespace, a.Name)
 		if err != nil {
-			return tools.MapKubeError(err), nil
+			return tools.TryMapKubeError(err)
 		}
 		if ready {
 			return tools.Envelope{
@@ -206,8 +212,8 @@ func (WatchRolloutStatusTool) Execute(ctx context.Context, args any, deps tools.
 		}
 		select {
 		case <-ctx.Done():
-			return tools.Envelope{Outcome: tools.OutcomeError, Summary: "context cancelled during rollout watch", Retryable: false}, nil
-		case <-time.After(time.Duration(a.PollIntervalSecs) * time.Second):
+			return tools.Envelope{}, ctx.Err()
+		case <-ticker.C:
 		}
 	}
 }

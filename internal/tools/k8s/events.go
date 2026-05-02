@@ -9,7 +9,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	eventsv1 "k8s.io/api/events/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/thiago-gonzaga/sre-agent/internal/tools"
 )
@@ -79,7 +78,7 @@ func (GetPodEventsTool) Execute(ctx context.Context, args any, deps tools.Deps) 
 	a := args.(GetPodEventsArgs)
 	entries, source, evErr := getPodEvents(ctx, deps, a.Namespace, a.Pod, a.Limit)
 	if evErr != nil {
-		return tools.MapKubeError(evErr), nil
+		return tools.TryMapKubeError(evErr)
 	}
 	data, truncated := tools.TruncateForModel(entries, deps.Limits.MaxToolBytes)
 	sum := fmt.Sprintf("%d event(s) for pod %s/%s (via %s)", len(entries), a.Namespace, a.Pod, source)
@@ -210,7 +209,7 @@ func (ListWarningEventsTool) Execute(ctx context.Context, args any, deps tools.D
 		FieldSelector: "type=Warning",
 	})
 	if err != nil {
-		return tools.MapKubeError(err), nil
+		return tools.TryMapKubeError(err)
 	}
 	entries := coreEventsToEntries(coreList.Items, a.Limit)
 	data, truncated := tools.TruncateForModel(entries, deps.Limits.MaxToolBytes)
@@ -272,13 +271,13 @@ func (GetPodRestartEvidenceTool) Execute(ctx context.Context, args any, deps too
 	a := args.(GetPodRestartEvidenceArgs)
 	pod, err := deps.Kube.CoreV1().Pods(a.Namespace).Get(ctx, a.Pod, metav1.GetOptions{})
 	if err != nil {
-		return tools.MapKubeError(err), nil
+		return tools.TryMapKubeError(err)
 	}
 	container := a.Container
 	if container == "" && len(pod.Spec.Containers) > 0 {
 		container = pod.Spec.Containers[0].Name
 	}
-	events, _, _ := getPodEvents(ctx, deps, a.Namespace, a.Pod, 20)
+	events, _, evErr := getPodEvents(ctx, deps, a.Namespace, a.Pod, 20)
 
 	// Best-effort previous logs (100 lines max)
 	var prevLogs string
@@ -296,15 +295,19 @@ func (GetPodRestartEvidenceTool) Execute(ctx context.Context, args any, deps too
 	}
 
 	type evidence struct {
-		PodStatus podDetailView `json:"pod_status"`
-		Events    []eventEntry  `json:"events"`
-		PrevLogs  string        `json:"previous_logs,omitempty"`
-		LogsNote  string        `json:"logs_note,omitempty"`
+		PodStatus  podDetailView `json:"pod_status"`
+		Events     []eventEntry  `json:"events"`
+		PrevLogs   string        `json:"previous_logs,omitempty"`
+		LogsNote   string        `json:"logs_note,omitempty"`
+		EventsNote string        `json:"events_note,omitempty"`
 	}
 	ev := evidence{
 		PodStatus: podDetail(pod),
 		Events:    events,
 		PrevLogs:  prevLogs,
+	}
+	if evErr != nil {
+		ev.EventsNote = "events unavailable: " + evErr.Error()
 	}
 	if prevLogs == "" {
 		ev.LogsNote = "Previous container logs not available (pod may not have restarted yet, or logs have been garbage collected)."
@@ -317,6 +320,3 @@ func (GetPodRestartEvidenceTool) Execute(ctx context.Context, args any, deps too
 	}
 	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
 }
-
-// suppress unused imports
-var _ schema.GroupVersionResource

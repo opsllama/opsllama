@@ -63,7 +63,7 @@ func (t ListUnhealthyPodsTool) Execute(ctx context.Context, args any, deps tools
 	ns := a.Namespace
 	pods, err := deps.Kube.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return tools.MapKubeError(err), nil
+		return tools.TryMapKubeError(err)
 	}
 	var unhealthy []podSummary
 	for _, p := range pods.Items {
@@ -138,7 +138,7 @@ func (t ListRestartedPodsTool) Execute(ctx context.Context, args any, deps tools
 	a := args.(ListRestartedPodsArgs)
 	pods, err := deps.Kube.CoreV1().Pods(a.Namespace).List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return tools.MapKubeError(err), nil
+		return tools.TryMapKubeError(err)
 	}
 	var results []restartedContainer
 	cutoff := time.Time{}
@@ -233,7 +233,7 @@ func (GetPodTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools
 	a := args.(GetPodArgs)
 	pod, err := deps.Kube.CoreV1().Pods(a.Namespace).Get(ctx, a.Name, metav1.GetOptions{})
 	if err != nil {
-		return tools.MapKubeError(err), nil
+		return tools.TryMapKubeError(err)
 	}
 	data, _ := json.Marshal(podDetail(pod))
 	return tools.Envelope{
@@ -317,7 +317,7 @@ func (GetPodLogsTool) Execute(ctx context.Context, args any, deps tools.Deps) (t
 	req := deps.Kube.CoreV1().Pods(a.Namespace).GetLogs(a.Pod, opts)
 	stream, err := req.Stream(ctx)
 	if err != nil {
-		return tools.MapKubeError(err), nil
+		return tools.TryMapKubeError(err)
 	}
 	defer func() { _ = stream.Close() }()
 
@@ -378,6 +378,14 @@ func podHealthSummary(p *corev1.Pod) *podSummary {
 	switch p.Status.Phase {
 	case corev1.PodRunning, corev1.PodSucceeded, corev1.PodFailed, corev1.PodPending:
 		// proceed to container check
+	case corev1.PodUnknown:
+		// Unknown is unhealthy — report it immediately without a container check.
+		return &podSummary{
+			Namespace: p.Namespace,
+			Name:      p.Name,
+			Phase:     string(corev1.PodUnknown),
+			Reason:    p.Status.Reason,
+		}
 	default:
 		return nil
 	}

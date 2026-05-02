@@ -176,9 +176,6 @@ func Run(
 			if report.Scope.Namespace == "" {
 				report.Scope.Namespace = scope.Namespace
 			}
-			if !report.Scope.MetricsAvailable {
-				report.Scope.MetricsAvailable = scope.MetricsAvailable
-			}
 			logger.InfoContext(ctx, "final_report accepted", "status", report.Status)
 			return report, nil
 		}

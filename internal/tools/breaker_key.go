@@ -14,15 +14,19 @@ import (
 // errClass should be a short classifier such as "blocked", "not_found",
 // "error", or "" for a successful call that returned no new information.
 func EquivalentCallKey(toolName string, raw json.RawMessage, scope Target, errClass string) string {
+	var canonical []byte
 	var v any
-	// best-effort unmarshal; if it fails we hash the raw bytes as-is
-	if err := json.Unmarshal(raw, &v); err == nil {
+	if err := json.Unmarshal(raw, &v); err != nil {
+		// Unmarshal failed — hash raw bytes directly so distinct invalid
+		// payloads produce distinct keys rather than all colliding on "null".
+		canonical = raw
+	} else {
 		v = normalizeValue(v)
 		v = normalizeScope(v, scope.Cluster, scope.Namespace)
-	}
-	canonical, _ := marshalCanonical(v)
-	if canonical == nil {
-		canonical = raw
+		canonical, _ = marshalCanonical(v)
+		if canonical == nil {
+			canonical = raw
+		}
 	}
 	sum := sha256.Sum256([]byte(toolName + "\x00" + string(canonical) + "\x00" + errClass))
 	return hex.EncodeToString(sum[:])

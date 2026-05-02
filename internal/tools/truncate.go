@@ -46,25 +46,27 @@ func TruncateForModel(data any, maxBytes int) (json.RawMessage, bool) {
 			if n < 0 {
 				n = 0
 			}
-			if n > len(raw) {
-				n = len(raw)
+			if n >= len(raw) {
+				n = len(raw) - 1 // ensure raw[n] is a valid index
 			}
-			// Step back to a valid UTF-8 boundary.
-			for n > 0 && raw[n]&0xC0 == 0x80 {
-				n--
-			}
-			for n >= 0 {
-				trimmed, mErr := json.Marshal(string(raw[:n]) + "…")
-				if mErr == nil && len(trimmed) <= maxBytes {
-					return json.RawMessage(trimmed), true
-				}
-				if n == 0 {
-					break
-				}
-				n = n * 9 / 10 // reduce by ~10% on each retry
-				// Step back to UTF-8 boundary again.
+			if n >= 0 {
+				// Step back to a valid UTF-8 boundary.
 				for n > 0 && raw[n]&0xC0 == 0x80 {
 					n--
+				}
+				for n >= 0 {
+					trimmed, mErr := json.Marshal(string(raw[:n]) + "…")
+					if mErr == nil && len(trimmed) <= maxBytes {
+						return json.RawMessage(trimmed), true
+					}
+					if n == 0 {
+						break
+					}
+					n = n * 9 / 10 // reduce by ~10% on each retry
+					// Step back to UTF-8 boundary again.
+					for n > 0 && raw[n]&0xC0 == 0x80 {
+						n--
+					}
 				}
 			}
 		}
