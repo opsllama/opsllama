@@ -7,6 +7,7 @@ import (
 
 	"github.com/devops-thiago/opsllama/internal/tools"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestEquivalentCallKey_StableAndCanonical(t *testing.T) {
@@ -68,6 +69,73 @@ func TestTruncateForModel_NoCap(t *testing.T) {
 	data := map[string]string{"key": "value"}
 	_, truncated := tools.TruncateForModel(data, 0) // 0 = unlimited
 	assert.False(t, truncated)
+}
+
+func TestTruncateForModel_LongString(t *testing.T) {
+	// A long plain string should be truncated at a UTF-8 boundary with an ellipsis.
+	long := string(make([]byte, 500))
+	raw, truncated := tools.TruncateForModel(long, 100)
+	assert.True(t, truncated)
+	assert.LessOrEqual(t, len(raw), 100)
+	// Result must be valid JSON
+	var decoded string
+	require.NoError(t, json.Unmarshal(raw, &decoded))
+}
+
+func TestTruncateForModel_LongStringMultiByte(t *testing.T) {
+	// Multi-byte UTF-8 characters: truncation must not split a rune.
+	s := "prefix" + "日本語テスト" + "suffix_long_suffix_long_suffix_long_suffix_long_suffix"
+	raw, truncated := tools.TruncateForModel(s, 30)
+	assert.True(t, truncated)
+	assert.LessOrEqual(t, len(raw), 30)
+	var decoded string
+	require.NoError(t, json.Unmarshal(raw, &decoded))
+}
+
+func TestTruncateForModel_ArrayTruncation(t *testing.T) {
+	items := make([]string, 100)
+	for i := range items {
+		items[i] = "item"
+	}
+	raw, truncated := tools.TruncateForModel(items, 50)
+	assert.True(t, truncated)
+	assert.LessOrEqual(t, len(raw), 50)
+	var decoded []json.RawMessage
+	require.NoError(t, json.Unmarshal(raw, &decoded))
+}
+
+func TestTruncateForModel_NonMarshalable_FallsBackToNote(t *testing.T) {
+	// A struct/map that doesn't fit as string or array returns a truncation note.
+	big := map[string]string{"key": "this value is long enough to exceed the tiny limit"}
+	raw, truncated := tools.TruncateForModel(big, 40)
+	assert.True(t, truncated)
+	assert.LessOrEqual(t, len(raw), 40)
+}
+
+func TestTruncateForModel_NoteExceedsLimit_ReturnsNull(t *testing.T) {
+	// When even the truncation note doesn't fit, we get JSON null.
+	big := map[string]string{"key": "value"}
+	raw, truncated := tools.TruncateForModel(big, 1)
+	assert.True(t, truncated)
+	assert.Equal(t, `null`, string(raw))
+}
+
+func TestTruncateForModel_MinClamp(t *testing.T) {
+	// maxBytes < 4 should be clamped to 4 internally; the result must still be
+	// valid JSON within the clamped budget.
+	data := "hello world this is a longer string"
+	raw, truncated := tools.TruncateForModel(data, 2)
+	assert.True(t, truncated)
+	// The clamped-to-4 budget can't fit the encoded string, so we get null.
+	assert.Equal(t, `null`, string(raw))
+}
+
+func TestTruncateForModel_FitsExactly(t *testing.T) {
+	data := "ab"
+	b, _ := json.Marshal(data)
+	raw, truncated := tools.TruncateForModel(data, len(b))
+	assert.False(t, truncated)
+	assert.Equal(t, string(b), string(raw))
 }
 
 func TestRegistry_DuplicatePanics(t *testing.T) {

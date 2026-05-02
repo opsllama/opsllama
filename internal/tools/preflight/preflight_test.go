@@ -1,0 +1,115 @@
+package preflight_test
+
+import (
+	"context"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	k8sfake "k8s.io/client-go/kubernetes/fake"
+	metricsfake "k8s.io/metrics/pkg/client/clientset/versioned/fake"
+
+	"github.com/devops-thiago/opsllama/internal/tools"
+	"github.com/devops-thiago/opsllama/internal/tools/preflight"
+)
+
+func TestTargetPreflight_NameAndSchema(t *testing.T) {
+	tool := preflight.Tool{}
+	assert.Equal(t, "target_preflight", tool.Name())
+	assert.NotEmpty(t, tool.Description())
+	schema := tool.Schema()
+	assert.NotEmpty(t, schema)
+}
+
+func TestTargetPreflight_Validate(t *testing.T) {
+	tool := preflight.Tool{}
+	args, failEnv := tool.Validate(nil)
+	assert.Nil(t, failEnv)
+	assert.NotNil(t, args)
+}
+
+func TestTargetPreflight_Execute_WithMetrics(t *testing.T) {
+	kube := k8sfake.NewSimpleClientset()
+	metrics := metricsfake.NewSimpleClientset()
+	state := &tools.ToolState{}
+	deps := tools.Deps{
+		Kube:    kube,
+		Metrics: metrics,
+		Target:  tools.Target{Cluster: "prod", Region: "us-east-1", Namespace: "default"},
+		State:   state,
+	}
+
+	tool := preflight.Tool{}
+	args, _ := tool.Validate(nil)
+	env, err := tool.Execute(context.Background(), args, deps)
+
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.Contains(t, env.Summary, "prod")
+	assert.Contains(t, env.Summary, "us-east-1")
+	assert.Contains(t, env.Summary, "kubeconfig")
+
+	// Metrics availability must be propagated to state.
+	require.NotNil(t, state.MetricsAvailable)
+	// fake returns no error → MetricsAvailable=true
+	assert.True(t, *state.MetricsAvailable)
+}
+
+func TestTargetPreflight_Execute_NoMetricsClient(t *testing.T) {
+	kube := k8sfake.NewSimpleClientset()
+	deps := tools.Deps{
+		Kube:   kube,
+		Target: tools.Target{Cluster: "c1", Namespace: "test-ns"},
+	}
+
+	tool := preflight.Tool{}
+	args, _ := tool.Validate(nil)
+	env, err := tool.Execute(context.Background(), args, deps)
+
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.Contains(t, env.Summary, "metrics=false")
+}
+
+func TestTargetPreflight_Execute_EmptyNamespaceCoalesces(t *testing.T) {
+	kube := k8sfake.NewSimpleClientset()
+	deps := tools.Deps{
+		Kube:   kube,
+		Target: tools.Target{Cluster: "c1", Namespace: ""},
+	}
+
+	tool := preflight.Tool{}
+	args, _ := tool.Validate(nil)
+	env, err := tool.Execute(context.Background(), args, deps)
+
+	require.NoError(t, err)
+	assert.Contains(t, env.Summary, "all namespaces")
+}
+
+func TestTargetPreflight_Execute_SourceKubeconfig(t *testing.T) {
+	kube := k8sfake.NewSimpleClientset()
+	deps := tools.Deps{
+		Kube:   kube,
+		Target: tools.Target{Cluster: "local", Namespace: "kube-system"},
+	}
+
+	tool := preflight.Tool{}
+	args, _ := tool.Validate(nil)
+	env, err := tool.Execute(context.Background(), args, deps)
+
+	require.NoError(t, err)
+	assert.Contains(t, env.Summary, "kubeconfig")
+}
+
+func TestTargetPreflight_Execute_NilKube(t *testing.T) {
+	// Without Kube the tool should still succeed (no API server version probe).
+	deps := tools.Deps{
+		Target: tools.Target{Cluster: "x", Namespace: "y"},
+	}
+	tool := preflight.Tool{}
+	args, _ := tool.Validate(nil)
+	env, err := tool.Execute(context.Background(), args, deps)
+
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+}
