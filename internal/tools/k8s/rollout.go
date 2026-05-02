@@ -174,6 +174,9 @@ func (WatchRolloutStatusTool) Validate(raw json.RawMessage) (any, *tools.Envelop
 	if a.Namespace == "" || a.Name == "" {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "namespace and name are required"}
 	}
+	if a.Kind != "Deployment" && a.Kind != "DaemonSet" && a.Kind != "StatefulSet" {
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "kind must be Deployment, DaemonSet, or StatefulSet"}
+	}
 	if a.TimeoutSecs <= 0 {
 		a.TimeoutSecs = 120
 	}

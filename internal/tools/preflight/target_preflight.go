@@ -6,6 +6,7 @@ package preflight
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -80,6 +81,9 @@ func (Tool) Execute(ctx context.Context, _ any, deps tools.Deps) (tools.Envelope
 	// Probe metrics availability and cache it.
 	if deps.Metrics != nil {
 		_, err := deps.Metrics.MetricsV1beta1().NodeMetricses().List(ctx, metav1.ListOptions{Limit: 1})
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return tools.Envelope{}, err
+		}
 		result.MetricsAvailable = err == nil
 		if deps.State != nil {
 			v := result.MetricsAvailable

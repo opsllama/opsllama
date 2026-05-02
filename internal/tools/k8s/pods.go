@@ -321,15 +321,15 @@ func (GetPodLogsTool) Execute(ctx context.Context, args any, deps tools.Deps) (t
 	}
 	defer func() { _ = stream.Close() }()
 
-	maxBytes := int64(deps.Limits.MaxLogBytes)
+	maxBytes := deps.Limits.MaxLogBytes
 	if maxBytes <= 0 {
 		maxBytes = 256 * 1024
 	}
 	buf := make([]byte, maxBytes+1)
 	n, _ := io.ReadFull(stream, buf)
 	truncated := false
-	if n > int(maxBytes) {
-		n = int(maxBytes)
+	if n > maxBytes {
+		n = maxBytes
 		truncated = true
 	}
 	text := tools.ScrubRedact(string(buf[:n]))
