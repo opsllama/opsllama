@@ -309,7 +309,7 @@ func (GetPodRestartEvidenceTool) Execute(ctx context.Context, args any, deps too
 		TailLines: &tailLines,
 	})
 	if stream, lerr := logReq.Stream(ctx); lerr == nil {
-		defer stream.Close()
+		defer func() { _ = stream.Close() }()
 		data, _ := io.ReadAll(io.LimitReader(stream, 64*1024))
 		prevLogs = tools.ScrubRedact(string(data))
 	}

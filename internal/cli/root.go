@@ -147,7 +147,7 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 
 	auditWriter, err := audit.NewWriter(cfg.AuditFile)
 	if err != nil {
-		return fmt.Errorf("audit: %w", err)
+		return err
 	}
 	defer func() {
 		if cerr := auditWriter.Close(); cerr != nil {
@@ -223,11 +223,11 @@ func connectViaEKS(ctx context.Context, cfg *config.Config, logger *slog.Logger)
 	logger.Info("connecting via EKS", "cluster", cfg.Cluster, "region", cfg.Region)
 	awsClients, err := clients.NewAWSClients(ctx, cfg.Profile, cfg.Region)
 	if err != nil {
-		return nil, nil, fmt.Errorf("aws: %w", err)
+		return nil, nil, err
 	}
 	eksCluster, err := awsClients.DescribeCluster(ctx, cfg.Cluster)
 	if err != nil {
-		return nil, nil, fmt.Errorf("eks describe cluster: %w", err)
+		return nil, nil, err
 	}
 	kubeClients, err := clients.NewKubeClientsFromEKS(ctx, eksCluster, awsClients)
 	if err != nil {

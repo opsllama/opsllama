@@ -13,7 +13,8 @@ import (
 // The output is always valid JSON:
 //   - JSON arrays: trailing items are dropped until the result fits.
 //   - JSON strings: the string content is trimmed at a UTF-8 boundary.
-//   - Other types: a JSON string noting the size is returned as fallback.
+//   - Other types: a short human-readable note string is returned; if even
+//     the note exceeds maxBytes, JSON null is returned instead.
 //
 // maxBytes must be >= 4 (the length of "null") to guarantee the contract.
 // Values 0 < maxBytes < 4 are clamped to 4 internally.

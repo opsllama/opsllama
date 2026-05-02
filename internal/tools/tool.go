@@ -54,7 +54,8 @@ type Deps struct {
 	Clock  Clock
 	RunID  string // unique per agent run, for audit/log correlation
 
-	// State is shared mutable per-run cache. Must be a non-nil pointer.
+	// State is shared mutable per-run cache. May be nil; tools must nil-check
+	// before use. The CLI always provides a non-nil pointer; test helpers may omit it.
 	State *ToolState
 
 	// Audit emits structured audit events for operational (write) tools.
