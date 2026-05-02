@@ -23,14 +23,22 @@ func TestEquivalentCallKey_StableAndCanonical(t *testing.T) {
 }
 
 func TestEquivalentCallKey_NormalizesScope(t *testing.T) {
-	scope := tools.Target{Cluster: "prod", Namespace: "payments"}
-	raw := json.RawMessage(`{"namespace":"payments","cluster":"prod"}`)
-	k1 := tools.EquivalentCallKey("k8s_list_unhealthy_pods", raw, scope, "")
+	// Two calls with the same logical args but different concrete scope values
+	// should produce the same key because cluster/namespace are replaced with sentinels.
+	scope1 := tools.Target{Cluster: "prod", Namespace: "payments"}
+	raw1 := json.RawMessage(`{"namespace":"payments","cluster":"prod"}`)
+	k1 := tools.EquivalentCallKey("k8s_list_unhealthy_pods", raw1, scope1, "")
 
-	// Same args but literally typed out without the scope values (normalised to sentinel)
-	raw2 := json.RawMessage(`{"namespace":"payments","cluster":"prod"}`)
-	k2 := tools.EquivalentCallKey("k8s_list_unhealthy_pods", raw2, scope, "")
-	assert.Equal(t, k1, k2)
+	scope2 := tools.Target{Cluster: "staging", Namespace: "default"}
+	raw2 := json.RawMessage(`{"namespace":"default","cluster":"staging"}`)
+	k2 := tools.EquivalentCallKey("k8s_list_unhealthy_pods", raw2, scope2, "")
+
+	assert.Equal(t, k1, k2, "scope-matched args should normalise to the same sentinel key regardless of concrete values")
+
+	// A call whose args do NOT match the scope should hash differently.
+	rawOther := json.RawMessage(`{"namespace":"other-ns","cluster":"prod"}`)
+	kOther := tools.EquivalentCallKey("k8s_list_unhealthy_pods", rawOther, scope1, "")
+	assert.NotEqual(t, k1, kOther, "non-scope-matching namespace should produce a different key")
 }
 
 func TestScrubRedact_RemovesSecrets(t *testing.T) {

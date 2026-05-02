@@ -94,13 +94,19 @@ func (GetPodEventsTool) Execute(ctx context.Context, args any, deps tools.Deps) 
 func getPodEvents(ctx context.Context, deps tools.Deps, ns, pod string, limit int) ([]eventEntry, string, error) {
 	// Prefer modern events API
 	fieldSel := fmt.Sprintf("regarding.kind=Pod,regarding.name=%s", pod)
-	evList, err := deps.Kube.EventsV1().Events(ns).List(ctx, metav1.ListOptions{FieldSelector: fieldSel})
+	evList, err := deps.Kube.EventsV1().Events(ns).List(ctx, metav1.ListOptions{
+		FieldSelector: fieldSel,
+		Limit:         int64(limit),
+	})
 	if err == nil {
 		return eventsV1ToEntries(evList.Items, limit), "events.k8s.io/v1", nil
 	}
 	// Fall back to core events
 	coreSel := fmt.Sprintf("involvedObject.kind=Pod,involvedObject.name=%s", pod)
-	coreList, err2 := deps.Kube.CoreV1().Events(ns).List(ctx, metav1.ListOptions{FieldSelector: coreSel})
+	coreList, err2 := deps.Kube.CoreV1().Events(ns).List(ctx, metav1.ListOptions{
+		FieldSelector: coreSel,
+		Limit:         int64(limit),
+	})
 	if err2 != nil {
 		return nil, "unavailable", err2
 	}

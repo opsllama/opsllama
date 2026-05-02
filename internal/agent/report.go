@@ -86,6 +86,7 @@ const finalReportSchema = `{
     "actions_taken": {"type": ["array", "null"], "items": {"type": "string"}},
     "scope": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "cluster": {"type": "string"},
         "region": {"type": "string"},
