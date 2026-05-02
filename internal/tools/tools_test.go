@@ -95,7 +95,7 @@ func stubTool(name string) tools.Tool { return stubtool{name: name} }
 func (s stubtool) Name() string            { return s.name }
 func (s stubtool) Description() string     { return "stub" }
 func (s stubtool) Schema() json.RawMessage { return json.RawMessage(`{}`) }
-func (s stubtool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
+func (s stubtool) Validate(_ json.RawMessage) (any, *tools.Envelope) {
 	return struct{}{}, nil
 }
 func (s stubtool) Execute(_ context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {

@@ -10,6 +10,7 @@ import (
 	"github.com/thiago-gonzaga/sre-agent/internal/guard"
 )
 
+// DefaultModel is the default Ollama model used when no model flag is provided.
 const DefaultModel = "qwen3.6:35b"
 
 // Config holds the full resolved runtime configuration for a run.

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"sync"
 	"time"
 )
@@ -42,7 +43,7 @@ type Writer struct {
 func NewWriter(fileOut string) (*Writer, error) {
 	w := &Writer{stderr: os.Stderr}
 	if fileOut != "" {
-		f, err := os.OpenFile(fileOut, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+		f, err := os.OpenFile(filepath.Clean(fileOut), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 		if err != nil {
 			return nil, fmt.Errorf("audit: open file %q: %w", fileOut, err)
 		}
@@ -85,5 +86,8 @@ type Emitter interface {
 // Nop is a no-op writer for tests.
 type Nop struct{}
 
+// Emit discards the audit event.
 func (Nop) Emit(_ Event) {}
+
+// Close is a no-op and always returns nil.
 func (Nop) Close() error { return nil }

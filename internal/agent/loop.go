@@ -187,7 +187,6 @@ func Run(
 		var toolResults []ollama.ToolResult
 		for _, tc := range turn.Message.ToolCalls {
 			if err := budget.CheckToolCall(); err != nil {
-				msgs = ollama.AppendAssistantAndToolResults(msgs, turn.Message, toolResults, false, cfg.EnableThinking)
 				return forceReport(StatusBudgetExhausted, err.Error(), scope), nil
 			}
 
@@ -216,7 +215,7 @@ func Run(
 
 			// Populate scope from target_preflight result.
 			if tc.Function.Name == targetPreflightTool && env.Outcome == tools.OutcomeOK && env.Data != nil {
-				var pr preflight.PreflightResult
+				var pr preflight.Result
 				if jsonErr := json.Unmarshal(env.Data, &pr); jsonErr == nil {
 					scope = Scope{
 						Cluster:          pr.Cluster,

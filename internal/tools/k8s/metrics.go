@@ -45,16 +45,26 @@ func metricsAvailable(ctx context.Context, deps tools.Deps) bool {
 
 // ─── k8s_top_nodes ───────────────────────────────────────────────────────────
 
+// TopNodesTool implements tools.Tool for k8s_top_nodes.
 type TopNodesTool struct{}
 
+// Name returns the tool identifier.
 func (TopNodesTool) Name() string { return "k8s_top_nodes" }
+
+// Description returns a short summary for the model.
 func (TopNodesTool) Description() string {
 	return "Get CPU and memory usage for all nodes (requires metrics-server)."
 }
+
+// Schema returns the JSON Schema for the tool's arguments.
 func (TopNodesTool) Schema() json.RawMessage {
 	return json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{},"required":[]}`)
 }
-func (TopNodesTool) Validate(raw json.RawMessage) (any, *tools.Envelope) { return struct{}{}, nil }
+
+// Validate parses and validates raw JSON arguments.
+func (TopNodesTool) Validate(_ json.RawMessage) (any, *tools.Envelope) { return struct{}{}, nil }
+
+// Execute runs the tool and returns an envelope.
 func (TopNodesTool) Execute(ctx context.Context, _ any, deps tools.Deps) (tools.Envelope, error) {
 	if !metricsAvailable(ctx, deps) {
 		return tools.Envelope{Outcome: tools.OutcomeOK, Summary: "metrics-server is not available; node metrics cannot be retrieved."}, nil
@@ -83,20 +93,29 @@ func (TopNodesTool) Execute(ctx context.Context, _ any, deps tools.Deps) (tools.
 
 // ─── k8s_top_pods ────────────────────────────────────────────────────────────
 
+// TopPodsArgs holds the arguments for the k8s_top_pods tool.
 type TopPodsArgs struct {
 	Namespace string `json:"namespace"`
 	Limit     int    `json:"limit,omitempty"`
 }
 
+// TopPodsTool implements tools.Tool for k8s_top_pods.
 type TopPodsTool struct{}
 
+// Name returns the tool identifier.
 func (TopPodsTool) Name() string { return "k8s_top_pods" }
+
+// Description returns a short summary for the model.
 func (TopPodsTool) Description() string {
 	return "Get CPU and memory usage for pods in a namespace (requires metrics-server)."
 }
+
+// Schema returns the JSON Schema for the tool's arguments.
 func (TopPodsTool) Schema() json.RawMessage {
 	return json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"namespace":{"type":"string","maxLength":253},"limit":{"type":"integer","minimum":1,"maximum":500}},"required":[]}`)
 }
+
+// Validate parses and validates raw JSON arguments.
 func (TopPodsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	var a TopPodsArgs
 	if err := json.Unmarshal(raw, &a); err != nil {
@@ -107,6 +126,8 @@ func (TopPodsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	}
 	return a, nil
 }
+
+// Execute runs the tool and returns an envelope.
 func (TopPodsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(TopPodsArgs)
 	if !metricsAvailable(ctx, deps) {

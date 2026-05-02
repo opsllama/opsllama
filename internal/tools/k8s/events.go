@@ -27,18 +27,25 @@ type eventEntry struct {
 
 // ─── k8s_get_pod_events ──────────────────────────────────────────────────────
 
+// GetPodEventsArgs holds the arguments for the k8s_get_pod_events tool.
 type GetPodEventsArgs struct {
 	Namespace string `json:"namespace"`
 	Pod       string `json:"pod"`
 	Limit     int    `json:"limit,omitempty"`
 }
 
+// GetPodEventsTool implements tools.Tool for k8s_get_pod_events.
 type GetPodEventsTool struct{}
 
+// Name returns the tool identifier.
 func (GetPodEventsTool) Name() string { return "k8s_get_pod_events" }
+
+// Description returns a short summary for the model.
 func (GetPodEventsTool) Description() string {
 	return "Get Kubernetes events for a specific pod. Prefers events.k8s.io/v1; falls back to core events."
 }
+
+// Schema returns the JSON Schema for the tool's arguments.
 func (GetPodEventsTool) Schema() json.RawMessage {
 	return json.RawMessage(`{
 		"type":"object",
@@ -51,6 +58,8 @@ func (GetPodEventsTool) Schema() json.RawMessage {
 		"required":["namespace","pod"]
 	}`)
 }
+
+// Validate parses and validates raw JSON arguments.
 func (GetPodEventsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	var a GetPodEventsArgs
 	if err := json.Unmarshal(raw, &a); err != nil {
@@ -64,6 +73,8 @@ func (GetPodEventsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	}
 	return a, nil
 }
+
+// Execute runs the tool and returns an envelope.
 func (GetPodEventsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(GetPodEventsArgs)
 	entries, source := getPodEvents(ctx, deps, a.Namespace, a.Pod, a.Limit)
@@ -146,17 +157,24 @@ func coreEventsToEntries(items []corev1.Event, limit int) []eventEntry {
 
 // ─── k8s_list_warning_events ─────────────────────────────────────────────────
 
+// ListWarningEventsArgs holds the arguments for the k8s_list_warning_events tool.
 type ListWarningEventsArgs struct {
 	Namespace string `json:"namespace"`
 	Limit     int    `json:"limit,omitempty"`
 }
 
+// ListWarningEventsTool implements tools.Tool for k8s_list_warning_events.
 type ListWarningEventsTool struct{}
 
+// Name returns the tool identifier.
 func (ListWarningEventsTool) Name() string { return "k8s_list_warning_events" }
+
+// Description returns a short summary for the model.
 func (ListWarningEventsTool) Description() string {
 	return "List Warning-type Kubernetes events in a namespace."
 }
+
+// Schema returns the JSON Schema for the tool's arguments.
 func (ListWarningEventsTool) Schema() json.RawMessage {
 	return json.RawMessage(`{
 		"type":"object",
@@ -168,6 +186,8 @@ func (ListWarningEventsTool) Schema() json.RawMessage {
 		"required":[]
 	}`)
 }
+
+// Validate parses and validates raw JSON arguments.
 func (ListWarningEventsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	var a ListWarningEventsArgs
 	if err := json.Unmarshal(raw, &a); err != nil {
@@ -178,6 +198,8 @@ func (ListWarningEventsTool) Validate(raw json.RawMessage) (any, *tools.Envelope
 	}
 	return a, nil
 }
+
+// Execute runs the tool and returns an envelope.
 func (ListWarningEventsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(ListWarningEventsArgs)
 	coreList, err := deps.Kube.CoreV1().Events(a.Namespace).List(ctx, metav1.ListOptions{
@@ -197,18 +219,25 @@ func (ListWarningEventsTool) Execute(ctx context.Context, args any, deps tools.D
 
 // ─── k8s_get_pod_restart_evidence ────────────────────────────────────────────
 
+// GetPodRestartEvidenceArgs holds the arguments for the k8s_get_pod_restart_evidence tool.
 type GetPodRestartEvidenceArgs struct {
 	Namespace string `json:"namespace"`
 	Pod       string `json:"pod"`
 	Container string `json:"container,omitempty"`
 }
 
+// GetPodRestartEvidenceTool implements tools.Tool for k8s_get_pod_restart_evidence.
 type GetPodRestartEvidenceTool struct{}
 
+// Name returns the tool identifier.
 func (GetPodRestartEvidenceTool) Name() string { return "k8s_get_pod_restart_evidence" }
+
+// Description returns a short summary for the model.
 func (GetPodRestartEvidenceTool) Description() string {
 	return "Gather restart evidence for a pod: status, last termination state, events, and bounded previous logs."
 }
+
+// Schema returns the JSON Schema for the tool's arguments.
 func (GetPodRestartEvidenceTool) Schema() json.RawMessage {
 	return json.RawMessage(`{
 		"type":"object",
@@ -221,6 +250,8 @@ func (GetPodRestartEvidenceTool) Schema() json.RawMessage {
 		"required":["namespace","pod"]
 	}`)
 }
+
+// Validate parses and validates raw JSON arguments.
 func (GetPodRestartEvidenceTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	var a GetPodRestartEvidenceArgs
 	if err := json.Unmarshal(raw, &a); err != nil {
@@ -231,6 +262,8 @@ func (GetPodRestartEvidenceTool) Validate(raw json.RawMessage) (any, *tools.Enve
 	}
 	return a, nil
 }
+
+// Execute runs the tool and returns an envelope.
 func (GetPodRestartEvidenceTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(GetPodRestartEvidenceArgs)
 	pod, err := deps.Kube.CoreV1().Pods(a.Namespace).Get(ctx, a.Pod, metav1.GetOptions{})
@@ -254,7 +287,7 @@ func (GetPodRestartEvidenceTool) Execute(ctx context.Context, args any, deps too
 	if stream, lerr := logReq.Stream(ctx); lerr == nil {
 		buf := make([]byte, 64*1024)
 		n, _ := stream.Read(buf)
-		stream.Close()
+		_ = stream.Close()
 		prevLogs = tools.ScrubRedact(string(buf[:n]))
 	}
 

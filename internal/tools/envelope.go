@@ -5,6 +5,7 @@ import "encoding/json"
 // Outcome represents the result state of a tool call.
 type Outcome string
 
+// Outcome values for tool results.
 const (
 	OutcomeOK          Outcome = "ok"
 	OutcomeInvalidArgs Outcome = "invalid_args"

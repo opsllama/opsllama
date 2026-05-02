@@ -11,10 +11,15 @@ import (
 // The harness intercepts it before Execute() is ever invoked.
 type FinalReportTool struct{}
 
+// Name returns the tool identifier.
 func (FinalReportTool) Name() string { return "final_report" }
+
+// Description returns a short summary for the model.
 func (FinalReportTool) Description() string {
 	return "Call this tool to end the diagnostic session and report your findings. You MUST call this as the last and only tool call. Include status, scope, summary, evidence, actions_taken, limitations, next_action, and confidence."
 }
+
+// Schema returns the JSON Schema for the tool's arguments.
 func (FinalReportTool) Schema() json.RawMessage {
 	return json.RawMessage(`{
 		"type": "object",
@@ -46,10 +51,14 @@ func (FinalReportTool) Schema() json.RawMessage {
 		"required": ["status","summary","next_action","confidence"]
 	}`)
 }
+
+// Validate parses and validates raw JSON arguments.
 func (FinalReportTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	// Validation is handled by the harness, not here
 	return raw, nil
 }
+
+// Execute runs the tool and returns an envelope.
 func (FinalReportTool) Execute(_ context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
 	// Never called — the harness terminates before reaching Execute
 	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: "final_report intercepted"}, nil

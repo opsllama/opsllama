@@ -16,18 +16,25 @@ import (
 
 // ─── k8s_rollout_restart ─────────────────────────────────────────────────────
 
+// RolloutRestartArgs holds the arguments for the k8s_rollout_restart tool.
 type RolloutRestartArgs struct {
 	Namespace string `json:"namespace"`
 	Kind      string `json:"kind"`
 	Name      string `json:"name"`
 }
 
+// RolloutRestartTool implements tools.Tool for k8s_rollout_restart.
 type RolloutRestartTool struct{}
 
+// Name returns the tool identifier.
 func (RolloutRestartTool) Name() string { return "k8s_rollout_restart" }
+
+// Description returns a short summary for the model.
 func (RolloutRestartTool) Description() string {
 	return "Trigger a rolling restart of a Deployment, DaemonSet, or StatefulSet by patching the restartedAt annotation. Non-destructive."
 }
+
+// Schema returns the JSON Schema for the tool's arguments.
 func (RolloutRestartTool) Schema() json.RawMessage {
 	return json.RawMessage(`{
 		"type":"object",
@@ -40,6 +47,8 @@ func (RolloutRestartTool) Schema() json.RawMessage {
 		"required":["namespace","kind","name"]
 	}`)
 }
+
+// Validate parses and validates raw JSON arguments.
 func (RolloutRestartTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	var a RolloutRestartArgs
 	if err := json.Unmarshal(raw, &a); err != nil {
@@ -56,6 +65,7 @@ func (RolloutRestartTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	return a, nil
 }
 
+// Execute runs the tool and returns an envelope.
 func (RolloutRestartTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(RolloutRestartArgs)
 
@@ -115,6 +125,7 @@ func (RolloutRestartTool) Execute(ctx context.Context, args any, deps tools.Deps
 
 // ─── k8s_watch_rollout_status ────────────────────────────────────────────────
 
+// WatchRolloutStatusArgs holds the arguments for the k8s_watch_rollout_status tool.
 type WatchRolloutStatusArgs struct {
 	Namespace        string `json:"namespace"`
 	Kind             string `json:"kind"`
@@ -123,12 +134,18 @@ type WatchRolloutStatusArgs struct {
 	PollIntervalSecs int    `json:"poll_interval_seconds,omitempty"`
 }
 
+// WatchRolloutStatusTool implements tools.Tool for k8s_watch_rollout_status.
 type WatchRolloutStatusTool struct{}
 
+// Name returns the tool identifier.
 func (WatchRolloutStatusTool) Name() string { return "k8s_watch_rollout_status" }
+
+// Description returns a short summary for the model.
 func (WatchRolloutStatusTool) Description() string {
 	return "Poll rollout status for a Deployment, DaemonSet, or StatefulSet until ready or timeout."
 }
+
+// Schema returns the JSON Schema for the tool's arguments.
 func (WatchRolloutStatusTool) Schema() json.RawMessage {
 	return json.RawMessage(`{
 		"type":"object",
@@ -143,6 +160,8 @@ func (WatchRolloutStatusTool) Schema() json.RawMessage {
 		"required":["namespace","kind","name"]
 	}`)
 }
+
+// Validate parses and validates raw JSON arguments.
 func (WatchRolloutStatusTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	var a WatchRolloutStatusArgs
 	if err := json.Unmarshal(raw, &a); err != nil {
@@ -162,6 +181,8 @@ func (WatchRolloutStatusTool) Validate(raw json.RawMessage) (any, *tools.Envelop
 	}
 	return a, nil
 }
+
+// Execute runs the tool and returns an envelope.
 func (WatchRolloutStatusTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(WatchRolloutStatusArgs)
 	deadline := deps.Clock.Now().Add(time.Duration(a.TimeoutSecs) * time.Second)

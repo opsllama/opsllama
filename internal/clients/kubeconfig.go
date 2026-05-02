@@ -25,7 +25,7 @@ type KubeClients struct {
 // NewKubeClientsFromEKS builds Kubernetes clients from an EKS DescribeCluster
 // result using in-process token generation via aws-iam-authenticator.
 // No kubeconfig exec plugins are invoked.
-func NewKubeClientsFromEKS(ctx context.Context, cluster *eksTypes.Cluster, awsClients *AWSClients) (*KubeClients, error) {
+func NewKubeClientsFromEKS(ctx context.Context, cluster *eksTypes.Cluster, _ *AWSClients) (*KubeClients, error) {
 	if cluster.Endpoint == nil || cluster.CertificateAuthority == nil {
 		return nil, fmt.Errorf("kube: cluster %q missing endpoint or certificate authority", safeStr(cluster.Name))
 	}

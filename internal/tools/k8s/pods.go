@@ -16,17 +16,24 @@ import (
 
 // ─── k8s_list_unhealthy_pods ─────────────────────────────────────────────────
 
+// ListUnhealthyPodsArgs holds the arguments for the k8s_list_unhealthy_pods tool.
 type ListUnhealthyPodsArgs struct {
 	Namespace string `json:"namespace"`
 	Limit     int    `json:"limit,omitempty"`
 }
 
+// ListUnhealthyPodsTool implements tools.Tool for k8s_list_unhealthy_pods.
 type ListUnhealthyPodsTool struct{}
 
+// Name returns the tool identifier.
 func (ListUnhealthyPodsTool) Name() string { return "k8s_list_unhealthy_pods" }
+
+// Description returns a short summary for the model.
 func (ListUnhealthyPodsTool) Description() string {
 	return "List pods that are not Running/Succeeded: CrashLoopBackOff, ImagePullBackOff, Pending, Failed, OOMKilled, etc."
 }
+
+// Schema returns the JSON Schema for the tool's arguments.
 func (ListUnhealthyPodsTool) Schema() json.RawMessage {
 	return json.RawMessage(`{
 		"type":"object",
@@ -38,6 +45,8 @@ func (ListUnhealthyPodsTool) Schema() json.RawMessage {
 		"required":[]
 	}`)
 }
+
+// Validate parses and validates raw JSON arguments.
 func (ListUnhealthyPodsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	var a ListUnhealthyPodsArgs
 	if err := json.Unmarshal(raw, &a); err != nil {
@@ -48,6 +57,8 @@ func (ListUnhealthyPodsTool) Validate(raw json.RawMessage) (any, *tools.Envelope
 	}
 	return a, nil
 }
+
+// Execute runs the tool and returns an envelope.
 func (t ListUnhealthyPodsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(ListUnhealthyPodsArgs)
 	ns := a.Namespace
@@ -74,6 +85,7 @@ func (t ListUnhealthyPodsTool) Execute(ctx context.Context, args any, deps tools
 
 // ─── k8s_list_restarted_pods ─────────────────────────────────────────────────
 
+// ListRestartedPodsArgs holds the arguments for the k8s_list_restarted_pods tool.
 type ListRestartedPodsArgs struct {
 	Namespace    string `json:"namespace"`
 	MinRestarts  int    `json:"min_restarts,omitempty"`
@@ -81,12 +93,18 @@ type ListRestartedPodsArgs struct {
 	Limit        int    `json:"limit,omitempty"`
 }
 
+// ListRestartedPodsTool implements tools.Tool for k8s_list_restarted_pods.
 type ListRestartedPodsTool struct{}
 
+// Name returns the tool identifier.
 func (ListRestartedPodsTool) Name() string { return "k8s_list_restarted_pods" }
+
+// Description returns a short summary for the model.
 func (ListRestartedPodsTool) Description() string {
 	return "List pods/containers that have restarted, including restart count, last termination reason, exit code, and time."
 }
+
+// Schema returns the JSON Schema for the tool's arguments.
 func (ListRestartedPodsTool) Schema() json.RawMessage {
 	return json.RawMessage(`{
 		"type":"object",
@@ -100,6 +118,8 @@ func (ListRestartedPodsTool) Schema() json.RawMessage {
 		"required":[]
 	}`)
 }
+
+// Validate parses and validates raw JSON arguments.
 func (ListRestartedPodsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	var a ListRestartedPodsArgs
 	if err := json.Unmarshal(raw, &a); err != nil {
@@ -113,6 +133,8 @@ func (ListRestartedPodsTool) Validate(raw json.RawMessage) (any, *tools.Envelope
 	}
 	return a, nil
 }
+
+// Execute runs the tool and returns an envelope.
 func (t ListRestartedPodsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(ListRestartedPodsArgs)
 	pods, err := deps.Kube.CoreV1().Pods(a.Namespace).List(ctx, metav1.ListOptions{})
@@ -173,20 +195,29 @@ func (t ListRestartedPodsTool) Execute(ctx context.Context, args any, deps tools
 
 // ─── k8s_get_pod ─────────────────────────────────────────────────────────────
 
+// GetPodArgs holds the arguments for the k8s_get_pod tool.
 type GetPodArgs struct {
 	Namespace string `json:"namespace"`
 	Name      string `json:"name"`
 }
 
+// GetPodTool implements tools.Tool for k8s_get_pod.
 type GetPodTool struct{}
 
+// Name returns the tool identifier.
 func (GetPodTool) Name() string { return "k8s_get_pod" }
+
+// Description returns a short summary for the model.
 func (GetPodTool) Description() string {
 	return "Get detailed status of a specific pod including container states and restart info."
 }
+
+// Schema returns the JSON Schema for the tool's arguments.
 func (GetPodTool) Schema() json.RawMessage {
 	return json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"namespace":{"type":"string","minLength":1,"maxLength":253},"name":{"type":"string","minLength":1,"maxLength":253}},"required":["namespace","name"]}`)
 }
+
+// Validate parses and validates raw JSON arguments.
 func (GetPodTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	var a GetPodArgs
 	if err := json.Unmarshal(raw, &a); err != nil {
@@ -197,6 +228,8 @@ func (GetPodTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	}
 	return a, nil
 }
+
+// Execute runs the tool and returns an envelope.
 func (GetPodTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(GetPodArgs)
 	pod, err := deps.Kube.CoreV1().Pods(a.Namespace).Get(ctx, a.Name, metav1.GetOptions{})
@@ -213,6 +246,7 @@ func (GetPodTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools
 
 // ─── k8s_get_pod_logs ────────────────────────────────────────────────────────
 
+// GetPodLogsArgs holds the arguments for the k8s_get_pod_logs tool.
 type GetPodLogsArgs struct {
 	Namespace    string `json:"namespace"`
 	Pod          string `json:"pod"`
@@ -222,12 +256,18 @@ type GetPodLogsArgs struct {
 	Previous     bool   `json:"previous,omitempty"`
 }
 
+// GetPodLogsTool implements tools.Tool for k8s_get_pod_logs.
 type GetPodLogsTool struct{}
 
+// Name returns the tool identifier.
 func (GetPodLogsTool) Name() string { return "k8s_get_pod_logs" }
+
+// Description returns a short summary for the model.
 func (GetPodLogsTool) Description() string {
 	return "Fetch bounded pod logs. Optionally set tail_lines (default 100) or since_seconds. Set previous=true to get logs from a restarted container."
 }
+
+// Schema returns the JSON Schema for the tool's arguments.
 func (GetPodLogsTool) Schema() json.RawMessage {
 	return json.RawMessage(`{
 		"type":"object",
@@ -243,6 +283,8 @@ func (GetPodLogsTool) Schema() json.RawMessage {
 		"required":["namespace","pod"]
 	}`)
 }
+
+// Validate parses and validates raw JSON arguments.
 func (GetPodLogsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	var a GetPodLogsArgs
 	if err := json.Unmarshal(raw, &a); err != nil {
@@ -259,6 +301,8 @@ func (GetPodLogsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	}
 	return a, nil
 }
+
+// Execute runs the tool and returns an envelope.
 func (GetPodLogsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(GetPodLogsArgs)
 	opts := &corev1.PodLogOptions{
@@ -276,7 +320,7 @@ func (GetPodLogsTool) Execute(ctx context.Context, args any, deps tools.Deps) (t
 	if err != nil {
 		return tools.MapKubeError(err), nil
 	}
-	defer stream.Close()
+	defer func() { _ = stream.Close() }()
 
 	maxBytes := int64(deps.Limits.MaxLogBytes)
 	if maxBytes <= 0 {
@@ -332,11 +376,10 @@ type restartedContainer struct {
 }
 
 func podHealthSummary(p *corev1.Pod) *podSummary {
-	if p.Status.Phase == corev1.PodRunning || p.Status.Phase == corev1.PodSucceeded {
-		// Check containers individually
-	} else if p.Status.Phase == "" {
-		return nil
-	} else if p.Status.Phase != corev1.PodFailed && p.Status.Phase != corev1.PodPending {
+	switch p.Status.Phase {
+	case corev1.PodRunning, corev1.PodSucceeded, corev1.PodFailed, corev1.PodPending:
+		// proceed to container check
+	default:
 		return nil
 	}
 	s := &podSummary{Namespace: p.Namespace, Name: p.Name, Phase: string(p.Status.Phase), Reason: p.Status.Reason}
@@ -418,8 +461,5 @@ func coalesceNS(ns string) string {
 	}
 	return ns
 }
-
-// ptr helpers
-func int64Ptr(i int64) *int64 { return &i }
 
 var _ = strings.TrimSpace // suppress unused import if needed

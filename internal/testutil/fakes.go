@@ -38,7 +38,10 @@ type CaptureHandler struct {
 	attrs   []slog.Attr
 }
 
+// Enabled reports whether the handler handles records at the given level.
 func (h *CaptureHandler) Enabled(_ context.Context, _ slog.Level) bool { return true }
+
+// Handle stores the slog record for later inspection.
 func (h *CaptureHandler) Handle(_ context.Context, r slog.Record) error {
 	m := make(map[string]any, len(h.attrs))
 	for _, a := range h.attrs {
@@ -53,11 +56,15 @@ func (h *CaptureHandler) Handle(_ context.Context, r slog.Record) error {
 	h.mu.Unlock()
 	return nil
 }
+
+// WithAttrs returns a new CaptureHandler with the additional attrs.
 func (h *CaptureHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
 	newH := &CaptureHandler{attrs: append(h.attrs, attrs...)}
 	return newH
 }
-func (h *CaptureHandler) WithGroup(name string) slog.Handler { return h }
+
+// WithGroup returns the handler unchanged (groups are not tracked in the capture handler).
+func (h *CaptureHandler) WithGroup(_ string) slog.Handler { return h }
 
 // NewCaptureLogger returns a logger backed by a CaptureHandler.
 func NewCaptureLogger() (*slog.Logger, *CaptureHandler) {
@@ -73,6 +80,7 @@ type CaptureAudit struct {
 	Events []audit.Event
 }
 
+// Emit stores the audit event for later inspection.
 func (a *CaptureAudit) Emit(ev audit.Event) {
 	a.mu.Lock()
 	a.Events = append(a.Events, ev)
@@ -172,22 +180,22 @@ func NewFakeOllamaServer(t *testing.T, turns []OllamaTurn) *FakeOllamaServer {
 	// /api/version — for client init
 	mux.HandleFunc("/api/version", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]string{"version": "0.0.0-test"})
+		_ = json.NewEncoder(w).Encode(map[string]string{"version": "0.0.0-test"})
 	})
 	// /api/tags — for Ping
 	mux.HandleFunc("/api/tags", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{"models": []any{}})
+		_ = json.NewEncoder(w).Encode(map[string]any{"models": []any{}})
 	})
 	// /api/show — for CheckToolCapability
 	mux.HandleFunc("/api/show", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{
+		_ = json.NewEncoder(w).Encode(map[string]any{
 			"capabilities": []string{"tools"},
 		})
 	})
 	// /api/chat — main chat endpoint
-	mux.HandleFunc("/api/chat", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/api/chat", func(w http.ResponseWriter, _ *http.Request) {
 		f.mu.Lock()
 		var turn OllamaTurn
 		if f.idx < len(f.turns) {
@@ -226,8 +234,8 @@ func NewFakeOllamaServer(t *testing.T, turns []OllamaTurn) *FakeOllamaServer {
 			"message": msg,
 		}
 		b, _ := json.Marshal(chunk)
-		w.Write(b)
-		w.Write([]byte("\n"))
+		_, _ = w.Write(b)
+		_, _ = w.Write([]byte("\n"))
 
 		done := map[string]any{
 			"model":             "test-model",
@@ -236,12 +244,12 @@ func NewFakeOllamaServer(t *testing.T, turns []OllamaTurn) *FakeOllamaServer {
 			"eval_count":        turn.EvalTokens,
 		}
 		b, _ = json.Marshal(done)
-		w.Write(b)
-		w.Write([]byte("\n"))
+		_, _ = w.Write(b)
+		_, _ = w.Write([]byte("\n"))
 	})
 
 	f.Server = httptest.NewServer(mux)
-	t.Cleanup(f.Server.Close)
+	t.Cleanup(f.Close)
 	return f
 }
 

@@ -30,7 +30,7 @@ func TestWriter_EmitsJSONL(t *testing.T) {
 	})
 	require.NoError(t, w.Close())
 
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(filepath.Clean(path))
 	require.NoError(t, err)
 
 	lines := strings.Split(strings.TrimSpace(string(data)), "\n")

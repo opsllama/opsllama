@@ -7,13 +7,32 @@ import (
 	"strings"
 )
 
+// errWriter wraps an io.Writer and accumulates the first write error,
+// allowing callers to defer error checking until after a sequence of writes.
+type errWriter struct {
+	w   io.Writer
+	err error
+}
+
+func (ew *errWriter) printf(format string, args ...any) {
+	if ew.err == nil {
+		_, ew.err = fmt.Fprintf(ew.w, format, args...)
+	}
+}
+
+func (ew *errWriter) println(args ...any) {
+	if ew.err == nil {
+		_, ew.err = fmt.Fprintln(ew.w, args...)
+	}
+}
+
 // Render writes the final report to w in human or JSON format.
-func Render(w io.Writer, r FinalReport, jsonMode bool) {
+func Render(w io.Writer, r FinalReport, jsonMode bool) error {
 	if jsonMode {
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
 		_ = enc.Encode(r)
-		return
+		return nil
 	}
 
 	statusEmoji := map[FinalStatus]string{
@@ -37,36 +56,38 @@ func Render(w io.Writer, r FinalReport, jsonMode bool) {
 	}
 
 	sep := strings.Repeat("─", 60)
-	fmt.Fprintf(w, "\n%s\n", sep)
-	fmt.Fprintf(w, "  %s  SRE Agent Report\n", emoji)
-	fmt.Fprintf(w, "%s\n\n", sep)
+	ew := &errWriter{w: w}
+	ew.printf("\n%s\n", sep)
+	ew.printf("  %s  SRE Agent Report\n", emoji)
+	ew.printf("%s\n\n", sep)
 
-	fmt.Fprintf(w, "  Status:     %s\n", r.Status)
-	fmt.Fprintf(w, "  Confidence: %s\n\n", conf)
+	ew.printf("  Status:     %s\n", r.Status)
+	ew.printf("  Confidence: %s\n\n", conf)
 
-	fmt.Fprintf(w, "  Summary\n  %s\n  %s\n\n", strings.Repeat("·", 40), wrap(r.Summary, 56, "  "))
+	ew.printf("  Summary\n  %s\n  %s\n\n", strings.Repeat("·", 40), wrap(r.Summary, 56, "  "))
 
 	if len(r.Evidence) > 0 {
-		fmt.Fprintf(w, "  Evidence\n  %s\n", strings.Repeat("·", 40))
+		ew.printf("  Evidence\n  %s\n", strings.Repeat("·", 40))
 		for _, e := range r.Evidence {
-			fmt.Fprintf(w, "  [%s]\n    %s\n\n", e.Tool, wrap(e.Finding, 54, "    "))
+			ew.printf("  [%s]\n    %s\n\n", e.Tool, wrap(e.Finding, 54, "    "))
 		}
 	}
 
 	if len(r.ActionsTaken) > 0 {
-		fmt.Fprintf(w, "  Actions taken\n  %s\n", strings.Repeat("·", 40))
+		ew.printf("  Actions taken\n  %s\n", strings.Repeat("·", 40))
 		for _, a := range r.ActionsTaken {
-			fmt.Fprintf(w, "  • %s\n", a)
+			ew.printf("  • %s\n", a)
 		}
-		fmt.Fprintln(w)
+		ew.println()
 	}
 
 	if r.Limitations != "" {
-		fmt.Fprintf(w, "  Limitations\n  %s\n  %s\n\n", strings.Repeat("·", 40), wrap(r.Limitations, 56, "  "))
+		ew.printf("  Limitations\n  %s\n  %s\n\n", strings.Repeat("·", 40), wrap(r.Limitations, 56, "  "))
 	}
 
-	fmt.Fprintf(w, "  Recommended next action\n  %s\n  %s\n", strings.Repeat("·", 40), wrap(r.NextAction, 56, "  "))
-	fmt.Fprintf(w, "\n%s\n", sep)
+	ew.printf("  Recommended next action\n  %s\n  %s\n", strings.Repeat("·", 40), wrap(r.NextAction, 56, "  "))
+	ew.printf("\n%s\n", sep)
+	return ew.err
 }
 
 func wrap(s string, width int, indent string) string {

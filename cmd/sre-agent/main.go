@@ -1,3 +1,4 @@
+// Package main is the entry point for the sre-agent CLI.
 package main
 
 import (

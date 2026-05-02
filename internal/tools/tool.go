@@ -94,4 +94,5 @@ type Clock interface {
 // RealClock implements Clock using the system clock.
 type RealClock struct{}
 
+// Now returns the current system time.
 func (RealClock) Now() time.Time { return time.Now() }

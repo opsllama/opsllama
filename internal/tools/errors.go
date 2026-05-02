@@ -9,15 +9,6 @@ import (
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 )
 
-// invalidArgs returns a validation-failure Envelope.
-func invalidArgs(msg string, err error) *Envelope {
-	full := msg
-	if err != nil {
-		full = fmt.Sprintf("%s: %v", msg, err)
-	}
-	return &Envelope{Outcome: OutcomeInvalidArgs, Summary: full, Error: full, Retryable: false}
-}
-
 // internalErr returns an internal-error Envelope (programming error path).
 func internalErr(msg string) Envelope {
 	return Envelope{Outcome: OutcomeError, Summary: msg, Error: msg, Retryable: false}

@@ -11,13 +11,20 @@ import (
 type FinalStatus string
 
 const (
-	StatusResolved           FinalStatus = "resolved"
-	StatusFindingsOnly       FinalStatus = "findings_only"
-	StatusNoFindings         FinalStatus = "no_findings"
-	StatusInconclusive       FinalStatus = "inconclusive"
-	StatusBlocked            FinalStatus = "blocked"
+	// StatusResolved indicates the issue was fully diagnosed and resolved.
+	StatusResolved FinalStatus = "resolved"
+	// StatusFindingsOnly indicates findings were identified but not resolved.
+	StatusFindingsOnly FinalStatus = "findings_only"
+	// StatusNoFindings indicates no issues were found.
+	StatusNoFindings FinalStatus = "no_findings"
+	// StatusInconclusive indicates the diagnosis was inconclusive.
+	StatusInconclusive FinalStatus = "inconclusive"
+	// StatusBlocked indicates the agent was blocked from completing the run.
+	StatusBlocked FinalStatus = "blocked"
+	// StatusActionNotSupported indicates the requested action is not supported.
 	StatusActionNotSupported FinalStatus = "action_not_supported"
-	StatusBudgetExhausted    FinalStatus = "budget_exhausted"
+	// StatusBudgetExhausted indicates the run budget was exhausted before completion.
+	StatusBudgetExhausted FinalStatus = "budget_exhausted"
 )
 
 // Scope describes what was inspected during the run.

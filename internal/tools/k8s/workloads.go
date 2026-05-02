@@ -13,18 +13,25 @@ import (
 
 // ─── k8s_get_workload_status ─────────────────────────────────────────────────
 
+// GetWorkloadStatusArgs holds the arguments for the k8s_get_workload_status tool.
 type GetWorkloadStatusArgs struct {
 	Namespace string `json:"namespace"`
 	Kind      string `json:"kind"`
 	Name      string `json:"name"`
 }
 
+// GetWorkloadStatusTool implements tools.Tool for k8s_get_workload_status.
 type GetWorkloadStatusTool struct{}
 
+// Name returns the tool identifier.
 func (GetWorkloadStatusTool) Name() string { return "k8s_get_workload_status" }
+
+// Description returns a short summary for the model.
 func (GetWorkloadStatusTool) Description() string {
 	return "Get replica/rollout status for a Deployment, DaemonSet, or StatefulSet."
 }
+
+// Schema returns the JSON Schema for the tool's arguments.
 func (GetWorkloadStatusTool) Schema() json.RawMessage {
 	return json.RawMessage(`{
 		"type":"object",
@@ -37,6 +44,8 @@ func (GetWorkloadStatusTool) Schema() json.RawMessage {
 		"required":["namespace","kind","name"]
 	}`)
 }
+
+// Validate parses and validates raw JSON arguments.
 func (GetWorkloadStatusTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	var a GetWorkloadStatusArgs
 	if err := json.Unmarshal(raw, &a); err != nil {
@@ -52,6 +61,8 @@ func (GetWorkloadStatusTool) Validate(raw json.RawMessage) (any, *tools.Envelope
 	}
 	return a, nil
 }
+
+// Execute runs the tool and returns an envelope.
 func (GetWorkloadStatusTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(GetWorkloadStatusArgs)
 	type status struct {

@@ -2,6 +2,7 @@ package guard
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -44,7 +45,7 @@ func newBreaker(name string, maxFails uint32, timeout time.Duration) *gobreaker.
 				return true
 			}
 			// context errors do not count as dependency failures
-			return err == context.Canceled || err == context.DeadlineExceeded
+			return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 		},
 	})
 }
@@ -53,7 +54,7 @@ func newBreaker(name string, maxFails uint32, timeout time.Duration) *gobreaker.
 // error into a clear message the caller can put into a tool Envelope.
 func Execute(cb *gobreaker.CircuitBreaker[any], fn func() (any, error)) (any, error) {
 	result, err := cb.Execute(fn)
-	if err == gobreaker.ErrOpenState || err == gobreaker.ErrTooManyRequests {
+	if errors.Is(err, gobreaker.ErrOpenState) || errors.Is(err, gobreaker.ErrTooManyRequests) {
 		return nil, fmt.Errorf("circuit breaker open for %q: %w", cb.Name(), err)
 	}
 	return result, err
@@ -61,5 +62,5 @@ func Execute(cb *gobreaker.CircuitBreaker[any], fn func() (any, error)) (any, er
 
 // IsOpenCircuit returns true if the error indicates the circuit breaker is open.
 func IsOpenCircuit(err error) bool {
-	return err == gobreaker.ErrOpenState || err == gobreaker.ErrTooManyRequests
+	return errors.Is(err, gobreaker.ErrOpenState) || errors.Is(err, gobreaker.ErrTooManyRequests)
 }

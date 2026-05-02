@@ -13,9 +13,9 @@ import (
 	"github.com/thiago-gonzaga/sre-agent/internal/tools"
 )
 
-// PreflightResult is the structured data returned by the target_preflight tool.
+// Result is the structured data returned by the target_preflight tool.
 // The agent loop reads this to populate the run's Scope.
-type PreflightResult struct {
+type Result struct {
 	// Source is "eks" when the Kubernetes client was built from EKS cluster
 	// credentials, or "kubeconfig" when built from a local kubeconfig file.
 	Source    string `json:"source"`
@@ -37,16 +37,25 @@ type PreflightResult struct {
 // Tool is the target_preflight tool.
 type Tool struct{}
 
+// Name returns the tool identifier.
 func (Tool) Name() string { return "target_preflight" }
+
+// Description returns a short summary for the model.
 func (Tool) Description() string {
 	return "Report the resolved run context: cluster, region, namespace, Kubernetes API server version, metrics availability, and AWS access. Call this first to confirm the target before any diagnostic tool call."
 }
+
+// Schema returns the JSON Schema for the tool's arguments.
 func (Tool) Schema() json.RawMessage {
 	return json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{},"required":[]}`)
 }
+
+// Validate parses and validates raw JSON arguments.
 func (Tool) Validate(_ json.RawMessage) (any, *tools.Envelope) { return struct{}{}, nil }
+
+// Execute runs the tool and returns an envelope.
 func (Tool) Execute(ctx context.Context, _ any, deps tools.Deps) (tools.Envelope, error) {
-	result := PreflightResult{
+	result := Result{
 		Cluster:   deps.Target.Cluster,
 		Region:    deps.Target.Region,
 		Profile:   deps.Target.Profile,

@@ -13,17 +13,26 @@ import (
 
 // ─── eks_list_clusters ────────────────────────────────────────────────────────
 
-// ListClustersTool lists EKS clusters in the target region/profile.
+// ListClustersTool implements tools.Tool for eks_list_clusters.
 type ListClustersTool struct{}
 
+// Name returns the tool identifier.
 func (ListClustersTool) Name() string { return "eks_list_clusters" }
+
+// Description returns a short summary for the model.
 func (ListClustersTool) Description() string {
 	return "List all EKS cluster names visible in the resolved AWS account and region."
 }
+
+// Schema returns the JSON Schema for the tool's arguments.
 func (ListClustersTool) Schema() json.RawMessage {
 	return json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{},"required":[]}`)
 }
+
+// Validate parses and validates raw JSON arguments.
 func (ListClustersTool) Validate(_ json.RawMessage) (any, *tools.Envelope) { return struct{}{}, nil }
+
+// Execute runs the tool and returns an envelope.
 func (ListClustersTool) Execute(ctx context.Context, _ any, deps tools.Deps) (tools.Envelope, error) {
 	if deps.AWS == nil {
 		return tools.Envelope{
@@ -54,16 +63,23 @@ func (ListClustersTool) Execute(ctx context.Context, _ any, deps tools.Deps) (to
 
 // ─── eks_describe_cluster ─────────────────────────────────────────────────────
 
+// DescribeClusterArgs holds the arguments for the eks_describe_cluster tool.
 type DescribeClusterArgs struct {
 	Name string `json:"name"`
 }
 
+// DescribeClusterTool implements tools.Tool for eks_describe_cluster.
 type DescribeClusterTool struct{}
 
+// Name returns the tool identifier.
 func (DescribeClusterTool) Name() string { return "eks_describe_cluster" }
+
+// Description returns a short summary for the model.
 func (DescribeClusterTool) Description() string {
 	return "Describe an EKS cluster: endpoint, version, status, and platform version."
 }
+
+// Schema returns the JSON Schema for the tool's arguments.
 func (DescribeClusterTool) Schema() json.RawMessage {
 	return json.RawMessage(`{
 		"type":"object",
@@ -72,6 +88,8 @@ func (DescribeClusterTool) Schema() json.RawMessage {
 		"required":["name"]
 	}`)
 }
+
+// Validate parses and validates raw JSON arguments.
 func (DescribeClusterTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	var a DescribeClusterArgs
 	if err := json.Unmarshal(raw, &a); err != nil {
@@ -82,6 +100,8 @@ func (DescribeClusterTool) Validate(raw json.RawMessage) (any, *tools.Envelope) 
 	}
 	return a, nil
 }
+
+// Execute runs the tool and returns an envelope.
 func (DescribeClusterTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	if deps.AWS == nil {
 		return tools.Envelope{

@@ -13,7 +13,6 @@ import (
 	"github.com/spf13/viper"
 	"k8s.io/client-go/tools/clientcmd"
 
-	"github.com/thiago-gonzaga/sre-agent/internal/agent"
 	agentpkg "github.com/thiago-gonzaga/sre-agent/internal/agent"
 	"github.com/thiago-gonzaga/sre-agent/internal/audit"
 	"github.com/thiago-gonzaga/sre-agent/internal/clients"
@@ -193,7 +192,11 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 	if err != nil {
 		return fmt.Errorf("audit: %w", err)
 	}
-	defer auditWriter.Close()
+	defer func() {
+		if cerr := auditWriter.Close(); cerr != nil {
+			logger.Error("audit close", "error", cerr)
+		}
+	}()
 
 	// --- Tool registry ---
 	reg := tools.NewRegistry()
@@ -251,7 +254,7 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 		Logger:   logger,
 	}
 
-	runCfg := agent.RunConfig{
+	runCfg := agentpkg.RunConfig{
 		Task:           task,
 		SystemPrompt:   prompt.SystemPrompt,
 		Budget:         cfg.Budget,
@@ -262,7 +265,7 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 		Logger:         logger,
 	}
 
-	report, err := agent.Run(ctx, runCfg, ollamaClient, reg, deps)
+	report, err := agentpkg.Run(ctx, runCfg, ollamaClient, reg, deps)
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
 			logger.Info("run cancelled")
@@ -271,13 +274,8 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 		return err
 	}
 
-	agent.Render(cmd.OutOrStdout(), report, cfg.JSONOutput)
-	return nil
-}
-
-func max(a, b int) int {
-	if a > b {
-		return a
+	if err := agentpkg.Render(cmd.OutOrStdout(), report, cfg.JSONOutput); err != nil {
+		return fmt.Errorf("render: %w", err)
 	}
-	return b
+	return nil
 }

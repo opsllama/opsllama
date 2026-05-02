@@ -109,7 +109,7 @@ func TestRender_Human(t *testing.T) {
 		NextAction: "check logs", Confidence: "high",
 		Evidence: []EvidenceItem{{Tool: "k8s_get_pod", Finding: "restart count 5"}},
 	}
-	Render(&sb, r, false)
+	require.NoError(t, Render(&sb, r, false))
 	out := sb.String()
 	assert.Contains(t, out, "findings_only")
 	assert.Contains(t, out, "pod is crashlooping")
@@ -119,7 +119,7 @@ func TestRender_Human(t *testing.T) {
 func TestRender_JSON(t *testing.T) {
 	var sb strings.Builder
 	r := FinalReport{Status: StatusResolved, Summary: "fixed", NextAction: "done", Confidence: "high"}
-	Render(&sb, r, true)
+	require.NoError(t, Render(&sb, r, true))
 	var got FinalReport
 	require.NoError(t, json.Unmarshal([]byte(sb.String()), &got))
 	assert.Equal(t, StatusResolved, got.Status)
