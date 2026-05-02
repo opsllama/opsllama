@@ -17,9 +17,9 @@ Run go, fmt, ./...
 Run go, vet, ./...
 Run go, test, ./...
 Run go, test, -race,
-    github.com/thiago-gonzaga/sre-agent/internal/agent,
-    github.com/thiago-gonzaga/sre-agent/internal/guard,
-    github.com/thiago-gonzaga/sre-agent/internal/audit
+    github.com/devops-thiago/opsllama/internal/agent,
+    github.com/devops-thiago/opsllama/internal/guard,
+    github.com/devops-thiago/opsllama/internal/audit
 
 Run go, mod, verify
 

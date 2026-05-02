@@ -3,6 +3,7 @@ package k8s
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -28,22 +29,26 @@ type containerMetric struct {
 	MemoryMiB int64  `json:"memory_mib"`
 }
 
-// metricsAvailable returns true if metrics-server is reachable, caching the result.
-// The result is stored in deps.State so it persists across sequential tool calls.
-func metricsAvailable(ctx context.Context, deps tools.Deps) bool {
+// metricsAvailable returns (true, nil) if metrics-server is reachable, caching
+// the result in deps.State. Returns (false, err) if the context is cancelled or
+// deadline exceeded so callers can propagate cancellation up to the agent loop.
+func metricsAvailable(ctx context.Context, deps tools.Deps) (bool, error) {
 	if deps.Metrics == nil {
-		return false
+		return false, nil
 	}
 	if deps.State != nil && deps.State.MetricsAvailable != nil {
-		return *deps.State.MetricsAvailable
+		return *deps.State.MetricsAvailable, nil
 	}
 	// Best-effort probe: list node metrics
 	_, err := deps.Metrics.MetricsV1beta1().NodeMetricses().List(ctx, metav1.ListOptions{Limit: 1})
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false, err
+	}
 	v := err == nil
 	if deps.State != nil {
 		deps.State.MetricsAvailable = &v
 	}
-	return v
+	return v, nil
 }
 
 // ─── k8s_top_nodes ───────────────────────────────────────────────────────────
@@ -69,12 +74,16 @@ func (TopNodesTool) Validate(_ json.RawMessage) (any, *tools.Envelope) { return 
 
 // Execute runs the tool and returns an envelope.
 func (TopNodesTool) Execute(ctx context.Context, _ any, deps tools.Deps) (tools.Envelope, error) {
-	if !metricsAvailable(ctx, deps) {
+	avail, err := metricsAvailable(ctx, deps)
+	if err != nil {
+		return tools.Envelope{}, err
+	}
+	if !avail {
 		return tools.Envelope{Outcome: tools.OutcomeOK, Summary: "metrics-server is not available; node metrics cannot be retrieved."}, nil
 	}
 	list, err := deps.Metrics.MetricsV1beta1().NodeMetricses().List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return tools.Envelope{Outcome: tools.OutcomeError, Summary: "failed to get node metrics: " + err.Error(), Retryable: true}, nil
+		return tools.TryMapKubeError(err)
 	}
 	var out []nodeMetric
 	for _, nm := range list.Items {
@@ -133,12 +142,16 @@ func (TopPodsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 // Execute runs the tool and returns an envelope.
 func (TopPodsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(TopPodsArgs)
-	if !metricsAvailable(ctx, deps) {
+	avail, err := metricsAvailable(ctx, deps)
+	if err != nil {
+		return tools.Envelope{}, err
+	}
+	if !avail {
 		return tools.Envelope{Outcome: tools.OutcomeOK, Summary: "metrics-server is not available; pod metrics cannot be retrieved."}, nil
 	}
 	list, err := deps.Metrics.MetricsV1beta1().PodMetricses(a.Namespace).List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return tools.Envelope{Outcome: tools.OutcomeError, Summary: "failed to get pod metrics: " + err.Error(), Retryable: true}, nil
+		return tools.TryMapKubeError(err)
 	}
 	var out []podMetric
 	for i, pm := range list.Items {

@@ -176,6 +176,14 @@ func Run(
 			if report.Scope.Namespace == "" {
 				report.Scope.Namespace = scope.Namespace
 			}
+			// For boolean scope fields, trust the preflight ground truth when
+			// the loop scope says true but the model left the field as false.
+			if !report.Scope.MetricsAvailable && scope.MetricsAvailable {
+				report.Scope.MetricsAvailable = true
+			}
+			if !report.Scope.LogsAvailable && scope.LogsAvailable {
+				report.Scope.LogsAvailable = true
+			}
 			logger.InfoContext(ctx, "final_report accepted", "status", report.Status)
 			return report, nil
 		}

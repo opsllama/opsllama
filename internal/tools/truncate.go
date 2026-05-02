@@ -14,10 +14,16 @@ import (
 //   - JSON arrays: trailing items are dropped until the result fits.
 //   - JSON strings: the string content is trimmed at a UTF-8 boundary.
 //   - Other types: a JSON string noting the size is returned as fallback.
+//
+// maxBytes must be >= 4 (the length of "null") to guarantee the contract.
+// Values < 4 are treated as 4 internally.
 func TruncateForModel(data any, maxBytes int) (json.RawMessage, bool) {
+	if maxBytes > 0 && maxBytes < 4 {
+		maxBytes = 4 // minimum to fit "null"
+	}
 	b, err := json.Marshal(data)
 	if err != nil {
-		return json.RawMessage(`null`), false
+		return json.RawMessage(`null`), true // data unrepresentable; treat as truncated
 	}
 	if maxBytes <= 0 || len(b) <= maxBytes {
 		return json.RawMessage(b), false

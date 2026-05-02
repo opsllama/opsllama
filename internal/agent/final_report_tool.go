@@ -20,9 +20,13 @@ func (FinalReportTool) Description() string {
 }
 
 // Schema returns the JSON Schema for the tool's arguments.
+// This schema is intentionally kept in sync with finalReportSchema in report.go
+// so the model receives accurate constraints when forming the call.
 func (FinalReportTool) Schema() json.RawMessage {
 	return json.RawMessage(`{
 		"type": "object",
+		"additionalProperties": false,
+		"required": ["status","summary","next_action","confidence"],
 		"properties": {
 			"status": {
 				"type": "string",
@@ -31,24 +35,35 @@ func (FinalReportTool) Schema() json.RawMessage {
 			},
 			"scope": {
 				"type": "object",
+				"additionalProperties": false,
 				"properties": {
-					"cluster":    {"type":"string"},
-					"region":     {"type":"string"},
-					"namespace":  {"type":"string"},
-					"workload":   {"type":"string"},
-					"pod":        {"type":"string"},
+					"cluster":           {"type":"string"},
+					"region":            {"type":"string"},
+					"namespace":         {"type":"string"},
+					"workload":          {"type":"string"},
+					"pod":               {"type":"string"},
+					"time_window":       {"type":"string"},
 					"metrics_available": {"type":"boolean"},
 					"logs_available":    {"type":"boolean"}
 				}
 			},
-			"summary":     {"type":"string", "description":"One paragraph describing what was found or not found"},
-			"evidence":    {"type":"array",  "items":{"type":"object","properties":{"tool":{"type":"string"},"finding":{"type":"string"}}}},
-			"actions_taken": {"type":"array","items":{"type":"string"}},
-			"limitations": {"type":"string"},
-			"next_action": {"type":"string","description":"One concrete recommended next step"},
-			"confidence":  {"type":"string","enum":["high","medium","low"]}
-		},
-		"required": ["status","summary","next_action","confidence"]
+			"summary":      {"type":"string","minLength":1,"description":"One paragraph describing what was found or not found"},
+			"evidence":     {
+				"type": ["array","null"],
+				"items": {
+					"type": "object",
+					"required": ["tool","finding"],
+					"properties": {
+						"tool":    {"type":"string"},
+						"finding": {"type":"string"}
+					}
+				}
+			},
+			"actions_taken": {"type":["array","null"],"items":{"type":"string"}},
+			"limitations":   {"type":"string"},
+			"next_action":   {"type":"string","minLength":1,"description":"One concrete recommended next step"},
+			"confidence":    {"type":"string","enum":["high","medium","low"]}
+		}
 	}`)
 }
 

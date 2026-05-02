@@ -123,8 +123,8 @@ func TestLoop_MultiToolThenFinalReport(t *testing.T) {
 	assert.Equal(t, agent.StatusNoFindings, report.Status)
 }
 
-// TestLoop_NoToolCallsExhautesBudget — model returns plain text repeatedly.
-func TestLoop_NoToolCallsExhautesBudget(t *testing.T) {
+// TestLoop_NoToolCallsExhaustsBudget — model returns plain text repeatedly.
+func TestLoop_NoToolCallsExhaustsBudget(t *testing.T) {
 	reg := tools.NewRegistry()
 	reg.Register(agent.FinalReportTool{})
 
