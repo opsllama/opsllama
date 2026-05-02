@@ -113,6 +113,18 @@ func (c *Config) validate() error {
 	if c.Budget.MaxToolCalls < 1 {
 		errs = append(errs, "max-tool-calls must be >= 1")
 	}
+	if c.Budget.MaxRepeatedKey < 1 {
+		errs = append(errs, "max-repeated-calls must be >= 1")
+	}
+	if c.Budget.MaxWallClock <= 0 {
+		errs = append(errs, "max-duration must be > 0")
+	}
+	if c.Budget.MaxToolBytes < 1 {
+		errs = append(errs, "max-tool-bytes must be >= 1")
+	}
+	if c.Budget.MaxContextTokens < 1 {
+		errs = append(errs, "max-context-tokens must be >= 1")
+	}
 	if len(errs) > 0 {
 		return fmt.Errorf("config: %s", strings.Join(errs, "; "))
 	}

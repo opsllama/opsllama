@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -308,10 +309,9 @@ func (GetPodRestartEvidenceTool) Execute(ctx context.Context, args any, deps too
 		TailLines: &tailLines,
 	})
 	if stream, lerr := logReq.Stream(ctx); lerr == nil {
-		buf := make([]byte, 64*1024)
-		n, _ := stream.Read(buf)
-		_ = stream.Close()
-		prevLogs = tools.ScrubRedact(string(buf[:n]))
+		defer stream.Close()
+		data, _ := io.ReadAll(io.LimitReader(stream, 64*1024))
+		prevLogs = tools.ScrubRedact(string(data))
 	}
 
 	type evidence struct {
