@@ -1,0 +1,94 @@
+package k8s_test
+
+import (
+	"context"
+	"encoding/json"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	k8sfake "k8s.io/client-go/kubernetes/fake"
+	metricsfake "k8s.io/metrics/pkg/client/clientset/versioned/fake"
+
+	"github.com/thiago-gonzaga/sre-agent/internal/testutil"
+	"github.com/thiago-gonzaga/sre-agent/internal/tools"
+	k8stools "github.com/thiago-gonzaga/sre-agent/internal/tools/k8s"
+)
+
+func buildDepsWithAudit(auditSink *testutil.CaptureAudit) tools.Deps {
+	logger, _ := testutil.NewCaptureLogger()
+	return tools.Deps{
+		Kube:    k8sfake.NewSimpleClientset(),
+		Metrics: metricsfake.NewSimpleClientset(),
+		Target:  tools.Target{Cluster: "test-cluster", Namespace: "default"},
+		Limits:  tools.Limits{MaxToolBytes: 64 * 1024, MaxLogBytes: 64 * 1024, MaxItems: 50},
+		Clock:   tools.RealClock{},
+		State:   &tools.ToolState{},
+		Audit:   auditSink,
+		RunID:   "run-abc123",
+		Logger:  logger,
+	}
+}
+
+// TestRolloutRestart_AuditEmitted verifies that a successful rollout restart
+// emits an audit event via deps.Audit.
+func TestRolloutRestart_AuditEmitted(t *testing.T) {
+	auditSink := &testutil.CaptureAudit{}
+	deps := buildDepsWithAudit(auditSink)
+
+	tool := k8stools.RolloutRestartTool{}
+	args, failEnv := tool.Validate(json.RawMessage(`{"namespace":"default","kind":"Deployment","name":"api"}`))
+	require.Nil(t, failEnv)
+
+	// The fake k8s client will return a not-found error for "api" deployment,
+	// which is fine — we care that the audit event is emitted regardless.
+	_, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+
+	// Audit event must have been emitted.
+	require.Len(t, auditSink.Events, 1, "rollout restart should emit one audit event")
+	ev := auditSink.Events[0]
+	assert.Equal(t, "k8s_rollout_restart", ev.Action)
+	assert.Equal(t, "test-cluster", ev.Cluster)
+	assert.Equal(t, "default", ev.Namespace)
+	assert.Equal(t, "Deployment", ev.Kind)
+	assert.Equal(t, "api", ev.Name)
+	assert.NotEmpty(t, ev.PromptHash, "prompt hash should be derived from run_id")
+}
+
+// TestRolloutRestart_NoAuditWithNilEmitter verifies the tool does not panic
+// when deps.Audit is nil.
+func TestRolloutRestart_NoAuditWithNilEmitter(t *testing.T) {
+	deps := buildDepsWithAudit(nil)
+	deps.Audit = nil
+
+	tool := k8stools.RolloutRestartTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"namespace":"default","kind":"Deployment","name":"x"}`))
+	_, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err) // must not panic
+}
+
+// TestMetricsAvailability_CachedInState verifies that a probe result is stored
+// in deps.State and returned without re-probing on subsequent calls.
+func TestMetricsAvailability_CachedInState(t *testing.T) {
+	logger, _ := testutil.NewCaptureLogger()
+	state := &tools.ToolState{}
+	deps := tools.Deps{
+		Kube:    k8sfake.NewSimpleClientset(),
+		Metrics: metricsfake.NewSimpleClientset(),
+		State:   state,
+		Limits:  tools.Limits{MaxToolBytes: 64 * 1024},
+		Clock:   tools.RealClock{},
+		Logger:  logger,
+	}
+
+	tool := k8stools.TopNodesTool{}
+	// Execute twice — both calls share the same State.
+	_, err1 := tool.Execute(context.Background(), struct{}{}, deps)
+	_, err2 := tool.Execute(context.Background(), struct{}{}, deps)
+	require.NoError(t, err1)
+	require.NoError(t, err2)
+
+	// State should now have MetricsAvailable cached (false for fake client).
+	assert.NotNil(t, state.MetricsAvailable, "MetricsAvailable should be cached in State after first call")
+}

@@ -28,6 +28,16 @@ mv go.mod.bak go.mod && mv go.sum.bak go.sum 2>/dev/null || true
 
 run $GO mod verify
 
+# Safety gate: no os/exec or syscall.Exec in tool/agent packages
+echo "==> checking for forbidden exec usage in internal/tools and internal/agent"
+if grep -rn '"os/exec"\|syscall\.Exec\|syscall\.ForkExec' \
+    "$ROOT/internal/tools" "$ROOT/internal/agent" 2>/dev/null; then
+  echo "ERROR: forbidden exec/syscall usage found in tool or agent packages"
+  FAIL=1
+else
+  echo "  ok — no forbidden exec/syscall usage found"
+fi
+
 if command -v $GOLANGCI &>/dev/null; then
   run $GOLANGCI run ./...
 else

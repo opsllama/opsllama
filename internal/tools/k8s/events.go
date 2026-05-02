@@ -42,10 +42,11 @@ func (GetPodEventsTool) Description() string {
 func (GetPodEventsTool) Schema() json.RawMessage {
 	return json.RawMessage(`{
 		"type":"object",
+		"additionalProperties":false,
 		"properties":{
-			"namespace":{"type":"string"},
-			"pod":{"type":"string"},
-			"limit":{"type":"integer","description":"Max events (default 30)"}
+			"namespace":{"type":"string","minLength":1,"maxLength":253},
+			"pod":{"type":"string","minLength":1,"maxLength":253},
+			"limit":{"type":"integer","description":"Max events (default 30)","minimum":1,"maximum":200}
 		},
 		"required":["namespace","pod"]
 	}`)
@@ -159,9 +160,10 @@ func (ListWarningEventsTool) Description() string {
 func (ListWarningEventsTool) Schema() json.RawMessage {
 	return json.RawMessage(`{
 		"type":"object",
+		"additionalProperties":false,
 		"properties":{
-			"namespace":{"type":"string"},
-			"limit":{"type":"integer","description":"Max events (default 50)"}
+			"namespace":{"type":"string","maxLength":253},
+			"limit":{"type":"integer","description":"Max events (default 50)","minimum":1,"maximum":200}
 		},
 		"required":[]
 	}`)
@@ -210,10 +212,11 @@ func (GetPodRestartEvidenceTool) Description() string {
 func (GetPodRestartEvidenceTool) Schema() json.RawMessage {
 	return json.RawMessage(`{
 		"type":"object",
+		"additionalProperties":false,
 		"properties":{
-			"namespace":{"type":"string"},
-			"pod":{"type":"string"},
-			"container":{"type":"string","description":"Container name (defaults to first container)"}
+			"namespace":{"type":"string","minLength":1,"maxLength":253},
+			"pod":{"type":"string","minLength":1,"maxLength":253},
+			"container":{"type":"string","description":"Container name (defaults to first container)","maxLength":63}
 		},
 		"required":["namespace","pod"]
 	}`)

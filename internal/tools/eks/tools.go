@@ -5,15 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/thiago-gonzaga/sre-agent/internal/clients"
+	eksTypes "github.com/aws/aws-sdk-go-v2/service/eks/types"
+
+	"github.com/thiago-gonzaga/sre-agent/internal/guard"
 	"github.com/thiago-gonzaga/sre-agent/internal/tools"
 )
-
-// EKSDeps extends tools.Deps with the AWS client needed by EKS tools.
-type EKSDeps struct {
-	tools.Deps
-	AWS *clients.AWSClients
-}
 
 // ─── eks_list_clusters ────────────────────────────────────────────────────────
 
@@ -25,29 +21,35 @@ func (ListClustersTool) Description() string {
 	return "List all EKS cluster names visible in the resolved AWS account and region."
 }
 func (ListClustersTool) Schema() json.RawMessage {
-	return json.RawMessage(`{"type":"object","properties":{},"required":[]}`)
+	return json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{},"required":[]}`)
 }
-func (ListClustersTool) Validate(raw json.RawMessage) (any, *tools.Envelope) { return struct{}{}, nil }
+func (ListClustersTool) Validate(_ json.RawMessage) (any, *tools.Envelope) { return struct{}{}, nil }
 func (ListClustersTool) Execute(ctx context.Context, _ any, deps tools.Deps) (tools.Envelope, error) {
-	return tools.Envelope{
-		Outcome:   tools.OutcomeError,
-		Summary:   "eks_list_clusters requires EKSDeps; call via EKS tool executor",
-		Retryable: false,
-	}, nil
-}
-
-// ExecListClusters is the actual EKS implementation called with EKSDeps.
-func ExecListClusters(ctx context.Context, aws *clients.AWSClients, dep tools.Deps) tools.Envelope {
-	names, err := aws.ListClusters(ctx)
-	if err != nil {
-		return tools.Envelope{Outcome: tools.OutcomeError, Summary: err.Error(), Error: err.Error(), Retryable: true}
+	if deps.AWS == nil {
+		return tools.Envelope{
+			Outcome:   tools.OutcomeError,
+			Summary:   "eks_list_clusters requires --cluster/--region flags; no AWS client is configured",
+			Retryable: false,
+		}, nil
 	}
-	data, _ := json.Marshal(names)
+
+	names, err := withEKSBreaker(deps, func() (any, error) {
+		return deps.AWS.ListClusters(ctx)
+	})
+	if err != nil {
+		if guard.IsOpenCircuit(err) {
+			return tools.Envelope{Outcome: tools.OutcomeBreakerOpen, Summary: err.Error(), Retryable: false}, nil
+		}
+		return tools.Envelope{Outcome: tools.OutcomeError, Summary: err.Error(), Error: err.Error(), Retryable: true}, nil
+	}
+
+	list := names.([]string)
+	data, _ := json.Marshal(list)
 	return tools.Envelope{
 		Outcome: tools.OutcomeOK,
-		Summary: fmt.Sprintf("Found %d cluster(s) in region %s", len(names), dep.Target.Region),
+		Summary: fmt.Sprintf("Found %d cluster(s) in region %s", len(list), deps.Target.Region),
 		Data:    json.RawMessage(data),
-	}
+	}, nil
 }
 
 // ─── eks_describe_cluster ─────────────────────────────────────────────────────
@@ -65,7 +67,8 @@ func (DescribeClusterTool) Description() string {
 func (DescribeClusterTool) Schema() json.RawMessage {
 	return json.RawMessage(`{
 		"type":"object",
-		"properties":{"name":{"type":"string","description":"EKS cluster name"}},
+		"additionalProperties":false,
+		"properties":{"name":{"type":"string","description":"EKS cluster name","minLength":1,"maxLength":100}},
 		"required":["name"]
 	}`)
 }
@@ -79,23 +82,35 @@ func (DescribeClusterTool) Validate(raw json.RawMessage) (any, *tools.Envelope) 
 	}
 	return a, nil
 }
-func (DescribeClusterTool) Execute(ctx context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
-	return tools.Envelope{Outcome: tools.OutcomeError, Summary: "requires EKSDeps"}, nil
-}
-
-func ExecDescribeCluster(ctx context.Context, aws *clients.AWSClients, name string, dep tools.Deps) tools.Envelope {
-	cluster, err := aws.DescribeCluster(ctx, name)
-	if err != nil {
-		return tools.Envelope{Outcome: tools.OutcomeError, Summary: err.Error(), Error: err.Error(), Retryable: true}
+func (DescribeClusterTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
+	if deps.AWS == nil {
+		return tools.Envelope{
+			Outcome:   tools.OutcomeError,
+			Summary:   "eks_describe_cluster requires --cluster/--region flags; no AWS client is configured",
+			Retryable: false,
+		}, nil
 	}
-	type summary struct {
+	a := args.(DescribeClusterArgs)
+
+	result, err := withEKSBreaker(deps, func() (any, error) {
+		return deps.AWS.DescribeCluster(ctx, a.Name)
+	})
+	if err != nil {
+		if guard.IsOpenCircuit(err) {
+			return tools.Envelope{Outcome: tools.OutcomeBreakerOpen, Summary: err.Error(), Retryable: false}, nil
+		}
+		return tools.Envelope{Outcome: tools.OutcomeError, Summary: err.Error(), Error: err.Error(), Retryable: true}, nil
+	}
+
+	cluster := result.(*eksTypes.Cluster)
+	type clusterSummary struct {
 		Name            *string `json:"name"`
 		Status          string  `json:"status"`
 		Version         *string `json:"version"`
 		PlatformVersion *string `json:"platform_version"`
 		Endpoint        *string `json:"endpoint"`
 	}
-	s := summary{
+	s := clusterSummary{
 		Name:            cluster.Name,
 		Status:          string(cluster.Status),
 		Version:         cluster.Version,
@@ -107,7 +122,15 @@ func ExecDescribeCluster(ctx context.Context, aws *clients.AWSClients, name stri
 		Outcome: tools.OutcomeOK,
 		Summary: fmt.Sprintf("Cluster %q: status=%s version=%s", safeStr(cluster.Name), cluster.Status, safeStr(cluster.Version)),
 		Data:    json.RawMessage(data),
+	}, nil
+}
+
+// withEKSBreaker calls fn through deps.Breakers.EKS when available.
+func withEKSBreaker(deps tools.Deps, fn func() (any, error)) (any, error) {
+	if deps.Breakers != nil {
+		return guard.Execute(deps.Breakers.EKS, fn)
 	}
+	return fn()
 }
 
 func safeStr(s *string) string {

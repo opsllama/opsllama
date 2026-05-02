@@ -28,10 +28,11 @@ func (GetWorkloadStatusTool) Description() string {
 func (GetWorkloadStatusTool) Schema() json.RawMessage {
 	return json.RawMessage(`{
 		"type":"object",
+		"additionalProperties":false,
 		"properties":{
-			"namespace":{"type":"string"},
+			"namespace":{"type":"string","minLength":1,"maxLength":253},
 			"kind":{"type":"string","enum":["Deployment","DaemonSet","StatefulSet"]},
-			"name":{"type":"string"}
+			"name":{"type":"string","minLength":1,"maxLength":253}
 		},
 		"required":["namespace","kind","name"]
 	}`)

@@ -29,14 +29,17 @@ type containerMetric struct {
 }
 
 // metricsAvailable returns true if metrics-server is reachable, caching the result.
+// The result is stored in deps.State so it persists across sequential tool calls.
 func metricsAvailable(ctx context.Context, deps tools.Deps) bool {
-	if deps.MetricsAvailable != nil {
-		return *deps.MetricsAvailable
+	if deps.State != nil && deps.State.MetricsAvailable != nil {
+		return *deps.State.MetricsAvailable
 	}
 	// Best-effort probe: list node metrics
 	_, err := deps.Metrics.MetricsV1beta1().NodeMetricses().List(ctx, metav1.ListOptions{Limit: 1})
 	v := err == nil
-	deps.MetricsAvailable = &v
+	if deps.State != nil {
+		deps.State.MetricsAvailable = &v
+	}
 	return v
 }
 
@@ -49,7 +52,7 @@ func (TopNodesTool) Description() string {
 	return "Get CPU and memory usage for all nodes (requires metrics-server)."
 }
 func (TopNodesTool) Schema() json.RawMessage {
-	return json.RawMessage(`{"type":"object","properties":{},"required":[]}`)
+	return json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{},"required":[]}`)
 }
 func (TopNodesTool) Validate(raw json.RawMessage) (any, *tools.Envelope) { return struct{}{}, nil }
 func (TopNodesTool) Execute(ctx context.Context, _ any, deps tools.Deps) (tools.Envelope, error) {
@@ -92,7 +95,7 @@ func (TopPodsTool) Description() string {
 	return "Get CPU and memory usage for pods in a namespace (requires metrics-server)."
 }
 func (TopPodsTool) Schema() json.RawMessage {
-	return json.RawMessage(`{"type":"object","properties":{"namespace":{"type":"string"},"limit":{"type":"integer"}},"required":[]}`)
+	return json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"namespace":{"type":"string","maxLength":253},"limit":{"type":"integer","minimum":1,"maximum":500}},"required":[]}`)
 }
 func (TopPodsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	var a TopPodsArgs

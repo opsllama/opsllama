@@ -30,9 +30,13 @@ type Config struct {
 	Pod          string
 	Selector     string
 
+	// Capability gates (disabled by default; require explicit opt-in)
+	EnableRolloutRestart bool
+
 	// Output
 	JSONOutput bool
 	AuditFile  string
+	LogFormat  string // "json" (default) or "text"
 
 	// Budgets
 	Budget guard.BudgetConfig
@@ -54,8 +58,11 @@ func Load(v *viper.Viper) (*Config, error) {
 		Pod:          v.GetString("pod"),
 		Selector:     v.GetString("selector"),
 
+		EnableRolloutRestart: v.GetBool("enable-rollout-restart"),
+
 		JSONOutput: v.GetBool("json"),
 		AuditFile:  v.GetString("audit-file"),
+		LogFormat:  v.GetString("log-format"),
 
 		Budget: guard.BudgetConfig{
 			MaxIterations:    v.GetInt("max-iterations"),
@@ -95,8 +102,10 @@ func SetDefaults(v *viper.Viper) {
 	v.SetDefault("ollama-host", "http://localhost:11434")
 	v.SetDefault("enable-thinking", false)
 	v.SetDefault("namespace", "")
+	v.SetDefault("enable-rollout-restart", false)
 	v.SetDefault("json", false)
 	v.SetDefault("audit-file", "")
+	v.SetDefault("log-format", "json")
 	v.SetDefault("max-iterations", def.MaxIterations)
 	v.SetDefault("max-tool-calls", def.MaxToolCalls)
 	v.SetDefault("max-repeated-calls", def.MaxRepeatedKey)

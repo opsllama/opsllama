@@ -184,24 +184,25 @@ kubectl top nodes
 
 ```bash
 # Diagnose all workloads in a namespace
-sre-agent ask "Are there any unhealthy pods or recent restarts in the payments namespace?" \
+sre-agent "Are there any unhealthy pods or recent restarts in the payments namespace?" \
   --cluster my-cluster --region us-east-1 --namespace payments
 
 # Diagnose a specific workload
-sre-agent ask "Why is checkout-api crashing?" \
+sre-agent "Why is checkout-api crashing?" \
   --cluster my-cluster --region us-east-1 --namespace default --workload checkout-api
 
 # Use a smaller model
-sre-agent ask "Check for OOM kills in prod" \
+sre-agent "Check for OOM kills in prod" \
   --cluster prod --region us-west-2 --model qwen3.6:27b
 
 # JSON output for automation
-sre-agent ask "Summarise the health of the monitoring namespace" \
+sre-agent "Summarise the health of the monitoring namespace" \
   --cluster my-cluster --region eu-west-1 --namespace monitoring --json
 
 # Write audit log to a file (also emitted to stderr)
-sre-agent ask "Restart the api deployment if it is crashlooping" \
+sre-agent "Restart the api deployment if it is crashlooping" \
   --cluster my-cluster --region us-east-1 --namespace api \
+  --enable-rollout-restart \
   --audit-file /var/log/sre-agent-audit.jsonl
 ```
 
@@ -220,9 +221,20 @@ Precedence: **CLI flag → env var → config file → compiled default**.
 | `--region` | `SRE_AGENT_REGION` | — |
 | `--profile` | `SRE_AGENT_PROFILE` | — |
 | `--namespace` | `SRE_AGENT_NAMESPACE` | (all) |
+| `--enable-rollout-restart` | `SRE_AGENT_ENABLE_ROLLOUT_RESTART` | `false` |
 | `--max-iterations` | `SRE_AGENT_MAX_ITERATIONS` | `30` |
 | `--max-tool-calls` | `SRE_AGENT_MAX_TOOL_CALLS` | `60` |
 | `--max-duration` | `SRE_AGENT_MAX_DURATION` | `15m` |
+| `--log-format` | `SRE_AGENT_LOG_FORMAT` | `json` |
+| `--otel-endpoint` | `SRE_AGENT_OTEL_ENDPOINT` | — |
+
+### Capability gates
+
+`--enable-rollout-restart` — off by default. Opt in to register the
+`k8s_rollout_restart` and `k8s_watch_rollout_status` tools and allow the
+agent to trigger rolling restarts. Requires the recovery RBAC role described
+above and should only be enabled when you have reviewed the RBAC and are
+comfortable with the agent autonomously restarting workloads.
 
 ## Output statuses
 

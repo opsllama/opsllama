@@ -3,11 +3,19 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"time"
 
 	metricsv1beta1 "k8s.io/metrics/pkg/client/clientset/versioned"
 
 	"k8s.io/client-go/kubernetes"
+
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/trace"
+
+	"github.com/thiago-gonzaga/sre-agent/internal/audit"
+	"github.com/thiago-gonzaga/sre-agent/internal/clients"
+	"github.com/thiago-gonzaga/sre-agent/internal/guard"
 )
 
 // Tool is the interface every mapped tool must implement.
@@ -22,18 +30,45 @@ type Tool interface {
 	Execute(ctx context.Context, args any, deps Deps) (Envelope, error)
 }
 
+// ToolState holds mutable per-run cached state that must survive across
+// sequential tool calls within the same agent run. Pass as a pointer so
+// mutations are visible to all tools that share the same Deps.
+type ToolState struct {
+	// MetricsAvailable caches the metrics-server discovery probe result.
+	// Nil means uncached; pointer to false means unavailable for this run.
+	MetricsAvailable *bool
+}
+
 // Deps is the dependency bundle passed to every tool Execute call.
-// Clients are read-only safe to share across goroutines.
+// Clients are read-only safe to share across goroutines; State is
+// written only sequentially by the agent loop.
 type Deps struct {
 	Kube    kubernetes.Interface
 	Metrics metricsv1beta1.Interface
+
+	// AWS is non-nil only for EKS-backed runs.
+	AWS *clients.AWSClients
+
 	Target  Target
 	Limits  Limits
 	Clock   Clock
+	RunID   string // unique per agent run, for audit/log correlation
 
-	// MetricsAvailable is cached after the first discovery probe.
-	// Nil means uncached; false means unavailable for this run.
-	MetricsAvailable *bool
+	// State is shared mutable per-run cache. Must be a non-nil pointer.
+	State *ToolState
+
+	// Audit emits structured audit events for operational (write) tools.
+	// May be nil; callers must nil-check or use audit.Nop{}.
+	Audit audit.Emitter
+
+	// Breakers holds dependency-level circuit breakers. May be nil; callers
+	// that want breaker protection must nil-check before using.
+	Breakers *guard.Breakers
+
+	// Observability — all may be nil; tools must nil-check before using.
+	Tracer trace.Tracer
+	Meter  metric.Meter
+	Logger *slog.Logger
 }
 
 // Target holds the resolved cluster/namespace scope for the run.

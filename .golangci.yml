@@ -12,6 +12,8 @@ linters:
     - revive
     - gosec
     - misspell
+    - forbidigo
+    - depguard
 
 formatters:
   enable:
@@ -32,12 +34,41 @@ linters-settings:
   goimports:
     local-prefixes: github.com/thiago-gonzaga/sre-agent
 
+  # Deny os/exec and syscall execution helpers inside tool and agent packages.
+  # All external interactions must go through mapped Go SDK clients.
+  forbidigo:
+    forbid:
+      - pattern: "^os/exec"
+        msg: "os/exec is forbidden in tools and agent packages; use a mapped Go SDK instead"
+      - pattern: "^syscall\\.Exec$"
+        msg: "syscall.Exec is forbidden; use a mapped Go SDK instead"
+      - pattern: "^syscall\\.ForkExec$"
+        msg: "syscall.ForkExec is forbidden; use a mapped Go SDK instead"
+    exclude-godoc-examples: true
+
+  depguard:
+    rules:
+      no-exec-in-tools:
+        list-mode: lax
+        files:
+          - "**/internal/tools/**"
+          - "**/internal/agent/**"
+        deny:
+          - pkg: "os/exec"
+            desc: "os/exec is forbidden in internal/tools and internal/agent; use a mapped Go SDK instead"
+          - pkg: "golang.org/x/sys/unix"
+            desc: "golang.org/x/sys/unix exec helpers are forbidden; use a mapped Go SDK instead"
+          - pkg: "golang.org/x/sys/windows"
+            desc: "golang.org/x/sys/windows exec helpers are forbidden; use a mapped Go SDK instead"
+
 issues:
   exclude-rules:
     - path: "_test\\.go"
       linters:
         - gosec
         - errcheck
+        - forbidigo
+        - depguard
     - source: "fmt\\.Fprint"
       linters:
         - errcheck

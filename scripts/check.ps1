@@ -23,6 +23,18 @@ Run go, test, -race,
 
 Run go, mod, verify
 
+# Safety gate: no os/exec or syscall.Exec in tool/agent packages
+Write-Host "==> checking for forbidden exec usage in internal/tools and internal/agent"
+$execMatches = Select-String -Path "$root\internal\tools\*","$root\internal\agent\*" `
+    -Pattern '"os/exec"|syscall\.Exec|syscall\.ForkExec' -Recurse -ErrorAction SilentlyContinue
+if ($execMatches) {
+    Write-Host "ERROR: forbidden exec/syscall usage found in tool or agent packages"
+    $execMatches | ForEach-Object { Write-Host "  $_" }
+    $script:fail = $true
+} else {
+    Write-Host "  ok - no forbidden exec/syscall usage found"
+}
+
 if (Get-Command golangci-lint -ErrorAction SilentlyContinue) {
     Run golangci-lint, run, ./...
 } else { Write-Host "SKIP: golangci-lint not found" }

@@ -30,9 +30,10 @@ func (ListUnhealthyPodsTool) Description() string {
 func (ListUnhealthyPodsTool) Schema() json.RawMessage {
 	return json.RawMessage(`{
 		"type":"object",
+		"additionalProperties":false,
 		"properties":{
-			"namespace":{"type":"string","description":"Kubernetes namespace; empty string means all namespaces"},
-			"limit":{"type":"integer","description":"Max number of pods to return (default 50)"}
+			"namespace":{"type":"string","description":"Kubernetes namespace; empty string means all namespaces","maxLength":253},
+			"limit":{"type":"integer","description":"Max number of pods to return (default 50)","minimum":1,"maximum":500}
 		},
 		"required":[]
 	}`)
@@ -89,11 +90,12 @@ func (ListRestartedPodsTool) Description() string {
 func (ListRestartedPodsTool) Schema() json.RawMessage {
 	return json.RawMessage(`{
 		"type":"object",
+		"additionalProperties":false,
 		"properties":{
-			"namespace":{"type":"string","description":"Kubernetes namespace; empty = all"},
-			"min_restarts":{"type":"integer","description":"Only include containers with at least this many restarts (default 1)"},
-			"since_minutes":{"type":"integer","description":"Only include restarts that finished within this many minutes (0 = any time)"},
-			"limit":{"type":"integer","description":"Max results (default 50)"}
+			"namespace":{"type":"string","description":"Kubernetes namespace; empty = all","maxLength":253},
+			"min_restarts":{"type":"integer","description":"Only include containers with at least this many restarts (default 1)","minimum":1},
+			"since_minutes":{"type":"integer","description":"Only include restarts that finished within this many minutes (0 = any time)","minimum":0},
+			"limit":{"type":"integer","description":"Max results (default 50)","minimum":1,"maximum":500}
 		},
 		"required":[]
 	}`)
@@ -183,7 +185,7 @@ func (GetPodTool) Description() string {
 	return "Get detailed status of a specific pod including container states and restart info."
 }
 func (GetPodTool) Schema() json.RawMessage {
-	return json.RawMessage(`{"type":"object","properties":{"namespace":{"type":"string"},"name":{"type":"string"}},"required":["namespace","name"]}`)
+	return json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"namespace":{"type":"string","minLength":1,"maxLength":253},"name":{"type":"string","minLength":1,"maxLength":253}},"required":["namespace","name"]}`)
 }
 func (GetPodTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	var a GetPodArgs
@@ -229,12 +231,13 @@ func (GetPodLogsTool) Description() string {
 func (GetPodLogsTool) Schema() json.RawMessage {
 	return json.RawMessage(`{
 		"type":"object",
+		"additionalProperties":false,
 		"properties":{
-			"namespace":{"type":"string"},
-			"pod":{"type":"string"},
-			"container":{"type":"string","description":"Container name; omit for single-container pods"},
-			"tail_lines":{"type":"integer","description":"Number of log lines from the end (default: 100 if omitted)"},
-			"since_seconds":{"type":"integer","description":"Seconds of log history to fetch"},
+			"namespace":{"type":"string","minLength":1,"maxLength":253},
+			"pod":{"type":"string","minLength":1,"maxLength":253},
+			"container":{"type":"string","description":"Container name; omit for single-container pods","maxLength":63},
+			"tail_lines":{"type":"integer","description":"Number of log lines from the end (default: 100 if omitted)","minimum":1,"maximum":500},
+			"since_seconds":{"type":"integer","description":"Seconds of log history to fetch","minimum":1},
 			"previous":{"type":"boolean","description":"Fetch previous terminated container logs"}
 		},
 		"required":["namespace","pod"]

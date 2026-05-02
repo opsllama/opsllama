@@ -76,6 +76,12 @@ func (w *Writer) Close() error {
 	return nil
 }
 
+// Emitter is the interface accepted by any component that needs to emit
+// audit events without taking a hard dependency on *Writer.
+type Emitter interface {
+	Emit(ev Event)
+}
+
 // Nop is a no-op writer for tests.
 type Nop struct{}
 

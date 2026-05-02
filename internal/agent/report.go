@@ -1,6 +1,11 @@
 package agent
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"fmt"
+
+	"github.com/santhosh-tekuri/jsonschema/v6"
+)
 
 // FinalStatus is the terminal state reported by the agent.
 type FinalStatus string
@@ -46,41 +51,91 @@ type EvidenceItem struct {
 	Finding string `json:"finding"`
 }
 
-// isValidStatus returns true for recognized terminal statuses.
-func isValidStatus(s FinalStatus) bool {
-	switch s {
-	case StatusResolved, StatusFindingsOnly, StatusNoFindings,
-		StatusInconclusive, StatusBlocked, StatusActionNotSupported,
-		StatusBudgetExhausted:
-		return true
+// finalReportSchema is the JSON Schema used to validate the final_report payload.
+const finalReportSchema = `{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["status", "summary", "next_action", "confidence"],
+  "additionalProperties": true,
+  "properties": {
+    "status": {
+      "type": "string",
+      "enum": ["resolved","findings_only","no_findings","inconclusive","blocked","action_not_supported","budget_exhausted"]
+    },
+    "summary": {"type": "string", "minLength": 1},
+    "next_action": {"type": "string", "minLength": 1},
+    "confidence": {"type": "string", "enum": ["high","medium","low"]},
+    "evidence": {
+      "type": ["array", "null"],
+      "items": {
+        "type": "object",
+        "required": ["tool","finding"],
+        "properties": {
+          "tool": {"type": "string"},
+          "finding": {"type": "string"}
+        }
+      }
+    },
+    "actions_taken": {"type": ["array", "null"], "items": {"type": "string"}},
+    "scope": {
+      "type": "object",
+      "properties": {
+        "cluster": {"type": "string"},
+        "region": {"type": "string"},
+        "namespace": {"type": "string"},
+        "workload": {"type": "string"},
+        "pod": {"type": "string"},
+        "time_window": {"type": "string"},
+        "metrics_available": {"type": "boolean"},
+        "logs_available": {"type": "boolean"}
+      }
+    },
+    "limitations": {"type": "string"}
+  }
+}`
+
+// compiledSchema is the compiled JSON Schema for final_report validation.
+// It is initialised once at package load time.
+var compiledSchema *jsonschema.Schema
+
+func init() {
+	// v6 AddResource requires a pre-decoded JSON value (map/slice/etc.), not a reader.
+	var schemaDoc any
+	if err := json.Unmarshal([]byte(finalReportSchema), &schemaDoc); err != nil {
+		panic("final_report schema decode: " + err.Error())
 	}
-	return false
+	c := jsonschema.NewCompiler()
+	if err := c.AddResource("final_report.json", schemaDoc); err != nil {
+		panic("final_report schema resource: " + err.Error())
+	}
+	var err error
+	compiledSchema, err = c.Compile("final_report.json")
+	if err != nil {
+		panic("final_report schema compile: " + err.Error())
+	}
 }
 
-// validateFinalReport deserialises and validates a raw JSON final_report.
+// validateFinalReport deserialises and validates a raw JSON final_report using
+// the compiled JSON Schema. Returns the typed report or a descriptive error.
 func validateFinalReport(raw json.RawMessage) (FinalReport, error) {
+	// Step 1: unmarshal to any for schema validation.
+	var v any
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return FinalReport{}, fmt.Errorf("final_report: invalid JSON: %w", err)
+	}
+
+	// Step 2: schema validation.
+	if err := compiledSchema.Validate(v); err != nil {
+		return FinalReport{}, fmt.Errorf("final_report validation: %w", err)
+	}
+
+	// Step 3: unmarshal into the typed struct.
 	var r FinalReport
 	if err := json.Unmarshal(raw, &r); err != nil {
-		return FinalReport{}, err
-	}
-	if !isValidStatus(r.Status) {
-		return FinalReport{}, &validationError{msg: "unknown status: " + string(r.Status)}
-	}
-	if r.Summary == "" {
-		return FinalReport{}, &validationError{msg: "summary is required"}
-	}
-	if r.NextAction == "" {
-		return FinalReport{}, &validationError{msg: "next_action is required"}
-	}
-	if r.Confidence != "high" && r.Confidence != "medium" && r.Confidence != "low" {
-		return FinalReport{}, &validationError{msg: "confidence must be high, medium, or low"}
+		return FinalReport{}, fmt.Errorf("final_report: struct decode: %w", err)
 	}
 	return r, nil
 }
-
-type validationError struct{ msg string }
-
-func (e *validationError) Error() string { return "final_report validation: " + e.msg }
 
 // forceReport builds an internally generated report for harness-forced close.
 func forceReport(status FinalStatus, reason string, scope Scope) FinalReport {

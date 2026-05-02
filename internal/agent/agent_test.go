@@ -28,28 +28,29 @@ func TestValidateFinalReport_UnknownStatus(t *testing.T) {
 	raw := json.RawMessage(`{"status":"bogus","summary":"x","next_action":"y","confidence":"high"}`)
 	_, err := validateFinalReport(raw)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "unknown status")
+	// jsonschema/v6 reports enum violations as "value must be one of ..."
+	assert.Contains(t, err.Error(), "status")
 }
 
 func TestValidateFinalReport_MissingSummary(t *testing.T) {
 	raw := json.RawMessage(`{"status":"no_findings","next_action":"y","confidence":"high"}`)
 	_, err := validateFinalReport(raw)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "summary is required")
+	assert.Contains(t, err.Error(), "summary")
 }
 
 func TestValidateFinalReport_MissingNextAction(t *testing.T) {
 	raw := json.RawMessage(`{"status":"no_findings","summary":"x","confidence":"high"}`)
 	_, err := validateFinalReport(raw)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "next_action is required")
+	assert.Contains(t, err.Error(), "next_action")
 }
 
 func TestValidateFinalReport_InvalidConfidence(t *testing.T) {
 	raw := json.RawMessage(`{"status":"no_findings","summary":"x","next_action":"y","confidence":"ultra"}`)
 	_, err := validateFinalReport(raw)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "confidence must be")
+	assert.Contains(t, err.Error(), "confidence")
 }
 
 func TestValidateFinalReport_AllStatuses(t *testing.T) {
@@ -64,6 +65,29 @@ func TestValidateFinalReport_AllStatuses(t *testing.T) {
 		_, err := validateFinalReport(raw)
 		assert.NoError(t, err, "status %q should be valid", s)
 	}
+}
+
+func TestValidateFinalReport_InvalidJSON(t *testing.T) {
+	_, err := validateFinalReport(json.RawMessage(`not-json`))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "JSON")
+}
+
+func TestValidateFinalReport_WithEvidence(t *testing.T) {
+	r := FinalReport{
+		Status:     StatusFindingsOnly,
+		Summary:    "pod crashlooping",
+		NextAction: "check logs",
+		Confidence: "high",
+		Evidence: []EvidenceItem{
+			{Tool: "k8s_get_pod", Finding: "restart count 10"},
+		},
+	}
+	raw, _ := json.Marshal(r)
+	got, err := validateFinalReport(raw)
+	require.NoError(t, err)
+	assert.Len(t, got.Evidence, 1)
+	assert.Equal(t, "k8s_get_pod", got.Evidence[0].Tool)
 }
 
 // ─── forceReport ─────────────────────────────────────────────────────────────

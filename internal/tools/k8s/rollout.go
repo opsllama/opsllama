@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -12,18 +13,6 @@ import (
 	"github.com/thiago-gonzaga/sre-agent/internal/audit"
 	"github.com/thiago-gonzaga/sre-agent/internal/tools"
 )
-
-// AuditEmitter is the interface accepted by rollout tools for audit output.
-type AuditEmitter interface {
-	Emit(ev audit.Event)
-}
-
-// RolloutDeps extends tools.Deps with audit for operational tools.
-type RolloutDeps struct {
-	tools.Deps
-	Audit      AuditEmitter
-	PromptHash string
-}
 
 // ─── k8s_rollout_restart ─────────────────────────────────────────────────────
 
@@ -42,10 +31,11 @@ func (RolloutRestartTool) Description() string {
 func (RolloutRestartTool) Schema() json.RawMessage {
 	return json.RawMessage(`{
 		"type":"object",
+		"additionalProperties":false,
 		"properties":{
-			"namespace":{"type":"string"},
+			"namespace":{"type":"string","minLength":1,"maxLength":253,"pattern":"^[a-z0-9][a-z0-9-]*[a-z0-9]$|^[a-z0-9]$"},
 			"kind":{"type":"string","enum":["Deployment","DaemonSet","StatefulSet"]},
-			"name":{"type":"string"}
+			"name":{"type":"string","minLength":1,"maxLength":253,"pattern":"^[a-z0-9][a-z0-9-]*[a-z0-9]$|^[a-z0-9]$"}
 		},
 		"required":["namespace","kind","name"]
 	}`)
@@ -65,14 +55,10 @@ func (RolloutRestartTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	}
 	return a, nil
 }
+
 func (RolloutRestartTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(RolloutRestartArgs)
-	return ExecRolloutRestart(ctx, a, deps, nil, "")
-}
 
-// ExecRolloutRestart is the implementation with audit support, called by
-// the CLI wiring that has access to an AuditEmitter.
-func ExecRolloutRestart(ctx context.Context, a RolloutRestartArgs, deps tools.Deps, au AuditEmitter, promptHash string) (tools.Envelope, error) {
 	now := deps.Clock.Now().UTC().Format(time.RFC3339)
 	patch := []byte(fmt.Sprintf(
 		`{"spec":{"template":{"metadata":{"annotations":{"kubectl.kubernetes.io/restartedAt":%q}}}}}`,
@@ -92,7 +78,7 @@ func ExecRolloutRestart(ctx context.Context, a RolloutRestartArgs, deps tools.De
 			ctx, a.Name, types.MergePatchType, patch, metav1.PatchOptions{})
 	}
 
-	env := tools.Envelope{}
+	var env tools.Envelope
 	if patchErr != nil {
 		env = tools.MapKubeError(patchErr)
 	} else {
@@ -102,12 +88,18 @@ func ExecRolloutRestart(ctx context.Context, a RolloutRestartArgs, deps tools.De
 		}
 	}
 
-	if au != nil {
+	if deps.Audit != nil {
 		errStr := ""
 		if patchErr != nil {
 			errStr = patchErr.Error()
 		}
-		au.Emit(audit.Event{
+		// Derive a short prompt hash from the run ID for audit correlation.
+		ph := ""
+		if deps.RunID != "" {
+			sum := sha256.Sum256([]byte(deps.RunID))
+			ph = fmt.Sprintf("%x", sum[:8])
+		}
+		deps.Audit.Emit(audit.Event{
 			Action:     "k8s_rollout_restart",
 			Cluster:    deps.Target.Cluster,
 			Namespace:  a.Namespace,
@@ -115,7 +107,7 @@ func ExecRolloutRestart(ctx context.Context, a RolloutRestartArgs, deps tools.De
 			Name:       a.Name,
 			Outcome:    string(env.Outcome),
 			Error:      errStr,
-			PromptHash: promptHash,
+			PromptHash: ph,
 		})
 	}
 	return env, nil
@@ -140,12 +132,13 @@ func (WatchRolloutStatusTool) Description() string {
 func (WatchRolloutStatusTool) Schema() json.RawMessage {
 	return json.RawMessage(`{
 		"type":"object",
+		"additionalProperties":false,
 		"properties":{
-			"namespace":{"type":"string"},
+			"namespace":{"type":"string","minLength":1,"maxLength":253},
 			"kind":{"type":"string","enum":["Deployment","DaemonSet","StatefulSet"]},
-			"name":{"type":"string"},
-			"timeout_seconds":{"type":"integer","description":"Max seconds to wait (default 120, max 300)"},
-			"poll_interval_seconds":{"type":"integer","description":"Poll interval in seconds (default 5)"}
+			"name":{"type":"string","minLength":1,"maxLength":253},
+			"timeout_seconds":{"type":"integer","description":"Max seconds to wait (default 120, max 300)","minimum":1,"maximum":300},
+			"poll_interval_seconds":{"type":"integer","description":"Poll interval in seconds (default 5)","minimum":1,"maximum":60}
 		},
 		"required":["namespace","kind","name"]
 	}`)
