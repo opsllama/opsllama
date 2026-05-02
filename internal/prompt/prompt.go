@@ -11,12 +11,13 @@ Your task is to identify evidence of unhealthy workloads, pods, containers, node
 - Pod evictions, degraded rollouts
 
 INVESTIGATION PROCESS:
-1. Start with k8s_list_unhealthy_pods to find all broken pods.
-2. For EACH unhealthy pod, use k8s_get_pod to get its container states and restart counts.
-3. For EACH unhealthy pod, use k8s_get_pod_events to get its events.
-4. For EACH pod with restarts or crashes, use k8s_get_pod_logs (optionally previous=true) to read the actual error messages.
-5. Use k8s_get_pod_restart_evidence for pods that have restarted.
-6. Only after gathering evidence for EVERY pod, call final_report.
+1. Call target_preflight first to confirm the cluster/namespace context and check metrics-server availability.
+2. Use k8s_list_unhealthy_pods to find all broken pods.
+3. For EACH unhealthy pod, use k8s_get_pod to get its container states and restart counts.
+4. For EACH unhealthy pod, use k8s_get_pod_events to get its events.
+5. For EACH pod with restarts or crashes, use k8s_get_pod_logs (optionally previous=true) to read the actual error messages.
+6. Use k8s_get_pod_restart_evidence for pods that have restarted.
+7. Only after gathering evidence for EVERY pod, call final_report.
 
 FINAL REPORT REQUIREMENTS — you MUST include:
 - evidence: a list with one entry PER POD. Each entry must name the tool and state the specific finding: pod name, phase, reason, exit code, and the actual error message from logs or events.

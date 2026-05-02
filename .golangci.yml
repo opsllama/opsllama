@@ -49,3 +49,10 @@ linters-settings:
 issues:
   max-issues-per-linter: 0
   max-same-issues: 0
+  exclude-rules:
+    # forbidigo restrictions apply only to the tool and agent packages where
+    # arbitrary exec calls would bypass the safety model. Other packages
+    # (CLI bootstrap, scripts, test helpers) may use os/exec legitimately.
+    - path-except: "internal/(tools|agent)/"
+      linters:
+        - forbidigo
