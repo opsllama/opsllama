@@ -46,19 +46,31 @@ func TruncateForModel(data any, maxBytes int) (json.RawMessage, bool) {
 }
 
 // truncateJSONArray drops trailing array items until the encoded form fits
-// within maxBytes. Returns (json, true) on success or (nil, false) if even
-// the empty array can't fit.
+// within maxBytes. Uses binary search to reach a fitting length in O(log n)
+// marshal operations rather than O(n²). Returns (json, true) on success or
+// (nil, false) if even the empty array can't fit.
 func truncateJSONArray(b []byte, maxBytes int) (json.RawMessage, bool) {
 	var items []json.RawMessage
 	if json.Unmarshal(b, &items) != nil {
 		return nil, false
 	}
-	for len(items) > 0 {
-		items = items[:len(items)-1]
-		trimmed, mErr := json.Marshal(items)
-		if mErr == nil && len(trimmed) <= maxBytes {
-			return json.RawMessage(trimmed), true
+
+	// Binary-search for the largest prefix that fits: lo is always the last
+	// known-good count, hi+1 is always the first known-bad count.
+	lo, hi := 0, len(items)
+	for lo < hi {
+		mid := (lo + hi + 1) / 2 // ceiling to avoid infinite loop when lo+1 == hi
+		candidate, mErr := json.Marshal(items[:mid])
+		if mErr == nil && len(candidate) <= maxBytes {
+			lo = mid
+		} else {
+			hi = mid - 1
 		}
+	}
+
+	candidate, mErr := json.Marshal(items[:lo])
+	if mErr == nil && len(candidate) <= maxBytes {
+		return json.RawMessage(candidate), true
 	}
 	return nil, false
 }

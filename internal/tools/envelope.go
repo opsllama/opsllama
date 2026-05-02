@@ -26,6 +26,6 @@ type Envelope struct {
 	Truncated     bool            `json:"truncated"`
 	Retryable     bool            `json:"retryable"`
 	Error         string          `json:"error,omitempty"`
-	OperationID   *string         `json:"operation_id"`
-	NextPollAfter *string         `json:"next_poll_after"`
+	OperationID   *string         `json:"operation_id,omitempty"`
+	NextPollAfter *string         `json:"next_poll_after,omitempty"`
 }

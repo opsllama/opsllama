@@ -104,6 +104,10 @@ func getPodEvents(ctx context.Context, deps tools.Deps, ns, pod string, limit in
 	if err == nil {
 		return eventsV1ToEntries(evList.Items, limit), "events.k8s.io/v1", nil
 	}
+	// Do not fall back on context cancellation/deadline — propagate immediately.
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return nil, "unavailable", err
+	}
 	// Fall back to core events
 	coreSel := fmt.Sprintf("involvedObject.kind=Pod,involvedObject.name=%s", pod)
 	coreList, err2 := deps.Kube.CoreV1().Events(ns).List(ctx, metav1.ListOptions{
