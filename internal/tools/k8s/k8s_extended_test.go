@@ -49,11 +49,11 @@ func TestGetPodEvents_WithV1Events(t *testing.T) {
 	now := metav1.MicroTime{Time: time.Now()}
 	ev := &eventsv1.Event{
 		ObjectMeta: metav1.ObjectMeta{Name: "ev1", Namespace: "default"},
-		Regarding: corev1.ObjectReference{Kind: "Pod", Name: "mypod"},
-		Reason:    "BackOff",
-		Note:      "Back-off restarting failed container",
-		Type:      "Warning",
-		EventTime: now,
+		Regarding:  corev1.ObjectReference{Kind: "Pod", Name: "mypod"},
+		Reason:     "BackOff",
+		Note:       "Back-off restarting failed container",
+		Type:       "Warning",
+		EventTime:  now,
 	}
 	kube := k8sfake.NewSimpleClientset(ev)
 	tool := k8stools.GetPodEventsTool{}
@@ -93,7 +93,7 @@ func TestListWarningEvents_Empty(t *testing.T) {
 
 func TestListWarningEvents_WithWarning(t *testing.T) {
 	kube := k8sfake.NewSimpleClientset(&corev1.Event{
-		ObjectMeta: metav1.ObjectMeta{Name: "warn1", Namespace: "default"},
+		ObjectMeta:     metav1.ObjectMeta{Name: "warn1", Namespace: "default"},
 		InvolvedObject: corev1.ObjectReference{Kind: "Pod", Name: "badpod"},
 		Type:           "Warning",
 		Reason:         "OOMKilling",
@@ -670,4 +670,3 @@ func TestAllK8sToolsMetadata(t *testing.T) {
 		})
 	}
 }
-

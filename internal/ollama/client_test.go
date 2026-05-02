@@ -208,10 +208,10 @@ type stubtool struct{ name string }
 
 func stubTool(name string) tools.Tool { return stubtool{name} }
 
-func (s stubtool) Name() string                                                    { return s.name }
-func (s stubtool) Description() string                                             { return "stub for " + s.name }
-func (s stubtool) Schema() json.RawMessage                                         { return json.RawMessage(`{"type":"object"}`) }
-func (s stubtool) Validate(_ json.RawMessage) (any, *tools.Envelope)               { return struct{}{}, nil }
+func (s stubtool) Name() string                                      { return s.name }
+func (s stubtool) Description() string                               { return "stub for " + s.name }
+func (s stubtool) Schema() json.RawMessage                           { return json.RawMessage(`{"type":"object"}`) }
+func (s stubtool) Validate(_ json.RawMessage) (any, *tools.Envelope) { return struct{}{}, nil }
 func (s stubtool) Execute(_ context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
 	return tools.Envelope{Outcome: tools.OutcomeOK}, nil
 }
