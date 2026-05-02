@@ -2,8 +2,12 @@
 # Local validation gate: fmt, vet, test, race (critical pkgs), lint, vuln, mod hygiene
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 GO="${GO:-go}"
-GOLANGCI="${GOLANGCI:-golangci-lint}"
-GOVULN="${GOVULN:-govulncheck}"
+# golangci-lint and govulncheck are pinned via the `tool` directive in go.mod,
+# so we invoke them through `go tool` to get lock-file-verified versions.
+# Override the GOLANGCI / GOVULN arrays to point at separately-installed
+# binaries if needed (e.g. `GOLANGCI=(golangci-lint)`).
+GOLANGCI=(${GOLANGCI:-"$GO" tool golangci-lint})
+GOVULN=(${GOVULN:-"$GO" tool govulncheck})
 FAIL=0
 
 run() { echo "==> $*"; "$@" || FAIL=1; return 0; }
@@ -38,17 +42,8 @@ else
   echo "  ok — no forbidden exec/syscall usage found"
 fi
 
-if command -v "$GOLANGCI" &>/dev/null; then
-  run "$GOLANGCI" run ./...
-else
-  echo "SKIP: golangci-lint not found"
-fi
-
-if command -v "$GOVULN" &>/dev/null; then
-  run "$GOVULN" ./...
-else
-  echo "SKIP: govulncheck not found"
-fi
+run "${GOLANGCI[@]}" run ./...
+run "${GOVULN[@]}" ./...
 
 if [[ $FAIL -ne 0 ]]; then echo "FAILED" >&2; exit 1; fi
 echo "ALL CHECKS PASSED"
