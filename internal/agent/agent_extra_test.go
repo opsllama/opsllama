@@ -20,8 +20,8 @@ import (
 
 // runLoopWithCtx is like runLoop but accepts an explicit context.
 func runLoopWithCtx(
-	t *testing.T,
 	ctx context.Context,
+	t *testing.T,
 	turns []testutil.OllamaTurn,
 	reg *tools.Registry,
 	deps tools.Deps,
@@ -156,7 +156,7 @@ func TestLoop_ModelError_ReturnsBlockedReport(t *testing.T) {
 	reg := tools.NewRegistry()
 	reg.Register(agent.FinalReportTool{})
 
-	report, runErr := runLoopWithCtx(t, context.Background(), nil, reg, buildDeps(), minBudget())
+	report, runErr := runLoopWithCtx(context.Background(), t, nil, reg, buildDeps(), minBudget())
 	require.NoError(t, runErr, "model HTTP error is converted to a blocked force-report, not a Go error")
 	assert.Equal(t, agent.StatusBlocked, report.Status)
 }
@@ -200,7 +200,7 @@ func TestLoop_ContextCancelled_ReturnsError(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // cancel before the loop even starts
 
-	_, runErr := runLoopWithCtx(t, ctx, nil, reg, buildDeps(), minBudget())
+	_, runErr := runLoopWithCtx(ctx, t, nil, reg, buildDeps(), minBudget())
 	assert.Error(t, runErr)
 }
 

@@ -44,7 +44,7 @@ func TestConnectKubernetes_AmbiguousFlags_ReturnsError(t *testing.T) {
 	assert.Contains(t, err.Error(), "ambiguous")
 }
 
-func TestConnectKubernetes_NoFlags_FallsBackToKubeconfig(t *testing.T) {
+func TestConnectKubernetes_NoFlags_FallsBackToKubeconfig(_ *testing.T) {
 	// Neither cluster nor kubeconfig set → attempts default kubeconfig.
 	// In most CI environments ~/.kube/config does not exist → returns error.
 	v := viper.New()

@@ -150,10 +150,10 @@ users:
     token: testtoken
 `
 	f := writeKubeconfig(t, kubeconfig)
-	clients_, err := clients.NewKubeClientsFromKubeconfig(f, "")
+	kc, err := clients.NewKubeClientsFromKubeconfig(f, "")
 	// The kubeconfig is valid, so clients should be built (no real server needed for creation).
 	require.NoError(t, err)
-	assert.NotNil(t, clients_)
+	assert.NotNil(t, kc)
 }
 
 // ─── NewKubeClientsFromEKS ────────────────────────────────────────────────────
