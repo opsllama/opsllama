@@ -32,7 +32,8 @@ func EquivalentCallKey(toolName string, raw json.RawMessage, scope Target, errCl
 	return hex.EncodeToString(sum[:])
 }
 
-// normalizeValue recursively sorts map keys and normalizes number/bool types.
+// normalizeValue recursively deep-copies maps and slices so that
+// marshalCanonical can deterministically serialize them with sorted keys.
 func normalizeValue(v any) any {
 	switch t := v.(type) {
 	case map[string]any:
@@ -51,18 +52,18 @@ func normalizeValue(v any) any {
 	}
 }
 
-// normalizeScope replaces cluster/namespace values in known scope keys with
-// sentinels so two calls that differ only in how scope was expressed hash the
-// same. Replacement is restricted to the "cluster", "namespace", "region", and
-// "profile" keys to avoid false-positive collisions with unrelated fields
-// (e.g. a workload named the same as the namespace).
+// normalizeScope replaces the values of the "cluster" and "namespace" keys
+// with sentinels so two calls that differ only in how scope was expressed hash
+// the same. Replacement is restricted to these two known keys to avoid
+// false-positive collisions with unrelated fields (e.g. a workload named the
+// same as the namespace).
 func normalizeScope(v any, cluster, namespace string) any {
 	m, ok := v.(map[string]any)
 	if !ok {
 		return v
 	}
 	scopeKeys := map[string]bool{
-		"cluster": true, "namespace": true, "region": true, "profile": true,
+		"cluster": true, "namespace": true,
 	}
 	out := make(map[string]any, len(m))
 	for k, val := range m {

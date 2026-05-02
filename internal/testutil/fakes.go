@@ -139,13 +139,6 @@ func CollectMetrics(t *testing.T, reader *metric.ManualReader) metricdata.Resour
 	return rm
 }
 
-// ─── fake Kubernetes clients ─────────────────────────────────────────────────
-
-// NewFakeKubeClients returns a minimal tools.Deps with fake Kubernetes clients.
-func NewFakeKubeClients() (k8sfake.Clientset, *metricsfake.Clientset) {
-	return *k8sfake.NewSimpleClientset(), metricsfake.NewSimpleClientset()
-}
-
 // MinimalDeps returns a tools.Deps with fake k8s clients and sane test defaults.
 func MinimalDeps(t *testing.T) tools.Deps {
 	t.Helper()

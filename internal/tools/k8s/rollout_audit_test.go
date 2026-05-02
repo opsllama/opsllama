@@ -30,8 +30,10 @@ func buildDepsWithAudit(auditSink *testutil.CaptureAudit) tools.Deps {
 	}
 }
 
-// TestRolloutRestart_AuditEmitted verifies that a successful rollout restart
-// emits an audit event via deps.Audit.
+// TestRolloutRestart_AuditEmitted verifies that a rollout restart always emits
+// an audit event, regardless of whether the Deployment exists. The fake client
+// has no seeded Deployment, so the Patch call returns NotFound; the test
+// asserts that an audit event is emitted and carries the expected non-ok outcome.
 func TestRolloutRestart_AuditEmitted(t *testing.T) {
 	auditSink := &testutil.CaptureAudit{}
 	deps := buildDepsWithAudit(auditSink)
@@ -40,12 +42,12 @@ func TestRolloutRestart_AuditEmitted(t *testing.T) {
 	args, failEnv := tool.Validate(json.RawMessage(`{"namespace":"default","kind":"Deployment","name":"api"}`))
 	require.Nil(t, failEnv)
 
-	// The fake k8s client will return a not-found error for "api" deployment,
-	// which is fine — we care that the audit event is emitted regardless.
-	_, err := tool.Execute(context.Background(), args, deps)
+	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
+	// The fake client has no "api" Deployment, so the outcome is not_found.
+	assert.Equal(t, tools.OutcomeNotFound, env.Outcome, "expected not_found for missing deployment")
 
-	// Audit event must have been emitted.
+	// Audit event must have been emitted regardless of outcome.
 	require.Len(t, auditSink.Events, 1, "rollout restart should emit one audit event")
 	ev := auditSink.Events[0]
 	assert.Equal(t, "k8s_rollout_restart", ev.Action)
