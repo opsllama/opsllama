@@ -191,7 +191,11 @@ func Run(
 			}
 
 			rawArgs := rawArgsFor(tc)
-			env := executeTool(ctx, tc.Function.Name, rawArgs, reg, deps)
+			env, execErr := executeTool(ctx, tc.Function.Name, rawArgs, reg, deps)
+			if execErr != nil {
+				// context.Canceled propagates out of the loop directly.
+				return FinalReport{}, execErr
+			}
 
 			// Accumulate bytes
 			envBytes, _ := json.Marshal(env)
@@ -244,7 +248,8 @@ func Run(
 // executeTool dispatches a single tool call and returns its Envelope.
 // Validate errors and unknown tool names become Envelope results so the
 // model can self-correct rather than crashing the loop.
-func executeTool(ctx context.Context, name string, raw json.RawMessage, reg *tools.Registry, deps tools.Deps) tools.Envelope {
+// context.Canceled is returned as an error so the loop can bail immediately.
+func executeTool(ctx context.Context, name string, raw json.RawMessage, reg *tools.Registry, deps tools.Deps) (tools.Envelope, error) {
 	t, ok := reg.Lookup(name)
 	if !ok {
 		return tools.Envelope{
@@ -252,12 +257,12 @@ func executeTool(ctx context.Context, name string, raw json.RawMessage, reg *too
 			Summary:   fmt.Sprintf("unknown tool %q", name),
 			Error:     fmt.Sprintf("no tool named %q is registered", name),
 			Retryable: false,
-		}
+		}, nil
 	}
 
 	parsed, failEnv := t.Validate(raw)
 	if failEnv != nil {
-		return *failEnv
+		return *failEnv, nil
 	}
 	// programming error: Validate returned (nil, nil)
 	if parsed == nil {
@@ -265,18 +270,18 @@ func executeTool(ctx context.Context, name string, raw json.RawMessage, reg *too
 			Outcome:   tools.OutcomeError,
 			Summary:   fmt.Sprintf("tool %q Validate returned (nil, nil) — this is a bug", name),
 			Retryable: false,
-		}
+		}, nil
 	}
 
 	env, err := t.Execute(ctx, parsed, deps)
 	if err != nil {
-		// context.Canceled must not become an envelope — propagate
+		// Propagate context.Canceled so the loop exits immediately.
 		if errors.Is(err, context.Canceled) {
-			return tools.Envelope{Outcome: tools.OutcomeError, Summary: "cancelled", Retryable: false}
+			return tools.Envelope{}, context.Canceled
 		}
-		return tools.Envelope{Outcome: tools.OutcomeError, Summary: err.Error(), Error: err.Error(), Retryable: true}
+		return tools.Envelope{Outcome: tools.OutcomeError, Summary: err.Error(), Error: err.Error(), Retryable: true}, nil
 	}
-	return env
+	return env, nil
 }
 
 // rawArgsFor extracts the raw JSON arguments from a tool call.

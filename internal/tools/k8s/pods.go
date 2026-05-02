@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -395,7 +394,7 @@ func podHealthSummary(p *corev1.Pod) *podSummary {
 			s.Containers = append(s.Containers, containerIssue{Name: cs.Name, State: "terminated", Reason: t.Reason})
 		}
 	}
-	if len(s.Containers) == 0 && s.Phase == string(corev1.PodRunning) {
+	if len(s.Containers) == 0 && (s.Phase == string(corev1.PodRunning) || s.Phase == string(corev1.PodSucceeded)) {
 		return nil
 	}
 	return s
@@ -461,5 +460,3 @@ func coalesceNS(ns string) string {
 	}
 	return ns
 }
-
-var _ = strings.TrimSpace // suppress unused import if needed

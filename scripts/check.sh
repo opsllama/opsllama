@@ -20,9 +20,9 @@ run $GO test -race \
 
 # Verify go.mod/go.sum are tidy
 cp go.mod go.mod.bak && cp go.sum go.sum.bak 2>/dev/null || true
-$GO mod tidy
-if ! diff -q go.mod go.mod.bak > /dev/null 2>&1; then
-  echo "ERROR: go.mod not tidy"; FAIL=1
+run $GO mod tidy
+if ! diff -q go.mod go.mod.bak > /dev/null 2>&1 || ! diff -q go.sum go.sum.bak > /dev/null 2>&1; then
+  echo "ERROR: go.mod or go.sum not tidy — run 'go mod tidy'"; FAIL=1
 fi
 mv go.mod.bak go.mod && mv go.sum.bak go.sum 2>/dev/null || true
 

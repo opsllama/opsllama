@@ -77,7 +77,10 @@ func (GetPodEventsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 // Execute runs the tool and returns an envelope.
 func (GetPodEventsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(GetPodEventsArgs)
-	entries, source := getPodEvents(ctx, deps, a.Namespace, a.Pod, a.Limit)
+	entries, source, evErr := getPodEvents(ctx, deps, a.Namespace, a.Pod, a.Limit)
+	if evErr != nil {
+		return tools.MapKubeError(evErr), nil
+	}
 	data, truncated := tools.TruncateForModel(entries, deps.Limits.MaxToolBytes)
 	sum := fmt.Sprintf("%d event(s) for pod %s/%s (via %s)", len(entries), a.Namespace, a.Pod, source)
 	if truncated {
@@ -87,20 +90,21 @@ func (GetPodEventsTool) Execute(ctx context.Context, args any, deps tools.Deps) 
 }
 
 // getPodEvents tries events.k8s.io/v1 first, falls back to core v1.
-func getPodEvents(ctx context.Context, deps tools.Deps, ns, pod string, limit int) ([]eventEntry, string) {
+// Returns the last error when both APIs fail.
+func getPodEvents(ctx context.Context, deps tools.Deps, ns, pod string, limit int) ([]eventEntry, string, error) {
 	// Prefer modern events API
 	fieldSel := fmt.Sprintf("regarding.kind=Pod,regarding.name=%s", pod)
 	evList, err := deps.Kube.EventsV1().Events(ns).List(ctx, metav1.ListOptions{FieldSelector: fieldSel})
 	if err == nil {
-		return eventsV1ToEntries(evList.Items, limit), "events.k8s.io/v1"
+		return eventsV1ToEntries(evList.Items, limit), "events.k8s.io/v1", nil
 	}
 	// Fall back to core events
 	coreSel := fmt.Sprintf("involvedObject.kind=Pod,involvedObject.name=%s", pod)
 	coreList, err2 := deps.Kube.CoreV1().Events(ns).List(ctx, metav1.ListOptions{FieldSelector: coreSel})
 	if err2 != nil {
-		return nil, "unavailable"
+		return nil, "unavailable", err2
 	}
-	return coreEventsToEntries(coreList.Items, limit), "core/v1"
+	return coreEventsToEntries(coreList.Items, limit), "core/v1", nil
 }
 
 func eventsV1ToEntries(items []eventsv1.Event, limit int) []eventEntry {
@@ -274,7 +278,7 @@ func (GetPodRestartEvidenceTool) Execute(ctx context.Context, args any, deps too
 	if container == "" && len(pod.Spec.Containers) > 0 {
 		container = pod.Spec.Containers[0].Name
 	}
-	events, _ := getPodEvents(ctx, deps, a.Namespace, a.Pod, 20)
+	events, _, _ := getPodEvents(ctx, deps, a.Namespace, a.Pod, 20)
 
 	// Best-effort previous logs (100 lines max)
 	var prevLogs string

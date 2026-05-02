@@ -2,12 +2,18 @@ package tools
 
 import (
 	"encoding/json"
+	"fmt"
 	"regexp"
 )
 
 // TruncateForModel marshals data to JSON and caps it at maxBytes.
 // Returns (rawJSON, truncated). When truncated is true the caller's
 // Summary must say what was elided.
+//
+// The output is always valid JSON:
+//   - JSON arrays: trailing items are dropped until the result fits.
+//   - JSON strings: the string content is trimmed at a UTF-8 boundary.
+//   - Other types: a JSON string noting the size is returned as fallback.
 func TruncateForModel(data any, maxBytes int) (json.RawMessage, bool) {
 	b, err := json.Marshal(data)
 	if err != nil {
@@ -16,7 +22,57 @@ func TruncateForModel(data any, maxBytes int) (json.RawMessage, bool) {
 	if maxBytes <= 0 || len(b) <= maxBytes {
 		return json.RawMessage(b), false
 	}
-	return json.RawMessage(b[:maxBytes]), true
+
+	// JSON arrays: drop trailing items until the result fits.
+	if len(b) > 0 && b[0] == '[' {
+		var items []json.RawMessage
+		if json.Unmarshal(b, &items) == nil {
+			for len(items) > 0 {
+				items = items[:len(items)-1]
+				trimmed, mErr := json.Marshal(items)
+				if mErr == nil && len(trimmed) <= maxBytes {
+					return json.RawMessage(trimmed), true
+				}
+			}
+		}
+	}
+
+	// JSON strings: trim the string content at a valid UTF-8 boundary.
+	if len(b) > 0 && b[0] == '"' {
+		var s string
+		if json.Unmarshal(b, &s) == nil {
+			raw := []byte(s)
+			n := maxBytes - 20 // headroom for JSON quotes, ellipsis, and escape overhead
+			if n < 0 {
+				n = 0
+			}
+			if n > len(raw) {
+				n = len(raw)
+			}
+			// Step back to a valid UTF-8 boundary.
+			for n > 0 && raw[n]&0xC0 == 0x80 {
+				n--
+			}
+			for n >= 0 {
+				trimmed, mErr := json.Marshal(string(raw[:n]) + "…")
+				if mErr == nil && len(trimmed) <= maxBytes {
+					return json.RawMessage(trimmed), true
+				}
+				if n == 0 {
+					break
+				}
+				n = n * 9 / 10 // reduce by ~10% on each retry
+				// Step back to UTF-8 boundary again.
+				for n > 0 && raw[n]&0xC0 == 0x80 {
+					n--
+				}
+			}
+		}
+	}
+
+	// Fallback: return a JSON string that describes the truncation.
+	note, _ := json.Marshal(fmt.Sprintf("(response exceeds limit: %d bytes, limit %d)", len(b), maxBytes))
+	return json.RawMessage(note), true
 }
 
 // scrubPatterns are regex patterns matched against log lines.

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 
-	appsv1 "k8s.io/api/apps/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/thiago-gonzaga/sre-agent/internal/tools"
@@ -114,6 +113,3 @@ func derefInt32(p *int32) int32 {
 	}
 	return *p
 }
-
-// suppress unused import warning
-var _ appsv1.Deployment
