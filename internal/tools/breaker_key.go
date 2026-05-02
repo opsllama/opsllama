@@ -43,10 +43,11 @@ func normalizeValue(v any) any {
 		}
 		return out
 	case []any:
+		out := make([]any, len(t))
 		for i, val := range t {
-			t[i] = normalizeValue(val)
+			out[i] = normalizeValue(val)
 		}
-		return t
+		return out
 	default:
 		return v
 	}

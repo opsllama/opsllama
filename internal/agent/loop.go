@@ -202,13 +202,8 @@ func Run(
 				return FinalReport{}, execErr
 			}
 
-			// Accumulate bytes
-			envBytes, _ := json.Marshal(env)
-			if err := budget.AddToolBytes(len(envBytes)); err != nil {
-				return forceReport(StatusBudgetExhausted, err.Error(), scope), nil
-			}
-
-			// Check repeated-action breaker
+			// Check repeated-action breaker first so byte accounting
+			// reflects the envelope actually returned to the model.
 			errClass := string(env.Outcome)
 			if env.Outcome == tools.OutcomeOK {
 				errClass = ""
@@ -222,6 +217,12 @@ func Run(
 				}
 			}
 
+			// Accumulate bytes for the envelope actually sent to the model.
+			envBytes, _ := json.Marshal(env)
+			if err := budget.AddToolBytes(len(envBytes)); err != nil {
+				return forceReport(StatusBudgetExhausted, err.Error(), scope), nil
+			}
+
 			// Populate scope from target_preflight result.
 			if tc.Function.Name == targetPreflightTool && env.Outcome == tools.OutcomeOK && env.Data != nil {
 				var pr preflight.Result
@@ -232,6 +233,14 @@ func Run(
 						Namespace:        pr.Namespace,
 						MetricsAvailable: pr.MetricsAvailable,
 					}
+				}
+			}
+
+			// Track log availability when any log-retrieving tool succeeds.
+			if env.Outcome == tools.OutcomeOK && !scope.LogsAvailable {
+				switch tc.Function.Name {
+				case "k8s_get_pod_logs", "k8s_get_pod_restart_evidence":
+					scope.LogsAvailable = true
 				}
 			}
 
