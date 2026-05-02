@@ -3,6 +3,7 @@ package k8s
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -62,7 +63,7 @@ func (GetPodEventsTool) Schema() json.RawMessage {
 func (GetPodEventsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	var a GetPodEventsArgs
 	if err := json.Unmarshal(raw, &a); err != nil {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "invalid JSON", Error: err.Error()}
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: invalidJSONSummary, Error: err.Error()}
 	}
 	if a.Namespace == "" || a.Pod == "" {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "namespace and pod are required"}
@@ -83,7 +84,7 @@ func (GetPodEventsTool) Execute(ctx context.Context, args any, deps tools.Deps) 
 	data, truncated := tools.TruncateForModel(entries, deps.Limits.MaxToolBytes)
 	sum := fmt.Sprintf("%d event(s) for pod %s/%s (via %s)", len(entries), a.Namespace, a.Pod, source)
 	if truncated {
-		sum += " (truncated)"
+		sum += truncatedSuffix
 	}
 	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
 }
@@ -194,7 +195,7 @@ func (ListWarningEventsTool) Schema() json.RawMessage {
 func (ListWarningEventsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	var a ListWarningEventsArgs
 	if err := json.Unmarshal(raw, &a); err != nil {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "invalid JSON", Error: err.Error()}
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: invalidJSONSummary, Error: err.Error()}
 	}
 	if a.Limit <= 0 {
 		a.Limit = 50
@@ -215,7 +216,7 @@ func (ListWarningEventsTool) Execute(ctx context.Context, args any, deps tools.D
 	data, truncated := tools.TruncateForModel(entries, deps.Limits.MaxToolBytes)
 	sum := fmt.Sprintf("%d warning event(s) in namespace %q", len(entries), coalesceNS(a.Namespace))
 	if truncated {
-		sum += " (truncated)"
+		sum += truncatedSuffix
 	}
 	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
 }
@@ -258,7 +259,7 @@ func (GetPodRestartEvidenceTool) Schema() json.RawMessage {
 func (GetPodRestartEvidenceTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	var a GetPodRestartEvidenceArgs
 	if err := json.Unmarshal(raw, &a); err != nil {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "invalid JSON", Error: err.Error()}
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: invalidJSONSummary, Error: err.Error()}
 	}
 	if a.Namespace == "" || a.Pod == "" {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "namespace and pod are required"}
@@ -278,6 +279,9 @@ func (GetPodRestartEvidenceTool) Execute(ctx context.Context, args any, deps too
 		container = pod.Spec.Containers[0].Name
 	}
 	events, _, evErr := getPodEvents(ctx, deps, a.Namespace, a.Pod, 20)
+	if evErr != nil && (errors.Is(evErr, context.Canceled) || errors.Is(evErr, context.DeadlineExceeded)) {
+		return tools.Envelope{}, evErr
+	}
 
 	// Best-effort previous logs (100 lines max)
 	var prevLogs string
@@ -316,7 +320,7 @@ func (GetPodRestartEvidenceTool) Execute(ctx context.Context, args any, deps too
 	sum := fmt.Sprintf("Restart evidence for pod %s/%s container=%q: %d events, previous logs=%v",
 		a.Namespace, a.Pod, container, len(events), prevLogs != "")
 	if truncated {
-		sum += " (truncated)"
+		sum += truncatedSuffix
 	}
 	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
 }

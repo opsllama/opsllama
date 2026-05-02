@@ -98,7 +98,7 @@ func (TopNodesTool) Execute(ctx context.Context, _ any, deps tools.Deps) (tools.
 	data, truncated := tools.TruncateForModel(out, deps.Limits.MaxToolBytes)
 	sum := fmt.Sprintf("%d node metric(s)", len(out))
 	if truncated {
-		sum += " (truncated)"
+		sum += truncatedSuffix
 	}
 	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
 }
@@ -131,7 +131,7 @@ func (TopPodsTool) Schema() json.RawMessage {
 func (TopPodsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	var a TopPodsArgs
 	if err := json.Unmarshal(raw, &a); err != nil {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "invalid JSON", Error: err.Error()}
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: invalidJSONSummary, Error: err.Error()}
 	}
 	if a.Limit <= 0 {
 		a.Limit = 50
@@ -173,7 +173,7 @@ func (TopPodsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tool
 	data, truncated := tools.TruncateForModel(out, deps.Limits.MaxToolBytes)
 	sum := fmt.Sprintf("%d pod metric(s) in namespace %q", len(out), coalesceNS(a.Namespace))
 	if truncated {
-		sum += " (truncated)"
+		sum += truncatedSuffix
 	}
 	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
 }

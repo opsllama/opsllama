@@ -29,64 +29,100 @@ func TruncateForModel(data any, maxBytes int) (json.RawMessage, bool) {
 		return json.RawMessage(b), false
 	}
 
-	// JSON arrays: drop trailing items until the result fits.
 	if len(b) > 0 && b[0] == '[' {
-		var items []json.RawMessage
-		if json.Unmarshal(b, &items) == nil {
-			for len(items) > 0 {
-				items = items[:len(items)-1]
-				trimmed, mErr := json.Marshal(items)
-				if mErr == nil && len(trimmed) <= maxBytes {
-					return json.RawMessage(trimmed), true
-				}
-			}
+		if trimmed, ok := truncateJSONArray(b, maxBytes); ok {
+			return trimmed, true
 		}
 	}
 
-	// JSON strings: trim the string content at a valid UTF-8 boundary.
 	if len(b) > 0 && b[0] == '"' {
-		var s string
-		if json.Unmarshal(b, &s) == nil {
-			raw := []byte(s)
-			n := maxBytes - 20 // headroom for JSON quotes, ellipsis, and escape overhead
-			if n < 0 {
-				n = 0
-			}
-			if n >= len(raw) {
-				n = len(raw) - 1 // ensure raw[n] is a valid index
-			}
-			if n >= 0 {
-				// Step back to a valid UTF-8 boundary.
-				for n > 0 && raw[n]&0xC0 == 0x80 {
-					n--
-				}
-				for n >= 0 {
-					trimmed, mErr := json.Marshal(string(raw[:n]) + "…")
-					if mErr == nil && len(trimmed) <= maxBytes {
-						return json.RawMessage(trimmed), true
-					}
-					if n == 0 {
-						break
-					}
-					n = n * 9 / 10 // reduce by ~10% on each retry
-					// Step back to UTF-8 boundary again.
-					for n > 0 && raw[n]&0xC0 == 0x80 {
-						n--
-					}
-				}
-			}
+		if trimmed, ok := truncateJSONString(b, maxBytes); ok {
+			return trimmed, true
 		}
 	}
 
-	// Fallback: return a JSON string that describes the truncation,
-	// but ensure the note itself respects maxBytes.
-	note := fmt.Sprintf("(response exceeds limit: %d bytes, limit %d)", len(b), maxBytes)
+	return truncationNote(len(b), maxBytes), true
+}
+
+// truncateJSONArray drops trailing array items until the encoded form fits
+// within maxBytes. Returns (json, true) on success or (nil, false) if even
+// the empty array can't fit.
+func truncateJSONArray(b []byte, maxBytes int) (json.RawMessage, bool) {
+	var items []json.RawMessage
+	if json.Unmarshal(b, &items) != nil {
+		return nil, false
+	}
+	for len(items) > 0 {
+		items = items[:len(items)-1]
+		trimmed, mErr := json.Marshal(items)
+		if mErr == nil && len(trimmed) <= maxBytes {
+			return json.RawMessage(trimmed), true
+		}
+	}
+	return nil, false
+}
+
+// truncateJSONString trims the inner string content of a JSON-encoded string
+// at a UTF-8 boundary, appending an ellipsis, until the encoded form fits.
+// Returns (json, true) on success or (nil, false) if no length fits.
+func truncateJSONString(b []byte, maxBytes int) (json.RawMessage, bool) {
+	var s string
+	if json.Unmarshal(b, &s) != nil {
+		return nil, false
+	}
+	raw := []byte(s)
+	n := initialStringTrimLen(len(raw), maxBytes)
+	if n < 0 {
+		return nil, false
+	}
+	n = stepBackToUTF8Boundary(raw, n)
+
+	for n >= 0 {
+		trimmed, mErr := json.Marshal(string(raw[:n]) + "…")
+		if mErr == nil && len(trimmed) <= maxBytes {
+			return json.RawMessage(trimmed), true
+		}
+		if n == 0 {
+			break
+		}
+		n = n * 9 / 10 // reduce by ~10% on each retry
+		n = stepBackToUTF8Boundary(raw, n)
+	}
+	return nil, false
+}
+
+// initialStringTrimLen picks a starting index inside `raw` that's small enough
+// to plausibly fit `maxBytes` once JSON-encoded with quotes and an ellipsis.
+// Returns -1 if no valid index exists.
+func initialStringTrimLen(rawLen, maxBytes int) int {
+	n := maxBytes - 20 // headroom for JSON quotes, ellipsis, and escape overhead
+	if n < 0 {
+		n = 0
+	}
+	if n >= rawLen {
+		n = rawLen - 1 // ensure raw[n] is a valid index
+	}
+	return n
+}
+
+// stepBackToUTF8Boundary walks `n` backward until raw[n] is the start of a
+// UTF-8 code point (or n is 0).
+func stepBackToUTF8Boundary(raw []byte, n int) int {
+	for n > 0 && raw[n]&0xC0 == 0x80 {
+		n--
+	}
+	return n
+}
+
+// truncationNote returns a JSON string explaining truncation. Falls back to
+// `null` when even the note doesn't fit within maxBytes.
+func truncationNote(origSize, maxBytes int) json.RawMessage {
+	note := fmt.Sprintf("(response exceeds limit: %d bytes, limit %d)", origSize, maxBytes)
 	encoded, _ := json.Marshal(note)
 	if len(encoded) > maxBytes {
-		// The note itself is too large; return the smallest valid JSON value.
-		return json.RawMessage(`null`), true
+		return json.RawMessage(`null`)
 	}
-	return json.RawMessage(encoded), true
+	return json.RawMessage(encoded)
 }
 
 // scrubPatterns are regex patterns matched against log lines.

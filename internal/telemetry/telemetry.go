@@ -47,25 +47,57 @@ type Providers struct {
 // the OTel SDK providers. It never returns an error; failures are logged
 // to stderr and a noop provider is substituted.
 func Setup(ctx context.Context, cfg Config) Providers {
-	if cfg.ServiceName == "" {
-		cfg.ServiceName = "opsllama"
-	}
-	if cfg.ServiceVersion == "" {
-		cfg.ServiceVersion = build.Version
+	cfg = cfg.withDefaults()
+	logger := newLogger(cfg.LogFormat)
+	res := buildResource(ctx, cfg, logger)
+
+	if cfg.OTelEndpoint == "" {
+		return noopProviders(cfg.ServiceName, logger)
 	}
 
-	// ── slog ──────────────────────────────────────────────────────────────────
-	var handler slog.Handler
+	tp, traceShutdown := buildTracerProvider(ctx, cfg.OTelEndpoint, res, logger)
+	mp, metricShutdown := buildMeterProvider(ctx, cfg.OTelEndpoint, res, logger)
+
+	shutdowns := append([]func(context.Context) error{}, traceShutdown...)
+	shutdowns = append(shutdowns, metricShutdown...)
+
+	return Providers{
+		Logger:   logger,
+		Tracer:   tp.Tracer(cfg.ServiceName),
+		Meter:    mp.Meter(cfg.ServiceName),
+		Shutdown: makeShutdown(shutdowns, logger),
+	}
+}
+
+// withDefaults fills empty fields with sensible defaults so call sites can
+// pass a partial Config.
+func (c Config) withDefaults() Config {
+	if c.ServiceName == "" {
+		c.ServiceName = "opsllama"
+	}
+	if c.ServiceVersion == "" {
+		c.ServiceVersion = build.Version
+	}
+	return c
+}
+
+// newLogger creates the slog logger and installs it as the default handler.
+func newLogger(format string) *slog.Logger {
 	opts := &slog.HandlerOptions{Level: slog.LevelInfo}
-	if cfg.LogFormat == "text" {
+	var handler slog.Handler
+	if format == "text" {
 		handler = slog.NewTextHandler(os.Stderr, opts)
 	} else {
 		handler = slog.NewJSONHandler(os.Stderr, opts)
 	}
 	logger := slog.New(handler)
 	slog.SetDefault(logger)
+	return logger
+}
 
-	// ── OTel resource ─────────────────────────────────────────────────────────
+// buildResource returns an OTel resource describing this service. Falls back
+// to the default resource if attribute construction fails.
+func buildResource(ctx context.Context, cfg Config, logger *slog.Logger) *resource.Resource {
 	res, err := resource.New(ctx,
 		resource.WithAttributes(
 			semconv.ServiceName(cfg.ServiceName),
@@ -74,78 +106,75 @@ func Setup(ctx context.Context, cfg Config) Providers {
 	)
 	if err != nil {
 		logger.Warn("otel: failed to build resource; using default", "error", err)
-		res = resource.Default()
+		return resource.Default()
 	}
+	return res
+}
 
-	if cfg.OTelEndpoint == "" {
-		// No-op providers — metrics/traces are silently discarded.
-		return Providers{
-			Logger:   logger,
-			Tracer:   otel.GetTracerProvider().Tracer(cfg.ServiceName),
-			Meter:    otel.GetMeterProvider().Meter(cfg.ServiceName),
-			Shutdown: func(_ context.Context) {},
-		}
+// noopProviders returns Providers wired to global no-op tracers/meters,
+// used when OTelEndpoint is empty.
+func noopProviders(serviceName string, logger *slog.Logger) Providers {
+	return Providers{
+		Logger: logger,
+		Tracer: otel.GetTracerProvider().Tracer(serviceName),
+		Meter:  otel.GetMeterProvider().Meter(serviceName),
+		Shutdown: func(_ context.Context) {
+			// No-op: no exporters were started, so there is nothing to flush.
+		},
 	}
+}
 
-	// ── Trace exporter ────────────────────────────────────────────────────────
-	var shutdowns []func(context.Context) error
-
-	traceExp, traceErr := otlptracegrpc.New(ctx,
-		otlptracegrpc.WithEndpoint(cfg.OTelEndpoint),
+// buildTracerProvider creates an OTLP gRPC trace exporter and wires it into
+// a TracerProvider. On exporter failure, falls back to the global TracerProvider
+// so the rest of the run still gets a valid tracer.
+func buildTracerProvider(
+	ctx context.Context, endpoint string, res *resource.Resource, logger *slog.Logger,
+) (trace.TracerProvider, []func(context.Context) error) {
+	exp, err := otlptracegrpc.New(ctx,
+		otlptracegrpc.WithEndpoint(endpoint),
 		otlptracegrpc.WithInsecure(),
 	)
-	if traceErr != nil {
-		logger.Warn("otel: failed to create trace exporter; traces disabled", "error", traceErr)
+	if err != nil {
+		logger.Warn("otel: failed to create trace exporter; traces disabled", "error", err)
+		return otel.GetTracerProvider(), nil
 	}
+	sdkTP := sdktrace.NewTracerProvider(
+		sdktrace.WithBatcher(exp),
+		sdktrace.WithResource(res),
+		sdktrace.WithSampler(sdktrace.AlwaysSample()),
+	)
+	otel.SetTracerProvider(sdkTP)
+	return sdkTP, []func(context.Context) error{sdkTP.Shutdown}
+}
 
-	var tp trace.TracerProvider
-	if traceExp != nil {
-		sdkTP := sdktrace.NewTracerProvider(
-			sdktrace.WithBatcher(traceExp),
-			sdktrace.WithResource(res),
-			sdktrace.WithSampler(sdktrace.AlwaysSample()),
-		)
-		otel.SetTracerProvider(sdkTP)
-		tp = sdkTP
-		shutdowns = append(shutdowns, sdkTP.Shutdown)
-	} else {
-		tp = otel.GetTracerProvider()
-	}
-
-	// ── Metric exporter ───────────────────────────────────────────────────────
-	metricExp, metricErr := otlpmetricgrpc.New(ctx,
-		otlpmetricgrpc.WithEndpoint(cfg.OTelEndpoint),
+// buildMeterProvider mirrors buildTracerProvider for metrics.
+func buildMeterProvider(
+	ctx context.Context, endpoint string, res *resource.Resource, logger *slog.Logger,
+) (metric.MeterProvider, []func(context.Context) error) {
+	exp, err := otlpmetricgrpc.New(ctx,
+		otlpmetricgrpc.WithEndpoint(endpoint),
 		otlpmetricgrpc.WithInsecure(),
 	)
-	if metricErr != nil {
-		logger.Warn("otel: failed to create metric exporter; metrics disabled", "error", metricErr)
+	if err != nil {
+		logger.Warn("otel: failed to create metric exporter; metrics disabled", "error", err)
+		return otel.GetMeterProvider(), nil
 	}
+	sdkMP := sdkmetric.NewMeterProvider(
+		sdkmetric.WithReader(sdkmetric.NewPeriodicReader(exp)),
+		sdkmetric.WithResource(res),
+	)
+	otel.SetMeterProvider(sdkMP)
+	return sdkMP, []func(context.Context) error{sdkMP.Shutdown}
+}
 
-	var mp metric.MeterProvider
-	if metricExp != nil {
-		sdkMP := sdkmetric.NewMeterProvider(
-			sdkmetric.WithReader(sdkmetric.NewPeriodicReader(metricExp)),
-			sdkmetric.WithResource(res),
-		)
-		otel.SetMeterProvider(sdkMP)
-		mp = sdkMP
-		shutdowns = append(shutdowns, sdkMP.Shutdown)
-	} else {
-		mp = otel.GetMeterProvider()
-	}
-
-	shutdown := func(ctx context.Context) {
+// makeShutdown returns a function that flushes every registered shutdown,
+// logging (but not aborting on) failures.
+func makeShutdown(shutdowns []func(context.Context) error, logger *slog.Logger) func(context.Context) {
+	return func(ctx context.Context) {
 		for _, fn := range shutdowns {
 			if err := fn(ctx); err != nil {
 				logger.Warn("otel: shutdown error", "error", err)
 			}
 		}
-	}
-
-	return Providers{
-		Logger:   logger,
-		Tracer:   tp.Tracer(cfg.ServiceName),
-		Meter:    mp.Meter(cfg.ServiceName),
-		Shutdown: shutdown,
 	}
 }

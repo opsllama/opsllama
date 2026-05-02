@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/signal"
 	"strings"
@@ -63,7 +64,14 @@ Example:
 	}
 
 	root.CompletionOptions.DisableDefaultCmd = true
+	registerFlags(root)
+	_ = v.BindPFlags(root.Flags())
+	return root
+}
 
+// registerFlags wires every CLI flag onto the root command.
+// Extracted from NewRootCmd so the latter stays focused on cobra wiring.
+func registerFlags(root *cobra.Command) {
 	f := root.Flags()
 
 	// Ollama
@@ -101,9 +109,6 @@ Example:
 	f.Duration("max-duration", 0, "Max wall-clock run duration (0 = default)")
 	f.Int("max-tool-bytes", 0, "Max cumulative tool output bytes (0 = default)")
 	f.Int("max-context-tokens", 0, "Max context tokens before summarisation (0 = default)")
-
-	_ = v.BindPFlags(f)
-	return root
 }
 
 func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
@@ -111,7 +116,6 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 	if err != nil {
 		return err
 	}
-
 	if cfg.OllamaHost != "" {
 		_ = os.Setenv("OLLAMA_HOST", cfg.OllamaHost)
 	}
@@ -119,7 +123,6 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	// --- Telemetry ---
 	runID := uuid.New().String()
 	tel := telemetry.Setup(ctx, telemetry.Config{
 		LogFormat:    cfg.LogFormat,
@@ -132,67 +135,16 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 	}()
 	logger := tel.Logger.With("run_id", runID)
 
-	// --- Ollama preflight ---
-	ollamaClient, err := ollama.New(cfg.Model, ollama.Options{EnableThinkingAllTurns: cfg.EnableThinking})
+	ollamaClient, err := newOllamaClient(ctx, cfg, logger)
 	if err != nil {
-		return fmt.Errorf("ollama: %w", err)
-	}
-	logger.Info("checking Ollama server")
-	if err := ollamaClient.Ping(ctx); err != nil {
-		return err
-	}
-	logger.Info("checking model tool capability", "model", cfg.Model)
-	if err := ollamaClient.CheckToolCapability(ctx); err != nil {
 		return err
 	}
 
-	// --- Circuit breakers ---
-	breakers := guard.NewBreakers()
-
-	// --- AWS / Kubernetes client ---
-	// Prefer EKS path when --cluster is given.  Reject ambiguous combinations.
-	var (
-		kubeClients *clients.KubeClients
-		awsClients  *clients.AWSClients
-	)
-
-	hasEKS := cfg.Cluster != ""
-	hasKubeconfig := v.GetString("kubeconfig") != "" || v.GetString("context") != ""
-
-	if hasEKS && hasKubeconfig {
-		return fmt.Errorf("ambiguous target: --cluster and --kubeconfig/--context are mutually exclusive; use one or the other")
+	kubeClients, awsClients, err := connectKubernetes(ctx, cfg, v, logger)
+	if err != nil {
+		return err
 	}
 
-	if hasEKS {
-		logger.Info("connecting via EKS", "cluster", cfg.Cluster, "region", cfg.Region)
-		awsClients, err = clients.NewAWSClients(ctx, cfg.Profile, cfg.Region)
-		if err != nil {
-			return fmt.Errorf("aws: %w", err)
-		}
-		eksCluster, err := awsClients.DescribeCluster(ctx, cfg.Cluster)
-		if err != nil {
-			return fmt.Errorf("eks describe cluster: %w", err)
-		}
-		kubeClients, err = clients.NewKubeClientsFromEKS(ctx, eksCluster, awsClients)
-		if err != nil {
-			return fmt.Errorf("kubernetes via eks: %w", err)
-		}
-		logger.Info("Kubernetes connected via EKS", "cluster", cfg.Cluster)
-	} else {
-		kubeconfigPath := v.GetString("kubeconfig")
-		if kubeconfigPath == "" {
-			kubeconfigPath = clientcmd.RecommendedHomeFile
-		}
-		kubeCtx := v.GetString("context")
-		logger.Info("connecting via kubeconfig", "path", kubeconfigPath)
-		kubeClients, err = clients.NewKubeClientsFromKubeconfig(kubeconfigPath, kubeCtx)
-		if err != nil {
-			return fmt.Errorf("kubernetes: %w", err)
-		}
-		logger.Info("Kubernetes connected via kubeconfig")
-	}
-
-	// --- Audit writer ---
 	auditWriter, err := audit.NewWriter(cfg.AuditFile)
 	if err != nil {
 		return fmt.Errorf("audit: %w", err)
@@ -203,61 +155,8 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 		}
 	}()
 
-	// --- Tool registry ---
-	reg := tools.NewRegistry()
-
-	// Always-registered diagnostic tools
-	reg.Register(preflight.Tool{})
-	reg.Register(k8stools.ListUnhealthyPodsTool{})
-	reg.Register(k8stools.ListRestartedPodsTool{})
-	reg.Register(k8stools.GetWorkloadStatusTool{})
-	reg.Register(k8stools.GetPodTool{})
-	reg.Register(k8stools.GetPodEventsTool{})
-	reg.Register(k8stools.GetPodRestartEvidenceTool{})
-	reg.Register(k8stools.GetPodLogsTool{})
-	reg.Register(k8stools.TopNodesTool{})
-	reg.Register(k8stools.TopPodsTool{})
-	reg.Register(k8stools.ListWarningEventsTool{})
-	reg.Register(ekstools.ListClustersTool{})
-	reg.Register(ekstools.DescribeClusterTool{})
-
-	// Capability-gated recovery tools (off by default)
-	if cfg.EnableRolloutRestart {
-		reg.Register(k8stools.RolloutRestartTool{})
-		reg.Register(k8stools.WatchRolloutStatusTool{})
-		logger.Info("rollout-restart capability enabled")
-	}
-
-	reg.Register(agentpkg.FinalReportTool{})
-
-	// --- Shared mutable state ---
-	state := &tools.ToolState{}
-
-	// --- Deps ---
-	deps := tools.Deps{
-		Kube:    kubeClients.Kube,
-		Metrics: kubeClients.Metrics,
-		AWS:     awsClients,
-		Target: tools.Target{
-			Cluster:   cfg.Cluster,
-			Region:    cfg.Region,
-			Profile:   cfg.Profile,
-			Namespace: cfg.Namespace,
-		},
-		Limits: tools.Limits{
-			MaxToolBytes: max(cfg.Budget.MaxToolBytes/10, 64*1024),
-			MaxLogBytes:  256 * 1024,
-			MaxItems:     100,
-		},
-		Clock:    tools.RealClock{},
-		RunID:    runID,
-		State:    state,
-		Audit:    auditWriter,
-		Breakers: breakers,
-		Tracer:   tel.Tracer,
-		Meter:    tel.Meter,
-		Logger:   logger,
-	}
+	reg := buildToolRegistry(cfg, logger)
+	deps := buildDeps(cfg, runID, kubeClients, awsClients, auditWriter, tel, logger)
 
 	runCfg := agentpkg.RunConfig{
 		Task:           task,
@@ -283,4 +182,135 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 		return fmt.Errorf("render: %w", err)
 	}
 	return nil
+}
+
+// newOllamaClient initialises the Ollama HTTP client and runs both server-
+// reachability and tool-capability preflights.
+func newOllamaClient(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*ollama.Client, error) {
+	c, err := ollama.New(cfg.Model, ollama.Options{EnableThinkingAllTurns: cfg.EnableThinking})
+	if err != nil {
+		return nil, fmt.Errorf("ollama: %w", err)
+	}
+	logger.Info("checking Ollama server")
+	if err := c.Ping(ctx); err != nil {
+		return nil, err
+	}
+	logger.Info("checking model tool capability", "model", cfg.Model)
+	if err := c.CheckToolCapability(ctx); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+// connectKubernetes resolves the target Kubernetes API client according to the
+// flags: --cluster picks the EKS path; --kubeconfig/--context picks the local
+// path. Specifying both is rejected as ambiguous.
+func connectKubernetes(ctx context.Context, cfg *config.Config, v *viper.Viper, logger *slog.Logger) (*clients.KubeClients, *clients.AWSClients, error) {
+	hasEKS := cfg.Cluster != ""
+	hasKubeconfig := v.GetString("kubeconfig") != "" || v.GetString("context") != ""
+
+	if hasEKS && hasKubeconfig {
+		return nil, nil, fmt.Errorf("ambiguous target: --cluster and --kubeconfig/--context are mutually exclusive; use one or the other")
+	}
+	if hasEKS {
+		return connectViaEKS(ctx, cfg, logger)
+	}
+	kc, err := connectViaKubeconfig(v, logger)
+	return kc, nil, err
+}
+
+func connectViaEKS(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*clients.KubeClients, *clients.AWSClients, error) {
+	logger.Info("connecting via EKS", "cluster", cfg.Cluster, "region", cfg.Region)
+	awsClients, err := clients.NewAWSClients(ctx, cfg.Profile, cfg.Region)
+	if err != nil {
+		return nil, nil, fmt.Errorf("aws: %w", err)
+	}
+	eksCluster, err := awsClients.DescribeCluster(ctx, cfg.Cluster)
+	if err != nil {
+		return nil, nil, fmt.Errorf("eks describe cluster: %w", err)
+	}
+	kubeClients, err := clients.NewKubeClientsFromEKS(ctx, eksCluster, awsClients)
+	if err != nil {
+		return nil, nil, fmt.Errorf("kubernetes via eks: %w", err)
+	}
+	logger.Info("Kubernetes connected via EKS", "cluster", cfg.Cluster)
+	return kubeClients, awsClients, nil
+}
+
+func connectViaKubeconfig(v *viper.Viper, logger *slog.Logger) (*clients.KubeClients, error) {
+	kubeconfigPath := v.GetString("kubeconfig")
+	if kubeconfigPath == "" {
+		kubeconfigPath = clientcmd.RecommendedHomeFile
+	}
+	kubeCtx := v.GetString("context")
+	logger.Info("connecting via kubeconfig", "path", kubeconfigPath)
+	kubeClients, err := clients.NewKubeClientsFromKubeconfig(kubeconfigPath, kubeCtx)
+	if err != nil {
+		return nil, fmt.Errorf("kubernetes: %w", err)
+	}
+	logger.Info("Kubernetes connected via kubeconfig")
+	return kubeClients, nil
+}
+
+// buildToolRegistry wires every diagnostic tool the agent can call. Recovery
+// tools (k8s_rollout_restart and friends) are gated by --enable-rollout-restart.
+func buildToolRegistry(cfg *config.Config, logger *slog.Logger) *tools.Registry {
+	reg := tools.NewRegistry()
+	reg.Register(preflight.Tool{})
+	reg.Register(k8stools.ListUnhealthyPodsTool{})
+	reg.Register(k8stools.ListRestartedPodsTool{})
+	reg.Register(k8stools.GetWorkloadStatusTool{})
+	reg.Register(k8stools.GetPodTool{})
+	reg.Register(k8stools.GetPodEventsTool{})
+	reg.Register(k8stools.GetPodRestartEvidenceTool{})
+	reg.Register(k8stools.GetPodLogsTool{})
+	reg.Register(k8stools.TopNodesTool{})
+	reg.Register(k8stools.TopPodsTool{})
+	reg.Register(k8stools.ListWarningEventsTool{})
+	reg.Register(ekstools.ListClustersTool{})
+	reg.Register(ekstools.DescribeClusterTool{})
+
+	if cfg.EnableRolloutRestart {
+		reg.Register(k8stools.RolloutRestartTool{})
+		reg.Register(k8stools.WatchRolloutStatusTool{})
+		logger.Info("rollout-restart capability enabled")
+	}
+	reg.Register(agentpkg.FinalReportTool{})
+	return reg
+}
+
+// buildDeps constructs the dependency bundle handed to every tool's Execute.
+func buildDeps(
+	cfg *config.Config, runID string,
+	kubeClients *clients.KubeClients, awsClients *clients.AWSClients,
+	auditWriter audit.Emitter, tel telemetry.Providers,
+	logger *slog.Logger,
+) tools.Deps {
+	_ = logger // tel.Logger is the canonical run-scoped logger; arg kept for symmetry.
+	breakers := guard.NewBreakers()
+	state := &tools.ToolState{}
+	return tools.Deps{
+		Kube:    kubeClients.Kube,
+		Metrics: kubeClients.Metrics,
+		AWS:     awsClients,
+		Target: tools.Target{
+			Cluster:   cfg.Cluster,
+			Region:    cfg.Region,
+			Profile:   cfg.Profile,
+			Namespace: cfg.Namespace,
+		},
+		Limits: tools.Limits{
+			MaxToolBytes: max(cfg.Budget.MaxToolBytes/10, 64*1024),
+			MaxLogBytes:  256 * 1024,
+			MaxItems:     100,
+		},
+		Clock:    tools.RealClock{},
+		RunID:    runID,
+		State:    state,
+		Audit:    auditWriter,
+		Breakers: breakers,
+		Tracer:   tel.Tracer,
+		Meter:    tel.Meter,
+		Logger:   tel.Logger.With("run_id", runID),
+	}
 }

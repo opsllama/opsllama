@@ -22,6 +22,11 @@ import (
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
+const (
+	headerContentType = "Content-Type"
+	mimeJSON          = "application/json"
+)
+
 // ─── slog capture ────────────────────────────────────────────────────────────
 
 // LogRecord is a captured slog record.
@@ -196,17 +201,17 @@ func NewFakeOllamaServer(t *testing.T, turns []OllamaTurn) *FakeOllamaServer {
 	mux := http.NewServeMux()
 	// /api/version — for client init
 	mux.HandleFunc("/api/version", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set(headerContentType, mimeJSON)
 		_ = json.NewEncoder(w).Encode(map[string]string{"version": "0.0.0-test"})
 	})
 	// /api/tags — for Ping
 	mux.HandleFunc("/api/tags", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set(headerContentType, mimeJSON)
 		_ = json.NewEncoder(w).Encode(map[string]any{"models": []any{}})
 	})
 	// /api/show — for CheckToolCapability
 	mux.HandleFunc("/api/show", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set(headerContentType, mimeJSON)
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"capabilities": []string{"tools"},
 		})
@@ -225,7 +230,7 @@ func NewFakeOllamaServer(t *testing.T, turns []OllamaTurn) *FakeOllamaServer {
 		}
 		f.mu.Unlock()
 
-		w.Header().Set("Content-Type", "application/x-ndjson")
+		w.Header().Set(headerContentType, "application/x-ndjson")
 
 		// Build the message
 		msg := map[string]any{

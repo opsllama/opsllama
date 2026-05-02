@@ -52,7 +52,7 @@ func (RolloutRestartTool) Schema() json.RawMessage {
 func (RolloutRestartTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	var a RolloutRestartArgs
 	if err := json.Unmarshal(raw, &a); err != nil {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "invalid JSON", Error: err.Error()}
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: invalidJSONSummary, Error: err.Error()}
 	}
 	if a.Namespace == "" || a.Name == "" {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "namespace and name are required"}
@@ -169,7 +169,7 @@ func (WatchRolloutStatusTool) Schema() json.RawMessage {
 func (WatchRolloutStatusTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	var a WatchRolloutStatusArgs
 	if err := json.Unmarshal(raw, &a); err != nil {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "invalid JSON", Error: err.Error()}
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: invalidJSONSummary, Error: err.Error()}
 	}
 	if a.Namespace == "" || a.Name == "" {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "namespace and name are required"}

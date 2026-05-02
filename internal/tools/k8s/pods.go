@@ -49,7 +49,7 @@ func (ListUnhealthyPodsTool) Schema() json.RawMessage {
 func (ListUnhealthyPodsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	var a ListUnhealthyPodsArgs
 	if err := json.Unmarshal(raw, &a); err != nil {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "invalid JSON", Error: err.Error()}
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: invalidJSONSummary, Error: err.Error()}
 	}
 	if a.Limit <= 0 {
 		a.Limit = 50
@@ -122,7 +122,7 @@ func (ListRestartedPodsTool) Schema() json.RawMessage {
 func (ListRestartedPodsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	var a ListRestartedPodsArgs
 	if err := json.Unmarshal(raw, &a); err != nil {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "invalid JSON", Error: err.Error()}
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: invalidJSONSummary, Error: err.Error()}
 	}
 	if a.MinRestarts <= 0 {
 		a.MinRestarts = 1
@@ -140,56 +140,83 @@ func (t ListRestartedPodsTool) Execute(ctx context.Context, args any, deps tools
 	if err != nil {
 		return tools.TryMapKubeError(err)
 	}
-	var results []restartedContainer
-	cutoff := time.Time{}
-	if a.SinceMinutes > 0 {
-		cutoff = deps.Clock.Now().Add(-time.Duration(a.SinceMinutes) * time.Minute)
-	}
-	for _, p := range pods.Items {
-		for _, cs := range append(p.Status.ContainerStatuses, p.Status.InitContainerStatuses...) {
-			if int(cs.RestartCount) < a.MinRestarts {
-				continue
-			}
-			var lastReason, lastMsg string
-			var lastFinished *time.Time
-			var exitCode int32
-			if cs.LastTerminationState.Terminated != nil {
-				t := cs.LastTerminationState.Terminated
-				lastReason = t.Reason
-				lastMsg = t.Message
-				exitCode = t.ExitCode
-				ft := t.FinishedAt.Time
-				lastFinished = &ft
-			}
-			if !cutoff.IsZero() && lastFinished != nil && lastFinished.Before(cutoff) {
-				continue
-			}
-			results = append(results, restartedContainer{
-				Namespace:    p.Namespace,
-				Pod:          p.Name,
-				Container:    cs.Name,
-				RestartCount: cs.RestartCount,
-				LastReason:   lastReason,
-				LastMessage:  lastMsg,
-				ExitCode:     exitCode,
-				LastFinished: lastFinished,
-				OwnerKind:    ownerKind(&p),
-				OwnerName:    ownerName(&p),
-			})
-			if len(results) >= a.Limit {
-				break
-			}
-		}
-		if len(results) >= a.Limit {
-			break
-		}
-	}
+	cutoff := restartCutoff(deps.Clock, a.SinceMinutes)
+	results := collectRestartedContainers(pods.Items, a.MinRestarts, a.Limit, cutoff)
+
 	data, truncated := tools.TruncateForModel(results, deps.Limits.MaxToolBytes)
 	sum := fmt.Sprintf("%d container(s) with ≥%d restarts found", len(results), a.MinRestarts)
 	if truncated {
 		sum += " (output truncated)"
 	}
 	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
+}
+
+// restartCutoff returns the earliest LastFinished timestamp a restart must
+// have to be reported. Zero means "no time filter".
+func restartCutoff(clock tools.Clock, sinceMinutes int) time.Time {
+	if sinceMinutes <= 0 {
+		return time.Time{}
+	}
+	return clock.Now().Add(-time.Duration(sinceMinutes) * time.Minute)
+}
+
+// collectRestartedContainers walks every container in `pods` and produces a
+// restartedContainer entry for any with at least `minRestarts` and a recent-
+// enough LastFinished. Stops early once `limit` entries are gathered.
+func collectRestartedContainers(pods []corev1.Pod, minRestarts, limit int, cutoff time.Time) []restartedContainer {
+	var out []restartedContainer
+	for i := range pods {
+		p := &pods[i]
+		for _, cs := range append(p.Status.ContainerStatuses, p.Status.InitContainerStatuses...) {
+			rc, ok := buildRestartedContainer(p, cs, minRestarts, cutoff)
+			if !ok {
+				continue
+			}
+			out = append(out, rc)
+			if len(out) >= limit {
+				return out
+			}
+		}
+	}
+	return out
+}
+
+// buildRestartedContainer constructs one entry from a container status, or
+// returns ok=false when the container should be skipped (too few restarts or
+// LastFinished older than the cutoff).
+func buildRestartedContainer(
+	p *corev1.Pod, cs corev1.ContainerStatus, minRestarts int, cutoff time.Time,
+) (restartedContainer, bool) {
+	if int(cs.RestartCount) < minRestarts {
+		return restartedContainer{}, false
+	}
+	lastReason, lastMsg, exitCode, lastFinished := lastTerminationFields(cs)
+	if !cutoff.IsZero() && lastFinished != nil && lastFinished.Before(cutoff) {
+		return restartedContainer{}, false
+	}
+	return restartedContainer{
+		Namespace:    p.Namespace,
+		Pod:          p.Name,
+		Container:    cs.Name,
+		RestartCount: cs.RestartCount,
+		LastReason:   lastReason,
+		LastMessage:  lastMsg,
+		ExitCode:     exitCode,
+		LastFinished: lastFinished,
+		OwnerKind:    ownerKind(p),
+		OwnerName:    ownerName(p),
+	}, true
+}
+
+// lastTerminationFields extracts the LastTerminationState fields, or zero
+// values when the container has never terminated.
+func lastTerminationFields(cs corev1.ContainerStatus) (reason, message string, exitCode int32, finished *time.Time) {
+	if cs.LastTerminationState.Terminated == nil {
+		return "", "", 0, nil
+	}
+	t := cs.LastTerminationState.Terminated
+	ft := t.FinishedAt.Time
+	return t.Reason, t.Message, t.ExitCode, &ft
 }
 
 // ─── k8s_get_pod ─────────────────────────────────────────────────────────────
@@ -220,7 +247,7 @@ func (GetPodTool) Schema() json.RawMessage {
 func (GetPodTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	var a GetPodArgs
 	if err := json.Unmarshal(raw, &a); err != nil {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "invalid JSON", Error: err.Error()}
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: invalidJSONSummary, Error: err.Error()}
 	}
 	if a.Namespace == "" || a.Name == "" {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "namespace and name are required"}
@@ -287,7 +314,7 @@ func (GetPodLogsTool) Schema() json.RawMessage {
 func (GetPodLogsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	var a GetPodLogsArgs
 	if err := json.Unmarshal(raw, &a); err != nil {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "invalid JSON", Error: err.Error()}
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: invalidJSONSummary, Error: err.Error()}
 	}
 	if a.Namespace == "" || a.Pod == "" {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "namespace and pod are required"}

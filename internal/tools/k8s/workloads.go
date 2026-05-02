@@ -48,7 +48,7 @@ func (GetWorkloadStatusTool) Schema() json.RawMessage {
 func (GetWorkloadStatusTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	var a GetWorkloadStatusArgs
 	if err := json.Unmarshal(raw, &a); err != nil {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "invalid JSON", Error: err.Error()}
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: invalidJSONSummary, Error: err.Error()}
 	}
 	if a.Namespace == "" || a.Name == "" {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "namespace and name are required"}

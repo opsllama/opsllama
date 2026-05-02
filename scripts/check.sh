@@ -6,7 +6,7 @@ GOLANGCI="${GOLANGCI:-golangci-lint}"
 GOVULN="${GOVULN:-govulncheck}"
 FAIL=0
 
-run() { echo "==> $*"; "$@" || FAIL=1; }
+run() { echo "==> $*"; "$@" || FAIL=1; return 0; }
 
 cd "$ROOT"
 
@@ -22,7 +22,7 @@ run $GO test -race \
 cp go.mod go.mod.bak && cp go.sum go.sum.bak 2>/dev/null || true
 run $GO mod tidy
 if ! diff -q go.mod go.mod.bak > /dev/null 2>&1 || ! diff -q go.sum go.sum.bak > /dev/null 2>&1; then
-  echo "ERROR: go.mod or go.sum not tidy — run 'go mod tidy'"; FAIL=1
+  echo "ERROR: go.mod or go.sum not tidy — run 'go mod tidy'" >&2; FAIL=1
 fi
 mv go.mod.bak go.mod && mv go.sum.bak go.sum 2>/dev/null || true
 
@@ -32,7 +32,7 @@ run $GO mod verify
 echo "==> checking for forbidden exec usage in internal/tools and internal/agent"
 if grep -rEn '"os/exec"|syscall\.Exec|syscall\.ForkExec' \
     "$ROOT/internal/tools" "$ROOT/internal/agent" 2>/dev/null; then
-  echo "ERROR: forbidden exec/syscall usage found in tool or agent packages"
+  echo "ERROR: forbidden exec/syscall usage found in tool or agent packages" >&2
   FAIL=1
 else
   echo "  ok — no forbidden exec/syscall usage found"
@@ -50,5 +50,5 @@ else
   echo "SKIP: govulncheck not found"
 fi
 
-if [ $FAIL -ne 0 ]; then echo "FAILED"; exit 1; fi
+if [[ $FAIL -ne 0 ]]; then echo "FAILED" >&2; exit 1; fi
 echo "ALL CHECKS PASSED"
