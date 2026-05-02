@@ -71,6 +71,9 @@ func (GetPodEventsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	if a.Limit <= 0 {
 		a.Limit = 30
 	}
+	if a.Limit > 200 {
+		a.Limit = 200
+	}
 	return a, nil
 }
 
@@ -205,6 +208,9 @@ func (ListWarningEventsTool) Validate(raw json.RawMessage) (any, *tools.Envelope
 	}
 	if a.Limit <= 0 {
 		a.Limit = 50
+	}
+	if a.Limit > 200 {
+		a.Limit = 200
 	}
 	return a, nil
 }

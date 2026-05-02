@@ -16,7 +16,8 @@ import (
 //   - Other types: a JSON string noting the size is returned as fallback.
 //
 // maxBytes must be >= 4 (the length of "null") to guarantee the contract.
-// Values < 4 are treated as 4 internally.
+// Values 0 < maxBytes < 4 are clamped to 4 internally.
+// Values <= 0 are treated as unlimited (no truncation applied).
 func TruncateForModel(data any, maxBytes int) (json.RawMessage, bool) {
 	if maxBytes > 0 && maxBytes < 4 {
 		maxBytes = 4 // minimum to fit "null"

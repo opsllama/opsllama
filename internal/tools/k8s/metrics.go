@@ -136,6 +136,9 @@ func (TopPodsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	if a.Limit <= 0 {
 		a.Limit = 50
 	}
+	if a.Limit > 500 {
+		a.Limit = 500
+	}
 	return a, nil
 }
 

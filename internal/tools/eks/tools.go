@@ -53,11 +53,16 @@ func (ListClustersTool) Execute(ctx context.Context, _ any, deps tools.Deps) (to
 	}
 
 	list := names.([]string)
-	data, _ := json.Marshal(list)
+	data, truncated := tools.TruncateForModel(list, deps.Limits.MaxToolBytes)
+	sumText := fmt.Sprintf("Found %d cluster(s) in region %s", len(list), deps.Target.Region)
+	if truncated {
+		sumText += " (output truncated to byte limit)"
+	}
 	return tools.Envelope{
-		Outcome: tools.OutcomeOK,
-		Summary: fmt.Sprintf("Found %d cluster(s) in region %s", len(list), deps.Target.Region),
-		Data:    json.RawMessage(data),
+		Outcome:   tools.OutcomeOK,
+		Summary:   sumText,
+		Data:      data,
+		Truncated: truncated,
 	}, nil
 }
 

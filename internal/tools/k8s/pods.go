@@ -54,6 +54,9 @@ func (ListUnhealthyPodsTool) Validate(raw json.RawMessage) (any, *tools.Envelope
 	if a.Limit <= 0 {
 		a.Limit = 50
 	}
+	if a.Limit > 500 {
+		a.Limit = 500
+	}
 	return a, nil
 }
 
@@ -127,8 +130,14 @@ func (ListRestartedPodsTool) Validate(raw json.RawMessage) (any, *tools.Envelope
 	if a.MinRestarts <= 0 {
 		a.MinRestarts = 1
 	}
+	if a.SinceMinutes < 0 {
+		a.SinceMinutes = 0
+	}
 	if a.Limit <= 0 {
 		a.Limit = 50
+	}
+	if a.Limit > 500 {
+		a.Limit = 500
 	}
 	return a, nil
 }
