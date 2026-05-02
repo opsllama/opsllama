@@ -49,10 +49,10 @@ type Deps struct {
 	// AWS is non-nil only for EKS-backed runs.
 	AWS *clients.AWSClients
 
-	Target  Target
-	Limits  Limits
-	Clock   Clock
-	RunID   string // unique per agent run, for audit/log correlation
+	Target Target
+	Limits Limits
+	Clock  Clock
+	RunID  string // unique per agent run, for audit/log correlation
 
 	// State is shared mutable per-run cache. Must be a non-nil pointer.
 	State *ToolState

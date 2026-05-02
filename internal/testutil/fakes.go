@@ -230,10 +230,10 @@ func NewFakeOllamaServer(t *testing.T, turns []OllamaTurn) *FakeOllamaServer {
 		w.Write([]byte("\n"))
 
 		done := map[string]any{
-			"model":              "test-model",
-			"done":               true,
-			"prompt_eval_count":  turn.PromptTokens,
-			"eval_count":         turn.EvalTokens,
+			"model":             "test-model",
+			"done":              true,
+			"prompt_eval_count": turn.PromptTokens,
+			"eval_count":        turn.EvalTokens,
 		}
 		b, _ = json.Marshal(done)
 		w.Write(b)
