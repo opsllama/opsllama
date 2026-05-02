@@ -1,0 +1,65 @@
+package guard
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/sony/gobreaker/v2"
+)
+
+// Breakers holds dependency-level circuit breakers for each external system.
+// Each breaker tracks failures and opens after repeated errors, preventing
+// repeated futile calls from consuming the tool budget.
+type Breakers struct {
+	Ollama     *gobreaker.CircuitBreaker[any]
+	Kubernetes *gobreaker.CircuitBreaker[any]
+	EKS        *gobreaker.CircuitBreaker[any]
+	Metrics    *gobreaker.CircuitBreaker[any]
+	Logs       *gobreaker.CircuitBreaker[any]
+}
+
+// NewBreakers creates a default set of dependency circuit breakers.
+func NewBreakers() *Breakers {
+	return &Breakers{
+		Ollama:     newBreaker("ollama", 5, 30*time.Second),
+		Kubernetes: newBreaker("kubernetes", 5, 30*time.Second),
+		EKS:        newBreaker("eks", 5, 30*time.Second),
+		Metrics:    newBreaker("metrics", 3, 20*time.Second),
+		Logs:       newBreaker("logs", 3, 20*time.Second),
+	}
+}
+
+func newBreaker(name string, maxFails uint32, timeout time.Duration) *gobreaker.CircuitBreaker[any] {
+	return gobreaker.NewCircuitBreaker[any](gobreaker.Settings{
+		Name:        name,
+		MaxRequests: 1,
+		Interval:    10 * time.Second,
+		Timeout:     timeout,
+		ReadyToTrip: func(counts gobreaker.Counts) bool {
+			return counts.ConsecutiveFailures >= maxFails
+		},
+		IsSuccessful: func(err error) bool {
+			if err == nil {
+				return true
+			}
+			// context errors do not count as dependency failures
+			return err == context.Canceled || err == context.DeadlineExceeded
+		},
+	})
+}
+
+// Execute wraps a function in the circuit breaker, translating an open-circuit
+// error into a clear message the caller can put into a tool Envelope.
+func Execute(cb *gobreaker.CircuitBreaker[any], fn func() (any, error)) (any, error) {
+	result, err := cb.Execute(fn)
+	if err == gobreaker.ErrOpenState || err == gobreaker.ErrTooManyRequests {
+		return nil, fmt.Errorf("circuit breaker open for %q: %w", cb.Name(), err)
+	}
+	return result, err
+}
+
+// IsOpenCircuit returns true if the error indicates the circuit breaker is open.
+func IsOpenCircuit(err error) bool {
+	return err == gobreaker.ErrOpenState || err == gobreaker.ErrTooManyRequests
+}

@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Local validation gate: fmt, vet, test, race (critical pkgs), lint, vuln, mod hygiene
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+GO="${GO:-go}"
+GOLANGCI="${GOLANGCI:-golangci-lint}"
+GOVULN="${GOVULN:-govulncheck}"
+FAIL=0
+
+run() { echo "==> $*"; "$@" || FAIL=1; }
+
+cd "$ROOT"
+
+run $GO fmt ./...
+run $GO vet ./...
+run $GO test ./...
+run $GO test -race \
+  github.com/thiago-gonzaga/sre-agent/internal/agent \
+  github.com/thiago-gonzaga/sre-agent/internal/guard \
+  github.com/thiago-gonzaga/sre-agent/internal/audit
+
+# Verify go.mod/go.sum are tidy
+cp go.mod go.mod.bak && cp go.sum go.sum.bak 2>/dev/null || true
+$GO mod tidy
+if ! diff -q go.mod go.mod.bak > /dev/null 2>&1; then
+  echo "ERROR: go.mod not tidy"; FAIL=1
+fi
+mv go.mod.bak go.mod && mv go.sum.bak go.sum 2>/dev/null || true
+
+run $GO mod verify
+
+if command -v $GOLANGCI &>/dev/null; then
+  run $GOLANGCI run ./...
+else
+  echo "SKIP: golangci-lint not found"
+fi
+
+if command -v $GOVULN &>/dev/null; then
+  run $GOVULN ./...
+else
+  echo "SKIP: govulncheck not found"
+fi
+
+if [ $FAIL -ne 0 ]; then echo "FAILED"; exit 1; fi
+echo "ALL CHECKS PASSED"

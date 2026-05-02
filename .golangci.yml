@@ -1,0 +1,45 @@
+version: "2"
+
+linters:
+  enable:
+    - govet
+    - staticcheck
+    - errcheck
+    - ineffassign
+    - unused
+    - errorlint
+    - bodyclose
+    - revive
+    - gosec
+    - misspell
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+
+linters-settings:
+  revive:
+    rules:
+      - name: exported
+      - name: error-return
+      - name: error-naming
+      - name: if-return
+      - name: var-naming
+  gosec:
+    excludes:
+      - G304
+  goimports:
+    local-prefixes: github.com/thiago-gonzaga/sre-agent
+
+issues:
+  exclude-rules:
+    - path: "_test\\.go"
+      linters:
+        - gosec
+        - errcheck
+    - source: "fmt\\.Fprint"
+      linters:
+        - errcheck
+  max-issues-per-linter: 0
+  max-same-issues: 0

@@ -1,0 +1,139 @@
+package k8s
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/thiago-gonzaga/sre-agent/internal/tools"
+)
+
+type nodeMetric struct {
+	Node      string `json:"node"`
+	CPUCores  string `json:"cpu_cores"`
+	MemoryMiB int64  `json:"memory_mib"`
+}
+
+type podMetric struct {
+	Namespace  string            `json:"namespace"`
+	Pod        string            `json:"pod"`
+	Containers []containerMetric `json:"containers"`
+}
+
+type containerMetric struct {
+	Name      string `json:"name"`
+	CPUCores  string `json:"cpu_cores"`
+	MemoryMiB int64  `json:"memory_mib"`
+}
+
+// metricsAvailable returns true if metrics-server is reachable, caching the result.
+func metricsAvailable(ctx context.Context, deps tools.Deps) bool {
+	if deps.MetricsAvailable != nil {
+		return *deps.MetricsAvailable
+	}
+	// Best-effort probe: list node metrics
+	_, err := deps.Metrics.MetricsV1beta1().NodeMetricses().List(ctx, metav1.ListOptions{Limit: 1})
+	v := err == nil
+	deps.MetricsAvailable = &v
+	return v
+}
+
+// ─── k8s_top_nodes ───────────────────────────────────────────────────────────
+
+type TopNodesTool struct{}
+
+func (TopNodesTool) Name() string { return "k8s_top_nodes" }
+func (TopNodesTool) Description() string {
+	return "Get CPU and memory usage for all nodes (requires metrics-server)."
+}
+func (TopNodesTool) Schema() json.RawMessage {
+	return json.RawMessage(`{"type":"object","properties":{},"required":[]}`)
+}
+func (TopNodesTool) Validate(raw json.RawMessage) (any, *tools.Envelope) { return struct{}{}, nil }
+func (TopNodesTool) Execute(ctx context.Context, _ any, deps tools.Deps) (tools.Envelope, error) {
+	if !metricsAvailable(ctx, deps) {
+		return tools.Envelope{Outcome: tools.OutcomeOK, Summary: "metrics-server is not available; node metrics cannot be retrieved."}, nil
+	}
+	list, err := deps.Metrics.MetricsV1beta1().NodeMetricses().List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return tools.Envelope{Outcome: tools.OutcomeError, Summary: "failed to get node metrics: " + err.Error(), Retryable: true}, nil
+	}
+	var out []nodeMetric
+	for _, nm := range list.Items {
+		cpu := nm.Usage.Cpu()
+		mem := nm.Usage.Memory()
+		out = append(out, nodeMetric{
+			Node:      nm.Name,
+			CPUCores:  fmt.Sprintf("%.3f", float64(cpu.MilliValue())/1000.0),
+			MemoryMiB: mem.Value() / (1024 * 1024),
+		})
+	}
+	data, truncated := tools.TruncateForModel(out, deps.Limits.MaxToolBytes)
+	sum := fmt.Sprintf("%d node metric(s)", len(out))
+	if truncated {
+		sum += " (truncated)"
+	}
+	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
+}
+
+// ─── k8s_top_pods ────────────────────────────────────────────────────────────
+
+type TopPodsArgs struct {
+	Namespace string `json:"namespace"`
+	Limit     int    `json:"limit,omitempty"`
+}
+
+type TopPodsTool struct{}
+
+func (TopPodsTool) Name() string { return "k8s_top_pods" }
+func (TopPodsTool) Description() string {
+	return "Get CPU and memory usage for pods in a namespace (requires metrics-server)."
+}
+func (TopPodsTool) Schema() json.RawMessage {
+	return json.RawMessage(`{"type":"object","properties":{"namespace":{"type":"string"},"limit":{"type":"integer"}},"required":[]}`)
+}
+func (TopPodsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
+	var a TopPodsArgs
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "invalid JSON", Error: err.Error()}
+	}
+	if a.Limit <= 0 {
+		a.Limit = 50
+	}
+	return a, nil
+}
+func (TopPodsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
+	a := args.(TopPodsArgs)
+	if !metricsAvailable(ctx, deps) {
+		return tools.Envelope{Outcome: tools.OutcomeOK, Summary: "metrics-server is not available; pod metrics cannot be retrieved."}, nil
+	}
+	list, err := deps.Metrics.MetricsV1beta1().PodMetricses(a.Namespace).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return tools.Envelope{Outcome: tools.OutcomeError, Summary: "failed to get pod metrics: " + err.Error(), Retryable: true}, nil
+	}
+	var out []podMetric
+	for i, pm := range list.Items {
+		if i >= a.Limit {
+			break
+		}
+		p := podMetric{Namespace: pm.Namespace, Pod: pm.Name}
+		for _, c := range pm.Containers {
+			cpu := c.Usage.Cpu()
+			mem := c.Usage.Memory()
+			p.Containers = append(p.Containers, containerMetric{
+				Name:      c.Name,
+				CPUCores:  fmt.Sprintf("%.3f", float64(cpu.MilliValue())/1000.0),
+				MemoryMiB: mem.Value() / (1024 * 1024),
+			})
+		}
+		out = append(out, p)
+	}
+	data, truncated := tools.TruncateForModel(out, deps.Limits.MaxToolBytes)
+	sum := fmt.Sprintf("%d pod metric(s) in namespace %q", len(out), coalesceNS(a.Namespace))
+	if truncated {
+		sum += " (truncated)"
+	}
+	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
+}

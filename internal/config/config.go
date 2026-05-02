@@ -1,0 +1,106 @@
+package config
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/spf13/viper"
+
+	"github.com/thiago-gonzaga/sre-agent/internal/guard"
+)
+
+const DefaultModel = "qwen3.6:35b"
+
+// Config holds the full resolved runtime configuration for a run.
+// Precedence: CLI flag → environment variable → config file → compiled default.
+type Config struct {
+	// Ollama
+	Model          string
+	OllamaHost     string
+	EnableThinking bool
+
+	// Target
+	Cluster      string
+	Region       string
+	Profile      string
+	Namespace    string
+	WorkloadKind string
+	Workload     string
+	Pod          string
+	Selector     string
+
+	// Output
+	JSONOutput bool
+	AuditFile  string
+
+	// Budgets
+	Budget guard.BudgetConfig
+}
+
+// Load reads config from viper (which already merges flags → env → file → defaults).
+func Load(v *viper.Viper) (*Config, error) {
+	cfg := &Config{
+		Model:          v.GetString("model"),
+		OllamaHost:     v.GetString("ollama-host"),
+		EnableThinking: v.GetBool("enable-thinking"),
+
+		Cluster:      v.GetString("cluster"),
+		Region:       v.GetString("region"),
+		Profile:      v.GetString("profile"),
+		Namespace:    v.GetString("namespace"),
+		WorkloadKind: v.GetString("workload-kind"),
+		Workload:     v.GetString("workload"),
+		Pod:          v.GetString("pod"),
+		Selector:     v.GetString("selector"),
+
+		JSONOutput: v.GetBool("json"),
+		AuditFile:  v.GetString("audit-file"),
+
+		Budget: guard.BudgetConfig{
+			MaxIterations:    v.GetInt("max-iterations"),
+			MaxToolCalls:     v.GetInt("max-tool-calls"),
+			MaxRepeatedKey:   v.GetInt("max-repeated-calls"),
+			MaxWallClock:     v.GetDuration("max-duration"),
+			MaxToolBytes:     v.GetInt("max-tool-bytes"),
+			MaxContextTokens: v.GetInt("max-context-tokens"),
+		},
+	}
+
+	if cfg.Model == "" {
+		cfg.Model = DefaultModel
+	}
+
+	return cfg, cfg.validate()
+}
+
+func (c *Config) validate() error {
+	var errs []string
+	if c.Budget.MaxIterations < 1 {
+		errs = append(errs, "max-iterations must be >= 1")
+	}
+	if c.Budget.MaxToolCalls < 1 {
+		errs = append(errs, "max-tool-calls must be >= 1")
+	}
+	if len(errs) > 0 {
+		return fmt.Errorf("config: %s", strings.Join(errs, "; "))
+	}
+	return nil
+}
+
+// SetDefaults registers viper defaults. Call before binding flags.
+func SetDefaults(v *viper.Viper) {
+	def := guard.DefaultBudget()
+	v.SetDefault("model", DefaultModel)
+	v.SetDefault("ollama-host", "http://localhost:11434")
+	v.SetDefault("enable-thinking", false)
+	v.SetDefault("namespace", "")
+	v.SetDefault("json", false)
+	v.SetDefault("audit-file", "")
+	v.SetDefault("max-iterations", def.MaxIterations)
+	v.SetDefault("max-tool-calls", def.MaxToolCalls)
+	v.SetDefault("max-repeated-calls", def.MaxRepeatedKey)
+	v.SetDefault("max-duration", def.MaxWallClock/time.Second*time.Second)
+	v.SetDefault("max-tool-bytes", def.MaxToolBytes)
+	v.SetDefault("max-context-tokens", def.MaxContextTokens)
+}
