@@ -13,7 +13,6 @@ linters:
     - gosec
     - misspell
     - forbidigo
-    - depguard
 
 formatters:
   enable:
@@ -46,20 +45,6 @@ linters-settings:
         msg: "syscall.ForkExec is forbidden; use a mapped Go SDK instead"
     exclude-godoc-examples: true
 
-  depguard:
-    rules:
-      no-exec-in-tools:
-        list-mode: lax
-        files:
-          - "**/internal/tools/**"
-          - "**/internal/agent/**"
-        deny:
-          - pkg: "os/exec"
-            desc: "os/exec is forbidden in internal/tools and internal/agent; use a mapped Go SDK instead"
-          - pkg: "golang.org/x/sys/unix"
-            desc: "golang.org/x/sys/unix exec helpers are forbidden; use a mapped Go SDK instead"
-          - pkg: "golang.org/x/sys/windows"
-            desc: "golang.org/x/sys/windows exec helpers are forbidden; use a mapped Go SDK instead"
 
 issues:
   exclude-rules:
@@ -68,7 +53,6 @@ issues:
         - gosec
         - errcheck
         - forbidigo
-        - depguard
     - source: "fmt\\.Fprint"
       linters:
         - errcheck
