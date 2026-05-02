@@ -1,0 +1,29 @@
+# Binaries
+/sre-agent
+/sre-agent.exe
+/bin/
+
+# Test artifacts
+*.test
+*.out
+coverage.txt
+
+# Go workspace
+go.work
+go.work.sum
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Audit
+*.audit.jsonl
+
+# Plan files (internal — never commit)
+*.plan.md

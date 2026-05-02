@@ -1,0 +1,22 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: imagepull-app
+  namespace: sre-demo
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: imagepull-app
+  template:
+    metadata:
+      labels:
+        app: imagepull-app
+    spec:
+      containers:
+      - name: app
+        image: mycompany/payments-service:v2.4.1-hotfix-DOESNOTEXIST
+        resources:
+          limits:
+            memory: "128Mi"
+            cpu: "100m"

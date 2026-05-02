@@ -1,0 +1,261 @@
+// Package testutil provides test helpers for the sre-agent test suite.
+package testutil
+
+import (
+	"context"
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"testing"
+
+	"go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+
+	k8sfake "k8s.io/client-go/kubernetes/fake"
+	metricsfake "k8s.io/metrics/pkg/client/clientset/versioned/fake"
+
+	"github.com/thiago-gonzaga/sre-agent/internal/audit"
+	"github.com/thiago-gonzaga/sre-agent/internal/tools"
+)
+
+// ─── slog capture ────────────────────────────────────────────────────────────
+
+// LogRecord is a captured slog record.
+type LogRecord struct {
+	Level   slog.Level
+	Message string
+	Attrs   map[string]any
+}
+
+// CaptureHandler captures slog records for test assertions.
+type CaptureHandler struct {
+	mu      sync.Mutex
+	Records []LogRecord
+	attrs   []slog.Attr
+}
+
+// Enabled reports whether the handler handles records at the given level.
+func (h *CaptureHandler) Enabled(_ context.Context, _ slog.Level) bool { return true }
+
+// Handle stores the slog record for later inspection.
+func (h *CaptureHandler) Handle(_ context.Context, r slog.Record) error {
+	m := make(map[string]any, len(h.attrs))
+	for _, a := range h.attrs {
+		m[a.Key] = a.Value.Any()
+	}
+	r.Attrs(func(a slog.Attr) bool {
+		m[a.Key] = a.Value.Any()
+		return true
+	})
+	h.mu.Lock()
+	h.Records = append(h.Records, LogRecord{Level: r.Level, Message: r.Message, Attrs: m})
+	h.mu.Unlock()
+	return nil
+}
+
+// WithAttrs returns a new CaptureHandler with the additional attrs.
+func (h *CaptureHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	newH := &CaptureHandler{attrs: append(h.attrs, attrs...)}
+	return newH
+}
+
+// WithGroup returns the handler unchanged (groups are not tracked in the capture handler).
+func (h *CaptureHandler) WithGroup(_ string) slog.Handler { return h }
+
+// NewCaptureLogger returns a logger backed by a CaptureHandler.
+func NewCaptureLogger() (*slog.Logger, *CaptureHandler) {
+	h := &CaptureHandler{}
+	return slog.New(h), h
+}
+
+// ─── audit capture ───────────────────────────────────────────────────────────
+
+// CaptureAudit implements audit.Emitter and stores emitted events.
+type CaptureAudit struct {
+	mu     sync.Mutex
+	Events []audit.Event
+}
+
+// Emit stores the audit event for later inspection.
+func (a *CaptureAudit) Emit(ev audit.Event) {
+	a.mu.Lock()
+	a.Events = append(a.Events, ev)
+	a.mu.Unlock()
+}
+
+// ─── OTel in-memory readers ──────────────────────────────────────────────────
+
+// NewInMemorySpanExporter returns a span exporter that stores spans in memory.
+func NewInMemorySpanExporter() *tracetest.InMemoryExporter {
+	return tracetest.NewInMemoryExporter()
+}
+
+// NewInMemoryTracerProvider returns a TracerProvider backed by an in-memory
+// span exporter for assertions.
+func NewInMemoryTracerProvider(exp *tracetest.InMemoryExporter) *sdktrace.TracerProvider {
+	return sdktrace.NewTracerProvider(sdktrace.WithSyncer(exp))
+}
+
+// NewInMemoryMeterReader returns a ManualReader for metric assertions.
+func NewInMemoryMeterReader() *metric.ManualReader {
+	return metric.NewManualReader()
+}
+
+// CollectMetrics gathers a snapshot of current metrics from the reader.
+func CollectMetrics(t *testing.T, reader *metric.ManualReader) metricdata.ResourceMetrics {
+	t.Helper()
+	var rm metricdata.ResourceMetrics
+	if err := reader.Collect(context.Background(), &rm); err != nil {
+		t.Fatalf("collect metrics: %v", err)
+	}
+	return rm
+}
+
+// ─── fake Kubernetes clients ─────────────────────────────────────────────────
+
+// NewFakeKubeClients returns a minimal tools.Deps with fake Kubernetes clients.
+func NewFakeKubeClients() (k8sfake.Clientset, *metricsfake.Clientset) {
+	return *k8sfake.NewSimpleClientset(), metricsfake.NewSimpleClientset()
+}
+
+// MinimalDeps returns a tools.Deps with fake k8s clients and sane test defaults.
+func MinimalDeps(t *testing.T) tools.Deps {
+	t.Helper()
+	kube := k8sfake.NewSimpleClientset()
+	metrics := metricsfake.NewSimpleClientset()
+	logger, _ := NewCaptureLogger()
+	return tools.Deps{
+		Kube:    kube,
+		Metrics: metrics,
+		Target:  tools.Target{Cluster: "test-cluster", Region: "us-east-1", Namespace: "default"},
+		Limits:  tools.Limits{MaxToolBytes: 256 * 1024, MaxLogBytes: 64 * 1024, MaxItems: 50},
+		Clock:   tools.RealClock{},
+		State:   &tools.ToolState{},
+		Audit:   &CaptureAudit{},
+		Logger:  logger,
+	}
+}
+
+// ─── fake Ollama HTTP server ─────────────────────────────────────────────────
+
+// OllamaTurn describes one fake model response.
+type OllamaTurn struct {
+	// ToolCalls is the list of tool calls the model should emit.
+	// If nil, the model emits a plain text message.
+	ToolCalls []OllamaToolCall
+	// Content is the text content (used when ToolCalls is nil).
+	Content string
+	// PromptTokens and EvalTokens are the usage counts to report.
+	PromptTokens int
+	EvalTokens   int
+}
+
+// OllamaToolCall describes a single tool call from the model.
+type OllamaToolCall struct {
+	Name      string
+	Arguments map[string]any
+}
+
+// FakeOllamaServer is a test HTTP server that mimics the Ollama /api/chat
+// endpoint with pre-programmed response turns.
+type FakeOllamaServer struct {
+	*httptest.Server
+	mu    sync.Mutex
+	turns []OllamaTurn
+	idx   int
+}
+
+// NewFakeOllamaServer creates a fake Ollama server that returns the given turns
+// in sequence. After all turns are consumed, subsequent requests return an
+// error response.
+func NewFakeOllamaServer(t *testing.T, turns []OllamaTurn) *FakeOllamaServer {
+	t.Helper()
+	f := &FakeOllamaServer{turns: turns}
+
+	mux := http.NewServeMux()
+	// /api/version — for client init
+	mux.HandleFunc("/api/version", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{"version": "0.0.0-test"})
+	})
+	// /api/tags — for Ping
+	mux.HandleFunc("/api/tags", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"models": []any{}})
+	})
+	// /api/show — for CheckToolCapability
+	mux.HandleFunc("/api/show", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"capabilities": []string{"tools"},
+		})
+	})
+	// /api/chat — main chat endpoint
+	mux.HandleFunc("/api/chat", func(w http.ResponseWriter, _ *http.Request) {
+		f.mu.Lock()
+		var turn OllamaTurn
+		if f.idx < len(f.turns) {
+			turn = f.turns[f.idx]
+			f.idx++
+		} else {
+			f.mu.Unlock()
+			http.Error(w, `{"error":"no more turns programmed"}`, http.StatusInternalServerError)
+			return
+		}
+		f.mu.Unlock()
+
+		w.Header().Set("Content-Type", "application/x-ndjson")
+
+		// Build the message
+		msg := map[string]any{
+			"role":    "assistant",
+			"content": turn.Content,
+		}
+		if len(turn.ToolCalls) > 0 {
+			var tcs []map[string]any
+			for _, tc := range turn.ToolCalls {
+				tcs = append(tcs, map[string]any{
+					"function": map[string]any{
+						"name":      tc.Name,
+						"arguments": tc.Arguments,
+					},
+				})
+			}
+			msg["tool_calls"] = tcs
+		}
+
+		// Write a single streaming chunk + done
+		chunk := map[string]any{
+			"model":   "test-model",
+			"message": msg,
+		}
+		b, _ := json.Marshal(chunk)
+		_, _ = w.Write(b)
+		_, _ = w.Write([]byte("\n"))
+
+		done := map[string]any{
+			"model":             "test-model",
+			"done":              true,
+			"prompt_eval_count": turn.PromptTokens,
+			"eval_count":        turn.EvalTokens,
+		}
+		b, _ = json.Marshal(done)
+		_, _ = w.Write(b)
+		_, _ = w.Write([]byte("\n"))
+	})
+
+	f.Server = httptest.NewServer(mux)
+	t.Cleanup(f.Close)
+	return f
+}
+
+// TurnsConsumed returns the number of turns consumed so far.
+func (f *FakeOllamaServer) TurnsConsumed() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.idx
+}

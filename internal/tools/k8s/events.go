@@ -1,0 +1,322 @@
+package k8s
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	eventsv1 "k8s.io/api/events/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+
+	"github.com/thiago-gonzaga/sre-agent/internal/tools"
+)
+
+type eventEntry struct {
+	Namespace string     `json:"namespace"`
+	Regarding string     `json:"regarding"`
+	Reason    string     `json:"reason"`
+	Note      string     `json:"note"`
+	Type      string     `json:"type"`
+	Count     int32      `json:"count"`
+	FirstTime *time.Time `json:"first_time,omitempty"`
+	LastTime  *time.Time `json:"last_time,omitempty"`
+}
+
+// ─── k8s_get_pod_events ──────────────────────────────────────────────────────
+
+// GetPodEventsArgs holds the arguments for the k8s_get_pod_events tool.
+type GetPodEventsArgs struct {
+	Namespace string `json:"namespace"`
+	Pod       string `json:"pod"`
+	Limit     int    `json:"limit,omitempty"`
+}
+
+// GetPodEventsTool implements tools.Tool for k8s_get_pod_events.
+type GetPodEventsTool struct{}
+
+// Name returns the tool identifier.
+func (GetPodEventsTool) Name() string { return "k8s_get_pod_events" }
+
+// Description returns a short summary for the model.
+func (GetPodEventsTool) Description() string {
+	return "Get Kubernetes events for a specific pod. Prefers events.k8s.io/v1; falls back to core events."
+}
+
+// Schema returns the JSON Schema for the tool's arguments.
+func (GetPodEventsTool) Schema() json.RawMessage {
+	return json.RawMessage(`{
+		"type":"object",
+		"additionalProperties":false,
+		"properties":{
+			"namespace":{"type":"string","minLength":1,"maxLength":253},
+			"pod":{"type":"string","minLength":1,"maxLength":253},
+			"limit":{"type":"integer","description":"Max events (default 30)","minimum":1,"maximum":200}
+		},
+		"required":["namespace","pod"]
+	}`)
+}
+
+// Validate parses and validates raw JSON arguments.
+func (GetPodEventsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
+	var a GetPodEventsArgs
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "invalid JSON", Error: err.Error()}
+	}
+	if a.Namespace == "" || a.Pod == "" {
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "namespace and pod are required"}
+	}
+	if a.Limit <= 0 {
+		a.Limit = 30
+	}
+	return a, nil
+}
+
+// Execute runs the tool and returns an envelope.
+func (GetPodEventsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
+	a := args.(GetPodEventsArgs)
+	entries, source, evErr := getPodEvents(ctx, deps, a.Namespace, a.Pod, a.Limit)
+	if evErr != nil {
+		return tools.MapKubeError(evErr), nil
+	}
+	data, truncated := tools.TruncateForModel(entries, deps.Limits.MaxToolBytes)
+	sum := fmt.Sprintf("%d event(s) for pod %s/%s (via %s)", len(entries), a.Namespace, a.Pod, source)
+	if truncated {
+		sum += " (truncated)"
+	}
+	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
+}
+
+// getPodEvents tries events.k8s.io/v1 first, falls back to core v1.
+// Returns the last error when both APIs fail.
+func getPodEvents(ctx context.Context, deps tools.Deps, ns, pod string, limit int) ([]eventEntry, string, error) {
+	// Prefer modern events API
+	fieldSel := fmt.Sprintf("regarding.kind=Pod,regarding.name=%s", pod)
+	evList, err := deps.Kube.EventsV1().Events(ns).List(ctx, metav1.ListOptions{FieldSelector: fieldSel})
+	if err == nil {
+		return eventsV1ToEntries(evList.Items, limit), "events.k8s.io/v1", nil
+	}
+	// Fall back to core events
+	coreSel := fmt.Sprintf("involvedObject.kind=Pod,involvedObject.name=%s", pod)
+	coreList, err2 := deps.Kube.CoreV1().Events(ns).List(ctx, metav1.ListOptions{FieldSelector: coreSel})
+	if err2 != nil {
+		return nil, "unavailable", err2
+	}
+	return coreEventsToEntries(coreList.Items, limit), "core/v1", nil
+}
+
+func eventsV1ToEntries(items []eventsv1.Event, limit int) []eventEntry {
+	var out []eventEntry
+	for i := range items {
+		if i >= limit {
+			break
+		}
+		e := &items[i]
+		entry := eventEntry{
+			Namespace: e.Namespace,
+			Regarding: fmt.Sprintf("%s/%s", e.Regarding.Kind, e.Regarding.Name),
+			Reason:    e.Reason,
+			Note:      e.Note,
+			Type:      e.Type,
+			Count:     e.DeprecatedCount,
+		}
+		if !e.EventTime.IsZero() {
+			t := e.EventTime.Time
+			entry.FirstTime = &t
+		}
+		out = append(out, entry)
+	}
+	return out
+}
+
+func coreEventsToEntries(items []corev1.Event, limit int) []eventEntry {
+	var out []eventEntry
+	for i := range items {
+		if i >= limit {
+			break
+		}
+		e := &items[i]
+		entry := eventEntry{
+			Namespace: e.Namespace,
+			Regarding: fmt.Sprintf("%s/%s", e.InvolvedObject.Kind, e.InvolvedObject.Name),
+			Reason:    e.Reason,
+			Note:      e.Message,
+			Type:      e.Type,
+			Count:     e.Count,
+		}
+		if !e.FirstTimestamp.IsZero() {
+			t := e.FirstTimestamp.Time
+			entry.FirstTime = &t
+		}
+		if !e.LastTimestamp.IsZero() {
+			t := e.LastTimestamp.Time
+			entry.LastTime = &t
+		}
+		out = append(out, entry)
+	}
+	return out
+}
+
+// ─── k8s_list_warning_events ─────────────────────────────────────────────────
+
+// ListWarningEventsArgs holds the arguments for the k8s_list_warning_events tool.
+type ListWarningEventsArgs struct {
+	Namespace string `json:"namespace"`
+	Limit     int    `json:"limit,omitempty"`
+}
+
+// ListWarningEventsTool implements tools.Tool for k8s_list_warning_events.
+type ListWarningEventsTool struct{}
+
+// Name returns the tool identifier.
+func (ListWarningEventsTool) Name() string { return "k8s_list_warning_events" }
+
+// Description returns a short summary for the model.
+func (ListWarningEventsTool) Description() string {
+	return "List Warning-type Kubernetes events in a namespace."
+}
+
+// Schema returns the JSON Schema for the tool's arguments.
+func (ListWarningEventsTool) Schema() json.RawMessage {
+	return json.RawMessage(`{
+		"type":"object",
+		"additionalProperties":false,
+		"properties":{
+			"namespace":{"type":"string","maxLength":253},
+			"limit":{"type":"integer","description":"Max events (default 50)","minimum":1,"maximum":200}
+		},
+		"required":[]
+	}`)
+}
+
+// Validate parses and validates raw JSON arguments.
+func (ListWarningEventsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
+	var a ListWarningEventsArgs
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "invalid JSON", Error: err.Error()}
+	}
+	if a.Limit <= 0 {
+		a.Limit = 50
+	}
+	return a, nil
+}
+
+// Execute runs the tool and returns an envelope.
+func (ListWarningEventsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
+	a := args.(ListWarningEventsArgs)
+	coreList, err := deps.Kube.CoreV1().Events(a.Namespace).List(ctx, metav1.ListOptions{
+		FieldSelector: "type=Warning",
+	})
+	if err != nil {
+		return tools.MapKubeError(err), nil
+	}
+	entries := coreEventsToEntries(coreList.Items, a.Limit)
+	data, truncated := tools.TruncateForModel(entries, deps.Limits.MaxToolBytes)
+	sum := fmt.Sprintf("%d warning event(s) in namespace %q", len(entries), coalesceNS(a.Namespace))
+	if truncated {
+		sum += " (truncated)"
+	}
+	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
+}
+
+// ─── k8s_get_pod_restart_evidence ────────────────────────────────────────────
+
+// GetPodRestartEvidenceArgs holds the arguments for the k8s_get_pod_restart_evidence tool.
+type GetPodRestartEvidenceArgs struct {
+	Namespace string `json:"namespace"`
+	Pod       string `json:"pod"`
+	Container string `json:"container,omitempty"`
+}
+
+// GetPodRestartEvidenceTool implements tools.Tool for k8s_get_pod_restart_evidence.
+type GetPodRestartEvidenceTool struct{}
+
+// Name returns the tool identifier.
+func (GetPodRestartEvidenceTool) Name() string { return "k8s_get_pod_restart_evidence" }
+
+// Description returns a short summary for the model.
+func (GetPodRestartEvidenceTool) Description() string {
+	return "Gather restart evidence for a pod: status, last termination state, events, and bounded previous logs."
+}
+
+// Schema returns the JSON Schema for the tool's arguments.
+func (GetPodRestartEvidenceTool) Schema() json.RawMessage {
+	return json.RawMessage(`{
+		"type":"object",
+		"additionalProperties":false,
+		"properties":{
+			"namespace":{"type":"string","minLength":1,"maxLength":253},
+			"pod":{"type":"string","minLength":1,"maxLength":253},
+			"container":{"type":"string","description":"Container name (defaults to first container)","maxLength":63}
+		},
+		"required":["namespace","pod"]
+	}`)
+}
+
+// Validate parses and validates raw JSON arguments.
+func (GetPodRestartEvidenceTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
+	var a GetPodRestartEvidenceArgs
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "invalid JSON", Error: err.Error()}
+	}
+	if a.Namespace == "" || a.Pod == "" {
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "namespace and pod are required"}
+	}
+	return a, nil
+}
+
+// Execute runs the tool and returns an envelope.
+func (GetPodRestartEvidenceTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
+	a := args.(GetPodRestartEvidenceArgs)
+	pod, err := deps.Kube.CoreV1().Pods(a.Namespace).Get(ctx, a.Pod, metav1.GetOptions{})
+	if err != nil {
+		return tools.MapKubeError(err), nil
+	}
+	container := a.Container
+	if container == "" && len(pod.Spec.Containers) > 0 {
+		container = pod.Spec.Containers[0].Name
+	}
+	events, _, _ := getPodEvents(ctx, deps, a.Namespace, a.Pod, 20)
+
+	// Best-effort previous logs (100 lines max)
+	var prevLogs string
+	tailLines := int64(100)
+	logReq := deps.Kube.CoreV1().Pods(a.Namespace).GetLogs(a.Pod, &corev1.PodLogOptions{
+		Container: container,
+		Previous:  true,
+		TailLines: &tailLines,
+	})
+	if stream, lerr := logReq.Stream(ctx); lerr == nil {
+		buf := make([]byte, 64*1024)
+		n, _ := stream.Read(buf)
+		_ = stream.Close()
+		prevLogs = tools.ScrubRedact(string(buf[:n]))
+	}
+
+	type evidence struct {
+		PodStatus podDetailView `json:"pod_status"`
+		Events    []eventEntry  `json:"events"`
+		PrevLogs  string        `json:"previous_logs,omitempty"`
+		LogsNote  string        `json:"logs_note,omitempty"`
+	}
+	ev := evidence{
+		PodStatus: podDetail(pod),
+		Events:    events,
+		PrevLogs:  prevLogs,
+	}
+	if prevLogs == "" {
+		ev.LogsNote = "Previous container logs not available (pod may not have restarted yet, or logs have been garbage collected)."
+	}
+	data, truncated := tools.TruncateForModel(ev, deps.Limits.MaxToolBytes)
+	sum := fmt.Sprintf("Restart evidence for pod %s/%s container=%q: %d events, previous logs=%v",
+		a.Namespace, a.Pod, container, len(events), prevLogs != "")
+	if truncated {
+		sum += " (truncated)"
+	}
+	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
+}
+
+// suppress unused imports
+var _ schema.GroupVersionResource
