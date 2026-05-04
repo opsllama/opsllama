@@ -145,6 +145,20 @@ func (TopPodsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 // Execute runs the tool and returns an envelope.
 func (TopPodsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(TopPodsArgs)
+
+	// The pod metrics API is namespaced; an empty namespace produces an
+	// invalid request path. Default to the run-level namespace if set.
+	if a.Namespace == "" {
+		a.Namespace = deps.Target.Namespace
+	}
+	if a.Namespace == "" {
+		return tools.Envelope{
+			Outcome: tools.OutcomeInvalidArgs,
+			Summary: "namespace is required for pod metrics; pass namespace or set --namespace",
+			Error:   "namespace must not be empty",
+		}, nil
+	}
+
 	avail, err := metricsAvailable(ctx, deps)
 	if err != nil {
 		return tools.Envelope{}, err
