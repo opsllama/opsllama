@@ -96,7 +96,11 @@ type Nop struct{}
 
 // Emit discards the audit event. Nop exists so callers can depend on
 // audit.Emitter without nil checks when auditing is disabled (e.g. in tests).
-func (Nop) Emit(_ Event) {}
+//
+//nolint:gocritic // intentional no-op; do not collapse the body.
+func (Nop) Emit(_ Event) {
+	// Intentionally empty: events are dropped when auditing is disabled.
+}
 
 // Close is a no-op and always returns nil.
 func (Nop) Close() error { return nil }

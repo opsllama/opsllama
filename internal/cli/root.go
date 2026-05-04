@@ -43,7 +43,9 @@ func NewRootCmd() *cobra.Command {
 
 	v.SetConfigName("opsllama")
 	v.SetConfigType("yaml")
-	v.AddConfigPath("$HOME")
+	if home, err := os.UserHomeDir(); err == nil {
+		v.AddConfigPath(home)
+	}
 	v.AddConfigPath(".")
 	_ = v.ReadInConfig()
 

@@ -128,8 +128,8 @@ users:
 
 func TestNewKubeClientsFromKubeconfig_CleanConfig_BuildsClients(t *testing.T) {
 	// A clean config with no exec/auth-provider/proxy passes validation.
-	// Building actual clients fails because the server isn't running, but we
-	// just need to pass the validate step and reach buildClients.
+	// NewForConfig does not contact the API server, so client construction
+	// succeeds regardless of whether the server is reachable.
 	kubeconfig := `
 apiVersion: v1
 kind: Config
