@@ -20,7 +20,7 @@ import (
 
 const (
 	eksClusterIDHeader = "x-k8s-aws-id"
-	eksTokenPrefix     = "k8s-aws-v1."
+	eksPresignScheme   = "k8s-aws-v1." // bearer scheme prefix for EKS presigned STS tokens
 )
 
 // KubeClients bundles the Kubernetes clientsets for a single cluster.
@@ -80,7 +80,7 @@ func getEKSToken(ctx context.Context, cfg aws.Config, clusterName string) (strin
 	if err != nil {
 		return "", fmt.Errorf("kube: presign EKS token for cluster %q: %w", clusterName, err)
 	}
-	return eksTokenPrefix + base64.RawURLEncoding.EncodeToString([]byte(req.URL)), nil
+	return eksPresignScheme + base64.RawURLEncoding.EncodeToString([]byte(req.URL)), nil
 }
 
 // NewKubeClientsFromKubeconfig builds Kubernetes clients from an existing

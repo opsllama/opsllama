@@ -76,6 +76,7 @@ const finalReportSchema = `{
       "type": ["array", "null"],
       "items": {
         "type": "object",
+        "additionalProperties": false,
         "required": ["tool","finding"],
         "properties": {
           "tool": {"type": "string"},

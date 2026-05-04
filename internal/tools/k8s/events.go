@@ -284,6 +284,15 @@ func (GetPodRestartEvidenceTool) Validate(raw json.RawMessage) (any, *tools.Enve
 	return a, nil
 }
 
+// restartEvidence is the Data payload returned by k8s_get_pod_restart_evidence.
+type restartEvidence struct {
+	PodStatus  podDetailView `json:"pod_status"`
+	Events     []eventEntry  `json:"events"`
+	PrevLogs   string        `json:"previous_logs,omitempty"`
+	LogsNote   string        `json:"logs_note,omitempty"`
+	EventsNote string        `json:"events_note,omitempty"`
+}
+
 // Execute runs the tool and returns an envelope.
 func (GetPodRestartEvidenceTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(GetPodRestartEvidenceArgs)
@@ -291,48 +300,97 @@ func (GetPodRestartEvidenceTool) Execute(ctx context.Context, args any, deps too
 	if err != nil {
 		return tools.TryMapKubeError(err)
 	}
-	container := a.Container
-	if container == "" && len(pod.Spec.Containers) > 0 {
-		container = pod.Spec.Containers[0].Name
-	}
-	events, _, evErr := getPodEvents(ctx, deps, a.Namespace, a.Pod, 20)
-	if evErr != nil && (errors.Is(evErr, context.Canceled) || errors.Is(evErr, context.DeadlineExceeded)) {
-		return tools.Envelope{}, evErr
+	container := resolveContainerName(pod, a.Container)
+
+	events, evErr, ctxErr := fetchEventsForRestartEvidence(ctx, deps, a.Namespace, a.Pod)
+	if ctxErr != nil {
+		return tools.Envelope{}, ctxErr
 	}
 
-	// Best-effort previous logs (100 lines max).
-	// Context cancellation/deadline is propagated immediately; other stream
-	// errors (e.g. container not restarted yet) are treated as best-effort.
-	var prevLogs string
+	prevLogs, ctxErr := fetchPreviousContainerLogs(ctx, deps, a.Namespace, a.Pod, container)
+	if ctxErr != nil {
+		return tools.Envelope{}, ctxErr
+	}
+
+	ev := buildRestartEvidence(pod, events, prevLogs, evErr)
+	data, truncated := tools.TruncateForModel(ev, deps.Limits.MaxToolBytes)
+	sum := fmt.Sprintf("Restart evidence for pod %s/%s container=%q: %d events, previous logs=%v",
+		a.Namespace, a.Pod, container, len(events), prevLogs != "")
+	if truncated {
+		sum += truncatedSuffix
+	}
+	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
+}
+
+// resolveContainerName returns the requested container, or the pod's first
+// container when none was specified. Returns "" if neither is available.
+func resolveContainerName(pod *corev1.Pod, requested string) string {
+	if requested != "" {
+		return requested
+	}
+	if len(pod.Spec.Containers) > 0 {
+		return pod.Spec.Containers[0].Name
+	}
+	return ""
+}
+
+// fetchEventsForRestartEvidence wraps getPodEvents and splits its error into
+// two channels: ctx errors (caller must propagate) vs. transport errors
+// (caller should fold into the response as a note).
+func fetchEventsForRestartEvidence(
+	ctx context.Context, deps tools.Deps, ns, pod string,
+) (events []eventEntry, transportErr, ctxErr error) {
+	events, _, err := getPodEvents(ctx, deps, ns, pod, 20)
+	if err == nil {
+		return events, nil, nil
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return nil, nil, err
+	}
+	return events, err, nil
+}
+
+// fetchPreviousContainerLogs returns bounded previous container logs on a
+// best-effort basis. The byte cap is deps.Limits.MaxLogBytes (fallback 64 KiB)
+// to keep the log slice within the overall MaxToolBytes budget once embedded
+// in the evidence struct. ctx errors are propagated; "no previous logs"
+// errors are folded into an empty string.
+func fetchPreviousContainerLogs(
+	ctx context.Context, deps tools.Deps, ns, pod, container string,
+) (string, error) {
+	maxBytes := deps.Limits.MaxLogBytes
+	if maxBytes <= 0 {
+		maxBytes = 64 * 1024
+	}
 	tailLines := int64(100)
-	logReq := deps.Kube.CoreV1().Pods(a.Namespace).GetLogs(a.Pod, &corev1.PodLogOptions{
+	logReq := deps.Kube.CoreV1().Pods(ns).GetLogs(pod, &corev1.PodLogOptions{
 		Container: container,
 		Previous:  true,
 		TailLines: &tailLines,
 	})
-	stream, lerr := logReq.Stream(ctx)
-	if lerr != nil {
-		if errors.Is(lerr, context.Canceled) || errors.Is(lerr, context.DeadlineExceeded) {
-			return tools.Envelope{}, lerr
+	stream, err := logReq.Stream(ctx)
+	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return "", err
 		}
-		// non-fatal: pod may not have a previous container yet
-	} else {
-		defer func() { _ = stream.Close() }()
-		data, rerr := io.ReadAll(io.LimitReader(stream, 64*1024))
-		if rerr != nil && (errors.Is(rerr, context.Canceled) || errors.Is(rerr, context.DeadlineExceeded)) {
-			return tools.Envelope{}, rerr
-		}
-		prevLogs = tools.ScrubRedact(string(data))
+		return "", nil // non-fatal: pod may not have a previous container yet
 	}
+	defer func() { _ = stream.Close() }()
 
-	type evidence struct {
-		PodStatus  podDetailView `json:"pod_status"`
-		Events     []eventEntry  `json:"events"`
-		PrevLogs   string        `json:"previous_logs,omitempty"`
-		LogsNote   string        `json:"logs_note,omitempty"`
-		EventsNote string        `json:"events_note,omitempty"`
+	data, err := io.ReadAll(io.LimitReader(stream, int64(maxBytes)))
+	if err != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
+		return "", err
 	}
-	ev := evidence{
+	return tools.ScrubRedact(string(data)), nil
+}
+
+// buildRestartEvidence assembles the final restartEvidence payload, attaching
+// human-readable notes when events couldn't be fetched or no previous logs
+// were available.
+func buildRestartEvidence(
+	pod *corev1.Pod, events []eventEntry, prevLogs string, evErr error,
+) restartEvidence {
+	ev := restartEvidence{
 		PodStatus: podDetail(pod),
 		Events:    events,
 		PrevLogs:  prevLogs,
@@ -343,11 +401,5 @@ func (GetPodRestartEvidenceTool) Execute(ctx context.Context, args any, deps too
 	if prevLogs == "" {
 		ev.LogsNote = "Previous container logs not available (pod may not have restarted yet, or logs have been garbage collected)."
 	}
-	data, truncated := tools.TruncateForModel(ev, deps.Limits.MaxToolBytes)
-	sum := fmt.Sprintf("Restart evidence for pod %s/%s container=%q: %d events, previous logs=%v",
-		a.Namespace, a.Pod, container, len(events), prevLogs != "")
-	if truncated {
-		sum += truncatedSuffix
-	}
-	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
+	return ev
 }
