@@ -36,13 +36,8 @@ if ($execMatches) {
     Write-Host "  ok - no forbidden exec/syscall usage found"
 }
 
-if (Get-Command golangci-lint -ErrorAction SilentlyContinue) {
-    Run golangci-lint, run, ./...
-} else { Write-Host "SKIP: golangci-lint not found" }
-
-if (Get-Command govulncheck -ErrorAction SilentlyContinue) {
-    Run govulncheck, ./...
-} else { Write-Host "SKIP: govulncheck not found" }
+Run go, tool, golangci-lint, run, ./...
+Run go, tool, govulncheck, ./...
 
 Pop-Location
 if ($fail) { Write-Host "FAILED"; throw "checks failed" }
