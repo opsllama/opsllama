@@ -153,7 +153,7 @@ metric tools return a clear "unavailable" result and the agent continues with ot
 ```bash
 go install github.com/devops-thiago/opsllama/cmd/opsllama@latest
 # or build from source:
-git clone <repo> && cd opsllama && go build -o opsllama ./cmd/opsllama
+git clone https://github.com/devops-thiago/opsllama && cd opsllama && go build -o opsllama ./cmd/opsllama
 ```
 
 ## Preflight checks
@@ -283,10 +283,16 @@ Telemetry is **off by default**. Set `--otel-endpoint` to an OTLP gRPC endpoint
 (e.g. `localhost:4317`) to enable traces and metrics. A local OpenTelemetry Collector,
 Grafana Alloy, or any OTLP-compatible backend works.
 
-The exporter uses plaintext gRPC for MVP (suitable for localhost/in-cluster collectors).
+The exporter uses plaintext gRPC (suitable for localhost/in-cluster collectors).
 Remote TLS endpoints should be fronted by a local collector proxy.
 
-**Spans emitted:**
+The OTel trace and metric providers are initialised at startup and flushed on exit.
+Full span and metric recording across the agent loop and tools is in progress — tracked in
+[#4](https://github.com/devops-thiago/opsllama/issues/4),
+[#5](https://github.com/devops-thiago/opsllama/issues/5), and
+[#6](https://github.com/devops-thiago/opsllama/issues/6).
+
+**Planned span hierarchy:**
 
 ```
 agent_run
@@ -295,13 +301,13 @@ agent_run
     └── tool_call.<name>  (tool.name, tool.outcome, tool.duration_ms, ...)
 ```
 
-**Metrics emitted:** `sre_agent.iterations`, `sre_agent.tool_calls{tool,outcome}`,
-`sre_agent.llm_calls{model,outcome}`, `sre_agent.breaker_trips{breaker}`,
-`sre_agent.budget_exhausted{budget}`, `sre_agent.tool_call_duration`,
-`sre_agent.llm_call_duration`, `sre_agent.tool_output_bytes`.
+**Planned metrics:** `opsllama.iterations`, `opsllama.tool_calls{tool,outcome}`,
+`opsllama.llm_calls{model,outcome}`, `opsllama.breaker_trips{breaker}`,
+`opsllama.budget_exhausted{budget}`, `opsllama.tool_call_duration`,
+`opsllama.llm_call_duration`, `opsllama.tool_output_bytes`.
 
-Span attributes, metric labels, and log fields never carry raw prompts, raw model output,
-raw tool arguments, log bodies, AWS account IDs, bearer tokens, or secret env vars.
+When implemented, span attributes, metric labels, and log fields will never carry raw prompts,
+raw model output, raw tool arguments, log bodies, AWS account IDs, bearer tokens, or secret env vars.
 
 ## Output statuses
 
@@ -372,3 +378,17 @@ go vet ./...
 **Safety constraint**: all tools must use typed Go SDK clients. No `os/exec`, no shell, no
 kubeconfig exec plugins, no free-form command/script/URL/path fields accepted from the model.
 The CI `forbidigo` and grep gates enforce this automatically.
+
+## Contributing
+
+Contributions are welcome. Please open an issue before starting significant work so the approach
+can be discussed. All PRs must pass `bash scripts/check.sh` (or `pwsh scripts/check.ps1` on
+Windows) and maintain test coverage above 80% on agent/tools/guard packages.
+
+The [no-exec safety constraint](#adding-a-new-tool) is non-negotiable — any PR that introduces
+`os/exec`, shell invocation, kubeconfig exec plugins, or a free-form command/URL/path field
+accepted from the model will be rejected.
+
+## License
+
+Apache 2.0 — see [LICENSE](LICENSE).

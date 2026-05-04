@@ -35,7 +35,7 @@ func (ListClustersTool) Execute(ctx context.Context, _ any, deps tools.Deps) (to
 	if deps.AWS == nil {
 		return tools.Envelope{
 			Outcome:   tools.OutcomeError,
-			Summary:   "eks_list_clusters requires --cluster/--region flags; no AWS client is configured",
+			Summary:   "eks_list_clusters requires --region; no AWS client is configured",
 			Retryable: false,
 		}, nil
 	}
