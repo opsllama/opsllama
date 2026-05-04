@@ -128,6 +128,9 @@ func (TopPodsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	if err := json.Unmarshal(raw, &a); err != nil {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: invalidJSONSummary, Error: err.Error()}
 	}
+	if len(a.Namespace) > 253 {
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "namespace must be ≤253 characters"}
+	}
 	if a.Limit <= 0 {
 		a.Limit = 50
 	}

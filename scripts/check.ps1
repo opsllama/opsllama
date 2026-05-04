@@ -21,7 +21,17 @@ Run go, test, "-race",
     github.com/devops-thiago/opsllama/internal/guard,
     github.com/devops-thiago/opsllama/internal/audit
 
-Run go, mod, verify
+Run go, mod, tidy
+Write-Host "==> go mod verify"
+& go mod verify
+if ($LASTEXITCODE -ne 0) { $script:fail = $true }
+$tidyDiff = & git diff go.mod go.sum
+if ($tidyDiff) {
+    Write-Host "ERROR: go.mod or go.sum changed after 'go mod tidy'; commit the updated files"
+    $script:fail = $true
+} else {
+    Write-Host "  ok - go.mod and go.sum are tidy"
+}
 
 # Safety gate: no os/exec or syscall.Exec in tool/agent packages
 Write-Host "==> checking for forbidden exec usage in internal/tools and internal/agent"
