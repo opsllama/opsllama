@@ -213,28 +213,95 @@ or via `~/.opsllama.yaml` / `./opsllama.yaml`.
 
 Precedence: **CLI flag → env var → config file → compiled default**.
 
+### Model & connectivity
+
 | Flag | Env | Default |
 |------|-----|---------|
 | `--model` | `OPSLLAMA_MODEL` | `qwen3.6:35b` |
 | `--ollama-host` | `OPSLLAMA_OLLAMA_HOST` | `http://localhost:11434` |
+| `--enable-thinking` | `OPSLLAMA_ENABLE_THINKING` | `false` |
+
+### Target
+
+| Flag | Env | Default |
+|------|-----|---------|
 | `--cluster` | `OPSLLAMA_CLUSTER` | — |
 | `--region` | `OPSLLAMA_REGION` | — |
 | `--profile` | `OPSLLAMA_PROFILE` | — |
+| `--kubeconfig` | `OPSLLAMA_KUBECONFIG` | `~/.kube/config` |
+| `--context` | `OPSLLAMA_CONTEXT` | current context |
 | `--namespace` | `OPSLLAMA_NAMESPACE` | (all) |
-| `--enable-rollout-restart` | `OPSLLAMA_ENABLE_ROLLOUT_RESTART` | `false` |
-| `--max-iterations` | `OPSLLAMA_MAX_ITERATIONS` | `30` |
-| `--max-tool-calls` | `OPSLLAMA_MAX_TOOL_CALLS` | `60` |
-| `--max-duration` | `OPSLLAMA_MAX_DURATION` | `15m` |
-| `--log-format` | `OPSLLAMA_LOG_FORMAT` | `json` |
-| `--otel-endpoint` | `OPSLLAMA_OTEL_ENDPOINT` | — |
+| `--workload-kind` | `OPSLLAMA_WORKLOAD_KIND` | — |
+| `--workload` | `OPSLLAMA_WORKLOAD` | — |
+| `--pod` | `OPSLLAMA_POD` | — |
+| `--selector` | `OPSLLAMA_SELECTOR` | — |
+
+`--cluster` and `--kubeconfig`/`--context` are mutually exclusive. Use `--cluster` for EKS
+and `--kubeconfig` for any other cluster.
 
 ### Capability gates
+
+| Flag | Env | Default |
+|------|-----|---------|
+| `--enable-rollout-restart` | `OPSLLAMA_ENABLE_ROLLOUT_RESTART` | `false` |
 
 `--enable-rollout-restart` — off by default. Opt in to register the
 `k8s_rollout_restart` and `k8s_watch_rollout_status` tools and allow the
 agent to trigger rolling restarts. Requires the recovery RBAC role described
 above and should only be enabled when you have reviewed the RBAC and are
 comfortable with the agent autonomously restarting workloads.
+
+### Output
+
+| Flag | Env | Default |
+|------|-----|---------|
+| `--json` | `OPSLLAMA_JSON` | `false` |
+| `--audit-file` | `OPSLLAMA_AUDIT_FILE` | — |
+| `--log-format` | `OPSLLAMA_LOG_FORMAT` | `json` |
+
+### Run budgets
+
+All budgets default to safe values for an interactive run. Override only when you have a
+specific need (e.g. `--max-duration 30m` for very large namespaces).
+
+| Flag | Env | Default |
+|------|-----|---------|
+| `--max-iterations` | `OPSLLAMA_MAX_ITERATIONS` | `30` |
+| `--max-tool-calls` | `OPSLLAMA_MAX_TOOL_CALLS` | `60` |
+| `--max-repeated-calls` | `OPSLLAMA_MAX_REPEATED_CALLS` | `3` |
+| `--max-duration` | `OPSLLAMA_MAX_DURATION` | `15m` |
+| `--max-tool-bytes` | `OPSLLAMA_MAX_TOOL_BYTES` | `524288` (512 KB) |
+| `--max-context-tokens` | `OPSLLAMA_MAX_CONTEXT_TOKENS` | `180000` |
+
+### Observability
+
+| Flag | Env | Default |
+|------|-----|---------|
+| `--otel-endpoint` | `OPSLLAMA_OTEL_ENDPOINT` | — |
+
+Telemetry is **off by default**. Set `--otel-endpoint` to an OTLP gRPC endpoint
+(e.g. `localhost:4317`) to enable traces and metrics. A local OpenTelemetry Collector,
+Grafana Alloy, or any OTLP-compatible backend works.
+
+The exporter uses plaintext gRPC for MVP (suitable for localhost/in-cluster collectors).
+Remote TLS endpoints should be fronted by a local collector proxy.
+
+**Spans emitted:**
+
+```
+agent_run
+└── iteration.N
+    ├── llm_call          (gen_ai.* attributes per OTel GenAI conventions)
+    └── tool_call.<name>  (tool.name, tool.outcome, tool.duration_ms, ...)
+```
+
+**Metrics emitted:** `sre_agent.iterations`, `sre_agent.tool_calls{tool,outcome}`,
+`sre_agent.llm_calls{model,outcome}`, `sre_agent.breaker_trips{breaker}`,
+`sre_agent.budget_exhausted{budget}`, `sre_agent.tool_call_duration`,
+`sre_agent.llm_call_duration`, `sre_agent.tool_output_bytes`.
+
+Span attributes, metric labels, and log fields never carry raw prompts, raw model output,
+raw tool arguments, log bodies, AWS account IDs, bearer tokens, or secret env vars.
 
 ## Output statuses
 
@@ -261,3 +328,47 @@ known failure patterns was found within the inspected scope and time window.
 - kubeconfig `exec` plugins, `auth-provider` entries, and unknown `proxy-url` values are rejected.
 - Out-of-scope actions (scale, delete pod, image patch, config patch, HPA, cordon, drain) are
   explicitly not implemented. The agent will say so rather than hallucinate a capability.
+
+## Development
+
+### Prerequisites
+
+```bash
+go version   # 1.26+ required
+```
+
+### Build & test
+
+```bash
+# Build
+go build -o opsllama ./cmd/opsllama
+
+# Run all checks (fmt, vet, test, lint, govulncheck)
+bash scripts/check.sh
+
+# Run tests only
+go test ./...
+
+# Run tests with race detector (agent/guard/audit)
+go test -race ./internal/agent/... ./internal/guard/... ./internal/audit/...
+
+# Run formatter
+go fmt ./...
+
+# Run vet
+go vet ./...
+```
+
+### Adding a new tool
+
+1. Create `internal/tools/<provider>/<tool>.go` implementing the `tools.Tool` interface
+2. Add a circuit breaker entry in `internal/guard/breakers.go`
+3. Add the SDK client interface to `tools.Deps` and wire up in `internal/clients/`
+4. Register the tool in `internal/cli/root.go` (`buildToolRegistry`)
+5. Write unit tests using fake clients covering: invalid args, not found, RBAC denied,
+   transient error, breaker open, truncation, and happy path
+6. Update the system prompt in `internal/prompt/prompt.go` if needed
+
+**Safety constraint**: all tools must use typed Go SDK clients. No `os/exec`, no shell, no
+kubeconfig exec plugins, no free-form command/script/URL/path fields accepted from the model.
+The CI `forbidigo` and grep gates enforce this automatically.
