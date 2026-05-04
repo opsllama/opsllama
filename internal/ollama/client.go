@@ -21,8 +21,8 @@ type Client struct {
 
 // Options configures the Ollama client.
 type Options struct {
-	// EnableThinking controls whether thinking is enabled for tool-driven turns.
-	// Per MVP default: thinking is off for tool turns, on for the final synthesis turn.
+	// EnableThinkingAllTurns controls whether thinking is enabled for tool-driven turns.
+	// When false (default), thinking is enabled only on the final synthesis turn.
 	EnableThinkingAllTurns bool
 }
 
@@ -82,7 +82,6 @@ func (c *Client) Chat(ctx context.Context, msgs []ollamaapi.Message, reg *tools.
 		Stream:   boolPtr(true),
 	}
 
-	// Disable thinking for tool-driven turns unless overridden
 	thinkingOn := isFinalTurn || c.opts.EnableThinkingAllTurns
 	if !thinkingOn {
 		req.Options = map[string]any{"think": false}

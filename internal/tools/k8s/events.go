@@ -26,8 +26,6 @@ type eventEntry struct {
 	LastTime  *time.Time `json:"last_time,omitempty"`
 }
 
-// ─── k8s_get_pod_events ──────────────────────────────────────────────────────
-
 // GetPodEventsArgs holds the arguments for the k8s_get_pod_events tool.
 type GetPodEventsArgs struct {
 	Namespace string `json:"namespace"`
@@ -96,7 +94,6 @@ func (GetPodEventsTool) Execute(ctx context.Context, args any, deps tools.Deps) 
 // getPodEvents tries events.k8s.io/v1 first, falls back to core v1.
 // Returns the last error when both APIs fail.
 func getPodEvents(ctx context.Context, deps tools.Deps, ns, pod string, limit int) ([]eventEntry, string, error) {
-	// Prefer modern events API
 	fieldSel := fmt.Sprintf("regarding.kind=Pod,regarding.name=%s", pod)
 	evList, err := deps.Kube.EventsV1().Events(ns).List(ctx, metav1.ListOptions{
 		FieldSelector: fieldSel,
@@ -109,7 +106,6 @@ func getPodEvents(ctx context.Context, deps tools.Deps, ns, pod string, limit in
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return nil, "unavailable", err
 	}
-	// Fall back to core events
 	coreSel := fmt.Sprintf("involvedObject.kind=Pod,involvedObject.name=%s", pod)
 	coreList, err2 := deps.Kube.CoreV1().Events(ns).List(ctx, metav1.ListOptions{
 		FieldSelector: coreSel,
@@ -173,8 +169,6 @@ func coreEventsToEntries(items []corev1.Event, limit int) []eventEntry {
 	return out
 }
 
-// ─── k8s_list_warning_events ─────────────────────────────────────────────────
-
 // ListWarningEventsArgs holds the arguments for the k8s_list_warning_events tool.
 type ListWarningEventsArgs struct {
 	Namespace string `json:"namespace"`
@@ -237,8 +231,6 @@ func (ListWarningEventsTool) Execute(ctx context.Context, args any, deps tools.D
 	}
 	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
 }
-
-// ─── k8s_get_pod_restart_evidence ────────────────────────────────────────────
 
 // GetPodRestartEvidenceArgs holds the arguments for the k8s_get_pod_restart_evidence tool.
 type GetPodRestartEvidenceArgs struct {

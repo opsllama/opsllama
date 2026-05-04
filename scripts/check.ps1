@@ -16,7 +16,7 @@ Push-Location $root
 Run go, fmt, ./...
 Run go, vet, ./...
 Run go, test, ./...
-Run go, test, -race,
+Run go, test, "-race",
     github.com/devops-thiago/opsllama/internal/agent,
     github.com/devops-thiago/opsllama/internal/guard,
     github.com/devops-thiago/opsllama/internal/audit
@@ -25,8 +25,9 @@ Run go, mod, verify
 
 # Safety gate: no os/exec or syscall.Exec in tool/agent packages
 Write-Host "==> checking for forbidden exec usage in internal/tools and internal/agent"
-$execMatches = Select-String -Path "$root\internal\tools\*","$root\internal\agent\*" `
-    -Pattern '"os/exec"|syscall\.Exec|syscall\.ForkExec' -Recurse -ErrorAction SilentlyContinue
+$execMatches = Get-ChildItem -Path "$root/internal/tools","$root/internal/agent" `
+    -Filter "*.go" -Recurse -ErrorAction SilentlyContinue |
+    Select-String -Pattern '"os/exec"|syscall\.Exec|syscall\.ForkExec'
 if ($execMatches) {
     Write-Host "ERROR: forbidden exec/syscall usage found in tool or agent packages"
     $execMatches | ForEach-Object { Write-Host "  $_" }

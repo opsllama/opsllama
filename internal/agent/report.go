@@ -104,7 +104,6 @@ const finalReportSchema = `{
 }`
 
 // compiledSchema is the compiled JSON Schema for final_report validation.
-// It is initialised once at package load time.
 var compiledSchema *jsonschema.Schema
 
 func init() {
@@ -127,18 +126,15 @@ func init() {
 // validateFinalReport deserialises and validates a raw JSON final_report using
 // the compiled JSON Schema. Returns the typed report or a descriptive error.
 func validateFinalReport(raw json.RawMessage) (FinalReport, error) {
-	// Step 1: unmarshal to any for schema validation.
 	var v any
 	if err := json.Unmarshal(raw, &v); err != nil {
 		return FinalReport{}, fmt.Errorf("final_report: invalid JSON: %w", err)
 	}
 
-	// Step 2: schema validation.
 	if err := compiledSchema.Validate(v); err != nil {
 		return FinalReport{}, fmt.Errorf("final_report validation: %w", err)
 	}
 
-	// Step 3: unmarshal into the typed struct.
 	var r FinalReport
 	if err := json.Unmarshal(raw, &r); err != nil {
 		return FinalReport{}, fmt.Errorf("final_report: struct decode: %w", err)

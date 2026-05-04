@@ -70,7 +70,6 @@ func (Tool) Execute(ctx context.Context, _ any, deps tools.Deps) (tools.Envelope
 		result.Source = "kubeconfig"
 	}
 
-	// Probe Kubernetes API server version.
 	if deps.Kube != nil {
 		ver, err := deps.Kube.Discovery().ServerVersion()
 		if err == nil && ver != nil {
@@ -78,7 +77,6 @@ func (Tool) Execute(ctx context.Context, _ any, deps tools.Deps) (tools.Envelope
 		}
 	}
 
-	// Probe metrics availability and cache it.
 	if deps.Metrics != nil {
 		_, err := deps.Metrics.MetricsV1beta1().NodeMetricses().List(ctx, metav1.ListOptions{Limit: 1})
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {

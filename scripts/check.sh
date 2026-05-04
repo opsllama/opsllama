@@ -4,10 +4,10 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 GO="${GO:-go}"
 # golangci-lint and govulncheck are pinned via the `tool` directive in go.mod,
 # so we invoke them through `go tool` to get lock-file-verified versions.
-# Override the GOLANGCI / GOVULN arrays to point at separately-installed
-# binaries if needed (e.g. `GOLANGCI=(golangci-lint)`).
-GOLANGCI=(${GOLANGCI:-"$GO" tool golangci-lint})
-GOVULN=(${GOVULN:-"$GO" tool govulncheck})
+# Set GOLANGCI or GOVULN before invoking this script to override the binary
+# (e.g. GOLANGCI=(golangci-lint) bash scripts/check.sh).
+if [[ -z "${GOLANGCI+x}" ]]; then GOLANGCI=("$GO" tool golangci-lint); fi
+if [[ -z "${GOVULN+x}" ]]; then GOVULN=("$GO" tool govulncheck); fi
 FAIL=0
 
 run() { echo "==> $*"; "$@" || FAIL=1; return 0; }

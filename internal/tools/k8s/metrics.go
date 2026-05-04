@@ -39,7 +39,6 @@ func metricsAvailable(ctx context.Context, deps tools.Deps) (bool, error) {
 	if deps.State != nil && deps.State.MetricsAvailable != nil {
 		return *deps.State.MetricsAvailable, nil
 	}
-	// Best-effort probe: list node metrics
 	_, err := deps.Metrics.MetricsV1beta1().NodeMetricses().List(ctx, metav1.ListOptions{Limit: 1})
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return false, err
@@ -50,8 +49,6 @@ func metricsAvailable(ctx context.Context, deps tools.Deps) (bool, error) {
 	}
 	return v, nil
 }
-
-// ─── k8s_top_nodes ───────────────────────────────────────────────────────────
 
 // TopNodesTool implements tools.Tool for k8s_top_nodes.
 type TopNodesTool struct{}
@@ -102,8 +99,6 @@ func (TopNodesTool) Execute(ctx context.Context, _ any, deps tools.Deps) (tools.
 	}
 	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
 }
-
-// ─── k8s_top_pods ────────────────────────────────────────────────────────────
 
 // TopPodsArgs holds the arguments for the k8s_top_pods tool.
 type TopPodsArgs struct {

@@ -20,8 +20,8 @@ func (FinalReportTool) Description() string {
 }
 
 // Schema returns the JSON Schema for the tool's arguments.
-// This schema is intentionally kept in sync with finalReportSchema in report.go
-// so the model receives accurate constraints when forming the call.
+// Must stay in sync with finalReportSchema in report.go so the tool schema
+// presented to the model matches the harness-side validation.
 func (FinalReportTool) Schema() json.RawMessage {
 	return json.RawMessage(`{
 		"type": "object",

@@ -11,8 +11,6 @@ import (
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
-// ─── eks_list_clusters ────────────────────────────────────────────────────────
-
 // ListClustersTool implements tools.Tool for eks_list_clusters.
 type ListClustersTool struct{}
 
@@ -65,8 +63,6 @@ func (ListClustersTool) Execute(ctx context.Context, _ any, deps tools.Deps) (to
 		Truncated: truncated,
 	}, nil
 }
-
-// ─── eks_describe_cluster ─────────────────────────────────────────────────────
 
 // DescribeClusterArgs holds the arguments for the eks_describe_cluster tool.
 type DescribeClusterArgs struct {

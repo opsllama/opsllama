@@ -13,8 +13,6 @@ import (
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
-// ─── k8s_list_unhealthy_pods ─────────────────────────────────────────────────
-
 // ListUnhealthyPodsArgs holds the arguments for the k8s_list_unhealthy_pods tool.
 type ListUnhealthyPodsArgs struct {
 	Namespace string `json:"namespace"`
@@ -84,8 +82,6 @@ func (t ListUnhealthyPodsTool) Execute(ctx context.Context, args any, deps tools
 	}
 	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sumText, Data: data, Truncated: truncated}, nil
 }
-
-// ─── k8s_list_restarted_pods ─────────────────────────────────────────────────
 
 // ListRestartedPodsArgs holds the arguments for the k8s_list_restarted_pods tool.
 type ListRestartedPodsArgs struct {
@@ -228,8 +224,6 @@ func lastTerminationFields(cs corev1.ContainerStatus) (reason, message string, e
 	return t.Reason, t.Message, t.ExitCode, &ft
 }
 
-// ─── k8s_get_pod ─────────────────────────────────────────────────────────────
-
 // GetPodArgs holds the arguments for the k8s_get_pod tool.
 type GetPodArgs struct {
 	Namespace string `json:"namespace"`
@@ -278,8 +272,6 @@ func (GetPodTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools
 		Data:    json.RawMessage(data),
 	}, nil
 }
-
-// ─── k8s_get_pod_logs ────────────────────────────────────────────────────────
 
 // GetPodLogsArgs holds the arguments for the k8s_get_pod_logs tool.
 type GetPodLogsArgs struct {
@@ -381,8 +373,6 @@ func (GetPodLogsTool) Execute(ctx context.Context, args any, deps tools.Deps) (t
 	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: json.RawMessage(data), Truncated: truncated}, nil
 }
 
-// ─── helpers ─────────────────────────────────────────────────────────────────
-
 type podSummary struct {
 	Namespace  string           `json:"namespace"`
 	Name       string           `json:"name"`
@@ -413,7 +403,6 @@ type restartedContainer struct {
 func podHealthSummary(p *corev1.Pod) *podSummary {
 	switch p.Status.Phase {
 	case corev1.PodRunning, corev1.PodSucceeded, corev1.PodFailed, corev1.PodPending:
-		// proceed to container check
 	case corev1.PodUnknown:
 		// Unknown is unhealthy — report it immediately without a container check.
 		return &podSummary{

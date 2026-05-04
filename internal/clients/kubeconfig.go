@@ -84,8 +84,8 @@ func getEKSToken(ctx context.Context, cfg aws.Config, clusterName string) (strin
 }
 
 // NewKubeClientsFromKubeconfig builds Kubernetes clients from an existing
-// kubeconfig, enforcing MVP safety rules: no exec plugins, no auth-provider,
-// no unknown proxy-url.
+// kubeconfig, enforcing safety rules: no exec plugins, no auth-provider,
+// no proxy-url.
 func NewKubeClientsFromKubeconfig(kubeconfigPath, contextName string) (*KubeClients, error) {
 	loader := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(
 		&clientcmd.ClientConfigLoadingRules{ExplicitPath: kubeconfigPath},
@@ -120,7 +120,7 @@ func validateKubeconfig(cfg *clientcmdapi.Config) error {
 	}
 	for name, cluster := range cfg.Clusters {
 		if cluster.ProxyURL != "" {
-			return fmt.Errorf("kube: cluster %q specifies proxy-url which is not allowed in MVP; remove it or use direct access", name)
+			return fmt.Errorf("kube: cluster %q specifies proxy-url which is not supported; remove it or use direct access", name)
 		}
 	}
 	return nil

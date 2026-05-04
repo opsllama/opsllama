@@ -27,8 +27,6 @@ const (
 	mimeJSON          = "application/json"
 )
 
-// ─── slog capture ────────────────────────────────────────────────────────────
-
 // LogRecord is a captured slog record.
 type LogRecord struct {
 	Level   slog.Level
@@ -101,8 +99,6 @@ func NewCaptureLogger() (*slog.Logger, *CaptureHandler) {
 	return slog.New(h), h
 }
 
-// ─── audit capture ───────────────────────────────────────────────────────────
-
 // CaptureAudit implements audit.Emitter and stores emitted events.
 type CaptureAudit struct {
 	mu     sync.Mutex
@@ -115,8 +111,6 @@ func (a *CaptureAudit) Emit(ev audit.Event) {
 	a.Events = append(a.Events, ev)
 	a.mu.Unlock()
 }
-
-// ─── OTel in-memory readers ──────────────────────────────────────────────────
 
 // NewInMemorySpanExporter returns a span exporter that stores spans in memory.
 func NewInMemorySpanExporter() *tracetest.InMemoryExporter {
@@ -161,8 +155,6 @@ func MinimalDeps(t *testing.T) tools.Deps {
 		Logger:  logger,
 	}
 }
-
-// ─── fake Ollama HTTP server ─────────────────────────────────────────────────
 
 // OllamaTurn describes one fake model response.
 type OllamaTurn struct {
@@ -232,7 +224,6 @@ func NewFakeOllamaServer(t *testing.T, turns []OllamaTurn) *FakeOllamaServer {
 
 		w.Header().Set(headerContentType, "application/x-ndjson")
 
-		// Build the message
 		msg := map[string]any{
 			"role":    "assistant",
 			"content": turn.Content,
@@ -250,7 +241,6 @@ func NewFakeOllamaServer(t *testing.T, turns []OllamaTurn) *FakeOllamaServer {
 			msg["tool_calls"] = tcs
 		}
 
-		// Write a single streaming chunk + done
 		chunk := map[string]any{
 			"model":   "test-model",
 			"message": msg,

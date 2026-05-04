@@ -14,8 +14,6 @@ import (
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
-// ─── k8s_rollout_restart ─────────────────────────────────────────────────────
-
 // RolloutRestartArgs holds the arguments for the k8s_rollout_restart tool.
 type RolloutRestartArgs struct {
 	Namespace string `json:"namespace"`
@@ -127,8 +125,6 @@ func (RolloutRestartTool) Execute(ctx context.Context, args any, deps tools.Deps
 	return env, nil
 }
 
-// ─── k8s_watch_rollout_status ────────────────────────────────────────────────
-
 // WatchRolloutStatusArgs holds the arguments for the k8s_watch_rollout_status tool.
 type WatchRolloutStatusArgs struct {
 	Namespace        string `json:"namespace"`
@@ -202,9 +198,8 @@ func (WatchRolloutStatusTool) Validate(raw json.RawMessage) (any, *tools.Envelop
 func (WatchRolloutStatusTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(WatchRolloutStatusArgs)
 	deadline := deps.Clock.Now().Add(time.Duration(a.TimeoutSecs) * time.Second)
-	// The ticker uses time.NewTicker (real wall-clock time). deps.Clock.Now() is
-	// used only to compare against the deadline; abstracting the ticker itself
-	// would require a richer Clock interface and is deferred to a future refactor.
+	// time.NewTicker uses real wall-clock time; deps.Clock.Now() is used only
+	// to evaluate the deadline so tests can control timeout behaviour.
 	ticker := time.NewTicker(time.Duration(a.PollIntervalSecs) * time.Second)
 	defer ticker.Stop()
 	for {

@@ -18,8 +18,8 @@ const (
 // Envelope is the shared result type returned by every tool.
 // Use status (reserved) only in final_report; use Outcome here.
 // When Truncated is true, Summary must describe what was elided.
-// OperationID and NextPollAfter are omitted from JSON output in the
-// synchronous MVP (omitempty); they are reserved for future async operations.
+// OperationID and NextPollAfter are omitted from JSON output (omitempty)
+// and reserved for future async operations.
 type Envelope struct {
 	Outcome       Outcome         `json:"outcome"`
 	Summary       string          `json:"summary"`

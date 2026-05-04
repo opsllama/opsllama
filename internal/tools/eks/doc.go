@@ -1,2 +1,2 @@
-// Package eks is part of the opsllama project.
+// Package eks implements tools for listing and describing AWS EKS clusters.
 package eks

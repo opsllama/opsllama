@@ -16,12 +16,10 @@ const DefaultModel = "qwen3.6:35b"
 // Config holds the full resolved runtime configuration for a run.
 // Precedence: CLI flag → environment variable → config file → compiled default.
 type Config struct {
-	// Ollama
 	Model          string
 	OllamaHost     string
 	EnableThinking bool
 
-	// Target
 	Cluster      string
 	Region       string
 	Profile      string
@@ -34,12 +32,10 @@ type Config struct {
 	// Capability gates (disabled by default; require explicit opt-in)
 	EnableRolloutRestart bool
 
-	// Output
 	JSONOutput bool
 	AuditFile  string
 	LogFormat  string // "json" (default) or "text"
 
-	// Budgets
 	Budget guard.BudgetConfig
 }
 

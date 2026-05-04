@@ -74,12 +74,10 @@ Example:
 func registerFlags(root *cobra.Command) {
 	f := root.Flags()
 
-	// Ollama
 	f.String("model", config.DefaultModel, "Ollama model name")
 	f.String("ollama-host", "http://localhost:11434", "Ollama server URL")
 	f.Bool("enable-thinking", false, "Enable thinking for all turns (default: off for tool turns, on for final)")
 
-	// Target — EKS or kubeconfig
 	f.String("cluster", "", "EKS cluster name")
 	f.String("region", "", "AWS region")
 	f.String("profile", "", "AWS profile")
@@ -91,18 +89,14 @@ func registerFlags(root *cobra.Command) {
 	f.String("pod", "", "Pod name")
 	f.String("selector", "", "Label selector")
 
-	// Capability gates
 	f.Bool("enable-rollout-restart", false, "Enable the k8s_rollout_restart and k8s_watch_rollout_status tools (off by default)")
 
-	// Output
 	f.Bool("json", false, "Output final report as JSON")
 	f.String("audit-file", "", "Optional JSONL audit file path (also written to stderr)")
 	f.String("log-format", "json", "Log format: json or text")
 
-	// Telemetry
 	f.String("otel-endpoint", "", "OTLP gRPC endpoint for traces and metrics (e.g. localhost:4317)")
 
-	// Budget overrides
 	f.Int("max-iterations", 0, "Max agent loop iterations (0 = default)")
 	f.Int("max-tool-calls", 0, "Max total tool calls (0 = default)")
 	f.Int("max-repeated-calls", 0, "Max repeated equivalent calls before breaker opens (0 = default)")

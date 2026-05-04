@@ -460,7 +460,6 @@ func executeTool(ctx context.Context, name string, raw json.RawMessage, reg *too
 
 	env, err := t.Execute(ctx, parsed, deps)
 	if err != nil {
-		// Propagate context errors so the loop exits immediately.
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return tools.Envelope{}, err
 		}

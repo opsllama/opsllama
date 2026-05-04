@@ -10,8 +10,6 @@ import (
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
-// ─── k8s_get_workload_status ─────────────────────────────────────────────────
-
 // GetWorkloadStatusArgs holds the arguments for the k8s_get_workload_status tool.
 type GetWorkloadStatusArgs struct {
 	Namespace string `json:"namespace"`

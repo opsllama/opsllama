@@ -94,14 +94,9 @@ type Emitter interface {
 // Nop is a no-op writer for tests.
 type Nop struct{}
 
-// Emit discards the audit event.
-//
-// Nop intentionally drops events; it exists so production code can depend on
-// audit.Emitter without nil-checks when callers (e.g. tests) want to disable
-// auditing entirely.
-func (Nop) Emit(_ Event) {
-	// intentionally empty: see method doc.
-}
+// Emit discards the audit event. Nop exists so callers can depend on
+// audit.Emitter without nil checks when auditing is disabled (e.g. in tests).
+func (Nop) Emit(_ Event) {}
 
 // Close is a no-op and always returns nil.
 func (Nop) Close() error { return nil }
