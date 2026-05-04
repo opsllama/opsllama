@@ -55,6 +55,9 @@ func (RolloutRestartTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	if a.Namespace == "" || a.Name == "" {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "namespace and name are required"}
 	}
+	if len(a.Namespace) > 253 || len(a.Name) > 253 {
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "namespace and name must be ≤253 characters"}
+	}
 	switch a.Kind {
 	case "Deployment", "DaemonSet", "StatefulSet":
 	default:
