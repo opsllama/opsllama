@@ -160,7 +160,8 @@ users:
 
 func TestNewKubeClientsFromEKS_NilEndpoint_ReturnsError(t *testing.T) {
 	// Cluster with nil endpoint → returns an error about missing endpoint.
-	_, err := clients.NewKubeClientsFromEKS(context.Background(), &eksTypes.Cluster{}, nil)
+	fakeAWS := &clients.AWSClients{}
+	_, err := clients.NewKubeClientsFromEKS(context.Background(), &eksTypes.Cluster{}, fakeAWS)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "missing endpoint")
 }
@@ -168,7 +169,8 @@ func TestNewKubeClientsFromEKS_NilEndpoint_ReturnsError(t *testing.T) {
 func TestNewKubeClientsFromEKS_NamedCluster_NilEndpoint_ReturnsError(t *testing.T) {
 	// Cluster with a non-nil Name but nil Endpoint → exercises safeStr(name) non-nil path.
 	name := "my-cluster"
-	_, err := clients.NewKubeClientsFromEKS(context.Background(), &eksTypes.Cluster{Name: &name}, nil)
+	fakeAWS := &clients.AWSClients{}
+	_, err := clients.NewKubeClientsFromEKS(context.Background(), &eksTypes.Cluster{Name: &name}, fakeAWS)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "my-cluster")
 	assert.Contains(t, err.Error(), "missing endpoint")
@@ -179,10 +181,11 @@ func TestNewKubeClientsFromEKS_InvalidBase64CA_ReturnsError(t *testing.T) {
 	// → exercises the CA decode error path.
 	endpoint := "https://test.example.com"
 	badCA := "!!not-valid-base64!!"
+	fakeAWS := &clients.AWSClients{}
 	_, err := clients.NewKubeClientsFromEKS(context.Background(), &eksTypes.Cluster{
 		Endpoint:             &endpoint,
 		CertificateAuthority: &eksTypes.Certificate{Data: &badCA},
-	}, nil)
+	}, fakeAWS)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "decode CA")
 }

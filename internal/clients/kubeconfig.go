@@ -5,8 +5,10 @@ import (
 	"encoding/base64"
 	"fmt"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
 	eksTypes "github.com/aws/aws-sdk-go-v2/service/eks/types"
-	ekstoken "sigs.k8s.io/aws-iam-authenticator/pkg/token"
+	"github.com/aws/aws-sdk-go-v2/service/sts"
+	smithyhttp "github.com/aws/smithy-go/transport/http"
 
 	metricsclient "k8s.io/metrics/pkg/client/clientset/versioned"
 
@@ -16,6 +18,11 @@ import (
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
 
+const (
+	eksClusterIDHeader = "x-k8s-aws-id"
+	eksTokenPrefix     = "k8s-aws-v1."
+)
+
 // KubeClients bundles the Kubernetes clientsets for a single cluster.
 type KubeClients struct {
 	Kube    kubernetes.Interface
@@ -23,9 +30,14 @@ type KubeClients struct {
 }
 
 // NewKubeClientsFromEKS builds Kubernetes clients from an EKS DescribeCluster
-// result using in-process token generation via aws-iam-authenticator.
+// result using an in-process STS presign token generated with the same AWS
+// SDK v2 config that was used for DescribeCluster. This ensures --profile and
+// --region are honoured consistently for both discovery and authentication.
 // No kubeconfig exec plugins are invoked.
-func NewKubeClientsFromEKS(ctx context.Context, cluster *eksTypes.Cluster, _ *AWSClients) (*KubeClients, error) {
+func NewKubeClientsFromEKS(ctx context.Context, cluster *eksTypes.Cluster, awsClients *AWSClients) (*KubeClients, error) {
+	if awsClients == nil {
+		return nil, fmt.Errorf("kube: AWS clients required for EKS authentication")
+	}
 	if cluster.Endpoint == nil || cluster.CertificateAuthority == nil {
 		return nil, fmt.Errorf("kube: cluster %q missing endpoint or certificate authority", safeStr(cluster.Name))
 	}
@@ -35,28 +47,40 @@ func NewKubeClientsFromEKS(ctx context.Context, cluster *eksTypes.Cluster, _ *AW
 		return nil, fmt.Errorf("kube: decode CA for cluster %q: %w", safeStr(cluster.Name), err)
 	}
 
-	// Generate a short-lived EKS bearer token in-process.
-	gen, err := ekstoken.NewGenerator(false, false)
+	tok, err := getEKSToken(ctx, awsClients.Config, safeStr(cluster.Name))
 	if err != nil {
-		return nil, fmt.Errorf("kube: create token generator: %w", err)
-	}
-	tok, err := gen.GetWithOptions(ctx, &ekstoken.GetTokenOptions{
-		ClusterID:     safeStr(cluster.Name),
-		AssumeRoleARN: "",
-	})
-	if err != nil {
-		return nil, fmt.Errorf("kube: get EKS token for cluster %q: %w", safeStr(cluster.Name), err)
+		return nil, err
 	}
 
 	restCfg := &rest.Config{
 		Host:        safeStr(cluster.Endpoint),
-		BearerToken: tok.Token,
+		BearerToken: tok,
 		TLSClientConfig: rest.TLSClientConfig{
 			CAData: caData,
 		},
 	}
 
 	return buildClients(restCfg)
+}
+
+// getEKSToken generates a short-lived EKS bearer token by presigning an STS
+// GetCallerIdentity request with the x-k8s-aws-id cluster header, using the
+// provided aws.Config so the caller's profile and region are honoured.
+func getEKSToken(ctx context.Context, cfg aws.Config, clusterName string) (string, error) {
+	presigner := sts.NewPresignClient(sts.NewFromConfig(cfg))
+	req, err := presigner.PresignGetCallerIdentity(ctx, &sts.GetCallerIdentityInput{},
+		func(opts *sts.PresignOptions) {
+			opts.ClientOptions = append(opts.ClientOptions, func(o *sts.Options) {
+				o.APIOptions = append(o.APIOptions,
+					smithyhttp.SetHeaderValue(eksClusterIDHeader, clusterName),
+				)
+			})
+		},
+	)
+	if err != nil {
+		return "", fmt.Errorf("kube: presign EKS token for cluster %q: %w", clusterName, err)
+	}
+	return eksTokenPrefix + base64.RawURLEncoding.EncodeToString([]byte(req.URL)), nil
 }
 
 // NewKubeClientsFromKubeconfig builds Kubernetes clients from an existing

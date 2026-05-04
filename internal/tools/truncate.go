@@ -78,7 +78,8 @@ func truncateJSONArray(b []byte, maxBytes int) (json.RawMessage, bool) {
 
 // truncateJSONString trims the inner string content of a JSON-encoded string
 // at a UTF-8 boundary, appending an ellipsis, until the encoded form fits.
-// Returns (json, true) on success or (nil, false) if no length fits.
+// If no ellipsis-prefixed form fits, falls back to an empty string "".
+// Returns (json, true) on success or (nil, false) if even "" doesn't fit.
 func truncateJSONString(b []byte, maxBytes int) (json.RawMessage, bool) {
 	var s string
 	if json.Unmarshal(b, &s) != nil {
@@ -101,6 +102,10 @@ func truncateJSONString(b []byte, maxBytes int) (json.RawMessage, bool) {
 		}
 		n = n * 9 / 10 // reduce by ~10% on each retry
 		n = stepBackToUTF8Boundary(raw, n)
+	}
+	// Ellipsis won't fit at any length; try an empty string as last resort.
+	if empty, mErr := json.Marshal(""); mErr == nil && len(empty) <= maxBytes {
+		return json.RawMessage(empty), true
 	}
 	return nil, false
 }

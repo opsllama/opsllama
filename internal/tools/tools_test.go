@@ -126,8 +126,8 @@ func TestTruncateForModel_MinClamp(t *testing.T) {
 	data := "hello world this is a longer string"
 	raw, truncated := tools.TruncateForModel(data, 2)
 	assert.True(t, truncated)
-	// The clamped-to-4 budget can't fit the encoded string, so we get null.
-	assert.Equal(t, `null`, string(raw))
+	// Budget 2 can only fit "" (2 bytes); ellipsis won't fit.
+	assert.Equal(t, `""`, string(raw))
 }
 
 func TestTruncateForModel_FitsExactly(t *testing.T) {
