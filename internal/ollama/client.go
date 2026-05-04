@@ -135,9 +135,9 @@ func AppendAssistantAndToolResults(
 	return msgs
 }
 
-// ToolResult pairs a tool name with its Envelope for history appending.
+// ToolResult pairs an Envelope with the tool call that produced it,
+// ready for history appending via AppendAssistantAndToolResults.
 type ToolResult struct {
-	Name     string
 	Envelope tools.Envelope
 }
 

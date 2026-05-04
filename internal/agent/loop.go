@@ -332,7 +332,7 @@ func (s *runState) executeToolBatch(
 		if terminal != nil {
 			return *terminal, true, nil
 		}
-		toolResults = append(toolResults, ollama.ToolResult{Name: tc.Function.Name, Envelope: env})
+		toolResults = append(toolResults, ollama.ToolResult{Envelope: env})
 	}
 	s.msgs = ollama.AppendAssistantAndToolResults(s.msgs, turn.Message, toolResults, false, cfg.EnableThinking)
 	return FinalReport{}, false, nil

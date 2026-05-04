@@ -131,7 +131,7 @@ func TestAppendAssistantAndToolResults_AppendsTool(t *testing.T) {
 	msgs := []ollamaapi.Message{{Role: "user", Content: "check pods"}}
 	assistant := ollamaapi.Message{Role: "assistant", Content: "calling tool"}
 	results := []ollama.ToolResult{
-		{Name: "k8s_list_unhealthy_pods", Envelope: tools.Envelope{Outcome: tools.OutcomeOK, Summary: "0 unhealthy"}},
+		{Envelope: tools.Envelope{Outcome: tools.OutcomeOK, Summary: "0 unhealthy"}},
 	}
 	out := ollama.AppendAssistantAndToolResults(msgs, assistant, results, false, false)
 	require.Len(t, out, 3) // user + assistant + tool
