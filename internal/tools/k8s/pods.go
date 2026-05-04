@@ -36,7 +36,7 @@ func (ListUnhealthyPodsTool) Schema() json.RawMessage {
 		"type":"object",
 		"additionalProperties":false,
 		"properties":{
-			"namespace":{"type":"string","description":"Kubernetes namespace; empty string means all namespaces","maxLength":253},
+			"namespace":{"type":"string","description":"Kubernetes namespace; empty string means all namespaces","maxLength":63,"pattern":"^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$"},
 			"limit":{"type":"integer","description":"Max number of pods to return (default 50)","minimum":1,"maximum":500}
 		},
 		"required":[]
@@ -48,6 +48,9 @@ func (ListUnhealthyPodsTool) Validate(raw json.RawMessage) (any, *tools.Envelope
 	var a ListUnhealthyPodsArgs
 	if err := json.Unmarshal(raw, &a); err != nil {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: invalidJSONSummary, Error: err.Error()}
+	}
+	if env := validateOptionalNamespaceLabel(a.Namespace); env != nil {
+		return nil, env
 	}
 	if a.Limit <= 0 {
 		a.Limit = 50
@@ -108,7 +111,7 @@ func (ListRestartedPodsTool) Schema() json.RawMessage {
 		"type":"object",
 		"additionalProperties":false,
 		"properties":{
-			"namespace":{"type":"string","description":"Kubernetes namespace; empty = all","maxLength":253},
+			"namespace":{"type":"string","description":"Kubernetes namespace; empty = all","maxLength":63,"pattern":"^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$"},
 			"min_restarts":{"type":"integer","description":"Only include containers with at least this many restarts (default 1)","minimum":1},
 			"since_minutes":{"type":"integer","description":"Only include restarts that finished within this many minutes (0 = any time)","minimum":0},
 			"limit":{"type":"integer","description":"Max results (default 50)","minimum":1,"maximum":500}
@@ -122,6 +125,9 @@ func (ListRestartedPodsTool) Validate(raw json.RawMessage) (any, *tools.Envelope
 	var a ListRestartedPodsArgs
 	if err := json.Unmarshal(raw, &a); err != nil {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: invalidJSONSummary, Error: err.Error()}
+	}
+	if env := validateOptionalNamespaceLabel(a.Namespace); env != nil {
+		return nil, env
 	}
 	if a.MinRestarts <= 0 {
 		a.MinRestarts = 1
@@ -243,7 +249,7 @@ func (GetPodTool) Description() string {
 
 // Schema returns the JSON Schema for the tool's arguments.
 func (GetPodTool) Schema() json.RawMessage {
-	return json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"namespace":{"type":"string","minLength":1,"maxLength":253},"name":{"type":"string","minLength":1,"maxLength":253}},"required":["namespace","name"]}`)
+	return json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"namespace":{"type":"string","minLength":1,"maxLength":63,"pattern":"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"},"name":{"type":"string","minLength":1,"maxLength":253}},"required":["namespace","name"]}`)
 }
 
 // Validate parses and validates raw JSON arguments.
@@ -254,6 +260,12 @@ func (GetPodTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	}
 	if a.Namespace == "" || a.Name == "" {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "namespace and name are required"}
+	}
+	if env := validateNamespaceLabel(a.Namespace); env != nil {
+		return nil, env
+	}
+	if env := validateDNS1123Subdomain("name", a.Name); env != nil {
+		return nil, env
 	}
 	return a, nil
 }
@@ -300,9 +312,9 @@ func (GetPodLogsTool) Schema() json.RawMessage {
 		"type":"object",
 		"additionalProperties":false,
 		"properties":{
-			"namespace":{"type":"string","minLength":1,"maxLength":253},
+			"namespace":{"type":"string","minLength":1,"maxLength":63,"pattern":"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"},
 			"pod":{"type":"string","minLength":1,"maxLength":253},
-			"container":{"type":"string","description":"Container name; omit for single-container pods","maxLength":63},
+			"container":{"type":"string","description":"Container name; omit for single-container pods","maxLength":63,"pattern":"^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$"},
 			"tail_lines":{"type":"integer","description":"Number of log lines from the end (default: 100 if omitted)","minimum":1,"maximum":500},
 			"since_seconds":{"type":"integer","description":"Seconds of log history to fetch","minimum":1},
 			"previous":{"type":"boolean","description":"Fetch previous terminated container logs"}
@@ -319,6 +331,15 @@ func (GetPodLogsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	}
 	if a.Namespace == "" || a.Pod == "" {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "namespace and pod are required"}
+	}
+	if env := validateNamespaceLabel(a.Namespace); env != nil {
+		return nil, env
+	}
+	if env := validateDNS1123Subdomain("pod", a.Pod); env != nil {
+		return nil, env
+	}
+	if env := validateDNS1123LabelOptional("container", a.Container); env != nil {
+		return nil, env
 	}
 	if a.TailLines <= 0 && a.SinceSeconds <= 0 {
 		a.TailLines = 100 // default to last 100 lines to stay bounded

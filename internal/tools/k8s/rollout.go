@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -14,9 +13,6 @@ import (
 	"github.com/devops-thiago/opsllama/internal/audit"
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
-
-// dns1123Label matches the pattern declared in Schema() for namespace and name.
-var dns1123Label = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*[a-z0-9]$|^[a-z0-9]$`)
 
 // RolloutRestartArgs holds the arguments for the k8s_rollout_restart tool.
 type RolloutRestartArgs struct {
@@ -42,9 +38,9 @@ func (RolloutRestartTool) Schema() json.RawMessage {
 		"type":"object",
 		"additionalProperties":false,
 		"properties":{
-			"namespace":{"type":"string","minLength":1,"maxLength":253,"pattern":"^[a-z0-9][a-z0-9-]*[a-z0-9]$|^[a-z0-9]$"},
+			"namespace":{"type":"string","minLength":1,"maxLength":63,"pattern":"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"},
 			"kind":{"type":"string","enum":["Deployment","DaemonSet","StatefulSet"]},
-			"name":{"type":"string","minLength":1,"maxLength":253,"pattern":"^[a-z0-9][a-z0-9-]*[a-z0-9]$|^[a-z0-9]$"}
+			"name":{"type":"string","minLength":1,"maxLength":253}
 		},
 		"required":["namespace","kind","name"]
 	}`)
@@ -59,11 +55,11 @@ func (RolloutRestartTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	if a.Namespace == "" || a.Name == "" {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "namespace and name are required"}
 	}
-	if len(a.Namespace) > 253 || len(a.Name) > 253 {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "namespace and name must be ≤253 characters"}
+	if env := validateNamespaceLabel(a.Namespace); env != nil {
+		return nil, env
 	}
-	if !dns1123Label.MatchString(a.Namespace) || !dns1123Label.MatchString(a.Name) {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "namespace and name must be lowercase alphanumeric with hyphens (DNS-1123 label)"}
+	if env := validateDNS1123Subdomain("name", a.Name); env != nil {
+		return nil, env
 	}
 	switch a.Kind {
 	case "Deployment", "DaemonSet", "StatefulSet":
@@ -161,7 +157,7 @@ func (WatchRolloutStatusTool) Schema() json.RawMessage {
 		"type":"object",
 		"additionalProperties":false,
 		"properties":{
-			"namespace":{"type":"string","minLength":1,"maxLength":253},
+			"namespace":{"type":"string","minLength":1,"maxLength":63,"pattern":"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"},
 			"kind":{"type":"string","enum":["Deployment","DaemonSet","StatefulSet"]},
 			"name":{"type":"string","minLength":1,"maxLength":253},
 			"timeout_seconds":{"type":"integer","description":"Max seconds to wait (default 120, max 300)","minimum":1,"maximum":300},
@@ -180,8 +176,11 @@ func (WatchRolloutStatusTool) Validate(raw json.RawMessage) (any, *tools.Envelop
 	if a.Namespace == "" || a.Name == "" {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "namespace and name are required"}
 	}
-	if len(a.Namespace) > 253 || len(a.Name) > 253 {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "namespace and name must not exceed 253 characters"}
+	if env := validateNamespaceLabel(a.Namespace); env != nil {
+		return nil, env
+	}
+	if env := validateDNS1123Subdomain("name", a.Name); env != nil {
+		return nil, env
 	}
 	if a.Kind != "Deployment" && a.Kind != "DaemonSet" && a.Kind != "StatefulSet" {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "kind must be Deployment, DaemonSet, or StatefulSet"}

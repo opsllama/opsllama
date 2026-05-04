@@ -119,7 +119,7 @@ func (TopPodsTool) Description() string {
 
 // Schema returns the JSON Schema for the tool's arguments.
 func (TopPodsTool) Schema() json.RawMessage {
-	return json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"namespace":{"type":"string","maxLength":253},"limit":{"type":"integer","minimum":1,"maximum":500}},"required":[]}`)
+	return json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"namespace":{"type":"string","maxLength":63,"pattern":"^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$"},"limit":{"type":"integer","minimum":1,"maximum":500}},"required":[]}`)
 }
 
 // Validate parses and validates raw JSON arguments.
@@ -128,8 +128,8 @@ func (TopPodsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	if err := json.Unmarshal(raw, &a); err != nil {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: invalidJSONSummary, Error: err.Error()}
 	}
-	if len(a.Namespace) > 253 {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "namespace must be ≤253 characters"}
+	if env := validateOptionalNamespaceLabel(a.Namespace); env != nil {
+		return nil, env
 	}
 	if a.Limit <= 0 {
 		a.Limit = 50
@@ -155,6 +155,9 @@ func (TopPodsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tool
 			Summary: "namespace is required for pod metrics; pass namespace or set --namespace",
 			Error:   "namespace must not be empty",
 		}, nil
+	}
+	if env := validateNamespaceLabel(a.Namespace); env != nil {
+		return *env, nil
 	}
 
 	avail, err := metricsAvailable(ctx, deps)

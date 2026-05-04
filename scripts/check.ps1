@@ -21,13 +21,22 @@ Run go, test, "-race",
     github.com/devops-thiago/opsllama/internal/guard,
     github.com/devops-thiago/opsllama/internal/audit
 
+# Same tidy gate as check.sh: compare before/after snapshots (not git diff).
+Copy-Item go.mod go.mod.bak -Force
+if (Test-Path go.sum) { Copy-Item go.sum go.sum.bak -Force }
 Run go, mod, tidy
 Write-Host "==> go mod verify"
 & go mod verify
 if ($LASTEXITCODE -ne 0) { $script:fail = $true }
-$tidyDiff = & git diff go.mod go.sum
-if ($tidyDiff) {
-    Write-Host "ERROR: go.mod or go.sum changed after 'go mod tidy'; commit the updated files"
+$modOk = (Get-FileHash go.mod -Algorithm SHA256).Hash -eq (Get-FileHash go.mod.bak -Algorithm SHA256).Hash
+$sumOk = $true
+if (Test-Path go.sum.bak) {
+    $sumOk = (Get-FileHash go.sum -Algorithm SHA256).Hash -eq (Get-FileHash go.sum.bak -Algorithm SHA256).Hash
+}
+Move-Item go.mod.bak go.mod -Force
+if (Test-Path go.sum.bak) { Move-Item go.sum.bak go.sum -Force }
+if (-not $modOk -or -not $sumOk) {
+    Write-Host "ERROR: go.mod or go.sum not tidy — run 'go mod tidy' and commit"
     $script:fail = $true
 } else {
     Write-Host "  ok - go.mod and go.sum are tidy"
@@ -47,7 +56,12 @@ if ($execMatches) {
 }
 
 Run go, tool, golangci-lint, run, ./...
-Run go, tool, govulncheck, ./...
+
+Write-Host "==> go tool govulncheck ./..."
+& go tool govulncheck ./...
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "WARNING: govulncheck reported vulnerabilities (see above). Review dependency fixes upstream."
+}
 
 Pop-Location
 if ($fail) { Write-Host "FAILED"; throw "checks failed" }

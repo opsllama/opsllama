@@ -34,7 +34,7 @@ func (GetWorkloadStatusTool) Schema() json.RawMessage {
 		"type":"object",
 		"additionalProperties":false,
 		"properties":{
-			"namespace":{"type":"string","minLength":1,"maxLength":253},
+			"namespace":{"type":"string","minLength":1,"maxLength":63,"pattern":"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"},
 			"kind":{"type":"string","enum":["Deployment","DaemonSet","StatefulSet"]},
 			"name":{"type":"string","minLength":1,"maxLength":253}
 		},
@@ -50,6 +50,12 @@ func (GetWorkloadStatusTool) Validate(raw json.RawMessage) (any, *tools.Envelope
 	}
 	if a.Namespace == "" || a.Name == "" {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "namespace and name are required"}
+	}
+	if env := validateNamespaceLabel(a.Namespace); env != nil {
+		return nil, env
+	}
+	if env := validateDNS1123Subdomain("name", a.Name); env != nil {
+		return nil, env
 	}
 	switch a.Kind {
 	case "Deployment", "DaemonSet", "StatefulSet":

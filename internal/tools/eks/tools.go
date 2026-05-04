@@ -99,6 +99,9 @@ func (DescribeClusterTool) Validate(raw json.RawMessage) (any, *tools.Envelope) 
 	if a.Name == "" {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "name is required"}
 	}
+	if len(a.Name) > 100 {
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "name must be ≤100 characters"}
+	}
 	return a, nil
 }
 

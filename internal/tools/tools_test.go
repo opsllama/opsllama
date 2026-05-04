@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/devops-thiago/opsllama/internal/tools"
 	"github.com/stretchr/testify/assert"
@@ -21,6 +22,31 @@ func TestEquivalentCallKey_StableAndCanonical(t *testing.T) {
 
 	kOther := tools.EquivalentCallKey("k8s_get_pod", raw1, scope, "ok")
 	assert.NotEqual(t, k1, kOther, "different errClass should produce different key")
+}
+
+func TestRealClock_Now(t *testing.T) {
+	var c tools.RealClock
+	before := time.Now()
+	got := c.Now()
+	after := time.Now()
+	assert.False(t, got.Before(before))
+	assert.False(t, got.After(after))
+}
+
+func TestEquivalentCallKey_InvalidJSONUsesRawBytes(t *testing.T) {
+	scope := tools.Target{}
+	raw := json.RawMessage(`not-json`)
+	k1 := tools.EquivalentCallKey("tool", raw, scope, "")
+	k2 := tools.EquivalentCallKey("tool", json.RawMessage(`other!!!`), scope, "")
+	assert.NotEqual(t, k1, k2, "distinct invalid payloads must not collapse")
+}
+
+func TestEquivalentCallKey_NestedMapsAndArrays(t *testing.T) {
+	scope := tools.Target{}
+	raw := json.RawMessage(`{"outer":{"inner":[1,2,3]},"list":[{"k":"v"}]}`)
+	k1 := tools.EquivalentCallKey("t", raw, scope, "")
+	k2 := tools.EquivalentCallKey("t", json.RawMessage(`{"list":[{"k":"v"}],"outer":{"inner":[1,2,3]}}`), scope, "")
+	assert.Equal(t, k1, k2, "nested structures should canonicalize to the same key")
 }
 
 func TestEquivalentCallKey_NormalizesScope(t *testing.T) {

@@ -4,8 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/service/eks"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -124,6 +130,109 @@ func TestListClusters_Execute_OpenBreaker_NonNilAWS(t *testing.T) {
 	env, err := tool.Execute(context.Background(), struct{}{}, deps)
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeBreakerOpen, env.Outcome)
+}
+
+func newTestAWSClients(t *testing.T, srv *httptest.Server) *clients.AWSClients {
+	t.Helper()
+	ctx := context.Background()
+	cfg, err := config.LoadDefaultConfig(ctx,
+		config.WithRegion("us-west-2"),
+		config.WithCredentialsProvider(credentials.NewStaticCredentialsProvider("TEST", "TEST", "")),
+	)
+	require.NoError(t, err)
+	c := eks.NewFromConfig(cfg, func(o *eks.Options) {
+		o.BaseEndpoint = aws.String(srv.URL)
+	})
+	return &clients.AWSClients{EKS: c, Config: cfg}
+}
+
+func TestListClusters_Execute_MockAWS_OK(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/clusters" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"clusters": []string{"cluster-a", "cluster-b"},
+			})
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(srv.Close)
+
+	tool := ekstools.ListClustersTool{}
+	deps := tools.Deps{
+		AWS:    newTestAWSClients(t, srv),
+		Target: tools.Target{Region: "us-west-2"},
+		Limits: tools.Limits{MaxToolBytes: 4096},
+	}
+	env, err := tool.Execute(context.Background(), struct{}{}, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.Contains(t, env.Summary, "2 cluster")
+	assert.Contains(t, env.Summary, "us-west-2")
+	assert.False(t, env.Truncated)
+}
+
+func TestListClusters_Execute_MockAWS_Truncated(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/clusters" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			names := make([]string, 50)
+			for i := range names {
+				names[i] = "very-long-cluster-name-for-padding"
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"clusters": names})
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(srv.Close)
+
+	tool := ekstools.ListClustersTool{}
+	deps := tools.Deps{
+		AWS:    newTestAWSClients(t, srv),
+		Target: tools.Target{Region: "eu-west-1"},
+		Limits: tools.Limits{MaxToolBytes: 80},
+	}
+	env, err := tool.Execute(context.Background(), struct{}{}, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.True(t, env.Truncated)
+	assert.Contains(t, env.Summary, "truncated")
+}
+
+func TestDescribeCluster_Execute_MockAWS_OK(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/clusters/my-cluster" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"cluster": map[string]any{
+					"name":            "my-cluster",
+					"status":          "ACTIVE",
+					"version":         "1.28",
+					"platformVersion": "eks.5",
+					"endpoint":        "https://example.eks.local",
+				},
+			})
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(srv.Close)
+
+	tool := ekstools.DescribeClusterTool{}
+	args, failEnv := tool.Validate(json.RawMessage(`{"name":"my-cluster"}`))
+	require.Nil(t, failEnv)
+	deps := tools.Deps{AWS: newTestAWSClients(t, srv)}
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.Contains(t, env.Summary, "my-cluster")
+	assert.Contains(t, env.Summary, "ACTIVE")
+	assert.Contains(t, env.Summary, "1.28")
 }
 
 func TestDescribeCluster_Execute_OpenBreaker_NonNilAWS(t *testing.T) {
