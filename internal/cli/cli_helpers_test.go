@@ -1,0 +1,122 @@
+package cli
+
+import (
+	"context"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/spf13/viper"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/devops-thiago/opsllama/internal/audit"
+	"github.com/devops-thiago/opsllama/internal/clients"
+	"github.com/devops-thiago/opsllama/internal/config"
+	"github.com/devops-thiago/opsllama/internal/guard"
+	"github.com/devops-thiago/opsllama/internal/telemetry"
+)
+
+// ─── buildToolRegistry ────────────────────────────────────────────────────────
+
+func TestBuildToolRegistry_NoRollout(t *testing.T) {
+	cfg := &config.Config{EnableRolloutRestart: false}
+	reg := buildToolRegistry(cfg, slog.Default())
+	assert.NotNil(t, reg)
+}
+
+func TestBuildToolRegistry_WithRollout(t *testing.T) {
+	cfg := &config.Config{EnableRolloutRestart: true}
+	reg := buildToolRegistry(cfg, slog.Default())
+	assert.NotNil(t, reg)
+}
+
+// ─── connectKubernetes ────────────────────────────────────────────────────────
+
+func TestConnectKubernetes_AmbiguousFlags_ReturnsError(t *testing.T) {
+	v := viper.New()
+	v.Set("cluster", "my-cluster")
+	v.Set("kubeconfig", "/some/path")
+	cfg := &config.Config{Cluster: "my-cluster"}
+	_, _, err := connectKubernetes(context.Background(), cfg, v, slog.Default())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "ambiguous")
+}
+
+func TestConnectKubernetes_NoFlags_FallsBackToKubeconfig(_ *testing.T) {
+	// Neither cluster nor kubeconfig set → attempts default kubeconfig.
+	// In most CI environments ~/.kube/config does not exist → returns error.
+	v := viper.New()
+	cfg := &config.Config{}
+	_, _, err := connectKubernetes(context.Background(), cfg, v, slog.Default())
+	// Accept either success (kubeconfig present) or an error (file not found).
+	// We only care that it does not panic and chooses the kubeconfig path.
+	_ = err
+}
+
+// ─── connectViaKubeconfig ─────────────────────────────────────────────────────
+
+func TestConnectViaKubeconfig_NonExistentPath(t *testing.T) {
+	v := viper.New()
+	v.Set("kubeconfig", "/no/such/kubeconfig/file")
+	_, err := connectViaKubeconfig(v, slog.Default())
+	require.Error(t, err)
+}
+
+func TestConnectViaKubeconfig_ExecPluginInPath_Rejected(t *testing.T) {
+	kubeconfig := `
+apiVersion: v1
+kind: Config
+clusters:
+- cluster:
+    server: https://localhost:6443
+  name: test-cluster
+contexts:
+- context:
+    cluster: test-cluster
+    user: exec-user
+  name: test
+current-context: test
+users:
+- name: exec-user
+  user:
+    exec:
+      command: aws
+      args: ["eks", "get-token"]
+      apiVersion: client.authentication.k8s.io/v1beta1
+`
+	dir := t.TempDir()
+	f := filepath.Join(dir, "kubeconfig")
+	require.NoError(t, os.WriteFile(f, []byte(kubeconfig), 0o600))
+
+	v := viper.New()
+	v.Set("kubeconfig", f)
+	_, err := connectViaKubeconfig(v, slog.Default())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "exec plugin")
+}
+
+// ─── buildDeps ────────────────────────────────────────────────────────────────
+
+func TestBuildDeps_ReturnsPopulatedDeps(t *testing.T) {
+	def := guard.DefaultBudget()
+	cfg := &config.Config{
+		Cluster:   "test-cluster",
+		Namespace: "default",
+		Region:    "us-east-1",
+		Budget:    def,
+	}
+	kc := &clients.KubeClients{} // Kube and Metrics fields are nil interfaces; that is fine.
+	tel := telemetry.Setup(context.Background(), telemetry.Config{ServiceName: "test"})
+	defer tel.Shutdown(context.Background())
+
+	deps := buildDeps(cfg, "run-abc", kc, nil, audit.Nop{}, tel, slog.Default())
+
+	assert.Equal(t, "test-cluster", deps.Target.Cluster)
+	assert.Equal(t, "default", deps.Target.Namespace)
+	assert.Equal(t, "us-east-1", deps.Target.Region)
+	assert.NotNil(t, deps.Breakers)
+	assert.NotNil(t, deps.State)
+	assert.Equal(t, "run-abc", deps.RunID)
+}

@@ -1,0 +1,128 @@
+package config_test
+
+import (
+	"testing"
+	"time"
+
+	"github.com/spf13/viper"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/devops-thiago/opsllama/internal/config"
+	"github.com/devops-thiago/opsllama/internal/guard"
+)
+
+func newViper() *viper.Viper {
+	v := viper.New()
+	config.SetDefaults(v)
+	return v
+}
+
+func TestLoad_DefaultsAreValid(t *testing.T) {
+	cfg, err := config.Load(newViper())
+	require.NoError(t, err)
+	assert.Equal(t, config.DefaultModel, cfg.Model)
+	assert.NotZero(t, cfg.Budget.MaxIterations)
+	assert.NotZero(t, cfg.Budget.MaxToolCalls)
+	assert.NotZero(t, cfg.Budget.MaxRepeatedKey)
+	assert.NotZero(t, cfg.Budget.MaxWallClock)
+	assert.NotZero(t, cfg.Budget.MaxToolBytes)
+	assert.NotZero(t, cfg.Budget.MaxContextTokens)
+}
+
+func TestLoad_CustomModel(t *testing.T) {
+	v := newViper()
+	v.Set("model", "llama3:8b")
+	cfg, err := config.Load(v)
+	require.NoError(t, err)
+	assert.Equal(t, "llama3:8b", cfg.Model)
+}
+
+func TestLoad_EmptyModelFallsBackToDefault(t *testing.T) {
+	v := newViper()
+	v.Set("model", "")
+	cfg, err := config.Load(v)
+	require.NoError(t, err)
+	assert.Equal(t, config.DefaultModel, cfg.Model)
+}
+
+func TestLoad_InvalidMaxIterations(t *testing.T) {
+	v := newViper()
+	v.Set("max-iterations", -1)
+	_, err := config.Load(v)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "max-iterations")
+}
+
+func TestLoad_InvalidMaxToolCalls(t *testing.T) {
+	v := newViper()
+	v.Set("max-tool-calls", -1)
+	_, err := config.Load(v)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "max-tool-calls")
+}
+
+func TestLoad_ZeroBudgetFieldsSubstituteDefaults(t *testing.T) {
+	// When flags default to 0, Load must substitute compiled defaults so
+	// validation does not reject the config and safety limits are not silently disabled.
+	v := viper.New()
+	// Do NOT call SetDefaults — simulate pure CLI with all zeros
+	v.Set("max-iterations", 0)
+	v.Set("max-tool-calls", 0)
+	v.Set("max-repeated-calls", 0)
+	v.Set("max-duration", time.Duration(0))
+	v.Set("max-tool-bytes", 0)
+	v.Set("max-context-tokens", 0)
+
+	cfg, err := config.Load(v)
+	require.NoError(t, err)
+
+	def := guard.DefaultBudget()
+	assert.Equal(t, def.MaxIterations, cfg.Budget.MaxIterations)
+	assert.Equal(t, def.MaxToolCalls, cfg.Budget.MaxToolCalls)
+	assert.Equal(t, def.MaxRepeatedKey, cfg.Budget.MaxRepeatedKey)
+	assert.Equal(t, def.MaxWallClock, cfg.Budget.MaxWallClock)
+	assert.Equal(t, def.MaxToolBytes, cfg.Budget.MaxToolBytes)
+	assert.Equal(t, def.MaxContextTokens, cfg.Budget.MaxContextTokens)
+}
+
+func TestLoad_BudgetOverrides(t *testing.T) {
+	v := newViper()
+	v.Set("max-iterations", 5)
+	v.Set("max-tool-calls", 10)
+	cfg, err := config.Load(v)
+	require.NoError(t, err)
+	assert.Equal(t, 5, cfg.Budget.MaxIterations)
+	assert.Equal(t, 10, cfg.Budget.MaxToolCalls)
+}
+
+func TestLoad_JSONOutput(t *testing.T) {
+	v := newViper()
+	v.Set("json", true)
+	cfg, err := config.Load(v)
+	require.NoError(t, err)
+	assert.True(t, cfg.JSONOutput)
+}
+
+func TestLoad_Target(t *testing.T) {
+	v := newViper()
+	v.Set("cluster", "my-cluster")
+	v.Set("region", "eu-west-1")
+	v.Set("namespace", "production")
+	cfg, err := config.Load(v)
+	require.NoError(t, err)
+	assert.Equal(t, "my-cluster", cfg.Cluster)
+	assert.Equal(t, "eu-west-1", cfg.Region)
+	assert.Equal(t, "production", cfg.Namespace)
+}
+
+func TestSetDefaults_RegistersAllBudgetFields(t *testing.T) {
+	v := viper.New()
+	config.SetDefaults(v)
+	assert.NotZero(t, v.GetInt("max-iterations"))
+	assert.NotZero(t, v.GetInt("max-tool-calls"))
+	assert.NotZero(t, v.GetInt("max-repeated-calls"))
+	assert.NotZero(t, v.GetDuration("max-duration"))
+	assert.NotZero(t, v.GetInt("max-tool-bytes"))
+	assert.NotZero(t, v.GetInt("max-context-tokens"))
+}

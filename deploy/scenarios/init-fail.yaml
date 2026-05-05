@@ -1,0 +1,27 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: init-fail-app
+  namespace: sre-demo
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: init-fail-app
+  template:
+    metadata:
+      labels:
+        app: init-fail-app
+    spec:
+      initContainers:
+      - name: wait-for-db
+        image: busybox:1.36
+        command: ["/bin/sh", "-c"]
+        args: ["echo 'Waiting for postgres at db-service:5432...'; sleep 2; echo 'ERROR: connection to db-service:5432 refused'; exit 1"]
+      containers:
+      - name: app
+        image: nginx:1.25
+        resources:
+          limits:
+            memory: "64Mi"
+            cpu: "100m"

@@ -1,0 +1,58 @@
+version: "2"
+
+linters:
+  enable:
+    - govet
+    - staticcheck
+    - errcheck
+    - ineffassign
+    - unused
+    - errorlint
+    - bodyclose
+    - revive
+    - gosec
+    - misspell
+    - forbidigo
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+
+linters-settings:
+  revive:
+    rules:
+      - name: exported
+      - name: error-return
+      - name: error-naming
+      - name: if-return
+      - name: var-naming
+  gosec:
+    excludes:
+      - G304
+  goimports:
+    local-prefixes: github.com/devops-thiago/opsllama
+
+  # Deny os/exec and syscall execution helpers inside tool and agent packages.
+  # All external interactions must go through mapped Go SDK clients.
+  forbidigo:
+    forbid:
+      - pattern: "^os/exec"
+        msg: "os/exec is forbidden in tools and agent packages; use a mapped Go SDK instead"
+      - pattern: "^syscall\\.Exec$"
+        msg: "syscall.Exec is forbidden; use a mapped Go SDK instead"
+      - pattern: "^syscall\\.ForkExec$"
+        msg: "syscall.ForkExec is forbidden; use a mapped Go SDK instead"
+    exclude-godoc-examples: true
+
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
+  exclude-rules:
+    # forbidigo restrictions apply only to the tool and agent packages where
+    # arbitrary exec calls would bypass the safety model. Other packages
+    # (CLI bootstrap, scripts, test helpers) may use os/exec legitimately.
+    - path-except: "internal/(tools|agent)/"
+      linters:
+        - forbidigo

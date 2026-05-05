@@ -1,0 +1,394 @@
+# opsllama
+
+An autonomous EKS/Kubernetes SRE diagnostic CLI powered by Ollama tool calling.
+The agent uses only mapped Go tools — no shell commands, no `kubectl exec`, no arbitrary code execution.
+
+## Prerequisites
+
+### 1. Ollama
+
+Install Ollama and pull the default model:
+
+```bash
+# Install Ollama: https://ollama.com
+ollama pull qwen3.6:35b   # default model (~24 GB at Q4_K_M)
+# Smaller alternative if VRAM is limited (~17 GB):
+ollama pull qwen3.6:27b
+```
+
+**Hardware:** `qwen3.6:35b` requires roughly **24 GB+** for quantized weights and needs
+about **32 GB+ VRAM or unified-memory headroom** for the 256K context. Use `--model qwen3.6:27b`
+or another tool-capable model if your hardware is more limited.
+
+### 2. Go 1.26+
+
+```bash
+go version   # must be 1.26.x or later
+```
+
+### 3. AWS credentials
+
+The agent uses the AWS SDK default credential chain (env vars, shared credentials, EC2 IMDS).
+No credential is written to disk or logged.
+
+Required IAM permissions:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "EKSDiscovery",
+      "Effect": "Allow",
+      "Action": ["eks:ListClusters", "eks:DescribeCluster"],
+      "Resource": "*"
+    }
+  ]
+}
+```
+
+If using a role-based profile, the source identity also needs `sts:AssumeRole` on that role.
+
+### 4. EKS identity mapping
+
+The AWS principal must be mapped to a Kubernetes group bound to the RBAC below.
+
+**EKS Access Entries (preferred):**
+
+```bash
+aws eks create-access-entry \
+  --cluster-name <cluster> \
+  --principal-arn arn:aws:iam::<account>:user/<user> \
+  --type STANDARD
+
+aws eks associate-access-policy \
+  --cluster-name <cluster> \
+  --principal-arn arn:aws:iam::<account>:user/<user> \
+  --policy-arn arn:aws:eks::aws:cluster-access-policy/AmazonEKSViewPolicy \
+  --access-scope type=cluster
+```
+
+**Legacy aws-auth ConfigMap:**
+
+```yaml
+mapUsers:
+  - userarn: arn:aws:iam::<account>:user/<user>
+    username: opsllama
+    groups:
+      - opsllama-readonly      # or opsllama-recovery for rollout restart
+```
+
+### 5. Kubernetes RBAC
+
+Apply the diagnostic ClusterRole and optionally the recovery Role.
+
+**Diagnostic (read-only) — required for all runs:**
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: opsllama-readonly
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "pods/log", "nodes", "namespaces", "events"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "daemonsets", "statefulsets", "replicasets"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["events.k8s.io"]
+    resources: ["events"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["metrics.k8s.io"]
+    resources: ["pods", "nodes"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: opsllama-readonly
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: opsllama-readonly
+subjects:
+  - kind: Group
+    name: opsllama-readonly
+    apiGroup: rbac.authorization.k8s.io
+```
+
+**Recovery (rollout restart) — optional, namespace-scoped:**
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: opsllama-recovery
+  namespace: <target-namespace>
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments", "daemonsets", "statefulsets"]
+    verbs: ["patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: opsllama-recovery
+  namespace: <target-namespace>
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: opsllama-recovery
+subjects:
+  - kind: Group
+    name: opsllama-recovery
+    apiGroup: rbac.authorization.k8s.io
+```
+
+Note: metrics require `metrics-server` or another `metrics.k8s.io` provider. If unavailable,
+metric tools return a clear "unavailable" result and the agent continues with other evidence.
+
+## Installation
+
+```bash
+go install github.com/devops-thiago/opsllama/cmd/opsllama@latest
+# or build from source:
+git clone https://github.com/devops-thiago/opsllama && cd opsllama && go build -o opsllama ./cmd/opsllama
+```
+
+## Preflight checks
+
+Run these before your first session to verify the required access is in place:
+
+```bash
+# 1. Ollama reachable and model available
+ollama list | grep qwen3
+
+# 2. AWS credentials and EKS access
+aws sts get-caller-identity
+aws eks list-clusters --region <region>
+
+# 3. Kubernetes RBAC (diagnostic)
+kubectl auth can-i list pods --all-namespaces
+kubectl auth can-i get pods/log -n <namespace>
+kubectl auth can-i list events --all-namespaces
+
+# 4. Optional: recovery RBAC
+kubectl auth can-i patch deployments -n <namespace>
+
+# 5. Optional: metrics
+kubectl top nodes
+```
+
+## Usage
+
+```bash
+# Diagnose all workloads in a namespace
+opsllama "Are there any unhealthy pods or recent restarts in the payments namespace?" \
+  --cluster my-cluster --region us-east-1 --namespace payments
+
+# Diagnose a specific workload
+opsllama "Why is checkout-api crashing?" \
+  --cluster my-cluster --region us-east-1 --namespace default --workload checkout-api
+
+# Use a smaller model
+opsllama "Check for OOM kills in prod" \
+  --cluster prod --region us-west-2 --model qwen3.6:27b
+
+# JSON output for automation
+opsllama "Summarise the health of the monitoring namespace" \
+  --cluster my-cluster --region eu-west-1 --namespace monitoring --json
+
+# Write audit log to a file (also emitted to stderr)
+opsllama "Restart the api deployment if it is crashlooping" \
+  --cluster my-cluster --region us-east-1 --namespace api \
+  --enable-rollout-restart \
+  --audit-file /var/log/opsllama-audit.jsonl
+```
+
+## Configuration
+
+All flags can be set via environment variables (prefix `OPSLLAMA_`, hyphens become underscores)
+or via `~/.opsllama.yaml` / `./opsllama.yaml`.
+
+Precedence: **CLI flag → env var → config file → compiled default**.
+
+### Model & connectivity
+
+| Flag | Env | Default |
+|------|-----|---------|
+| `--model` | `OPSLLAMA_MODEL` | `qwen3.6:35b` |
+| `--ollama-host` | `OPSLLAMA_OLLAMA_HOST` | `http://localhost:11434` |
+| `--enable-thinking` | `OPSLLAMA_ENABLE_THINKING` | `false` |
+
+### Target
+
+| Flag | Env | Default |
+|------|-----|---------|
+| `--cluster` | `OPSLLAMA_CLUSTER` | — |
+| `--region` | `OPSLLAMA_REGION` | — |
+| `--profile` | `OPSLLAMA_PROFILE` | — |
+| `--kubeconfig` | `OPSLLAMA_KUBECONFIG` | `~/.kube/config` |
+| `--context` | `OPSLLAMA_CONTEXT` | current context |
+| `--namespace` | `OPSLLAMA_NAMESPACE` | (all) |
+| `--workload-kind` | `OPSLLAMA_WORKLOAD_KIND` | — |
+| `--workload` | `OPSLLAMA_WORKLOAD` | — |
+| `--pod` | `OPSLLAMA_POD` | — |
+| `--selector` | `OPSLLAMA_SELECTOR` | — |
+
+`--cluster` and `--kubeconfig`/`--context` are mutually exclusive. Use `--cluster` for EKS
+and `--kubeconfig` for any other cluster.
+
+### Capability gates
+
+| Flag | Env | Default |
+|------|-----|---------|
+| `--enable-rollout-restart` | `OPSLLAMA_ENABLE_ROLLOUT_RESTART` | `false` |
+
+`--enable-rollout-restart` — off by default. Opt in to register the
+`k8s_rollout_restart` and `k8s_watch_rollout_status` tools and allow the
+agent to trigger rolling restarts. Requires the recovery RBAC role described
+above and should only be enabled when you have reviewed the RBAC and are
+comfortable with the agent autonomously restarting workloads.
+
+### Output
+
+| Flag | Env | Default |
+|------|-----|---------|
+| `--json` | `OPSLLAMA_JSON` | `false` |
+| `--audit-file` | `OPSLLAMA_AUDIT_FILE` | — |
+| `--log-format` | `OPSLLAMA_LOG_FORMAT` | `json` |
+
+### Run budgets
+
+All budgets default to safe values for an interactive run. Override only when you have a
+specific need (e.g. `--max-duration 30m` for very large namespaces).
+
+| Flag | Env | Default |
+|------|-----|---------|
+| `--max-iterations` | `OPSLLAMA_MAX_ITERATIONS` | `30` |
+| `--max-tool-calls` | `OPSLLAMA_MAX_TOOL_CALLS` | `60` |
+| `--max-repeated-calls` | `OPSLLAMA_MAX_REPEATED_CALLS` | `3` |
+| `--max-duration` | `OPSLLAMA_MAX_DURATION` | `15m` |
+| `--max-tool-bytes` | `OPSLLAMA_MAX_TOOL_BYTES` | `524288` (512 KB) |
+| `--max-context-tokens` | `OPSLLAMA_MAX_CONTEXT_TOKENS` | `180000` |
+
+### Observability
+
+| Flag | Env | Default |
+|------|-----|---------|
+| `--otel-endpoint` | `OPSLLAMA_OTEL_ENDPOINT` | — |
+
+Telemetry is **off by default**. Set `--otel-endpoint` to an OTLP gRPC endpoint
+(e.g. `localhost:4317`) to enable traces and metrics. A local OpenTelemetry Collector,
+Grafana Alloy, or any OTLP-compatible backend works.
+
+The exporter uses plaintext gRPC (suitable for localhost/in-cluster collectors).
+Remote TLS endpoints should be fronted by a local collector proxy.
+
+The OTel trace and metric providers are initialised at startup and flushed on exit.
+Full span and metric recording across the agent loop and tools is in progress — tracked in
+[#4](https://github.com/devops-thiago/opsllama/issues/4),
+[#5](https://github.com/devops-thiago/opsllama/issues/5), and
+[#6](https://github.com/devops-thiago/opsllama/issues/6).
+
+**Planned span hierarchy:**
+
+```
+agent_run
+└── iteration.N
+    ├── llm_call          (gen_ai.* attributes per OTel GenAI conventions)
+    └── tool_call.<name>  (tool.name, tool.outcome, tool.duration_ms, ...)
+```
+
+**Planned metrics:** `opsllama.iterations`, `opsllama.tool_calls{tool,outcome}`,
+`opsllama.llm_calls{model,outcome}`, `opsllama.breaker_trips{breaker}`,
+`opsllama.budget_exhausted{budget}`, `opsllama.tool_call_duration`,
+`opsllama.llm_call_duration`, `opsllama.tool_output_bytes`.
+
+When implemented, span attributes, metric labels, and log fields will never carry raw prompts,
+raw model output, raw tool arguments, log bodies, AWS account IDs, bearer tokens, or secret env vars.
+
+## Output statuses
+
+| Status | Meaning |
+|--------|---------|
+| `resolved` | Issue found and a safe mapped action was taken successfully |
+| `findings_only` | Issue found but no mapped safe action can fix it |
+| `no_findings` | No supported failure pattern detected in the inspected scope |
+| `inconclusive` | Partial evidence exists but key data is missing or expired |
+| `blocked` | Permissions, target ambiguity, or unavailable APIs stopped progress |
+| `budget_exhausted` | A run budget limit was reached |
+| `action_not_supported` | The model identified an action outside the mapped tool surface |
+
+`no_findings` does **not** mean the application is healthy — it means no evidence of
+known failure patterns was found within the inspected scope and time window.
+
+## Known limitations
+
+- Kubernetes events expire; restarts older than the event TTL may show no events.
+- Previous container logs are only available for the most recent terminated instance.
+- Metrics require metrics-server. If unavailable, metric tools return a clear unavailable result.
+- RBAC `Forbidden` responses map to `blocked` or `inconclusive` — the agent will not guess.
+- Diagnostic logs are scrubbed for secrets/tokens before being sent to the model or written to audit.
+- kubeconfig `exec` plugins, `auth-provider` entries, and unknown `proxy-url` values are rejected.
+- Out-of-scope actions (scale, delete pod, image patch, config patch, HPA, cordon, drain) are
+  explicitly not implemented. The agent will say so rather than hallucinate a capability.
+
+## Development
+
+### Prerequisites
+
+```bash
+go version   # 1.26+ required
+```
+
+### Build & test
+
+```bash
+# Build
+go build -o opsllama ./cmd/opsllama
+
+# Run all checks (fmt, vet, test, lint, govulncheck)
+bash scripts/check.sh
+
+# Run tests only
+go test ./...
+
+# Run tests with race detector (agent/guard/audit)
+go test -race ./internal/agent/... ./internal/guard/... ./internal/audit/...
+
+# Run formatter
+go fmt ./...
+
+# Run vet
+go vet ./...
+```
+
+### Adding a new tool
+
+1. Create `internal/tools/<provider>/<tool>.go` implementing the `tools.Tool` interface
+2. Add a circuit breaker entry in `internal/guard/breakers.go`
+3. Add the SDK client interface to `tools.Deps` and wire up in `internal/clients/`
+4. Register the tool in `internal/cli/root.go` (`buildToolRegistry`)
+5. Write unit tests using fake clients covering: invalid args, not found, RBAC denied,
+   transient error, breaker open, truncation, and happy path
+6. Update the system prompt in `internal/prompt/prompt.go` if needed
+
+**Safety constraint**: all tools must use typed Go SDK clients. No `os/exec`, no shell, no
+kubeconfig exec plugins, no free-form command/script/URL/path fields accepted from the model.
+The CI `forbidigo` and grep gates enforce this automatically.
+
+## Contributing
+
+Contributions are welcome. Please open an issue before starting significant work so the approach
+can be discussed. All PRs must pass `bash scripts/check.sh` (or `pwsh scripts/check.ps1` on
+Windows) and maintain test coverage above 80% on agent/tools/guard packages.
+
+The [no-exec safety constraint](#adding-a-new-tool) is non-negotiable — any PR that introduces
+`os/exec`, shell invocation, kubeconfig exec plugins, or a free-form command/URL/path field
+accepted from the model will be rejected.
+
+## License
+
+Apache 2.0 — see [LICENSE](LICENSE).

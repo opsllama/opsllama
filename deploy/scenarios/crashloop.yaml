@@ -1,0 +1,24 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: crashloop-app
+  namespace: sre-demo
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: crashloop-app
+  template:
+    metadata:
+      labels:
+        app: crashloop-app
+    spec:
+      containers:
+      - name: app
+        image: busybox:1.36
+        command: ["/bin/sh", "-c"]
+        args: ["echo 'ERROR: database connection refused: connection timeout after 30s'; echo 'FATAL: cannot start service, exiting'; exit 1"]
+        resources:
+          limits:
+            memory: "64Mi"
+            cpu: "100m"

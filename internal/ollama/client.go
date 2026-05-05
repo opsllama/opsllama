@@ -1,0 +1,182 @@
+package ollama
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	ollamaapi "github.com/ollama/ollama/api"
+	ollamamodel "github.com/ollama/ollama/types/model"
+
+	"github.com/devops-thiago/opsllama/internal/tools"
+)
+
+// Client wraps the Ollama API client with SRE-agent-specific logic.
+type Client struct {
+	api   *ollamaapi.Client
+	model string
+	opts  Options
+}
+
+// Options configures the Ollama client.
+type Options struct {
+	// EnableThinkingAllTurns controls whether thinking is enabled for tool-driven turns.
+	// When false (default), thinking is enabled only on the final synthesis turn.
+	EnableThinkingAllTurns bool
+}
+
+// TokenUsage tracks token consumption for a single turn.
+type TokenUsage struct {
+	PromptEvalCount int
+	EvalCount       int
+}
+
+// TurnResult is the assembled result of one streaming /api/chat call.
+type TurnResult struct {
+	Message ollamaapi.Message
+	Usage   TokenUsage
+}
+
+// New creates a new Ollama Client using the default Ollama host.
+func New(model string, opts Options) (*Client, error) {
+	api, err := ollamaapi.ClientFromEnvironment()
+	if err != nil {
+		return nil, fmt.Errorf("ollama: create client: %w", err)
+	}
+	return &Client{api: api, model: model, opts: opts}, nil
+}
+
+// Ping confirms the Ollama server is reachable.
+func (c *Client) Ping(ctx context.Context) error {
+	// /api/version or /api/tags — use List as a lightweight probe
+	_, err := c.api.List(ctx)
+	if err != nil {
+		return fmt.Errorf("ollama: server unreachable: %w", err)
+	}
+	return nil
+}
+
+// CheckToolCapability verifies the model supports tool calling.
+func (c *Client) CheckToolCapability(ctx context.Context) error {
+	resp, err := c.api.Show(ctx, &ollamaapi.ShowRequest{Model: c.model})
+	if err != nil {
+		return fmt.Errorf("ollama: show model %q: %w", c.model, err)
+	}
+	for _, cap := range resp.Capabilities {
+		if cap == ollamamodel.CapabilityTools {
+			return nil
+		}
+	}
+	return fmt.Errorf("ollama: model %q does not support tool calling (capabilities: %v)", c.model, resp.Capabilities)
+}
+
+// Chat sends a streaming chat request and returns the assembled message + usage.
+// It strips thinking content from the returned message for tool-driven turns
+// (isFinalTurn=false) unless EnableThinkingAllTurns is set.
+func (c *Client) Chat(ctx context.Context, msgs []ollamaapi.Message, reg *tools.Registry, isFinalTurn bool) (TurnResult, error) {
+	req := &ollamaapi.ChatRequest{
+		Model:    c.model,
+		Messages: msgs,
+		Tools:    buildTools(reg),
+		Stream:   boolPtr(true),
+	}
+
+	thinkingOn := isFinalTurn || c.opts.EnableThinkingAllTurns
+	if !thinkingOn {
+		req.Options = map[string]any{"think": false}
+	}
+
+	var assembled ollamaapi.Message
+	var usage TokenUsage
+
+	err := c.api.Chat(ctx, req, func(r ollamaapi.ChatResponse) error {
+		assembled.Role = r.Message.Role
+		assembled.Content += r.Message.Content
+		assembled.ToolCalls = append(assembled.ToolCalls, r.Message.ToolCalls...)
+		if r.Done {
+			usage.PromptEvalCount = r.PromptEvalCount
+			usage.EvalCount = r.EvalCount
+		}
+		return nil
+	})
+	if err != nil {
+		return TurnResult{}, fmt.Errorf("ollama: chat: %w", err)
+	}
+
+	if !thinkingOn {
+		assembled = stripThinking(assembled)
+	}
+
+	return TurnResult{Message: assembled, Usage: usage}, nil
+}
+
+// AppendAssistantAndToolResults appends the assistant turn and each tool
+// result to the message history, ready for the next chat call.
+func AppendAssistantAndToolResults(
+	msgs []ollamaapi.Message,
+	assistant ollamaapi.Message,
+	results []ToolResult,
+	isFinalTurn bool,
+	enableThinkingAllTurns bool,
+) []ollamaapi.Message {
+	if !isFinalTurn && !enableThinkingAllTurns {
+		assistant = stripThinking(assistant)
+	}
+	msgs = append(msgs, assistant)
+	for _, r := range results {
+		raw, _ := json.Marshal(r.Envelope)
+		msgs = append(msgs, ollamaapi.Message{
+			Role:    "tool",
+			Content: string(raw),
+		})
+	}
+	return msgs
+}
+
+// ToolResult pairs an Envelope with the tool call that produced it,
+// ready for history appending via AppendAssistantAndToolResults.
+type ToolResult struct {
+	Envelope tools.Envelope
+}
+
+// buildTools converts the registry into the Ollama tool schema format.
+func buildTools(reg *tools.Registry) ollamaapi.Tools {
+	out := make(ollamaapi.Tools, 0, reg.Len())
+	for _, t := range reg.All() {
+		var params ollamaapi.ToolFunctionParameters
+		if s := t.Schema(); len(s) > 0 {
+			_ = json.Unmarshal(s, &params)
+		}
+		out = append(out, ollamaapi.Tool{
+			Type: "function",
+			Function: ollamaapi.ToolFunction{
+				Name:        t.Name(),
+				Description: t.Description(),
+				Parameters:  params,
+			},
+		})
+	}
+	return out
+}
+
+// stripThinking removes <think>…</think> blocks from message content.
+func stripThinking(msg ollamaapi.Message) ollamaapi.Message {
+	content := msg.Content
+	for {
+		start := strings.Index(content, "<think>")
+		if start < 0 {
+			break
+		}
+		end := strings.Index(content[start:], "</think>")
+		if end < 0 {
+			content = content[:start]
+			break
+		}
+		content = content[:start] + content[start+end+len("</think>"):]
+	}
+	msg.Content = strings.TrimSpace(content)
+	return msg
+}
+
+func boolPtr(b bool) *bool { return &b }

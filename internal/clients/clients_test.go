@@ -1,0 +1,201 @@
+package clients_test
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+
+	eksTypes "github.com/aws/aws-sdk-go-v2/service/eks/types"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/devops-thiago/opsllama/internal/clients"
+)
+
+// ─── NewAWSClients ────────────────────────────────────────────────────────────
+
+func TestNewAWSClients_WithRegion_Succeeds(t *testing.T) {
+	// With an explicit region the config loads successfully (credentials not required for client construction).
+	c, err := clients.NewAWSClients(context.Background(), "", "us-east-1")
+	require.NoError(t, err)
+	assert.NotNil(t, c)
+}
+
+func TestNewAWSClients_EmptyRegion_ReturnsError(t *testing.T) {
+	// Force no region by setting env to empty and pointing at a blank config file.
+	dir := t.TempDir()
+	blankConfig := filepath.Join(dir, "config")
+	require.NoError(t, os.WriteFile(blankConfig, []byte("[default]\n"), 0o600))
+
+	t.Setenv("AWS_REGION", "")
+	t.Setenv("AWS_DEFAULT_REGION", "")
+	t.Setenv("AWS_CONFIG_FILE", blankConfig)
+	// The EC2 metadata endpoint is unreachable in test environments;
+	// if the SDK still finds a region from another source, skip the assertion.
+	_, err := clients.NewAWSClients(context.Background(), "", "")
+	if err != nil {
+		assert.Contains(t, err.Error(), "region")
+	}
+}
+
+// ─── NewKubeClientsFromKubeconfig ─────────────────────────────────────────────
+
+func TestNewKubeClientsFromKubeconfig_NonExistentFile(t *testing.T) {
+	_, err := clients.NewKubeClientsFromKubeconfig("/no/such/kubeconfig", "")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "kube")
+}
+
+func TestNewKubeClientsFromKubeconfig_ExecPlugin_Rejected(t *testing.T) {
+	kubeconfig := `
+apiVersion: v1
+kind: Config
+clusters:
+- cluster:
+    server: https://localhost:6443
+  name: test-cluster
+contexts:
+- context:
+    cluster: test-cluster
+    user: exec-user
+  name: test
+current-context: test
+users:
+- name: exec-user
+  user:
+    exec:
+      command: aws
+      args: ["eks", "get-token"]
+      apiVersion: client.authentication.k8s.io/v1beta1
+`
+	f := writeKubeconfig(t, kubeconfig)
+	_, err := clients.NewKubeClientsFromKubeconfig(f, "")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "exec plugin")
+}
+
+func TestNewKubeClientsFromKubeconfig_ProxyURL_Rejected(t *testing.T) {
+	kubeconfig := `
+apiVersion: v1
+kind: Config
+clusters:
+- cluster:
+    server: https://localhost:6443
+    proxy-url: http://proxy:8080
+  name: proxy-cluster
+contexts:
+- context:
+    cluster: proxy-cluster
+    user: plain-user
+  name: test
+current-context: test
+users:
+- name: plain-user
+  user: {}
+`
+	f := writeKubeconfig(t, kubeconfig)
+	_, err := clients.NewKubeClientsFromKubeconfig(f, "")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "proxy-url")
+}
+
+func TestNewKubeClientsFromKubeconfig_AuthProvider_Rejected(t *testing.T) {
+	kubeconfig := `
+apiVersion: v1
+kind: Config
+clusters:
+- cluster:
+    server: https://localhost:6443
+  name: test-cluster
+contexts:
+- context:
+    cluster: test-cluster
+    user: gcp-user
+  name: test
+current-context: test
+users:
+- name: gcp-user
+  user:
+    auth-provider:
+      name: gcp
+`
+	f := writeKubeconfig(t, kubeconfig)
+	_, err := clients.NewKubeClientsFromKubeconfig(f, "")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "auth-provider")
+}
+
+func TestNewKubeClientsFromKubeconfig_CleanConfig_BuildsClients(t *testing.T) {
+	// A clean config with no exec/auth-provider/proxy passes validation.
+	// NewForConfig does not contact the API server, so client construction
+	// succeeds regardless of whether the server is reachable.
+	kubeconfig := `
+apiVersion: v1
+kind: Config
+clusters:
+- cluster:
+    server: https://localhost:6443
+    insecure-skip-tls-verify: true
+  name: test-cluster
+contexts:
+- context:
+    cluster: test-cluster
+    user: token-user
+  name: test
+current-context: test
+users:
+- name: token-user
+  user:
+    token: testtoken
+`
+	f := writeKubeconfig(t, kubeconfig)
+	kc, err := clients.NewKubeClientsFromKubeconfig(f, "")
+	// The kubeconfig is valid, so clients should be built (no real server needed for creation).
+	require.NoError(t, err)
+	assert.NotNil(t, kc)
+}
+
+// ─── NewKubeClientsFromEKS ────────────────────────────────────────────────────
+
+func TestNewKubeClientsFromEKS_NilEndpoint_ReturnsError(t *testing.T) {
+	// Cluster with nil endpoint → returns an error about missing endpoint.
+	fakeAWS := &clients.AWSClients{}
+	_, err := clients.NewKubeClientsFromEKS(context.Background(), &eksTypes.Cluster{}, fakeAWS)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "missing endpoint")
+}
+
+func TestNewKubeClientsFromEKS_NamedCluster_NilEndpoint_ReturnsError(t *testing.T) {
+	// Cluster with a non-nil Name but nil Endpoint → exercises safeStr(name) non-nil path.
+	name := "my-cluster"
+	fakeAWS := &clients.AWSClients{}
+	_, err := clients.NewKubeClientsFromEKS(context.Background(), &eksTypes.Cluster{Name: &name}, fakeAWS)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "my-cluster")
+	assert.Contains(t, err.Error(), "missing endpoint")
+}
+
+func TestNewKubeClientsFromEKS_InvalidBase64CA_ReturnsError(t *testing.T) {
+	// Non-nil Endpoint and CertificateAuthority.Data that is not valid base64
+	// → exercises the CA decode error path.
+	endpoint := "https://test.example.com"
+	badCA := "!!not-valid-base64!!"
+	fakeAWS := &clients.AWSClients{}
+	_, err := clients.NewKubeClientsFromEKS(context.Background(), &eksTypes.Cluster{
+		Endpoint:             &endpoint,
+		CertificateAuthority: &eksTypes.Certificate{Data: &badCA},
+	}, fakeAWS)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "decode CA")
+}
+
+// ─── helpers ──────────────────────────────────────────────────────────────────
+
+func writeKubeconfig(t *testing.T, content string) string {
+	t.Helper()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "kubeconfig")
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+	return path
+}

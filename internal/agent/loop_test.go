@@ -1,0 +1,267 @@
+package agent_test
+
+import (
+	"context"
+	"encoding/json"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	k8sfake "k8s.io/client-go/kubernetes/fake"
+	metricsfake "k8s.io/metrics/pkg/client/clientset/versioned/fake"
+
+	"github.com/devops-thiago/opsllama/internal/agent"
+	"github.com/devops-thiago/opsllama/internal/guard"
+	"github.com/devops-thiago/opsllama/internal/ollama"
+	"github.com/devops-thiago/opsllama/internal/prompt"
+	"github.com/devops-thiago/opsllama/internal/testutil"
+	"github.com/devops-thiago/opsllama/internal/tools"
+)
+
+// ─── helpers ─────────────────────────────────────────────────────────────────
+
+func buildDeps() tools.Deps {
+	logger, _ := testutil.NewCaptureLogger()
+	return tools.Deps{
+		Kube:    k8sfake.NewSimpleClientset(),
+		Metrics: metricsfake.NewSimpleClientset(),
+		Target:  tools.Target{Cluster: "test", Region: "us-east-1", Namespace: "default"},
+		Limits:  tools.Limits{MaxToolBytes: 64 * 1024, MaxLogBytes: 64 * 1024, MaxItems: 50},
+		Clock:   tools.RealClock{},
+		State:   &tools.ToolState{},
+		Audit:   &testutil.CaptureAudit{},
+		Logger:  logger,
+	}
+}
+
+func minBudget() guard.BudgetConfig {
+	cfg := guard.DefaultBudget()
+	cfg.MaxIterations = 10
+	cfg.MaxToolCalls = 20
+	return cfg
+}
+
+// echoTool echoes its raw args in the Data field.
+type echoTool struct{ name string }
+
+func (e echoTool) Name() string            { return e.name }
+func (e echoTool) Description() string     { return "echo" }
+func (e echoTool) Schema() json.RawMessage { return json.RawMessage(`{}`) }
+func (e echoTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
+	return raw, nil
+}
+func (e echoTool) Execute(_ context.Context, args any, _ tools.Deps) (tools.Envelope, error) {
+	raw := args.(json.RawMessage)
+	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: "echo", Data: raw}, nil
+}
+
+func goodFinalReport() map[string]any {
+	return map[string]any{
+		"status":        "no_findings",
+		"summary":       "All clear",
+		"next_action":   "none",
+		"confidence":    "high",
+		"evidence":      []any{},
+		"actions_taken": []any{},
+	}
+}
+
+// runLoop spins up a fake Ollama server, creates a real client pointed at it,
+// and runs the agent loop with the provided turns.
+func runLoop(
+	t *testing.T,
+	turns []testutil.OllamaTurn,
+	reg *tools.Registry,
+	deps tools.Deps,
+	budget guard.BudgetConfig,
+) (agent.FinalReport, error) {
+	t.Helper()
+	srv := testutil.NewFakeOllamaServer(t, turns)
+	t.Setenv("OLLAMA_HOST", srv.URL)
+
+	client, err := ollama.New("test-model", ollama.Options{})
+	require.NoError(t, err)
+
+	logger, _ := testutil.NewCaptureLogger()
+	cfg := agent.RunConfig{
+		Task:         "test task",
+		SystemPrompt: prompt.SystemPrompt,
+		Budget:       budget,
+		Logger:       logger,
+	}
+	return agent.Run(context.Background(), cfg, client, reg, deps)
+}
+
+// ─── tests ───────────────────────────────────────────────────────────────────
+
+// TestLoop_DirectFinalReport — happy path: model emits final_report at once.
+func TestLoop_DirectFinalReport(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(agent.FinalReportTool{})
+
+	report, err := runLoop(t, []testutil.OllamaTurn{
+		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
+	}, reg, buildDeps(), minBudget())
+
+	require.NoError(t, err)
+	assert.Equal(t, agent.StatusNoFindings, report.Status)
+	assert.Equal(t, "All clear", report.Summary)
+}
+
+// TestLoop_MultiToolThenFinalReport — model calls a tool, then final_report.
+func TestLoop_MultiToolThenFinalReport(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(echoTool{"echo"})
+	reg.Register(agent.FinalReportTool{})
+
+	report, err := runLoop(t, []testutil.OllamaTurn{
+		{ToolCalls: []testutil.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"x": 1}}}},
+		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
+	}, reg, buildDeps(), minBudget())
+
+	require.NoError(t, err)
+	assert.Equal(t, agent.StatusNoFindings, report.Status)
+}
+
+// TestLoop_NoToolCallsExhaustsBudget — model returns plain text repeatedly.
+func TestLoop_NoToolCallsExhaustsBudget(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(agent.FinalReportTool{})
+
+	plainTextTurns := make([]testutil.OllamaTurn, 15)
+	for i := range plainTextTurns {
+		plainTextTurns[i] = testutil.OllamaTurn{Content: "everything looks fine"}
+	}
+
+	budget := minBudget()
+	budget.MaxIterations = 3
+
+	report, err := runLoop(t, plainTextTurns, reg, buildDeps(), budget)
+	require.NoError(t, err)
+	assert.Equal(t, agent.StatusBudgetExhausted, report.Status)
+}
+
+// TestLoop_FinalReportNotAlone_ForceClose — final_report alongside another
+// call twice → force-close.
+func TestLoop_FinalReportNotAlone_ForceClose(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(echoTool{"echo"})
+	reg.Register(agent.FinalReportTool{})
+
+	notAlone := testutil.OllamaTurn{
+		ToolCalls: []testutil.OllamaToolCall{
+			{Name: "echo", Arguments: map[string]any{}},
+			{Name: "final_report", Arguments: goodFinalReport()},
+		},
+	}
+
+	report, err := runLoop(t, []testutil.OllamaTurn{notAlone, notAlone, notAlone}, reg, buildDeps(), minBudget())
+	require.NoError(t, err)
+	assert.Equal(t, agent.StatusInconclusive, report.Status)
+}
+
+// TestLoop_FinalReportNotAlone_ThenCorrect — first attempt mixed, second clean.
+func TestLoop_FinalReportNotAlone_ThenCorrect(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(echoTool{"echo"})
+	reg.Register(agent.FinalReportTool{})
+
+	report, err := runLoop(t, []testutil.OllamaTurn{
+		{ToolCalls: []testutil.OllamaToolCall{
+			{Name: "echo", Arguments: map[string]any{}},
+			{Name: "final_report", Arguments: goodFinalReport()},
+		}},
+		{ToolCalls: []testutil.OllamaToolCall{
+			{Name: "final_report", Arguments: goodFinalReport()},
+		}},
+	}, reg, buildDeps(), minBudget())
+
+	require.NoError(t, err)
+	assert.Equal(t, agent.StatusNoFindings, report.Status)
+}
+
+// TestLoop_SchemaRetry_ThenOK — invalid schema, then corrected.
+func TestLoop_SchemaRetry_ThenOK(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(agent.FinalReportTool{})
+
+	report, err := runLoop(t, []testutil.OllamaTurn{
+		{ToolCalls: []testutil.OllamaToolCall{
+			{Name: "final_report", Arguments: map[string]any{
+				"status": "no_findings", "summary": "ok",
+				"next_action": "done", "confidence": "ultra", // invalid
+			}},
+		}},
+		{ToolCalls: []testutil.OllamaToolCall{
+			{Name: "final_report", Arguments: goodFinalReport()},
+		}},
+	}, reg, buildDeps(), minBudget())
+
+	require.NoError(t, err)
+	assert.Equal(t, agent.StatusNoFindings, report.Status)
+}
+
+// TestLoop_SplitRetryBudgets — both failure modes get independent retries.
+func TestLoop_SplitRetryBudgets(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(echoTool{"echo"})
+	reg.Register(agent.FinalReportTool{})
+
+	report, err := runLoop(t, []testutil.OllamaTurn{
+		// 1. Not alone — consumes finalNotAloneRetried
+		{ToolCalls: []testutil.OllamaToolCall{
+			{Name: "echo", Arguments: map[string]any{}},
+			{Name: "final_report", Arguments: goodFinalReport()},
+		}},
+		// 2. Schema invalid — consumes finalSchemaRetried
+		{ToolCalls: []testutil.OllamaToolCall{
+			{Name: "final_report", Arguments: map[string]any{
+				"status": "no_findings", "summary": "ok",
+				"next_action": "done", "confidence": "ultra",
+			}},
+		}},
+		// 3. Valid — both retries were independent, so this should succeed
+		{ToolCalls: []testutil.OllamaToolCall{
+			{Name: "final_report", Arguments: goodFinalReport()},
+		}},
+	}, reg, buildDeps(), minBudget())
+
+	require.NoError(t, err)
+	assert.Equal(t, agent.StatusNoFindings, report.Status,
+		"independent retry budgets: hitting one mode should not exhaust the other")
+}
+
+// TestLoop_BudgetExhaustion — tool call budget is respected.
+func TestLoop_BudgetExhaustion(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(echoTool{"echo"})
+	reg.Register(agent.FinalReportTool{})
+
+	turns := make([]testutil.OllamaTurn, 30)
+	for i := range turns {
+		turns[i] = testutil.OllamaTurn{
+			ToolCalls: []testutil.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"i": i}}},
+		}
+	}
+
+	budget := minBudget()
+	budget.MaxToolCalls = 3
+
+	report, err := runLoop(t, turns, reg, buildDeps(), budget)
+	require.NoError(t, err)
+	assert.Equal(t, agent.StatusBudgetExhausted, report.Status)
+}
+
+// TestLoop_UnknownToolEnvelope — loop handles unregistered tool names gracefully.
+func TestLoop_UnknownToolEnvelope(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(agent.FinalReportTool{})
+
+	report, err := runLoop(t, []testutil.OllamaTurn{
+		{ToolCalls: []testutil.OllamaToolCall{{Name: "ghost_tool", Arguments: map[string]any{}}}},
+		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
+	}, reg, buildDeps(), minBudget())
+
+	require.NoError(t, err)
+	assert.Equal(t, agent.StatusNoFindings, report.Status)
+}

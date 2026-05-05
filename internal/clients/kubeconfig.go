@@ -1,0 +1,146 @@
+package clients
+
+import (
+	"context"
+	"encoding/base64"
+	"fmt"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	eksTypes "github.com/aws/aws-sdk-go-v2/service/eks/types"
+	"github.com/aws/aws-sdk-go-v2/service/sts"
+	smithyhttp "github.com/aws/smithy-go/transport/http"
+
+	metricsclient "k8s.io/metrics/pkg/client/clientset/versioned"
+
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/clientcmd"
+	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
+)
+
+const (
+	eksClusterIDHeader = "x-k8s-aws-id"
+	eksPresignScheme   = "k8s-aws-v1." // bearer scheme prefix for EKS presigned STS tokens
+)
+
+// KubeClients bundles the Kubernetes clientsets for a single cluster.
+type KubeClients struct {
+	Kube    kubernetes.Interface
+	Metrics metricsclient.Interface
+}
+
+// NewKubeClientsFromEKS builds Kubernetes clients from an EKS DescribeCluster
+// result using an in-process STS presign token generated with the same AWS
+// SDK v2 config that was used for DescribeCluster. This ensures --profile and
+// --region are honoured consistently for both discovery and authentication.
+// No kubeconfig exec plugins are invoked.
+func NewKubeClientsFromEKS(ctx context.Context, cluster *eksTypes.Cluster, awsClients *AWSClients) (*KubeClients, error) {
+	if awsClients == nil {
+		return nil, fmt.Errorf("kube: AWS clients required for EKS authentication")
+	}
+	if cluster.Endpoint == nil || cluster.CertificateAuthority == nil {
+		return nil, fmt.Errorf("kube: cluster %q missing endpoint or certificate authority", safeStr(cluster.Name))
+	}
+
+	caData, err := base64.StdEncoding.DecodeString(safeStr(cluster.CertificateAuthority.Data))
+	if err != nil {
+		return nil, fmt.Errorf("kube: decode CA for cluster %q: %w", safeStr(cluster.Name), err)
+	}
+
+	tok, err := getEKSToken(ctx, awsClients.Config, safeStr(cluster.Name))
+	if err != nil {
+		return nil, err
+	}
+
+	restCfg := &rest.Config{
+		Host:        safeStr(cluster.Endpoint),
+		BearerToken: tok,
+		TLSClientConfig: rest.TLSClientConfig{
+			CAData: caData,
+		},
+	}
+
+	return buildClients(restCfg)
+}
+
+// getEKSToken generates a short-lived EKS bearer token by presigning an STS
+// GetCallerIdentity request with the x-k8s-aws-id cluster header, using the
+// provided aws.Config so the caller's profile and region are honoured.
+func getEKSToken(ctx context.Context, cfg aws.Config, clusterName string) (string, error) {
+	presigner := sts.NewPresignClient(sts.NewFromConfig(cfg))
+	req, err := presigner.PresignGetCallerIdentity(ctx, &sts.GetCallerIdentityInput{},
+		func(opts *sts.PresignOptions) {
+			opts.ClientOptions = append(opts.ClientOptions, func(o *sts.Options) {
+				o.APIOptions = append(o.APIOptions,
+					smithyhttp.SetHeaderValue(eksClusterIDHeader, clusterName),
+				)
+			})
+		},
+	)
+	if err != nil {
+		return "", fmt.Errorf("kube: presign EKS token for cluster %q: %w", clusterName, err)
+	}
+	return eksPresignScheme + base64.RawURLEncoding.EncodeToString([]byte(req.URL)), nil
+}
+
+// NewKubeClientsFromKubeconfig builds Kubernetes clients from an existing
+// kubeconfig, enforcing safety rules: no exec plugins, no auth-provider,
+// no proxy-url.
+func NewKubeClientsFromKubeconfig(kubeconfigPath, contextName string) (*KubeClients, error) {
+	loader := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(
+		&clientcmd.ClientConfigLoadingRules{ExplicitPath: kubeconfigPath},
+		&clientcmd.ConfigOverrides{CurrentContext: contextName},
+	)
+
+	rawCfg, err := loader.RawConfig()
+	if err != nil {
+		return nil, fmt.Errorf("kube: load kubeconfig: %w", err)
+	}
+	if err := validateKubeconfig(&rawCfg); err != nil {
+		return nil, err
+	}
+
+	restCfg, err := loader.ClientConfig()
+	if err != nil {
+		return nil, fmt.Errorf("kube: build rest config: %w", err)
+	}
+
+	return buildClients(restCfg)
+}
+
+// validateKubeconfig rejects unsafe authentication modes.
+func validateKubeconfig(cfg *clientcmdapi.Config) error {
+	for name, authInfo := range cfg.AuthInfos {
+		if authInfo.Exec != nil {
+			return fmt.Errorf("kube: user %q uses exec plugin which is not allowed; use --cluster/--region instead", name)
+		}
+		if authInfo.AuthProvider != nil {
+			return fmt.Errorf("kube: user %q uses deprecated auth-provider which is not allowed; use --cluster/--region instead", name)
+		}
+	}
+	for name, cluster := range cfg.Clusters {
+		if cluster.ProxyURL != "" {
+			return fmt.Errorf("kube: cluster %q specifies proxy-url which is not supported; remove it or use direct access", name)
+		}
+	}
+	return nil
+}
+
+func buildClients(restCfg *rest.Config) (*KubeClients, error) {
+	kube, err := kubernetes.NewForConfig(restCfg)
+	if err != nil {
+		return nil, fmt.Errorf("kube: create clientset: %w", err)
+	}
+	metrics, err := metricsclient.NewForConfig(restCfg)
+	if err != nil {
+		return nil, fmt.Errorf("kube: create metrics clientset: %w", err)
+	}
+	return &KubeClients{Kube: kube, Metrics: metrics}, nil
+}
+
+func safeStr(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}

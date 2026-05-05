@@ -1,0 +1,217 @@
+package ollama_test
+
+import (
+	"context"
+	"encoding/json"
+	"testing"
+
+	ollamaapi "github.com/ollama/ollama/api"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/devops-thiago/opsllama/internal/ollama"
+	"github.com/devops-thiago/opsllama/internal/testutil"
+	"github.com/devops-thiago/opsllama/internal/tools"
+)
+
+func newTestClient(t *testing.T, turns []testutil.OllamaTurn) *ollama.Client {
+	t.Helper()
+	srv := testutil.NewFakeOllamaServer(t, turns)
+	t.Setenv("OLLAMA_HOST", srv.URL)
+	client, err := ollama.New("test-model", ollama.Options{})
+	require.NoError(t, err)
+	return client
+}
+
+// ─── New ─────────────────────────────────────────────────────────────────────
+
+func TestNew_CreatesClient(t *testing.T) {
+	client := newTestClient(t, nil)
+	assert.NotNil(t, client)
+}
+
+// ─── Ping ────────────────────────────────────────────────────────────────────
+
+func TestPing_ReachableServer(t *testing.T) {
+	client := newTestClient(t, nil)
+	err := client.Ping(context.Background())
+	require.NoError(t, err)
+}
+
+// ─── CheckToolCapability ─────────────────────────────────────────────────────
+
+func TestCheckToolCapability_ModelSupportsTools(t *testing.T) {
+	client := newTestClient(t, nil)
+	// FakeOllamaServer always returns {"capabilities":["tools"]} from /api/show
+	err := client.CheckToolCapability(context.Background())
+	require.NoError(t, err)
+}
+
+// ─── Chat ────────────────────────────────────────────────────────────────────
+
+func TestChat_PlainTextResponse(t *testing.T) {
+	turns := []testutil.OllamaTurn{
+		{Content: "I found no issues.", PromptTokens: 50, EvalTokens: 10},
+	}
+	client := newTestClient(t, turns)
+	reg := tools.NewRegistry()
+	msgs := []ollamaapi.Message{{Role: "user", Content: "Check pods"}}
+
+	result, err := client.Chat(context.Background(), msgs, reg, false)
+	require.NoError(t, err)
+	assert.Equal(t, "I found no issues.", result.Message.Content)
+	assert.Equal(t, 50, result.Usage.PromptEvalCount)
+	assert.Equal(t, 10, result.Usage.EvalCount)
+}
+
+func TestChat_ToolCallResponse(t *testing.T) {
+	turns := []testutil.OllamaTurn{
+		{
+			ToolCalls: []testutil.OllamaToolCall{
+				{Name: "k8s_list_unhealthy_pods", Arguments: map[string]any{"namespace": "default"}},
+			},
+			PromptTokens: 100,
+			EvalTokens:   5,
+		},
+	}
+	client := newTestClient(t, turns)
+	reg := tools.NewRegistry()
+	msgs := []ollamaapi.Message{{Role: "user", Content: "Diagnose pods"}}
+
+	result, err := client.Chat(context.Background(), msgs, reg, false)
+	require.NoError(t, err)
+	require.Len(t, result.Message.ToolCalls, 1)
+	assert.Equal(t, "k8s_list_unhealthy_pods", result.Message.ToolCalls[0].Function.Name)
+}
+
+func TestChat_FinalTurnKeepsThinking(t *testing.T) {
+	thinking := "<think>reasoning</think>answer"
+	turns := []testutil.OllamaTurn{{Content: thinking}}
+	client := newTestClient(t, turns)
+	reg := tools.NewRegistry()
+	msgs := []ollamaapi.Message{{Role: "user", Content: "summarise"}}
+
+	// isFinalTurn=true → thinking NOT stripped
+	result, err := client.Chat(context.Background(), msgs, reg, true)
+	require.NoError(t, err)
+	assert.Equal(t, thinking, result.Message.Content)
+}
+
+func TestChat_ToolTurnStripsThinking(t *testing.T) {
+	turns := []testutil.OllamaTurn{{Content: "<think>internal</think>actual answer"}}
+	client := newTestClient(t, turns)
+	reg := tools.NewRegistry()
+	msgs := []ollamaapi.Message{{Role: "user", Content: "Check it"}}
+
+	// isFinalTurn=false → thinking stripped
+	result, err := client.Chat(context.Background(), msgs, reg, false)
+	require.NoError(t, err)
+	assert.Equal(t, "actual answer", result.Message.Content)
+	assert.NotContains(t, result.Message.Content, "<think>")
+}
+
+func TestChat_EnableThinkingAllTurns(t *testing.T) {
+	turns := []testutil.OllamaTurn{{Content: "<think>reason</think>answer"}}
+	srv := testutil.NewFakeOllamaServer(t, turns)
+	t.Setenv("OLLAMA_HOST", srv.URL)
+	client, err := ollama.New("test-model", ollama.Options{EnableThinkingAllTurns: true})
+	require.NoError(t, err)
+
+	reg := tools.NewRegistry()
+	msgs := []ollamaapi.Message{{Role: "user", Content: "Check it"}}
+	result, err := client.Chat(context.Background(), msgs, reg, false)
+	require.NoError(t, err)
+	// thinking is NOT stripped when EnableThinkingAllTurns=true
+	assert.Contains(t, result.Message.Content, "<think>")
+}
+
+// ─── AppendAssistantAndToolResults ───────────────────────────────────────────
+
+func TestAppendAssistantAndToolResults_AppendsTool(t *testing.T) {
+	msgs := []ollamaapi.Message{{Role: "user", Content: "check pods"}}
+	assistant := ollamaapi.Message{Role: "assistant", Content: "calling tool"}
+	results := []ollama.ToolResult{
+		{Envelope: tools.Envelope{Outcome: tools.OutcomeOK, Summary: "0 unhealthy"}},
+	}
+	out := ollama.AppendAssistantAndToolResults(msgs, assistant, results, false, false)
+	require.Len(t, out, 3) // user + assistant + tool
+	assert.Equal(t, "assistant", out[1].Role)
+	assert.Equal(t, "tool", out[2].Role)
+	assert.Contains(t, out[2].Content, `"outcome":"ok"`)
+}
+
+func TestAppendAssistantAndToolResults_FinalTurnPreservesThinking(t *testing.T) {
+	msgs := []ollamaapi.Message{}
+	assistant := ollamaapi.Message{Role: "assistant", Content: "<think>reasoning</think>answer"}
+	out := ollama.AppendAssistantAndToolResults(msgs, assistant, nil, true, false)
+	require.Len(t, out, 1)
+	assert.Contains(t, out[0].Content, "<think>")
+}
+
+func TestAppendAssistantAndToolResults_ToolTurnStripsThinking(t *testing.T) {
+	msgs := []ollamaapi.Message{}
+	assistant := ollamaapi.Message{Role: "assistant", Content: "<think>reasoning</think>action"}
+	out := ollama.AppendAssistantAndToolResults(msgs, assistant, nil, false, false)
+	require.Len(t, out, 1)
+	assert.Equal(t, "action", out[0].Content)
+	assert.NotContains(t, out[0].Content, "<think>")
+}
+
+// ─── stripThinking edge cases (exercised via Chat/AppendAssistantAndToolResults) ──
+
+func TestChat_StripThinking_UnclosedTag(t *testing.T) {
+	// <think> without </think> — should strip from <think> to end of string.
+	turns := []testutil.OllamaTurn{{Content: "prefix<think>dangling"}}
+	client := newTestClient(t, turns)
+	reg := tools.NewRegistry()
+	result, err := client.Chat(context.Background(), []ollamaapi.Message{{Role: "user", Content: "x"}}, reg, false)
+	require.NoError(t, err)
+	assert.Equal(t, "prefix", result.Message.Content)
+}
+
+func TestChat_StripThinking_MultipleBlocks(t *testing.T) {
+	turns := []testutil.OllamaTurn{{Content: "<think>a</think>mid<think>b</think>end"}}
+	client := newTestClient(t, turns)
+	reg := tools.NewRegistry()
+	result, err := client.Chat(context.Background(), []ollamaapi.Message{{Role: "user", Content: "x"}}, reg, false)
+	require.NoError(t, err)
+	assert.Equal(t, "midend", result.Message.Content)
+}
+
+func TestChat_StripThinking_NoThinking(t *testing.T) {
+	turns := []testutil.OllamaTurn{{Content: "plain answer"}}
+	client := newTestClient(t, turns)
+	reg := tools.NewRegistry()
+	result, err := client.Chat(context.Background(), []ollamaapi.Message{{Role: "user", Content: "x"}}, reg, false)
+	require.NoError(t, err)
+	assert.Equal(t, "plain answer", result.Message.Content)
+}
+
+// ─── buildTools (exercised via Chat which calls buildTools) ───────────────────
+
+func TestChat_WithToolRegistry(t *testing.T) {
+	turns := []testutil.OllamaTurn{{Content: "ok"}}
+	client := newTestClient(t, turns)
+	reg := tools.NewRegistry()
+
+	// Register a stub tool with a schema — buildTools must not panic.
+	reg.Register(stubTool("my_tool"))
+
+	msgs := []ollamaapi.Message{{Role: "user", Content: "test"}}
+	_, err := client.Chat(context.Background(), msgs, reg, false)
+	require.NoError(t, err)
+}
+
+// ─── stub tool ────────────────────────────────────────────────────────────────
+
+type stubtool struct{ name string }
+
+func stubTool(name string) tools.Tool { return stubtool{name} }
+
+func (s stubtool) Name() string                                      { return s.name }
+func (s stubtool) Description() string                               { return "stub for " + s.name }
+func (s stubtool) Schema() json.RawMessage                           { return json.RawMessage(`{"type":"object"}`) }
+func (s stubtool) Validate(_ json.RawMessage) (any, *tools.Envelope) { return struct{}{}, nil }
+func (s stubtool) Execute(_ context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
+	return tools.Envelope{Outcome: tools.OutcomeOK}, nil
+}

@@ -1,0 +1,106 @@
+package audit
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+)
+
+// Event is an audit record emitted for every autonomous operational action.
+// Log payloads are never stored; only identity/outcome metadata is recorded.
+type Event struct {
+	Timestamp  time.Time `json:"timestamp"`
+	Action     string    `json:"action"`
+	Cluster    string    `json:"cluster,omitempty"`
+	Namespace  string    `json:"namespace,omitempty"`
+	Kind       string    `json:"kind,omitempty"`
+	Name       string    `json:"name,omitempty"`
+	Outcome    string    `json:"outcome"`
+	Error      string    `json:"error,omitempty"`
+	PromptHash string    `json:"prompt_hash,omitempty"`
+}
+
+// WorkloadKey identifies the target workload for audit events.
+type WorkloadKey struct {
+	Cluster   string
+	Namespace string
+	Kind      string
+	Name      string
+}
+
+// Writer emits audit events as JSONL to stderr and optionally to a file.
+type Writer struct {
+	mu     sync.Mutex
+	stderr io.Writer
+	file   *os.File
+	closed bool
+}
+
+// NewWriter opens an audit writer. fileOut may be empty to skip file output.
+func NewWriter(fileOut string) (*Writer, error) {
+	w := &Writer{stderr: os.Stderr}
+	if fileOut != "" {
+		f, err := os.OpenFile(filepath.Clean(fileOut), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			return nil, fmt.Errorf("audit: open file %q: %w", fileOut, err)
+		}
+		w.file = f
+	}
+	return w, nil
+}
+
+// Emit writes an audit event synchronously. It is safe to call from
+// multiple goroutines.
+func (w *Writer) Emit(ev Event) {
+	ev.Timestamp = time.Now().UTC()
+	line, err := json.Marshal(ev)
+	if err != nil {
+		return
+	}
+	line = append(line, '\n')
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.closed {
+		return
+	}
+	_, _ = w.stderr.Write(line)
+	if w.file != nil {
+		_, _ = w.file.Write(line)
+	}
+}
+
+// Close flushes and closes the file sink if one is open.
+// It is safe to call concurrently with Emit.
+func (w *Writer) Close() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.closed = true
+	if w.file != nil {
+		return w.file.Close()
+	}
+	return nil
+}
+
+// Emitter is the interface accepted by any component that needs to emit
+// audit events without taking a hard dependency on *Writer.
+type Emitter interface {
+	Emit(ev Event)
+}
+
+// Nop is a no-op writer for tests.
+type Nop struct{}
+
+// Emit discards the audit event. Nop exists so callers can depend on
+// audit.Emitter without nil checks when auditing is disabled (e.g. in tests).
+//
+//nolint:gocritic // intentional no-op; do not collapse the body.
+func (Nop) Emit(_ Event) {
+	// Intentionally empty: events are dropped when auditing is disabled.
+}
+
+// Close is a no-op and always returns nil.
+func (Nop) Close() error { return nil }

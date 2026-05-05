@@ -1,0 +1,147 @@
+package config
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/spf13/viper"
+
+	"github.com/devops-thiago/opsllama/internal/guard"
+)
+
+// DefaultModel is the default Ollama model used when no model flag is provided.
+const DefaultModel = "qwen3.6:35b"
+
+// Config holds the full resolved runtime configuration for a run.
+// Precedence: CLI flag → environment variable → config file → compiled default.
+type Config struct {
+	Model          string
+	OllamaHost     string
+	EnableThinking bool
+
+	Cluster      string
+	Region       string
+	Profile      string
+	Namespace    string
+	WorkloadKind string
+	Workload     string
+	Pod          string
+	Selector     string
+
+	// Capability gates (disabled by default; require explicit opt-in)
+	EnableRolloutRestart bool
+
+	JSONOutput bool
+	AuditFile  string
+	LogFormat  string // "json" (default) or "text"
+
+	Budget guard.BudgetConfig
+}
+
+// Load reads config from viper (which already merges flags → env → file → defaults).
+func Load(v *viper.Viper) (*Config, error) {
+	cfg := &Config{
+		Model:          v.GetString("model"),
+		OllamaHost:     v.GetString("ollama-host"),
+		EnableThinking: v.GetBool("enable-thinking"),
+
+		Cluster:      v.GetString("cluster"),
+		Region:       v.GetString("region"),
+		Profile:      v.GetString("profile"),
+		Namespace:    v.GetString("namespace"),
+		WorkloadKind: v.GetString("workload-kind"),
+		Workload:     v.GetString("workload"),
+		Pod:          v.GetString("pod"),
+		Selector:     v.GetString("selector"),
+
+		EnableRolloutRestart: v.GetBool("enable-rollout-restart"),
+
+		JSONOutput: v.GetBool("json"),
+		AuditFile:  v.GetString("audit-file"),
+		LogFormat:  v.GetString("log-format"),
+
+		Budget: guard.BudgetConfig{
+			MaxIterations:    v.GetInt("max-iterations"),
+			MaxToolCalls:     v.GetInt("max-tool-calls"),
+			MaxRepeatedKey:   v.GetInt("max-repeated-calls"),
+			MaxWallClock:     v.GetDuration("max-duration"),
+			MaxToolBytes:     v.GetInt("max-tool-bytes"),
+			MaxContextTokens: v.GetInt("max-context-tokens"),
+		},
+	}
+
+	if cfg.Model == "" {
+		cfg.Model = DefaultModel
+	}
+
+	// CLI flags default to 0 (meaning "not set"); substitute compiled defaults
+	// so config.validate does not reject them and safety limits are not silently
+	// disabled. This applies to every budget field, not just the validated ones.
+	def := guard.DefaultBudget()
+	if cfg.Budget.MaxIterations == 0 {
+		cfg.Budget.MaxIterations = def.MaxIterations
+	}
+	if cfg.Budget.MaxToolCalls == 0 {
+		cfg.Budget.MaxToolCalls = def.MaxToolCalls
+	}
+	if cfg.Budget.MaxRepeatedKey == 0 {
+		cfg.Budget.MaxRepeatedKey = def.MaxRepeatedKey
+	}
+	if cfg.Budget.MaxWallClock == 0 {
+		cfg.Budget.MaxWallClock = def.MaxWallClock
+	}
+	if cfg.Budget.MaxToolBytes == 0 {
+		cfg.Budget.MaxToolBytes = def.MaxToolBytes
+	}
+	if cfg.Budget.MaxContextTokens == 0 {
+		cfg.Budget.MaxContextTokens = def.MaxContextTokens
+	}
+
+	return cfg, cfg.validate()
+}
+
+func (c *Config) validate() error {
+	var errs []string
+	if c.Budget.MaxIterations < 1 {
+		errs = append(errs, "max-iterations must be >= 1")
+	}
+	if c.Budget.MaxToolCalls < 1 {
+		errs = append(errs, "max-tool-calls must be >= 1")
+	}
+	if c.Budget.MaxRepeatedKey < 1 {
+		errs = append(errs, "max-repeated-calls must be >= 1")
+	}
+	if c.Budget.MaxWallClock <= 0 {
+		errs = append(errs, "max-duration must be > 0")
+	}
+	if c.Budget.MaxToolBytes < 1 {
+		errs = append(errs, "max-tool-bytes must be >= 1")
+	}
+	if c.Budget.MaxContextTokens < 1 {
+		errs = append(errs, "max-context-tokens must be >= 1")
+	}
+	if len(errs) > 0 {
+		return fmt.Errorf("config: %s", strings.Join(errs, "; "))
+	}
+	return nil
+}
+
+// SetDefaults registers viper defaults. Call before binding flags.
+func SetDefaults(v *viper.Viper) {
+	def := guard.DefaultBudget()
+	v.SetDefault("model", DefaultModel)
+	v.SetDefault("ollama-host", "http://localhost:11434")
+	v.SetDefault("enable-thinking", false)
+	v.SetDefault("namespace", "")
+	v.SetDefault("enable-rollout-restart", false)
+	v.SetDefault("json", false)
+	v.SetDefault("audit-file", "")
+	v.SetDefault("log-format", "json")
+	v.SetDefault("max-iterations", def.MaxIterations)
+	v.SetDefault("max-tool-calls", def.MaxToolCalls)
+	v.SetDefault("max-repeated-calls", def.MaxRepeatedKey)
+	v.SetDefault("max-duration", def.MaxWallClock/time.Second*time.Second)
+	v.SetDefault("max-tool-bytes", def.MaxToolBytes)
+	v.SetDefault("max-context-tokens", def.MaxContextTokens)
+}
