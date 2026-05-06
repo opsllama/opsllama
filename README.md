@@ -302,27 +302,6 @@ The exporter uses plaintext gRPC (suitable for localhost/in-cluster collectors).
 Remote TLS endpoints should be fronted by a local collector proxy.
 
 The OTel trace and metric providers are initialised at startup and flushed on exit.
-Full span and metric recording across the agent loop and tools is in progress — tracked in
-[#4](https://github.com/devops-thiago/opsllama/issues/4),
-[#5](https://github.com/devops-thiago/opsllama/issues/5), and
-[#6](https://github.com/devops-thiago/opsllama/issues/6).
-
-**Planned span hierarchy:**
-
-```
-agent_run
-└── iteration.N
-    ├── llm_call          (gen_ai.* attributes per OTel GenAI conventions)
-    └── tool_call.<name>  (tool.name, tool.outcome, tool.duration_ms, ...)
-```
-
-**Planned metrics:** `opsllama.iterations`, `opsllama.tool_calls{tool,outcome}`,
-`opsllama.llm_calls{model,outcome}`, `opsllama.breaker_trips{breaker}`,
-`opsllama.budget_exhausted{budget}`, `opsllama.tool_call_duration`,
-`opsllama.llm_call_duration`, `opsllama.tool_output_bytes`.
-
-When implemented, span attributes, metric labels, and log fields will never carry raw prompts,
-raw model output, raw tool arguments, log bodies, AWS account IDs, bearer tokens, or secret env vars.
 
 ## Available tools
 
