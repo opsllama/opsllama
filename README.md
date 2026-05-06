@@ -1,7 +1,8 @@
 # opsllama
 
-An autonomous EKS/Kubernetes SRE diagnostic CLI powered by Ollama tool calling.
-The agent uses only mapped Go tools — no shell commands, no `kubectl exec`, no arbitrary code execution.
+An autonomous SRE diagnostic agent that runs locally hosted models via [Ollama](https://ollama.com).
+
+The model can only act through a small, explicitly mapped set of typed Go tools — there is no shell, no `exec`, no kubeconfig exec plugins, and no free-form command, URL, or path field accepted from the model. This guard rail is the primary defence against destructive hallucinations: the agent physically cannot run a command, write a file, or call an API that has not been pre-approved as a Go tool with a closed JSON schema.
 
 ## Prerequisites
 
@@ -164,9 +165,12 @@ Run these before your first session to verify the required access is in place:
 # 1. Ollama reachable and model available
 ollama list | grep qwen3
 
-# 2. AWS credentials and EKS access
+# 2a. AWS credentials and EKS access (EKS path)
 aws sts get-caller-identity
 aws eks list-clusters --region <region>
+
+# 2b. kubeconfig access (non-EKS path)
+kubectl cluster-info
 
 # 3. Kubernetes RBAC (diagnostic)
 kubectl auth can-i list pods --all-namespaces
@@ -183,6 +187,8 @@ kubectl top nodes
 ## Usage
 
 ```bash
+# --- EKS (resolves cluster via AWS SDK) ---
+
 # Diagnose all workloads in a namespace
 opsllama "Are there any unhealthy pods or recent restarts in the payments namespace?" \
   --cluster my-cluster --region us-east-1 --namespace payments
@@ -191,19 +197,29 @@ opsllama "Are there any unhealthy pods or recent restarts in the payments namesp
 opsllama "Why is checkout-api crashing?" \
   --cluster my-cluster --region us-east-1 --namespace default --workload checkout-api
 
-# Use a smaller model
-opsllama "Check for OOM kills in prod" \
-  --cluster prod --region us-west-2 --model qwen3.6:27b
-
-# JSON output for automation
-opsllama "Summarise the health of the monitoring namespace" \
-  --cluster my-cluster --region eu-west-1 --namespace monitoring --json
-
-# Write audit log to a file (also emitted to stderr)
+# Recovery: rolling restart if crashlooping (explicit opt-in required)
 opsllama "Restart the api deployment if it is crashlooping" \
   --cluster my-cluster --region us-east-1 --namespace api \
   --enable-rollout-restart \
   --audit-file /var/log/opsllama-audit.jsonl
+
+# --- Local kubeconfig (any cluster: kind, GKE, AKS, on-prem, ...) ---
+
+opsllama "Check for OOM kills in the staging namespace" \
+  --namespace staging
+
+opsllama "What is wrong with the worker deployment?" \
+  --kubeconfig ~/.kube/my-cluster.yaml --context prod-west --namespace default --workload worker
+
+# --- Common options ---
+
+# Use a smaller model
+opsllama "Check for OOM kills in prod" \
+  --cluster prod --region us-west-2 --model qwen3.6:27b
+
+# JSON output for automation / CI
+opsllama "Summarise the health of the monitoring namespace" \
+  --cluster my-cluster --region eu-west-1 --namespace monitoring --json
 ```
 
 ## Configuration
@@ -236,8 +252,7 @@ Precedence: **CLI flag → env var → config file → compiled default**.
 | `--pod` | `OPSLLAMA_POD` | — |
 | `--selector` | `OPSLLAMA_SELECTOR` | — |
 
-`--cluster` and `--kubeconfig`/`--context` are mutually exclusive. Use `--cluster` for EKS
-and `--kubeconfig` for any other cluster.
+`--cluster` and `--kubeconfig`/`--context` are mutually exclusive. Use `--cluster` for EKS and `--kubeconfig` for any other cluster accessible via a kubeconfig file.
 
 ### Capability gates
 
@@ -309,6 +324,48 @@ agent_run
 When implemented, span attributes, metric labels, and log fields will never carry raw prompts,
 raw model output, raw tool arguments, log bodies, AWS account IDs, bearer tokens, or secret env vars.
 
+## Available tools
+
+All tools below are registered at startup. Recovery tools are **off by default** and require an explicit opt-in flag.
+
+### EKS
+
+| Tool | Description |
+|------|-------------|
+| `eks_list_clusters` | List all EKS cluster names visible in the resolved AWS account and region |
+| `eks_describe_cluster` | Describe an EKS cluster (status, version, endpoint, OIDC, logging config) |
+
+### Kubernetes — diagnostics (always on)
+
+| Tool | Description |
+|------|-------------|
+| `k8s_list_unhealthy_pods` | List pods not in Running/Succeeded: CrashLoopBackOff, ImagePullBackOff, Pending, Failed, OOMKilled, etc. |
+| `k8s_list_restarted_pods` | List pods with high restart counts, with last exit reason and owner |
+| `k8s_get_pod` | Fetch full pod spec and status |
+| `k8s_get_pod_logs` | Fetch bounded container logs (supports `previous`, `tail_lines`, `since_seconds`) |
+| `k8s_get_pod_events` | Get Kubernetes events for a specific pod |
+| `k8s_list_warning_events` | List all Warning-severity events in a namespace |
+| `k8s_get_pod_restart_evidence` | Correlate restart count, exit code, log snippet, and events for a pod |
+| `k8s_get_workload_status` | Replica and rollout status for a Deployment, DaemonSet, or StatefulSet |
+| `k8s_top_nodes` | CPU and memory usage for all nodes (requires `metrics-server`) |
+| `k8s_top_pods` | CPU and memory usage for pods in a namespace (requires `metrics-server`) |
+
+### Kubernetes — recovery (opt-in via `--enable-rollout-restart`)
+
+| Tool | Description |
+|------|-------------|
+| `k8s_rollout_restart` | Trigger a rolling restart by patching the `restartedAt` annotation. Non-destructive. |
+| `k8s_watch_rollout_status` | Poll rollout progress until complete or timed out |
+
+### Internal
+
+| Tool | Description |
+|------|-------------|
+| `target_preflight` | Verify that the requested namespace/workload/pod exists before starting the investigation |
+| `final_report` | Structured JSON report the model calls to terminate the session |
+
+---
+
 ## Output statuses
 
 | Status | Meaning |
@@ -367,16 +424,18 @@ go vet ./...
 
 ### Adding a new tool
 
-1. Create `internal/tools/<provider>/<tool>.go` implementing the `tools.Tool` interface
+1. Create `internal/tools/<provider>/<tool>.go` implementing the `tools.Tool` interface.
+   New providers (e.g. `internal/tools/sqs/`, `internal/tools/rds/`) follow the same layout as `k8s` and `eks`.
 2. Add a circuit breaker entry in `internal/guard/breakers.go`
 3. Add the SDK client interface to `tools.Deps` and wire up in `internal/clients/`
 4. Register the tool in `internal/cli/root.go` (`buildToolRegistry`)
-5. Write unit tests using fake clients covering: invalid args, not found, RBAC denied,
+5. Write unit tests using fake clients covering: invalid args, not found, permission denied,
    transient error, breaker open, truncation, and happy path
 6. Update the system prompt in `internal/prompt/prompt.go` if needed
+7. Add the tool to the **Available tools** table in this README
 
 **Safety constraint**: all tools must use typed Go SDK clients. No `os/exec`, no shell, no
-kubeconfig exec plugins, no free-form command/script/URL/path fields accepted from the model.
+exec plugins, no free-form command/script/URL/path fields accepted from the model.
 The CI `forbidigo` and grep gates enforce this automatically.
 
 ## Contributing
