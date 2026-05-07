@@ -69,6 +69,19 @@ func (e echoTool) Execute(_ context.Context, args any, _ tools.Deps) (tools.Enve
 	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: "echo", Data: raw}, nil
 }
 
+// panicTool always panics in Execute to test the panic recovery path.
+type panicTool struct{}
+
+func (panicTool) Name() string            { return "panic_tool" }
+func (panicTool) Description() string     { return "always panics" }
+func (panicTool) Schema() json.RawMessage { return json.RawMessage(`{}`) }
+func (panicTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
+	return raw, nil
+}
+func (panicTool) Execute(_ context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
+	panic("simulated bug")
+}
+
 func goodFinalReport() map[string]any {
 	return map[string]any{
 		"status":        "no_findings",
@@ -273,6 +286,22 @@ func TestLoop_UnknownToolEnvelope(t *testing.T) {
 
 	report, err := runLoop(t, []testutil.OllamaTurn{
 		{ToolCalls: []testutil.OllamaToolCall{{Name: "ghost_tool", Arguments: map[string]any{}}}},
+		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
+	}, reg, buildDeps(), minBudget())
+
+	require.NoError(t, err)
+	assert.Equal(t, agent.StatusNoFindings, report.Status)
+}
+
+// TestLoop_PanicToolReturnsErrorEnvelope — a panicking Execute returns an error
+// envelope so the loop continues rather than crashing the process.
+func TestLoop_PanicToolReturnsErrorEnvelope(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(panicTool{})
+	reg.Register(agent.FinalReportTool{})
+
+	report, err := runLoop(t, []testutil.OllamaTurn{
+		{ToolCalls: []testutil.OllamaToolCall{{Name: "panic_tool", Arguments: map[string]any{}}}},
 		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
 	}, reg, buildDeps(), minBudget())
 

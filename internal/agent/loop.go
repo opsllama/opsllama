@@ -22,6 +22,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"runtime"
 
 	ollamaapi "github.com/ollama/ollama/api"
 
@@ -448,7 +449,30 @@ func (s *runState) updateScopeFromTool(tc ollamaapi.ToolCall, env tools.Envelope
 // Validate errors and unknown tool names become Envelope results so the
 // model can self-correct rather than crashing the loop.
 // context.Canceled is returned as an error so the loop can bail immediately.
-func executeTool(ctx context.Context, name string, raw json.RawMessage, reg *tools.Registry, deps tools.Deps) (tools.Envelope, error) {
+func executeTool(ctx context.Context, name string, raw json.RawMessage, reg *tools.Registry, deps tools.Deps) (env tools.Envelope, err error) {
+	defer func() {
+		r := recover()
+		if r == nil {
+			return
+		}
+		if rerr, ok := r.(error); ok && (errors.Is(rerr, context.Canceled) || errors.Is(rerr, context.DeadlineExceeded)) {
+			env, err = tools.Envelope{}, rerr
+			return
+		}
+		stack := make([]byte, 4096)
+		n := runtime.Stack(stack, false)
+		lg := deps.Logger
+		if lg == nil {
+			lg = slog.Default()
+		}
+		lg.ErrorContext(ctx, "tool panicked", "tool", name, "stack", string(stack[:n]))
+		env = tools.Envelope{
+			Outcome:   tools.OutcomeError,
+			Summary:   fmt.Sprintf("tool %q panicked; see logs for details", name),
+			Retryable: false,
+		}
+	}()
+
 	t, ok := reg.Lookup(name)
 	if !ok {
 		return tools.Envelope{
@@ -472,7 +496,7 @@ func executeTool(ctx context.Context, name string, raw json.RawMessage, reg *too
 		}, nil
 	}
 
-	env, err := t.Execute(ctx, parsed, deps)
+	env, err = t.Execute(ctx, parsed, deps)
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return tools.Envelope{}, err
