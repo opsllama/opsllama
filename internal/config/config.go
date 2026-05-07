@@ -43,6 +43,9 @@ type Config struct {
 	Pod          string
 	Selector     string
 
+	Kubeconfig  string // path to kubeconfig file; empty = default (~/.kube/config)
+	KubeContext string // kubeconfig context; empty = current context
+
 	// Capability gates (disabled by default; require explicit opt-in)
 	EnableRolloutRestart bool
 
@@ -68,6 +71,9 @@ func Load(v *viper.Viper) (*Config, error) {
 		Workload:     v.GetString("workload"),
 		Pod:          v.GetString("pod"),
 		Selector:     v.GetString("selector"),
+
+		Kubeconfig:  v.GetString("kubeconfig"),
+		KubeContext: v.GetString("context"),
 
 		EnableRolloutRestart: v.GetBool("enable-rollout-restart"),
 

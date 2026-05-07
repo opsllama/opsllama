@@ -21,7 +21,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -49,11 +48,8 @@ func TestBuildToolRegistry_WithRollout(t *testing.T) {
 // ─── connectKubernetes ────────────────────────────────────────────────────────
 
 func TestConnectKubernetes_AmbiguousFlags_ReturnsError(t *testing.T) {
-	v := viper.New()
-	v.Set("cluster", "my-cluster")
-	v.Set("kubeconfig", "/some/path")
-	cfg := &config.Config{Cluster: "my-cluster"}
-	_, _, err := connectKubernetes(context.Background(), cfg, v, slog.Default())
+	cfg := &config.Config{Cluster: "my-cluster", Kubeconfig: "/some/path"}
+	_, _, err := connectKubernetes(context.Background(), cfg, slog.Default())
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "ambiguous")
 }
@@ -61,9 +57,8 @@ func TestConnectKubernetes_AmbiguousFlags_ReturnsError(t *testing.T) {
 func TestConnectKubernetes_NoFlags_FallsBackToKubeconfig(_ *testing.T) {
 	// Neither cluster nor kubeconfig set → attempts default kubeconfig.
 	// In most CI environments ~/.kube/config does not exist → returns error.
-	v := viper.New()
 	cfg := &config.Config{}
-	_, _, err := connectKubernetes(context.Background(), cfg, v, slog.Default())
+	_, _, err := connectKubernetes(context.Background(), cfg, slog.Default())
 	// Accept either success (kubeconfig present) or an error (file not found).
 	// We only care that it does not panic and chooses the kubeconfig path.
 	_ = err
@@ -72,9 +67,8 @@ func TestConnectKubernetes_NoFlags_FallsBackToKubeconfig(_ *testing.T) {
 // ─── connectViaKubeconfig ─────────────────────────────────────────────────────
 
 func TestConnectViaKubeconfig_NonExistentPath(t *testing.T) {
-	v := viper.New()
-	v.Set("kubeconfig", "/no/such/kubeconfig/file")
-	_, err := connectViaKubeconfig(v, slog.Default())
+	cfg := &config.Config{Kubeconfig: "/no/such/kubeconfig/file"}
+	_, err := connectViaKubeconfig(cfg, slog.Default())
 	require.Error(t, err)
 }
 
@@ -104,9 +98,8 @@ users:
 	f := filepath.Join(dir, "kubeconfig")
 	require.NoError(t, os.WriteFile(f, []byte(kubeconfig), 0o600))
 
-	v := viper.New()
-	v.Set("kubeconfig", f)
-	_, err := connectViaKubeconfig(v, slog.Default())
+	cfg := &config.Config{Kubeconfig: f}
+	_, err := connectViaKubeconfig(cfg, slog.Default())
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "exec plugin")
 }

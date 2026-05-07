@@ -150,7 +150,7 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 		return err
 	}
 
-	kubeClients, awsClients, err := connectKubernetes(ctx, cfg, v, logger)
+	kubeClients, awsClients, err := connectKubernetes(ctx, cfg, logger)
 	if err != nil {
 		return err
 	}
@@ -215,9 +215,9 @@ func newOllamaClient(ctx context.Context, cfg *config.Config, logger *slog.Logge
 // connectKubernetes resolves the target Kubernetes API client according to the
 // flags: --cluster picks the EKS path; --kubeconfig/--context picks the local
 // path. Specifying both is rejected as ambiguous.
-func connectKubernetes(ctx context.Context, cfg *config.Config, v *viper.Viper, logger *slog.Logger) (*clients.KubeClients, *clients.AWSClients, error) {
+func connectKubernetes(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*clients.KubeClients, *clients.AWSClients, error) {
 	hasEKS := cfg.Cluster != ""
-	hasKubeconfig := v.GetString("kubeconfig") != "" || v.GetString("context") != ""
+	hasKubeconfig := cfg.Kubeconfig != "" || cfg.KubeContext != ""
 
 	if hasEKS && hasKubeconfig {
 		return nil, nil, fmt.Errorf("ambiguous target: --cluster and --kubeconfig/--context are mutually exclusive; use one or the other")
@@ -225,7 +225,7 @@ func connectKubernetes(ctx context.Context, cfg *config.Config, v *viper.Viper, 
 	if hasEKS {
 		return connectViaEKS(ctx, cfg, logger)
 	}
-	kc, err := connectViaKubeconfig(v, logger)
+	kc, err := connectViaKubeconfig(cfg, logger)
 	return kc, nil, err
 }
 
@@ -247,12 +247,12 @@ func connectViaEKS(ctx context.Context, cfg *config.Config, logger *slog.Logger)
 	return kubeClients, awsClients, nil
 }
 
-func connectViaKubeconfig(v *viper.Viper, logger *slog.Logger) (*clients.KubeClients, error) {
-	kubeconfigPath := v.GetString("kubeconfig")
+func connectViaKubeconfig(cfg *config.Config, logger *slog.Logger) (*clients.KubeClients, error) {
+	kubeconfigPath := cfg.Kubeconfig
 	if kubeconfigPath == "" {
 		kubeconfigPath = clientcmd.RecommendedHomeFile
 	}
-	kubeCtx := v.GetString("context")
+	kubeCtx := cfg.KubeContext
 	logger.Info("connecting via kubeconfig", "path", kubeconfigPath)
 	kubeClients, err := clients.NewKubeClientsFromKubeconfig(kubeconfigPath, kubeCtx)
 	if err != nil {
