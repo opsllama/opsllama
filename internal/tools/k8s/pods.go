@@ -19,7 +19,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -389,26 +388,19 @@ func (GetPodLogsTool) Execute(ctx context.Context, args any, deps tools.Deps) (t
 	if maxBytes <= 0 {
 		maxBytes = 256 * 1024
 	}
-	buf := make([]byte, maxBytes+1)
-	n, readErr := io.ReadFull(stream, buf)
-	if errors.Is(readErr, context.Canceled) || errors.Is(readErr, context.DeadlineExceeded) {
-		return tools.Envelope{}, readErr
+	content, truncated, err := readBoundedStream(stream, maxBytes)
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return tools.Envelope{}, err
 	}
-	if readErr != nil && !errors.Is(readErr, io.ErrUnexpectedEOF) && !errors.Is(readErr, io.EOF) {
+	if err != nil {
 		return tools.Envelope{
 			Outcome:   tools.OutcomeError,
 			Summary:   fmt.Sprintf("failed to read log stream for %s/%s", a.Namespace, a.Pod),
-			Error:     tools.ScrubRedact(readErr.Error()),
+			Error:     tools.ScrubRedact(err.Error()),
 			Retryable: true,
 		}, nil
 	}
-	// io.ErrUnexpectedEOF and io.EOF mean the log is shorter than the buffer — not fatal.
-	truncated := false
-	if n > maxBytes {
-		n = maxBytes
-		truncated = true
-	}
-	text := tools.ScrubRedact(string(buf[:n]))
+	text := tools.ScrubRedact(content)
 	prevLabel := ""
 	if a.Previous {
 		prevLabel = " (previous instance)"
