@@ -698,7 +698,7 @@ func TestGetPodLogs_Execute_ContextCancelledMidStream(t *testing.T) {
 	streamStarted := make(chan struct{})
 	releaseServer := make(chan struct{})
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		if f, ok := w.(http.Flusher); ok {
 			f.Flush()
