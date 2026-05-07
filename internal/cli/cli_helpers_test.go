@@ -66,6 +66,35 @@ func TestConnectKubernetes_NoFlags_FallsBackToKubeconfig(_ *testing.T) {
 
 // ─── connectViaKubeconfig ─────────────────────────────────────────────────────
 
+func TestConnectViaKubeconfig_ValidKubeconfig_Succeeds(t *testing.T) {
+	kubeconfig := `
+apiVersion: v1
+kind: Config
+clusters:
+- cluster:
+    server: https://localhost:6443
+  name: test-cluster
+contexts:
+- context:
+    cluster: test-cluster
+    user: token-user
+  name: test
+current-context: test
+users:
+- name: token-user
+  user:
+    token: fake-token
+`
+	dir := t.TempDir()
+	f := filepath.Join(dir, "kubeconfig")
+	require.NoError(t, os.WriteFile(f, []byte(kubeconfig), 0o600))
+
+	cfg := &config.Config{Kubeconfig: f}
+	kc, err := connectViaKubeconfig(cfg, slog.Default())
+	require.NoError(t, err)
+	assert.NotNil(t, kc)
+}
+
 func TestConnectViaKubeconfig_NonExistentPath(t *testing.T) {
 	cfg := &config.Config{Kubeconfig: "/no/such/kubeconfig/file"}
 	_, err := connectViaKubeconfig(cfg, slog.Default())
