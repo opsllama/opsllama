@@ -73,6 +73,23 @@ func TestConnectKubernetes_EKSPath_ReturnsError(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestConnectViaEKS_NoRegion_ReturnsError(t *testing.T) {
+	// Disable all region sources so NewAWSClients returns "region is required",
+	// covering the early-return error path in connectViaEKS.
+	t.Setenv("AWS_REGION", "")
+	t.Setenv("AWS_DEFAULT_REGION", "")
+	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
+	dir := t.TempDir()
+	blankCfg := filepath.Join(dir, "config")
+	require.NoError(t, os.WriteFile(blankCfg, []byte("[default]\n"), 0o600))
+	t.Setenv("AWS_CONFIG_FILE", blankCfg)
+
+	cfg := &config.Config{Cluster: "test-cluster"} // no Region
+	_, _, err := connectViaEKS(context.Background(), cfg, slog.Default())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "region")
+}
+
 // ─── connectViaKubeconfig ─────────────────────────────────────────────────────
 
 func TestConnectViaKubeconfig_ValidKubeconfig_Succeeds(t *testing.T) {
