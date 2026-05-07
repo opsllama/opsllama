@@ -65,10 +65,18 @@ func TestConnectKubernetes_NoFlags_FallsBackToKubeconfig(_ *testing.T) {
 }
 
 func TestConnectKubernetes_EKSPath_ReturnsError(t *testing.T) {
-	// Cluster set with no kubeconfig → takes the EKS path. Without real AWS
-	// credentials the call fails, but the EKS branch of connectKubernetes and
-	// the entry of connectViaEKS are exercised.
-	cfg := &config.Config{Cluster: "test-cluster", Region: "us-east-1"}
+	// Cluster set → takes the EKS path. Disable all region sources so
+	// NewAWSClients fails offline with "region is required" rather than
+	// making a real DescribeCluster network call.
+	t.Setenv("AWS_REGION", "")
+	t.Setenv("AWS_DEFAULT_REGION", "")
+	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
+	dir := t.TempDir()
+	blankCfg := filepath.Join(dir, "config")
+	require.NoError(t, os.WriteFile(blankCfg, []byte("[default]\n"), 0o600))
+	t.Setenv("AWS_CONFIG_FILE", blankCfg)
+
+	cfg := &config.Config{Cluster: "test-cluster"} // no Region → offline failure
 	_, _, err := connectKubernetes(context.Background(), cfg, slog.Default())
 	require.Error(t, err)
 }
