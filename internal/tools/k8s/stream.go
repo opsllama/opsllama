@@ -24,11 +24,11 @@ import "io"
 func readBoundedStream(r io.Reader, maxBytes int) (content string, truncated bool, err error) {
 	buf := make([]byte, maxBytes+1)
 	n, readErr := io.ReadFull(r, buf)
-	switch {
-	case readErr == nil:
+	switch readErr {
+	case nil:
 		// Exactly maxBytes+1 bytes read: stream had more data.
 		return string(buf[:maxBytes]), true, nil
-	case readErr == io.EOF || readErr == io.ErrUnexpectedEOF:
+	case io.EOF, io.ErrUnexpectedEOF:
 		// Stream ended within the limit.
 		return string(buf[:n]), false, nil
 	default:
