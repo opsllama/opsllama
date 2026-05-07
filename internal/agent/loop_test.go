@@ -17,6 +17,7 @@ package agent_test
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"strings"
 	"testing"
 
@@ -104,19 +105,21 @@ func runLoop(
 	budget guard.BudgetConfig,
 ) (agent.FinalReport, error) {
 	t.Helper()
-	report, err, _ := runLoopCapture(t, turns, reg, deps, budget)
+	report, _, err := runLoopCapture(t, turns, reg, deps, budget)
 	return report, err
 }
 
 // runLoopCapture is like runLoop but returns a CaptureHandler shared across
 // both RunConfig.Logger and deps.Logger, enabling assertions on all log output.
+// It always overwrites deps.Logger; tests that need deps.Logger=nil must bypass
+// this helper and call agent.Run directly.
 func runLoopCapture(
 	t *testing.T,
 	turns []testutil.OllamaTurn,
 	reg *tools.Registry,
 	deps tools.Deps,
 	budget guard.BudgetConfig,
-) (agent.FinalReport, error, *testutil.CaptureHandler) {
+) (agent.FinalReport, *testutil.CaptureHandler, error) {
 	t.Helper()
 	srv := testutil.NewFakeOllamaServer(t, turns)
 	t.Setenv("OLLAMA_HOST", srv.URL)
@@ -133,7 +136,7 @@ func runLoopCapture(
 		Logger:       logger,
 	}
 	report, runErr := agent.Run(context.Background(), cfg, client, reg, deps)
-	return report, runErr, captureH
+	return report, captureH, runErr
 }
 
 // ─── tests ───────────────────────────────────────────────────────────────────
@@ -317,7 +320,7 @@ func TestLoop_PanicToolReturnsErrorEnvelope(t *testing.T) {
 	reg.Register(panicTool{})
 	reg.Register(agent.FinalReportTool{})
 
-	report, err, captureH := runLoopCapture(t, []testutil.OllamaTurn{
+	report, captureH, err := runLoopCapture(t, []testutil.OllamaTurn{
 		{ToolCalls: []testutil.OllamaToolCall{{Name: "panic_tool", Arguments: map[string]any{}}}},
 		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
 	}, reg, buildDeps(), minBudget())
@@ -384,7 +387,7 @@ func TestLoop_PanicToolLongMessage_ContinuesLoop(t *testing.T) {
 	reg.Register(longPanicTool{})
 	reg.Register(agent.FinalReportTool{})
 
-	report, err, captureH := runLoopCapture(t, []testutil.OllamaTurn{
+	report, captureH, err := runLoopCapture(t, []testutil.OllamaTurn{
 		{ToolCalls: []testutil.OllamaToolCall{{Name: "long_panic_tool", Arguments: map[string]any{}}}},
 		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
 	}, reg, buildDeps(), minBudget())
@@ -392,7 +395,8 @@ func TestLoop_PanicToolLongMessage_ContinuesLoop(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, agent.StatusNoFindings, report.Status)
 
-	// The full (un-truncated) panic value must appear in the structured log.
+	// The full (un-truncated) panic value must appear in the structured log;
+	// the model-facing summary must be capped and end with the ellipsis rune.
 	var panicLogged, outcomeLogged bool
 	for _, rec := range captureH.Records() {
 		if rec.Message == "tool panicked" {
@@ -402,6 +406,8 @@ func TestLoop_PanicToolLongMessage_ContinuesLoop(t *testing.T) {
 		}
 		if rec.Message == "tool executed" && rec.Attrs["tool_name"] == "long_panic_tool" {
 			assert.Equal(t, tools.OutcomeError, rec.Attrs["outcome"], "long_panic_tool envelope must be OutcomeError")
+			summary, _ := rec.Attrs["summary"].(string)
+			assert.True(t, strings.HasSuffix(summary, "…"), "model-facing summary must be truncated with ellipsis")
 			outcomeLogged = true
 		}
 	}
@@ -411,7 +417,14 @@ func TestLoop_PanicToolLongMessage_ContinuesLoop(t *testing.T) {
 
 // TestLoop_PanicToolNilLogger_UsesDefault — when deps.Logger is nil the panic
 // guard falls back to slog.Default() rather than panicking itself.
+// runLoopCapture always overwrites deps.Logger, so this test bypasses it and
+// temporarily replaces slog.Default() to capture the fallback log output.
 func TestLoop_PanicToolNilLogger_UsesDefault(t *testing.T) {
+	defaultCapture, captureH := testutil.NewCaptureLogger()
+	orig := slog.Default()
+	slog.SetDefault(defaultCapture)
+	t.Cleanup(func() { slog.SetDefault(orig) })
+
 	deps := buildDeps()
 	deps.Logger = nil
 
@@ -419,13 +432,34 @@ func TestLoop_PanicToolNilLogger_UsesDefault(t *testing.T) {
 	reg.Register(panicTool{})
 	reg.Register(agent.FinalReportTool{})
 
-	report, err := runLoop(t, []testutil.OllamaTurn{
+	srv := testutil.NewFakeOllamaServer(t, []testutil.OllamaTurn{
 		{ToolCalls: []testutil.OllamaToolCall{{Name: "panic_tool", Arguments: map[string]any{}}}},
 		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
-	}, reg, deps, minBudget())
+	})
+	t.Setenv("OLLAMA_HOST", srv.URL)
 
+	client, err := ollama.New("test-model", ollama.Options{})
 	require.NoError(t, err)
+
+	cfgLogger, _ := testutil.NewCaptureLogger()
+	cfg := agent.RunConfig{
+		Task:         "test task",
+		SystemPrompt: prompt.SystemPrompt,
+		Budget:       minBudget(),
+		Logger:       cfgLogger,
+	}
+	report, runErr := agent.Run(context.Background(), cfg, client, reg, deps)
+	require.NoError(t, runErr)
 	assert.Equal(t, agent.StatusNoFindings, report.Status)
+
+	// Panic must have been logged via slog.Default() since deps.Logger was nil.
+	var found bool
+	for _, rec := range captureH.Records() {
+		if rec.Message == "tool panicked" {
+			found = true
+		}
+	}
+	assert.True(t, found, "expected panic to be logged via slog.Default()")
 }
 
 // validatePanicTool panics inside Validate to test the Validate guard path.
