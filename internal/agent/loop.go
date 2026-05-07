@@ -22,6 +22,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"runtime/debug"
 
 	ollamaapi "github.com/ollama/ollama/api"
 
@@ -375,7 +376,6 @@ func (s *runState) runOneToolCall(
 	rawArgs := rawArgsFor(tc)
 	env, execErr := executeTool(ctx, tc.Function.Name, rawArgs, reg, deps)
 	if execErr != nil {
-		// context.Canceled and context.DeadlineExceeded propagate out of the loop directly.
 		return tools.Envelope{}, nil, execErr
 	}
 
@@ -392,6 +392,7 @@ func (s *runState) runOneToolCall(
 	logger.InfoContext(ctx, "tool executed",
 		"tool_name", tc.Function.Name,
 		"outcome", env.Outcome,
+		"summary", tools.ScrubRedact(runeHead(env.Summary, 512)),
 		"retryable", env.Retryable,
 		"truncated", env.Truncated,
 		"iteration", budget.Iterations,
@@ -448,6 +449,8 @@ func (s *runState) updateScopeFromTool(tc ollamaapi.ToolCall, env tools.Envelope
 // Validate errors and unknown tool names become Envelope results so the
 // model can self-correct rather than crashing the loop.
 // context.Canceled is returned as an error so the loop can bail immediately.
+// Panics inside t.Validate and t.Execute are caught and converted to OutcomeError
+// envelopes; panics in harness code (registry lookup, nil checks) propagate normally.
 func executeTool(ctx context.Context, name string, raw json.RawMessage, reg *tools.Registry, deps tools.Deps) (tools.Envelope, error) {
 	t, ok := reg.Lookup(name)
 	if !ok {
@@ -459,7 +462,26 @@ func executeTool(ctx context.Context, name string, raw json.RawMessage, reg *too
 		}, nil
 	}
 
-	parsed, failEnv := t.Validate(raw)
+	var (
+		parsed    any
+		failEnv   *tools.Envelope
+		vEnv      tools.Envelope
+		vErr      error
+		vPanicked bool
+	)
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				vEnv, vErr = handlePanic(ctx, name, deps, r)
+				vPanicked = true
+			}
+		}()
+		parsed, failEnv = t.Validate(raw)
+	}()
+	if vPanicked {
+		return vEnv, vErr
+	}
+
 	if failEnv != nil {
 		return *failEnv, nil
 	}
@@ -472,7 +494,16 @@ func executeTool(ctx context.Context, name string, raw json.RawMessage, reg *too
 		}, nil
 	}
 
-	env, err := t.Execute(ctx, parsed, deps)
+	var env tools.Envelope
+	var err error
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				env, err = handlePanic(ctx, name, deps, r)
+			}
+		}()
+		env, err = t.Execute(ctx, parsed, deps)
+	}()
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return tools.Envelope{}, err
@@ -480,6 +511,59 @@ func executeTool(ctx context.Context, name string, raw json.RawMessage, reg *too
 		return tools.Envelope{Outcome: tools.OutcomeError, Summary: err.Error(), Error: err.Error(), Retryable: true}, nil
 	}
 	return env, nil
+}
+
+// handlePanic converts a recovered panic value into an (Envelope, error) pair.
+// Context errors are re-propagated so the loop can bail; other panics become
+// OutcomeError envelopes. The model-facing message includes only the type of
+// the recovered value; formatted content (which may contain addresses or other
+// internal state) is kept out of the model context and logged instead.
+func handlePanic(ctx context.Context, name string, deps tools.Deps, r any) (tools.Envelope, error) {
+	if rerr, ok := r.(error); ok && (errors.Is(rerr, context.Canceled) || errors.Is(rerr, context.DeadlineExceeded)) {
+		return tools.Envelope{}, rerr
+	}
+	// Also bail if the context was already canceled when the panic fired, regardless
+	// of what the panic value was (it may be a non-error string, integer, etc.).
+	if err := ctx.Err(); err != nil {
+		return tools.Envelope{}, err
+	}
+	panicVal := tools.ScrubRedact(runeHead(safeFormat(r), 512))
+	lg := deps.Logger
+	if lg == nil {
+		lg = slog.Default()
+	}
+	lg.ErrorContext(ctx, "tool panicked", "tool_name", name, "panic", panicVal, "stack", string(debug.Stack()))
+	msg := fmt.Sprintf("tool %q panicked (type: %T)", name, r)
+	return tools.Envelope{
+		Outcome:   tools.OutcomeError,
+		Summary:   msg,
+		Error:     msg,
+		Retryable: false,
+	}, nil
+}
+
+// runeHead returns s truncated to at most n runes, appending "…" if cut.
+// It scans only up to n runes so it avoids allocating a full []rune slice.
+func runeHead(s string, n int) string {
+	count := 0
+	for i := range s {
+		if count == n {
+			return s[:i] + "…"
+		}
+		count++
+	}
+	return s
+}
+
+// safeFormat converts a recovered panic value to a string without itself panicking.
+// If the value's String()/Error() method panics, it falls back to the type name.
+func safeFormat(r any) (s string) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			s = fmt.Sprintf("<%T>", r)
+		}
+	}()
+	return fmt.Sprintf("%v", r)
 }
 
 // rawArgsFor extracts the raw JSON arguments from a tool call.

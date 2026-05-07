@@ -17,6 +17,8 @@ package agent_test
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -55,19 +57,74 @@ func minBudget() guard.BudgetConfig {
 	return cfg
 }
 
-// echoTool echoes its raw args in the Data field.
-type echoTool struct{ name string }
+// stubTool is a configurable test double for the tools.Tool interface.
+// validate defaults to a raw passthrough; execute defaults to OutcomeOK.
+type stubTool struct {
+	name     string
+	validate func(json.RawMessage) (any, *tools.Envelope)
+	execute  func(context.Context, any, tools.Deps) (tools.Envelope, error)
+}
 
-func (e echoTool) Name() string            { return e.name }
-func (e echoTool) Description() string     { return "echo" }
-func (e echoTool) Schema() json.RawMessage { return json.RawMessage(`{}`) }
-func (e echoTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
+func (s stubTool) Name() string            { return s.name }
+func (s stubTool) Description() string     { return s.name }
+func (s stubTool) Schema() json.RawMessage { return json.RawMessage(`{}`) }
+func (s stubTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
+	if s.validate != nil {
+		return s.validate(raw)
+	}
 	return raw, nil
 }
-func (e echoTool) Execute(_ context.Context, args any, _ tools.Deps) (tools.Envelope, error) {
-	raw := args.(json.RawMessage)
-	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: "echo", Data: raw}, nil
+func (s stubTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
+	if s.execute == nil {
+		return tools.Envelope{Outcome: tools.OutcomeOK, Summary: "done"}, nil
+	}
+	return s.execute(ctx, args, deps)
 }
+
+// newEchoTool returns a stubTool that echoes its raw args in the Data field.
+func newEchoTool(name string) stubTool {
+	return stubTool{
+		name: name,
+		execute: func(_ context.Context, args any, _ tools.Deps) (tools.Envelope, error) {
+			raw := args.(json.RawMessage)
+			return tools.Envelope{Outcome: tools.OutcomeOK, Summary: "echo", Data: raw}, nil
+		},
+	}
+}
+
+// panic tool stubs — each exercises a different panic-guard path in executeTool.
+var (
+	panicTool = stubTool{
+		name: "panic_tool",
+		execute: func(_ context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
+			panic("simulated bug")
+		},
+	}
+	ctxPanicTool = stubTool{
+		name: "ctx_panic_tool",
+		execute: func(_ context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
+			panic(context.Canceled)
+		},
+	}
+	longPanicTool = stubTool{
+		name: "long_panic_tool",
+		execute: func(_ context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
+			panic(strings.Repeat("x", 150))
+		},
+	}
+	panicNilTool = stubTool{
+		name: "panic_nil_tool",
+		execute: func(_ context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
+			panic(nil)
+		},
+	}
+	validatePanicTool = stubTool{
+		name: "validate_panic_tool",
+		validate: func(_ json.RawMessage) (any, *tools.Envelope) {
+			panic("validate panic")
+		},
+	}
+)
 
 func goodFinalReport() map[string]any {
 	return map[string]any{
@@ -80,6 +137,31 @@ func goodFinalReport() map[string]any {
 	}
 }
 
+// assertToolOutcome searches captured log records for a "tool executed" entry
+// matching toolName and asserts its outcome equals want.
+func assertToolOutcome(t *testing.T, recs []testutil.LogRecord, toolName string, want tools.Outcome) {
+	t.Helper()
+	var found bool
+	for _, rec := range recs {
+		if rec.Message == "tool executed" && rec.Attrs["tool_name"] == toolName {
+			assert.Equal(t, want, rec.Attrs["outcome"])
+			found = true
+		}
+	}
+	assert.True(t, found, "expected 'tool executed' log entry for %s", toolName)
+}
+
+// assertPanicLogged asserts that at least one "tool panicked" record exists.
+func assertPanicLogged(t *testing.T, recs []testutil.LogRecord) {
+	t.Helper()
+	for _, rec := range recs {
+		if rec.Message == "tool panicked" {
+			return
+		}
+	}
+	t.Error("expected at least one 'tool panicked' log entry")
+}
+
 // runLoop spins up a fake Ollama server, creates a real client pointed at it,
 // and runs the agent loop with the provided turns.
 func runLoop(
@@ -90,20 +172,38 @@ func runLoop(
 	budget guard.BudgetConfig,
 ) (agent.FinalReport, error) {
 	t.Helper()
+	report, _, err := runLoopCapture(t, turns, reg, deps, budget)
+	return report, err
+}
+
+// runLoopCapture is like runLoop but returns a CaptureHandler shared across
+// both RunConfig.Logger and deps.Logger, enabling assertions on all log output.
+// It always overwrites deps.Logger; tests that need deps.Logger=nil must bypass
+// this helper and call agent.Run directly.
+func runLoopCapture(
+	t *testing.T,
+	turns []testutil.OllamaTurn,
+	reg *tools.Registry,
+	deps tools.Deps,
+	budget guard.BudgetConfig,
+) (agent.FinalReport, *testutil.CaptureHandler, error) {
+	t.Helper()
 	srv := testutil.NewFakeOllamaServer(t, turns)
 	t.Setenv("OLLAMA_HOST", srv.URL)
 
 	client, err := ollama.New("test-model", ollama.Options{})
 	require.NoError(t, err)
 
-	logger, _ := testutil.NewCaptureLogger()
+	logger, captureH := testutil.NewCaptureLogger()
+	deps.Logger = logger
 	cfg := agent.RunConfig{
 		Task:         "test task",
 		SystemPrompt: prompt.SystemPrompt,
 		Budget:       budget,
 		Logger:       logger,
 	}
-	return agent.Run(context.Background(), cfg, client, reg, deps)
+	report, runErr := agent.Run(context.Background(), cfg, client, reg, deps)
+	return report, captureH, runErr
 }
 
 // ─── tests ───────────────────────────────────────────────────────────────────
@@ -122,10 +222,9 @@ func TestLoop_DirectFinalReport(t *testing.T) {
 	assert.Equal(t, "All clear", report.Summary)
 }
 
-// TestLoop_MultiToolThenFinalReport — model calls a tool, then final_report.
 func TestLoop_MultiToolThenFinalReport(t *testing.T) {
 	reg := tools.NewRegistry()
-	reg.Register(echoTool{"echo"})
+	reg.Register(newEchoTool("echo"))
 	reg.Register(agent.FinalReportTool{})
 
 	report, err := runLoop(t, []testutil.OllamaTurn{
@@ -159,7 +258,7 @@ func TestLoop_NoToolCallsExhaustsBudget(t *testing.T) {
 // call twice → force-close.
 func TestLoop_FinalReportNotAlone_ForceClose(t *testing.T) {
 	reg := tools.NewRegistry()
-	reg.Register(echoTool{"echo"})
+	reg.Register(newEchoTool("echo"))
 	reg.Register(agent.FinalReportTool{})
 
 	notAlone := testutil.OllamaTurn{
@@ -177,7 +276,7 @@ func TestLoop_FinalReportNotAlone_ForceClose(t *testing.T) {
 // TestLoop_FinalReportNotAlone_ThenCorrect — first attempt mixed, second clean.
 func TestLoop_FinalReportNotAlone_ThenCorrect(t *testing.T) {
 	reg := tools.NewRegistry()
-	reg.Register(echoTool{"echo"})
+	reg.Register(newEchoTool("echo"))
 	reg.Register(agent.FinalReportTool{})
 
 	report, err := runLoop(t, []testutil.OllamaTurn{
@@ -218,7 +317,7 @@ func TestLoop_SchemaRetry_ThenOK(t *testing.T) {
 // TestLoop_SplitRetryBudgets — both failure modes get independent retries.
 func TestLoop_SplitRetryBudgets(t *testing.T) {
 	reg := tools.NewRegistry()
-	reg.Register(echoTool{"echo"})
+	reg.Register(newEchoTool("echo"))
 	reg.Register(agent.FinalReportTool{})
 
 	report, err := runLoop(t, []testutil.OllamaTurn{
@@ -245,10 +344,9 @@ func TestLoop_SplitRetryBudgets(t *testing.T) {
 		"independent retry budgets: hitting one mode should not exhaust the other")
 }
 
-// TestLoop_BudgetExhaustion — tool call budget is respected.
 func TestLoop_BudgetExhaustion(t *testing.T) {
 	reg := tools.NewRegistry()
-	reg.Register(echoTool{"echo"})
+	reg.Register(newEchoTool("echo"))
 	reg.Register(agent.FinalReportTool{})
 
 	turns := make([]testutil.OllamaTurn, 30)
@@ -273,6 +371,141 @@ func TestLoop_UnknownToolEnvelope(t *testing.T) {
 
 	report, err := runLoop(t, []testutil.OllamaTurn{
 		{ToolCalls: []testutil.OllamaToolCall{{Name: "ghost_tool", Arguments: map[string]any{}}}},
+		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
+	}, reg, buildDeps(), minBudget())
+
+	require.NoError(t, err)
+	assert.Equal(t, agent.StatusNoFindings, report.Status)
+}
+
+// TestLoop_PanicToolReturnsErrorEnvelope — a panicking Execute returns an
+// OutcomeError envelope (not a crash) and the loop continues to completion.
+func TestLoop_PanicToolReturnsErrorEnvelope(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(panicTool)
+	reg.Register(agent.FinalReportTool{})
+
+	report, captureH, err := runLoopCapture(t, []testutil.OllamaTurn{
+		{ToolCalls: []testutil.OllamaToolCall{{Name: "panic_tool", Arguments: map[string]any{}}}},
+		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
+	}, reg, buildDeps(), minBudget())
+
+	require.NoError(t, err)
+	assert.Equal(t, agent.StatusNoFindings, report.Status)
+	assertToolOutcome(t, captureH.Records(), "panic_tool", tools.OutcomeError)
+}
+
+// TestLoop_PanicWithContextCanceled_ReturnsError — a panic(context.Canceled)
+// is re-propagated as an error rather than being wrapped in an error envelope.
+func TestLoop_PanicWithContextCanceled_ReturnsError(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(ctxPanicTool)
+	reg.Register(agent.FinalReportTool{})
+
+	_, err := runLoop(t, []testutil.OllamaTurn{
+		{ToolCalls: []testutil.OllamaToolCall{{Name: "ctx_panic_tool", Arguments: map[string]any{}}}},
+	}, reg, buildDeps(), minBudget())
+
+	require.ErrorIs(t, err, context.Canceled)
+}
+
+// TestLoop_PanicToolLongMessage_ContinuesLoop — the full value (150 chars) is
+// logged intact (under the 512-rune cap); the model-facing summary is type-only.
+func TestLoop_PanicToolLongMessage_ContinuesLoop(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(longPanicTool)
+	reg.Register(agent.FinalReportTool{})
+
+	report, captureH, err := runLoopCapture(t, []testutil.OllamaTurn{
+		{ToolCalls: []testutil.OllamaToolCall{{Name: "long_panic_tool", Arguments: map[string]any{}}}},
+		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
+	}, reg, buildDeps(), minBudget())
+
+	require.NoError(t, err)
+	assert.Equal(t, agent.StatusNoFindings, report.Status)
+
+	recs := captureH.Records()
+	assertPanicLogged(t, recs)
+	for _, rec := range recs {
+		if rec.Message == "tool panicked" {
+			panicAttr, _ := rec.Attrs["panic"].(string)
+			assert.Len(t, panicAttr, 150, "panic value under log cap must be logged in full")
+		}
+		if rec.Message == "tool executed" && rec.Attrs["tool_name"] == "long_panic_tool" {
+			summary, _ := rec.Attrs["summary"].(string)
+			assert.Contains(t, summary, "(type: string)", "summary must include the panic value type")
+			assert.NotContains(t, summary, strings.Repeat("x", 150), "summary must not contain the raw panic payload")
+		}
+	}
+	assertToolOutcome(t, recs, "long_panic_tool", tools.OutcomeError)
+}
+
+// TestLoop_PanicToolNilLogger_UsesDefault — when deps.Logger is nil the panic
+// guard falls back to slog.Default() rather than panicking itself.
+// runLoopCapture always overwrites deps.Logger, so this test bypasses it and
+// temporarily replaces slog.Default() to capture the fallback log output.
+func TestLoop_PanicToolNilLogger_UsesDefault(t *testing.T) {
+	defaultCapture, captureH := testutil.NewCaptureLogger()
+	orig := slog.Default()
+	slog.SetDefault(defaultCapture)
+	t.Cleanup(func() { slog.SetDefault(orig) })
+
+	deps := buildDeps()
+	deps.Logger = nil
+
+	reg := tools.NewRegistry()
+	reg.Register(panicTool)
+	reg.Register(agent.FinalReportTool{})
+
+	srv := testutil.NewFakeOllamaServer(t, []testutil.OllamaTurn{
+		{ToolCalls: []testutil.OllamaToolCall{{Name: "panic_tool", Arguments: map[string]any{}}}},
+		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
+	})
+	t.Setenv("OLLAMA_HOST", srv.URL)
+
+	client, err := ollama.New("test-model", ollama.Options{})
+	require.NoError(t, err)
+
+	cfgLogger, _ := testutil.NewCaptureLogger()
+	cfg := agent.RunConfig{
+		Task:         "test task",
+		SystemPrompt: prompt.SystemPrompt,
+		Budget:       minBudget(),
+		Logger:       cfgLogger,
+	}
+	report, runErr := agent.Run(context.Background(), cfg, client, reg, deps)
+	require.NoError(t, runErr)
+	assert.Equal(t, agent.StatusNoFindings, report.Status)
+
+	assertPanicLogged(t, captureH.Records())
+}
+
+// TestLoop_PanicNilReturnsErrorEnvelope — panic(nil) is caught by the guard because
+// Go 1.21+ recover() returns *runtime.PanicNilError (non-nil) for panic(nil).
+func TestLoop_PanicNilReturnsErrorEnvelope(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(panicNilTool)
+	reg.Register(agent.FinalReportTool{})
+
+	report, captureH, err := runLoopCapture(t, []testutil.OllamaTurn{
+		{ToolCalls: []testutil.OllamaToolCall{{Name: "panic_nil_tool", Arguments: map[string]any{}}}},
+		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
+	}, reg, buildDeps(), minBudget())
+
+	require.NoError(t, err)
+	assert.Equal(t, agent.StatusNoFindings, report.Status)
+	assertToolOutcome(t, captureH.Records(), "panic_nil_tool", tools.OutcomeError)
+}
+
+// TestLoop_ValidatePanicReturnsErrorEnvelope — a panic inside Validate is caught
+// by its own guard and returned as an OutcomeError envelope.
+func TestLoop_ValidatePanicReturnsErrorEnvelope(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(validatePanicTool)
+	reg.Register(agent.FinalReportTool{})
+
+	report, err := runLoop(t, []testutil.OllamaTurn{
+		{ToolCalls: []testutil.OllamaToolCall{{Name: "validate_panic_tool", Arguments: map[string]any{}}}},
 		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
 	}, reg, buildDeps(), minBudget())
 
