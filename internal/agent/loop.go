@@ -522,7 +522,7 @@ func handlePanic(ctx context.Context, name string, deps tools.Deps, r any) (tool
 	if rerr, ok := r.(error); ok && (errors.Is(rerr, context.Canceled) || errors.Is(rerr, context.DeadlineExceeded)) {
 		return tools.Envelope{}, rerr
 	}
-	panicVal := tools.ScrubRedact(fmt.Sprintf("%v", r))
+	panicVal := tools.ScrubRedact(safeFormat(r))
 	lg := deps.Logger
 	if lg == nil {
 		lg = slog.Default()
@@ -537,6 +537,17 @@ func handlePanic(ctx context.Context, name string, deps tools.Deps, r any) (tool
 		Summary:   fmt.Sprintf("tool %q panicked: %s", name, summary),
 		Retryable: false,
 	}, nil
+}
+
+// safeFormat converts a recovered panic value to a string without itself panicking.
+// If the value's String()/Error() method panics, it falls back to the type name.
+func safeFormat(r any) (s string) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			s = fmt.Sprintf("<%T>", r)
+		}
+	}()
+	return fmt.Sprintf("%v", r)
 }
 
 // rawArgsFor extracts the raw JSON arguments from a tool call.

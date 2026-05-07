@@ -104,20 +104,36 @@ func runLoop(
 	budget guard.BudgetConfig,
 ) (agent.FinalReport, error) {
 	t.Helper()
+	report, err, _ := runLoopCapture(t, turns, reg, deps, budget)
+	return report, err
+}
+
+// runLoopCapture is like runLoop but returns a CaptureHandler shared across
+// both RunConfig.Logger and deps.Logger, enabling assertions on all log output.
+func runLoopCapture(
+	t *testing.T,
+	turns []testutil.OllamaTurn,
+	reg *tools.Registry,
+	deps tools.Deps,
+	budget guard.BudgetConfig,
+) (agent.FinalReport, error, *testutil.CaptureHandler) {
+	t.Helper()
 	srv := testutil.NewFakeOllamaServer(t, turns)
 	t.Setenv("OLLAMA_HOST", srv.URL)
 
 	client, err := ollama.New("test-model", ollama.Options{})
 	require.NoError(t, err)
 
-	logger, _ := testutil.NewCaptureLogger()
+	logger, captureH := testutil.NewCaptureLogger()
+	deps.Logger = logger
 	cfg := agent.RunConfig{
 		Task:         "test task",
 		SystemPrompt: prompt.SystemPrompt,
 		Budget:       budget,
 		Logger:       logger,
 	}
-	return agent.Run(context.Background(), cfg, client, reg, deps)
+	report, runErr := agent.Run(context.Background(), cfg, client, reg, deps)
+	return report, runErr, captureH
 }
 
 // ─── tests ───────────────────────────────────────────────────────────────────
@@ -294,20 +310,30 @@ func TestLoop_UnknownToolEnvelope(t *testing.T) {
 	assert.Equal(t, agent.StatusNoFindings, report.Status)
 }
 
-// TestLoop_PanicToolReturnsErrorEnvelope — a panicking Execute returns an error
-// envelope so the loop continues rather than crashing the process.
+// TestLoop_PanicToolReturnsErrorEnvelope — a panicking Execute returns an
+// OutcomeError envelope (not a crash) and the loop continues to completion.
 func TestLoop_PanicToolReturnsErrorEnvelope(t *testing.T) {
 	reg := tools.NewRegistry()
 	reg.Register(panicTool{})
 	reg.Register(agent.FinalReportTool{})
 
-	report, err := runLoop(t, []testutil.OllamaTurn{
+	report, err, captureH := runLoopCapture(t, []testutil.OllamaTurn{
 		{ToolCalls: []testutil.OllamaToolCall{{Name: "panic_tool", Arguments: map[string]any{}}}},
 		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
 	}, reg, buildDeps(), minBudget())
 
 	require.NoError(t, err)
 	assert.Equal(t, agent.StatusNoFindings, report.Status)
+
+	// The loop logs "tool executed" with the envelope outcome — assert OutcomeError.
+	var found bool
+	for _, rec := range captureH.Records() {
+		if rec.Message == "tool executed" && rec.Attrs["tool_name"] == "panic_tool" {
+			assert.Equal(t, tools.OutcomeError, rec.Attrs["outcome"], "panic_tool envelope must be OutcomeError")
+			found = true
+		}
+	}
+	assert.True(t, found, "expected a 'tool executed' log entry for panic_tool")
 }
 
 // ctxPanicTool panics with context.Canceled to test the re-propagation path.
@@ -354,32 +380,33 @@ func (longPanicTool) Execute(_ context.Context, _ any, _ tools.Deps) (tools.Enve
 // is truncated in the model-facing summary; the full value must still appear in
 // the structured log so operators can diagnose it.
 func TestLoop_PanicToolLongMessage_ContinuesLoop(t *testing.T) {
-	logger, captureH := testutil.NewCaptureLogger()
-	deps := buildDeps()
-	deps.Logger = logger
-
 	reg := tools.NewRegistry()
 	reg.Register(longPanicTool{})
 	reg.Register(agent.FinalReportTool{})
 
-	report, err := runLoop(t, []testutil.OllamaTurn{
+	report, err, captureH := runLoopCapture(t, []testutil.OllamaTurn{
 		{ToolCalls: []testutil.OllamaToolCall{{Name: "long_panic_tool", Arguments: map[string]any{}}}},
 		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
-	}, reg, deps, minBudget())
+	}, reg, buildDeps(), minBudget())
 
 	require.NoError(t, err)
 	assert.Equal(t, agent.StatusNoFindings, report.Status)
 
-	// The full (un-truncated) panic value must be in the structured log.
-	var found bool
+	// The full (un-truncated) panic value must appear in the structured log.
+	var panicLogged, outcomeLogged bool
 	for _, rec := range captureH.Records() {
 		if rec.Message == "tool panicked" {
 			panicAttr, _ := rec.Attrs["panic"].(string)
 			assert.Len(t, panicAttr, 150, "full panic value must be logged without truncation")
-			found = true
+			panicLogged = true
+		}
+		if rec.Message == "tool executed" && rec.Attrs["tool_name"] == "long_panic_tool" {
+			assert.Equal(t, tools.OutcomeError, rec.Attrs["outcome"], "long_panic_tool envelope must be OutcomeError")
+			outcomeLogged = true
 		}
 	}
-	assert.True(t, found, "expected a 'tool panicked' ERROR log entry")
+	assert.True(t, panicLogged, "expected a 'tool panicked' ERROR log entry")
+	assert.True(t, outcomeLogged, "expected a 'tool executed' log entry for long_panic_tool")
 }
 
 // TestLoop_PanicToolNilLogger_UsesDefault — when deps.Logger is nil the panic
