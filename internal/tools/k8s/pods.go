@@ -17,6 +17,7 @@ package k8s
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"time"
@@ -389,7 +390,11 @@ func (GetPodLogsTool) Execute(ctx context.Context, args any, deps tools.Deps) (t
 		maxBytes = 256 * 1024
 	}
 	buf := make([]byte, maxBytes+1)
-	n, _ := io.ReadFull(stream, buf)
+	n, readErr := io.ReadFull(stream, buf)
+	if errors.Is(readErr, context.Canceled) || errors.Is(readErr, context.DeadlineExceeded) {
+		return tools.Envelope{}, readErr
+	}
+	// io.ErrUnexpectedEOF means stream ended before buffer filled — not fatal.
 	truncated := false
 	if n > maxBytes {
 		n = maxBytes

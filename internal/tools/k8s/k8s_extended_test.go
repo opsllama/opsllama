@@ -17,6 +17,8 @@ package k8s_test
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -28,7 +30,9 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	eventsv1 "k8s.io/api/events/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	k8s "k8s.io/client-go/kubernetes"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/rest"
 	metricsfake "k8s.io/metrics/pkg/client/clientset/versioned/fake"
 
 	"github.com/devops-thiago/opsllama/internal/tools"
@@ -683,4 +687,55 @@ func TestAllK8sToolsMetadata(t *testing.T) {
 			assert.NotEmpty(t, tool.Schema())
 		})
 	}
+}
+
+// ─── k8s_get_pod_logs context cancellation ────────────────────────────────────
+
+func TestGetPodLogs_Execute_ContextCancelledMidStream(t *testing.T) {
+	// streamStarted is closed by the server once headers are flushed and the
+	// body phase begins — ensuring Stream() has already returned before we
+	// cancel the context.
+	streamStarted := make(chan struct{})
+	releaseServer := make(chan struct{})
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		close(streamStarted)
+		<-releaseServer // block until the test tears down
+	}))
+	t.Cleanup(func() { close(releaseServer); srv.Close() })
+
+	kube, err := k8s.NewForConfig(&rest.Config{Host: srv.URL})
+	require.NoError(t, err)
+
+	deps := makeFullDeps(k8sfake.NewSimpleClientset())
+	deps.Kube = kube
+
+	tool := k8stools.GetPodLogsTool{}
+	args, failEnv := tool.Validate([]byte(`{"namespace":"default","pod":"app"}`))
+	require.Nil(t, failEnv)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	envCh := make(chan tools.Envelope, 1)
+	errCh := make(chan error, 1)
+	go func() {
+		env, err := tool.Execute(ctx, args, deps)
+		envCh <- env
+		errCh <- err
+	}()
+
+	// Wait until Stream() has returned (headers received) before cancelling,
+	// so the cancellation is observed during io.ReadFull not during Stream().
+	<-streamStarted
+	cancel()
+
+	gotEnv := <-envCh
+	gotErr := <-errCh
+	assert.ErrorIs(t, gotErr, context.Canceled)
+	assert.Equal(t, tools.Envelope{}, gotEnv)
 }
