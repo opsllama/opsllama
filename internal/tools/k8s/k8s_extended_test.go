@@ -721,21 +721,55 @@ func TestGetPodLogs_Execute_ContextCancelledMidStream(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	envCh := make(chan tools.Envelope, 1)
-	errCh := make(chan error, 1)
+	type execResult struct {
+		env tools.Envelope
+		err error
+	}
+	resultCh := make(chan execResult, 1)
 	go func() {
 		env, err := tool.Execute(ctx, args, deps)
-		envCh <- env
-		errCh <- err
+		resultCh <- execResult{env, err}
 	}()
 
 	// Wait until Stream() has returned (headers received) before cancelling,
 	// so the cancellation is observed during io.ReadFull not during Stream().
-	<-streamStarted
+	const timeout = 5 * time.Second
+	select {
+	case <-streamStarted:
+	case <-time.After(timeout):
+		t.Fatal("timed out waiting for stream to start")
+	}
 	cancel()
 
-	gotEnv := <-envCh
-	gotErr := <-errCh
-	assert.ErrorIs(t, gotErr, context.Canceled)
-	assert.Equal(t, tools.Envelope{}, gotEnv)
+	select {
+	case r := <-resultCh:
+		assert.ErrorIs(t, r.err, context.Canceled)
+		assert.Equal(t, tools.Envelope{}, r.env)
+	case <-time.After(timeout):
+		t.Fatal("timed out waiting for Execute to return after cancellation")
+	}
+}
+
+func TestGetPodLogs_Execute_Success(t *testing.T) {
+	const logContent = "2026-01-01T00:00:00Z ERR something failed\n"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(logContent))
+	}))
+	defer srv.Close()
+
+	kube, err := k8s.NewForConfig(&rest.Config{Host: srv.URL})
+	require.NoError(t, err)
+
+	deps := makeFullDeps(k8sfake.NewSimpleClientset())
+	deps.Kube = kube
+
+	tool := k8stools.GetPodLogsTool{}
+	args, failEnv := tool.Validate([]byte(`{"namespace":"default","pod":"myapp"}`))
+	require.Nil(t, failEnv)
+
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.False(t, env.Truncated)
 }
