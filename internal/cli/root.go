@@ -112,6 +112,7 @@ func registerFlags(root *cobra.Command) {
 	f.String("log-format", "json", "Log format: json or text")
 
 	f.String("otel-endpoint", "", "OTLP gRPC endpoint for traces and metrics (e.g. localhost:4317)")
+	f.Bool("otel-insecure", false, "Disable TLS for the OTLP gRPC connection (for local/dev collectors)")
 
 	f.Int("max-iterations", 0, "Max agent loop iterations (0 = default)")
 	f.Int("max-tool-calls", 0, "Max total tool calls (0 = default)")
@@ -137,6 +138,7 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 	tel := telemetry.Setup(ctx, telemetry.Config{
 		LogFormat:    cfg.LogFormat,
 		OTelEndpoint: v.GetString("otel-endpoint"),
+		Insecure:     v.GetBool("otel-insecure"),
 	})
 	defer func() {
 		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

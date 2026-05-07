@@ -290,16 +290,17 @@ specific need (e.g. `--max-duration 30m` for very large namespaces).
 
 ### Observability
 
-| Flag | Env | Default |
-|------|-----|---------|
-| `--otel-endpoint` | `OPSLLAMA_OTEL_ENDPOINT` | — |
+| Flag | Env | Default | Description |
+|------|-----|---------|-------------|
+| `--otel-endpoint` | `OPSLLAMA_OTEL_ENDPOINT` | — | OTLP gRPC endpoint (e.g. `localhost:4317`) |
+| `--otel-insecure` | `OPSLLAMA_OTEL_INSECURE` | `false` | Disable TLS for the OTLP gRPC connection |
 
 Telemetry is **off by default**. Set `--otel-endpoint` to an OTLP gRPC endpoint
 (e.g. `localhost:4317`) to enable traces and metrics. A local OpenTelemetry Collector,
 Grafana Alloy, or any OTLP-compatible backend works.
 
-The exporter uses plaintext gRPC (suitable for localhost/in-cluster collectors).
-Remote TLS endpoints should be fronted by a local collector proxy.
+By default the exporter uses TLS. Pass `--otel-insecure` for local/dev collectors
+(e.g. a localhost Collector) that do not require TLS.
 
 The OTel trace and metric providers are initialised at startup and flushed on exit.
 
