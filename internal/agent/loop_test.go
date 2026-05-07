@@ -412,8 +412,8 @@ func TestLoop_PanicWithContextCanceled_ReturnsError(t *testing.T) {
 }
 
 // TestLoop_PanicToolLongMessage_ContinuesLoop — a panic with a >120-char message
-// is truncated in the model-facing summary; the full value must still appear in
-// the structured log so operators can diagnose it.
+// is still handled gracefully: the value appears in the log and the loop continues.
+// The model-facing summary contains only the type name, not the raw value.
 func TestLoop_PanicToolLongMessage_ContinuesLoop(t *testing.T) {
 	reg := tools.NewRegistry()
 	reg.Register(longPanicTool)
@@ -427,20 +427,13 @@ func TestLoop_PanicToolLongMessage_ContinuesLoop(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, agent.StatusNoFindings, report.Status)
 
-	// Panic value (150 chars, under 512-rune log cap) must be logged in full;
-	// model-facing summary in "tool executed" must be capped at 120 runes.
+	// Panic value (150 chars, under 512-rune log cap) must be logged in full.
 	recs := captureH.Records()
 	assertPanicLogged(t, recs)
 	for _, rec := range recs {
 		if rec.Message == "tool panicked" {
 			panicAttr, _ := rec.Attrs["panic"].(string)
 			assert.Len(t, panicAttr, 150, "panic value under log cap must be logged in full")
-		}
-	}
-	for _, rec := range recs {
-		if rec.Message == "tool executed" && rec.Attrs["tool_name"] == "long_panic_tool" {
-			summary, _ := rec.Attrs["summary"].(string)
-			assert.True(t, strings.HasSuffix(summary, "…"), "model-facing summary must end with ellipsis")
 		}
 	}
 	assertToolOutcome(t, recs, "long_panic_tool", tools.OutcomeError)

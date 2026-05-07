@@ -518,7 +518,9 @@ func executeTool(ctx context.Context, name string, raw json.RawMessage, reg *too
 
 // handlePanic converts a recovered panic value into an (Envelope, error) pair.
 // Context errors are re-propagated so the loop can bail; other panics become
-// OutcomeError envelopes with a scrubbed, length-capped summary safe for the model.
+// OutcomeError envelopes whose model-facing message contains only the panic
+// value's type (never its formatted content, which may contain memory addresses
+// or other internal details). Full details are written to the error log.
 func handlePanic(ctx context.Context, name string, deps tools.Deps, r any) (tools.Envelope, error) {
 	if rerr, ok := r.(error); ok && (errors.Is(rerr, context.Canceled) || errors.Is(rerr, context.DeadlineExceeded)) {
 		return tools.Envelope{}, rerr
@@ -533,22 +535,29 @@ func handlePanic(ctx context.Context, name string, deps tools.Deps, r any) (tool
 	if lg == nil {
 		lg = slog.Default()
 	}
-	logVal := panicVal
-	if runes := []rune(logVal); len(runes) > 512 {
-		logVal = string(runes[:512]) + "…"
-	}
-	lg.ErrorContext(ctx, "tool panicked", "tool_name", name, "panic", logVal, "stack", string(debug.Stack()))
-	summary := panicVal
-	if runes := []rune(summary); len(runes) > 120 {
-		summary = string(runes[:120]) + "…"
-	}
-	msg := fmt.Sprintf("tool %q panicked: %s", name, summary)
+	lg.ErrorContext(ctx, "tool panicked", "tool_name", name, "panic", runeHead(panicVal, 512), "stack", string(debug.Stack()))
+	// Model-facing message uses only the type to avoid leaking addresses or
+	// internal state. Full scrubbed value is available in the error log.
+	msg := fmt.Sprintf("tool %q panicked (type: %T)", name, r)
 	return tools.Envelope{
 		Outcome:   tools.OutcomeError,
 		Summary:   msg,
 		Error:     msg,
 		Retryable: false,
 	}, nil
+}
+
+// runeHead returns s truncated to at most n runes, appending "…" if cut.
+// It scans only up to n runes so it avoids allocating a full []rune slice.
+func runeHead(s string, n int) string {
+	count := 0
+	for i := range s {
+		if count == n {
+			return s[:i] + "…"
+		}
+		count++
+	}
+	return s
 }
 
 // safeFormat converts a recovered panic value to a string without itself panicking.
