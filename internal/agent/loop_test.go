@@ -462,6 +462,46 @@ func TestLoop_PanicToolNilLogger_UsesDefault(t *testing.T) {
 	assert.True(t, found, "expected panic to be logged via slog.Default()")
 }
 
+// panicNilTool calls panic(nil) to verify that the guard handles it correctly.
+// Since Go 1.21 recover() returns *runtime.PanicNilError (non-nil) for panic(nil),
+// so the r != nil guard catches it and produces an OutcomeError envelope.
+type panicNilTool struct{}
+
+func (panicNilTool) Name() string            { return "panic_nil_tool" }
+func (panicNilTool) Description() string     { return "calls panic(nil)" }
+func (panicNilTool) Schema() json.RawMessage { return json.RawMessage(`{}`) }
+func (panicNilTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
+	return raw, nil
+}
+func (panicNilTool) Execute(_ context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
+	panic(nil)
+}
+
+// TestLoop_PanicNilReturnsErrorEnvelope — panic(nil) is caught by the guard because
+// Go 1.21+ recover() returns *runtime.PanicNilError (non-nil) for panic(nil).
+func TestLoop_PanicNilReturnsErrorEnvelope(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(panicNilTool{})
+	reg.Register(agent.FinalReportTool{})
+
+	report, captureH, err := runLoopCapture(t, []testutil.OllamaTurn{
+		{ToolCalls: []testutil.OllamaToolCall{{Name: "panic_nil_tool", Arguments: map[string]any{}}}},
+		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
+	}, reg, buildDeps(), minBudget())
+
+	require.NoError(t, err)
+	assert.Equal(t, agent.StatusNoFindings, report.Status)
+
+	var found bool
+	for _, rec := range captureH.Records() {
+		if rec.Message == "tool executed" && rec.Attrs["tool_name"] == "panic_nil_tool" {
+			assert.Equal(t, tools.OutcomeError, rec.Attrs["outcome"])
+			found = true
+		}
+	}
+	assert.True(t, found, "expected 'tool executed' log entry for panic_nil_tool with OutcomeError")
+}
+
 // validatePanicTool panics inside Validate to test the Validate guard path.
 type validatePanicTool struct{}
 
