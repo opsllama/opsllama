@@ -523,6 +523,11 @@ func handlePanic(ctx context.Context, name string, deps tools.Deps, r any) (tool
 	if rerr, ok := r.(error); ok && (errors.Is(rerr, context.Canceled) || errors.Is(rerr, context.DeadlineExceeded)) {
 		return tools.Envelope{}, rerr
 	}
+	// Also bail if the context was already canceled when the panic fired, regardless
+	// of what the panic value was (it may be a non-error string, integer, etc.).
+	if err := ctx.Err(); err != nil {
+		return tools.Envelope{}, err
+	}
 	panicVal := tools.ScrubRedact(safeFormat(r))
 	lg := deps.Logger
 	if lg == nil {
