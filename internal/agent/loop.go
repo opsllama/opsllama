@@ -22,7 +22,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
-	"runtime"
+	"runtime/debug"
 
 	ollamaapi "github.com/ollama/ollama/api"
 
@@ -459,16 +459,19 @@ func executeTool(ctx context.Context, name string, raw json.RawMessage, reg *too
 			env, err = tools.Envelope{}, rerr
 			return
 		}
-		stack := make([]byte, 4096)
-		n := runtime.Stack(stack, false)
+		panicVal := fmt.Sprintf("%v", r)
 		lg := deps.Logger
 		if lg == nil {
 			lg = slog.Default()
 		}
-		lg.ErrorContext(ctx, "tool panicked", "tool", name, "stack", string(stack[:n]))
+		lg.ErrorContext(ctx, "tool panicked", "tool", name, "panic", panicVal, "stack", string(debug.Stack()))
+		summary := panicVal
+		if len(summary) > 120 {
+			summary = summary[:120] + "…"
+		}
 		env = tools.Envelope{
 			Outcome:   tools.OutcomeError,
-			Summary:   fmt.Sprintf("tool %q panicked; see logs for details", name),
+			Summary:   fmt.Sprintf("tool %q panicked: %s", name, summary),
 			Retryable: false,
 		}
 	}()
