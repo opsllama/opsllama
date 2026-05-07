@@ -85,7 +85,39 @@ func TestReadBoundedStream_ContextError(t *testing.T) {
 	}
 }
 
-// errReader is a reader that immediately returns an error.
+func TestReadBoundedStream_PartialReadBeforeError(t *testing.T) {
+	// Reader returns "partial" bytes and a non-context error in the same Read call;
+	// the helper should surface both the partial content and the error.
+	netErr := errors.New("network error")
+	r := &partialErrReader{data: "partial", err: netErr}
+	content, truncated, err := readBoundedStream(r, 100)
+	if !errors.Is(err, netErr) {
+		t.Fatalf("err = %v, want %v", err, netErr)
+	}
+	if content != "partial" {
+		t.Errorf("content = %q, want %q", content, "partial")
+	}
+	if truncated {
+		t.Error("truncated should be false on error")
+	}
+}
+
+// errReader immediately returns an error without reading any bytes.
 type errReader struct{ err error }
 
 func (e *errReader) Read(_ []byte) (int, error) { return 0, e.err }
+
+// partialErrReader returns data and the given error simultaneously on the first Read.
+type partialErrReader struct {
+	data string
+	err  error
+}
+
+func (p *partialErrReader) Read(b []byte) (int, error) {
+	if p.data != "" {
+		n := copy(b, p.data)
+		p.data = ""
+		return n, p.err
+	}
+	return 0, p.err
+}

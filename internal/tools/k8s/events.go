@@ -401,12 +401,10 @@ func fetchPreviousContainerLogs(
 	defer func() { _ = stream.Close() }()
 
 	content, _, err := readBoundedStream(stream, maxBytes)
-	if err != nil {
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return "", err
-		}
-		return "", nil
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return "", err
 	}
+	// Return whatever partial content was read on other errors (best-effort).
 	return tools.ScrubRedact(content), nil
 }
 
