@@ -65,9 +65,6 @@ func TestConnectKubernetes_InvalidKubeconfig_ReturnsError(t *testing.T) {
 }
 
 func TestConnectKubernetes_EKSPath_ReturnsError(t *testing.T) {
-	// Point the EKS client at a local httptest server that always returns 403
-	// so DescribeCluster fails offline, covering the error-return path in
-	// connectViaEKS without making real AWS API calls.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 	}))
@@ -82,11 +79,10 @@ func TestConnectKubernetes_EKSPath_ReturnsError(t *testing.T) {
 	cfg := &config.Config{Cluster: "test-cluster", Region: "us-east-1"}
 	_, _, err := connectKubernetes(ctx, cfg, slog.Default())
 	require.Error(t, err)
+	assert.Contains(t, err.Error(), "test-cluster")
 }
 
 func TestConnectViaEKS_NoRegion_ReturnsError(t *testing.T) {
-	// Disable all region sources so NewAWSClients returns "region is required",
-	// covering the early-return error path in connectViaEKS.
 	t.Setenv("AWS_REGION", "")
 	t.Setenv("AWS_DEFAULT_REGION", "")
 	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
@@ -95,7 +91,7 @@ func TestConnectViaEKS_NoRegion_ReturnsError(t *testing.T) {
 	require.NoError(t, os.WriteFile(blankCfg, []byte("[default]\n"), 0o600))
 	t.Setenv("AWS_CONFIG_FILE", blankCfg)
 
-	cfg := &config.Config{Cluster: "test-cluster"} // no Region
+	cfg := &config.Config{Cluster: "test-cluster"}
 	_, _, err := connectViaEKS(context.Background(), cfg, slog.Default())
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "region")
@@ -139,9 +135,6 @@ func TestConnectViaKubeconfig_NonExistentPath(t *testing.T) {
 }
 
 func TestConnectViaKubeconfig_EmptyPath_FallsBackToDefault(t *testing.T) {
-	// Redirect HOME to an empty temp dir so os.UserHomeDir() returns a path where
-	// ~/.kube/config is guaranteed absent; the fallback branch is exercised
-	// deterministically and we can assert a specific error.
 	t.Setenv("HOME", t.TempDir())
 	cfg := &config.Config{}
 	_, err := connectViaKubeconfig(cfg, slog.Default())
