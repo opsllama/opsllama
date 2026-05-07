@@ -463,7 +463,6 @@ func executeTool(ctx context.Context, name string, raw json.RawMessage, reg *too
 		}, nil
 	}
 
-	// Guard only t.Validate against panics so harness bugs propagate normally.
 	var (
 		parsed    any
 		failEnv   *tools.Envelope
@@ -496,7 +495,6 @@ func executeTool(ctx context.Context, name string, raw json.RawMessage, reg *too
 		}, nil
 	}
 
-	// Guard only t.Execute against panics so harness bugs propagate normally.
 	var env tools.Envelope
 	var err error
 	func() {

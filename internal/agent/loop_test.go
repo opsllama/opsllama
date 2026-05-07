@@ -411,10 +411,8 @@ func TestLoop_PanicWithContextCanceled_ReturnsError(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 }
 
-// TestLoop_PanicToolLongMessage_ContinuesLoop — a panic with a 150-char string
-// is handled gracefully: the full value appears in the log (under the 512-rune
-// cap), the loop continues, and the model-facing summary includes the scrubbed,
-// capped value but not the raw 150-char payload.
+// TestLoop_PanicToolLongMessage_ContinuesLoop — the full value (150 chars) is
+// logged intact (under the 512-rune cap); the summary is capped at 120 runes.
 func TestLoop_PanicToolLongMessage_ContinuesLoop(t *testing.T) {
 	reg := tools.NewRegistry()
 	reg.Register(longPanicTool)
