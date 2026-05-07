@@ -19,7 +19,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -401,11 +400,14 @@ func fetchPreviousContainerLogs(
 	}
 	defer func() { _ = stream.Close() }()
 
-	data, err := io.ReadAll(io.LimitReader(stream, int64(maxBytes)))
-	if err != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
-		return "", err
+	content, _, err := readBoundedStream(stream, maxBytes)
+	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return "", err
+		}
+		return "", nil
 	}
-	return tools.ScrubRedact(string(data)), nil
+	return tools.ScrubRedact(content), nil
 }
 
 // buildRestartEvidence assembles the final restartEvidence payload, attaching
