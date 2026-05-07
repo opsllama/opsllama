@@ -58,6 +58,27 @@ func TestWriter_EmitsJSONL(t *testing.T) {
 	assert.False(t, ev.Timestamp.IsZero())
 }
 
+func TestEvent_CorrelationFieldsRoundTrip(t *testing.T) {
+	ev := audit.Event{
+		Action:  "k8s_rollout_restart",
+		Outcome: "ok",
+		RunID:   "run-abc123",
+		TraceID: "4bf92f3577b34da6a3ce929d0e0e4736",
+		SpanID:  "00f067aa0ba902b7",
+	}
+	b, err := json.Marshal(ev)
+	require.NoError(t, err)
+	assert.Contains(t, string(b), `"run_id":"run-abc123"`)
+	assert.Contains(t, string(b), `"trace_id":"4bf92f3577b34da6a3ce929d0e0e4736"`)
+	assert.Contains(t, string(b), `"span_id":"00f067aa0ba902b7"`)
+
+	var out audit.Event
+	require.NoError(t, json.Unmarshal(b, &out))
+	assert.Equal(t, ev.RunID, out.RunID)
+	assert.Equal(t, ev.TraceID, out.TraceID)
+	assert.Equal(t, ev.SpanID, out.SpanID)
+}
+
 func TestWriter_NoFile(t *testing.T) {
 	// Without a file path, Write only goes to stderr — no error
 	w, err := audit.NewWriter("")

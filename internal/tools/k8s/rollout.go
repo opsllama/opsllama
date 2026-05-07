@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"time"
 
+	"go.opentelemetry.io/otel/trace"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
@@ -125,11 +126,16 @@ func (RolloutRestartTool) Execute(ctx context.Context, args any, deps tools.Deps
 		if patchErr != nil {
 			errStr = patchErr.Error()
 		}
-		// Derive a short prompt hash from the run ID for audit correlation.
 		ph := ""
 		if deps.RunID != "" {
 			sum := sha256.Sum256([]byte(deps.RunID))
 			ph = fmt.Sprintf("%x", sum[:8])
+		}
+		sc := trace.SpanFromContext(ctx).SpanContext()
+		traceID, spanID := "", ""
+		if sc.IsValid() {
+			traceID = sc.TraceID().String()
+			spanID = sc.SpanID().String()
 		}
 		deps.Audit.Emit(audit.Event{
 			Action:     "k8s_rollout_restart",
@@ -140,6 +146,9 @@ func (RolloutRestartTool) Execute(ctx context.Context, args any, deps tools.Deps
 			Outcome:    string(env.Outcome),
 			Error:      errStr,
 			PromptHash: ph,
+			RunID:      deps.RunID,
+			TraceID:    traceID,
+			SpanID:     spanID,
 		})
 	}
 	return env, nil
