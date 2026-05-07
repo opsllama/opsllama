@@ -394,7 +394,15 @@ func (GetPodLogsTool) Execute(ctx context.Context, args any, deps tools.Deps) (t
 	if errors.Is(readErr, context.Canceled) || errors.Is(readErr, context.DeadlineExceeded) {
 		return tools.Envelope{}, readErr
 	}
-	// io.ErrUnexpectedEOF means stream ended before buffer filled — not fatal.
+	if readErr != nil && !errors.Is(readErr, io.ErrUnexpectedEOF) && !errors.Is(readErr, io.EOF) {
+		return tools.Envelope{
+			Outcome:   tools.OutcomeError,
+			Summary:   fmt.Sprintf("failed to read log stream for %s/%s", a.Namespace, a.Pod),
+			Error:     tools.ScrubRedact(readErr.Error()),
+			Retryable: true,
+		}, nil
+	}
+	// io.ErrUnexpectedEOF and io.EOF mean the log is shorter than the buffer — not fatal.
 	truncated := false
 	if n > maxBytes {
 		n = maxBytes

@@ -17,6 +17,8 @@ package k8s_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -772,4 +774,53 @@ func TestGetPodLogs_Execute_Success(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeOK, env.Outcome)
 	assert.False(t, env.Truncated)
+}
+
+func TestGetPodLogs_Execute_StreamReadError(t *testing.T) {
+	// Server sends HTTP 200 headers successfully so Stream() returns, but the
+	// transport wrapper replaces the response body with a reader that always
+	// returns a non-EOF error, exercising the error-envelope path.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	kube, err := k8s.NewForConfig(&rest.Config{
+		Host: srv.URL,
+		WrapTransport: func(rt http.RoundTripper) http.RoundTripper {
+			return &readErrorTransport{base: rt}
+		},
+	})
+	require.NoError(t, err)
+
+	deps := makeFullDeps(k8sfake.NewSimpleClientset())
+	deps.Kube = kube
+
+	tool := k8stools.GetPodLogsTool{}
+	args, failEnv := tool.Validate([]byte(`{"namespace":"default","pod":"app"}`))
+	require.Nil(t, failEnv)
+
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	assert.True(t, env.Retryable)
+}
+
+// readErrorTransport wraps a RoundTripper and replaces every response body
+// with a reader that immediately returns a synthetic transport error.
+type readErrorTransport struct{ base http.RoundTripper }
+
+func (r *readErrorTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := r.base.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	resp.Body = &alwaysErrorReader{resp.Body}
+	return resp, nil
+}
+
+type alwaysErrorReader struct{ io.ReadCloser }
+
+func (alwaysErrorReader) Read(_ []byte) (int, error) {
+	return 0, errors.New("simulated transport error")
 }
