@@ -538,9 +538,11 @@ func handlePanic(ctx context.Context, name string, deps tools.Deps, r any) (tool
 	if runes := []rune(summary); len(runes) > 120 {
 		summary = string(runes[:120]) + "…"
 	}
+	msg := fmt.Sprintf("tool %q panicked: %s", name, summary)
 	return tools.Envelope{
 		Outcome:   tools.OutcomeError,
-		Summary:   fmt.Sprintf("tool %q panicked: %s", name, summary),
+		Summary:   msg,
+		Error:     msg,
 		Retryable: false,
 	}, nil
 }
