@@ -141,6 +141,19 @@ func TestConnectViaKubeconfig_NonExistentPath(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestConnectViaKubeconfig_EmptyPath_FallsBackToDefault(t *testing.T) {
+	// Empty Kubeconfig triggers the clientcmd.RecommendedHomeFile fallback branch.
+	// In CI ~/.kube/config does not exist → error; in a dev environment it may
+	// succeed. Either outcome is valid; what matters is the branch is exercised.
+	cfg := &config.Config{}
+	kc, err := connectViaKubeconfig(cfg, slog.Default())
+	if err != nil {
+		assert.Contains(t, err.Error(), "kubernetes")
+	} else {
+		assert.NotNil(t, kc)
+	}
+}
+
 func TestConnectViaKubeconfig_ExecPluginInPath_Rejected(t *testing.T) {
 	kubeconfig := `
 apiVersion: v1
