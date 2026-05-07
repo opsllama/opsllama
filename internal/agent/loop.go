@@ -518,9 +518,8 @@ func executeTool(ctx context.Context, name string, raw json.RawMessage, reg *too
 
 // handlePanic converts a recovered panic value into an (Envelope, error) pair.
 // Context errors are re-propagated so the loop can bail; other panics become
-// OutcomeError envelopes whose model-facing message contains only the panic
-// value's type (never its formatted content, which may contain memory addresses
-// or other internal details). Full details are written to the error log.
+// OutcomeError envelopes whose model-facing message includes the type and a
+// scrubbed, length-capped representation of the panic value.
 func handlePanic(ctx context.Context, name string, deps tools.Deps, r any) (tools.Envelope, error) {
 	if rerr, ok := r.(error); ok && (errors.Is(rerr, context.Canceled) || errors.Is(rerr, context.DeadlineExceeded)) {
 		return tools.Envelope{}, rerr
@@ -536,9 +535,7 @@ func handlePanic(ctx context.Context, name string, deps tools.Deps, r any) (tool
 		lg = slog.Default()
 	}
 	lg.ErrorContext(ctx, "tool panicked", "tool_name", name, "panic", runeHead(panicVal, 512), "stack", string(debug.Stack()))
-	// Model-facing message uses only the type to avoid leaking addresses or
-	// internal state. Full scrubbed value is available in the error log.
-	msg := fmt.Sprintf("tool %q panicked (type: %T)", name, r)
+	msg := fmt.Sprintf("tool %q panicked (type: %T): %s", name, r, runeHead(panicVal, 120))
 	return tools.Envelope{
 		Outcome:   tools.OutcomeError,
 		Summary:   msg,

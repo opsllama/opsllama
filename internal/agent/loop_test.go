@@ -411,9 +411,10 @@ func TestLoop_PanicWithContextCanceled_ReturnsError(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 }
 
-// TestLoop_PanicToolLongMessage_ContinuesLoop — a panic with a >120-char message
-// is still handled gracefully: the value appears in the log and the loop continues.
-// The model-facing summary contains only the type name, not the raw value.
+// TestLoop_PanicToolLongMessage_ContinuesLoop — a panic with a 150-char string
+// is handled gracefully: the full value appears in the log (under the 512-rune
+// cap), the loop continues, and the model-facing summary includes the scrubbed,
+// capped value but not the raw 150-char payload.
 func TestLoop_PanicToolLongMessage_ContinuesLoop(t *testing.T) {
 	reg := tools.NewRegistry()
 	reg.Register(longPanicTool)
@@ -427,13 +428,17 @@ func TestLoop_PanicToolLongMessage_ContinuesLoop(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, agent.StatusNoFindings, report.Status)
 
-	// Panic value (150 chars, under 512-rune log cap) must be logged in full.
 	recs := captureH.Records()
 	assertPanicLogged(t, recs)
 	for _, rec := range recs {
 		if rec.Message == "tool panicked" {
 			panicAttr, _ := rec.Attrs["panic"].(string)
 			assert.Len(t, panicAttr, 150, "panic value under log cap must be logged in full")
+		}
+		if rec.Message == "tool executed" && rec.Attrs["tool_name"] == "long_panic_tool" {
+			summary, _ := rec.Attrs["summary"].(string)
+			assert.Contains(t, summary, "(type: string)", "summary must include the panic value type")
+			assert.NotContains(t, summary, strings.Repeat("x", 150), "summary must not contain the raw uncapped payload")
 		}
 	}
 	assertToolOutcome(t, recs, "long_panic_tool", tools.OutcomeError)
