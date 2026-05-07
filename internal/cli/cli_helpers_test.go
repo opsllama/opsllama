@@ -22,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -76,8 +77,10 @@ func TestConnectKubernetes_EKSPath_ReturnsError(t *testing.T) {
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "fake-secret")
 	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
 
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
 	cfg := &config.Config{Cluster: "test-cluster", Region: "us-east-1"}
-	_, _, err := connectKubernetes(context.Background(), cfg, slog.Default())
+	_, _, err := connectKubernetes(ctx, cfg, slog.Default())
 	require.Error(t, err)
 }
 

@@ -63,7 +63,10 @@ func connectViaEKS(ctx context.Context, cfg *config.Config, logger *slog.Logger)
 func connectViaKubeconfig(cfg *config.Config, logger *slog.Logger) (*clients.KubeClients, error) {
 	kubeconfigPath := cfg.Kubeconfig
 	if kubeconfigPath == "" {
-		home, _ := os.UserHomeDir()
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return nil, fmt.Errorf("kubernetes: cannot determine home directory for default kubeconfig: %w", err)
+		}
 		kubeconfigPath = filepath.Join(home, ".kube", "config")
 	}
 	kubeCtx := cfg.KubeContext
