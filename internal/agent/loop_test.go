@@ -411,13 +411,13 @@ func TestLoop_PanicToolLongMessage_ContinuesLoop(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, agent.StatusNoFindings, report.Status)
 
-	// The full (un-truncated) panic value must appear in the structured log;
-	// the model-facing summary must be capped and end with the ellipsis rune.
+	// The panic value (150 chars, under the 512-rune log cap) must appear in
+	// the structured log; the model-facing summary must be capped at 120 runes.
 	var panicLogged, outcomeLogged bool
 	for _, rec := range captureH.Records() {
 		if rec.Message == "tool panicked" {
 			panicAttr, _ := rec.Attrs["panic"].(string)
-			assert.Len(t, panicAttr, 150, "full panic value must be logged without truncation")
+			assert.Len(t, panicAttr, 150, "panic value under log cap must be logged in full")
 			panicLogged = true
 		}
 		if rec.Message == "tool executed" && rec.Attrs["tool_name"] == "long_panic_tool" {

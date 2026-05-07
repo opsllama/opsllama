@@ -393,7 +393,7 @@ func (s *runState) runOneToolCall(
 	logger.InfoContext(ctx, "tool executed",
 		"tool_name", tc.Function.Name,
 		"outcome", env.Outcome,
-		"summary", env.Summary,
+		"summary", tools.ScrubRedact(env.Summary),
 		"retryable", env.Retryable,
 		"truncated", env.Truncated,
 		"iteration", budget.Iterations,
@@ -533,7 +533,11 @@ func handlePanic(ctx context.Context, name string, deps tools.Deps, r any) (tool
 	if lg == nil {
 		lg = slog.Default()
 	}
-	lg.ErrorContext(ctx, "tool panicked", "tool_name", name, "panic", panicVal, "stack", string(debug.Stack()))
+	logVal := panicVal
+	if runes := []rune(logVal); len(runes) > 512 {
+		logVal = string(runes[:512]) + "…"
+	}
+	lg.ErrorContext(ctx, "tool panicked", "tool_name", name, "panic", logVal, "stack", string(debug.Stack()))
 	summary := panicVal
 	if runes := []rune(summary); len(runes) > 120 {
 		summary = string(runes[:120]) + "…"
