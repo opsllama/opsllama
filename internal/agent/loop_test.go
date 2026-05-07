@@ -222,7 +222,6 @@ func TestLoop_DirectFinalReport(t *testing.T) {
 	assert.Equal(t, "All clear", report.Summary)
 }
 
-// TestLoop_MultiToolThenFinalReport — model calls a tool, then final_report.
 func TestLoop_MultiToolThenFinalReport(t *testing.T) {
 	reg := tools.NewRegistry()
 	reg.Register(newEchoTool("echo"))
@@ -345,7 +344,6 @@ func TestLoop_SplitRetryBudgets(t *testing.T) {
 		"independent retry budgets: hitting one mode should not exhaust the other")
 }
 
-// TestLoop_BudgetExhaustion — tool call budget is respected.
 func TestLoop_BudgetExhaustion(t *testing.T) {
 	reg := tools.NewRegistry()
 	reg.Register(newEchoTool("echo"))

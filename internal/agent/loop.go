@@ -376,7 +376,6 @@ func (s *runState) runOneToolCall(
 	rawArgs := rawArgsFor(tc)
 	env, execErr := executeTool(ctx, tc.Function.Name, rawArgs, reg, deps)
 	if execErr != nil {
-		// context.Canceled and context.DeadlineExceeded propagate out of the loop directly.
 		return tools.Envelope{}, nil, execErr
 	}
 
