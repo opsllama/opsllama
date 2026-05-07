@@ -17,6 +17,8 @@ package cli
 import (
 	"context"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -65,18 +67,19 @@ func TestConnectKubernetes_NoFlags_FallsBackToKubeconfig(_ *testing.T) {
 }
 
 func TestConnectKubernetes_EKSPath_ReturnsError(t *testing.T) {
-	// Cluster set → takes the EKS path. Disable all region sources so
-	// NewAWSClients fails offline with "region is required" rather than
-	// making a real DescribeCluster network call.
-	t.Setenv("AWS_REGION", "")
-	t.Setenv("AWS_DEFAULT_REGION", "")
+	// Point the EKS client at a local httptest server that always returns 403
+	// so DescribeCluster fails offline, covering the error-return path in
+	// connectViaEKS without making real AWS API calls.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer srv.Close()
+	t.Setenv("AWS_ENDPOINT_URL_EKS", srv.URL)
+	t.Setenv("AWS_ACCESS_KEY_ID", "fake-key")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "fake-secret")
 	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
-	dir := t.TempDir()
-	blankCfg := filepath.Join(dir, "config")
-	require.NoError(t, os.WriteFile(blankCfg, []byte("[default]\n"), 0o600))
-	t.Setenv("AWS_CONFIG_FILE", blankCfg)
 
-	cfg := &config.Config{Cluster: "test-cluster"} // no Region → offline failure
+	cfg := &config.Config{Cluster: "test-cluster", Region: "us-east-1"}
 	_, _, err := connectKubernetes(context.Background(), cfg, slog.Default())
 	require.Error(t, err)
 }
