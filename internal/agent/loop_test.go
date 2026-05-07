@@ -410,7 +410,7 @@ func TestLoop_PanicWithContextCanceled_ReturnsError(t *testing.T) {
 }
 
 // TestLoop_PanicToolLongMessage_ContinuesLoop — the full value (150 chars) is
-// logged intact (under the 512-rune cap); the summary is capped at 120 runes.
+// logged intact (under the 512-rune cap); the model-facing summary is type-only.
 func TestLoop_PanicToolLongMessage_ContinuesLoop(t *testing.T) {
 	reg := tools.NewRegistry()
 	reg.Register(longPanicTool)
@@ -434,8 +434,7 @@ func TestLoop_PanicToolLongMessage_ContinuesLoop(t *testing.T) {
 		if rec.Message == "tool executed" && rec.Attrs["tool_name"] == "long_panic_tool" {
 			summary, _ := rec.Attrs["summary"].(string)
 			assert.Contains(t, summary, "(type: string)", "summary must include the panic value type")
-			assert.NotContains(t, summary, strings.Repeat("x", 150), "summary must not contain the raw uncapped payload")
-			assert.True(t, strings.HasSuffix(summary, "…"), "summary must end with ellipsis when truncated")
+			assert.NotContains(t, summary, strings.Repeat("x", 150), "summary must not contain the raw panic payload")
 		}
 	}
 	assertToolOutcome(t, recs, "long_panic_tool", tools.OutcomeError)

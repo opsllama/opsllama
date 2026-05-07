@@ -392,7 +392,7 @@ func (s *runState) runOneToolCall(
 	logger.InfoContext(ctx, "tool executed",
 		"tool_name", tc.Function.Name,
 		"outcome", env.Outcome,
-		"summary", tools.ScrubRedact(env.Summary),
+		"summary", tools.ScrubRedact(runeHead(env.Summary, 512)),
 		"retryable", env.Retryable,
 		"truncated", env.Truncated,
 		"iteration", budget.Iterations,
@@ -515,8 +515,9 @@ func executeTool(ctx context.Context, name string, raw json.RawMessage, reg *too
 
 // handlePanic converts a recovered panic value into an (Envelope, error) pair.
 // Context errors are re-propagated so the loop can bail; other panics become
-// OutcomeError envelopes whose model-facing message includes the type and a
-// scrubbed, length-capped representation of the panic value.
+// OutcomeError envelopes. The model-facing message includes only the type of
+// the recovered value; formatted content (which may contain addresses or other
+// internal state) is kept out of the model context and logged instead.
 func handlePanic(ctx context.Context, name string, deps tools.Deps, r any) (tools.Envelope, error) {
 	if rerr, ok := r.(error); ok && (errors.Is(rerr, context.Canceled) || errors.Is(rerr, context.DeadlineExceeded)) {
 		return tools.Envelope{}, rerr
@@ -526,13 +527,13 @@ func handlePanic(ctx context.Context, name string, deps tools.Deps, r any) (tool
 	if err := ctx.Err(); err != nil {
 		return tools.Envelope{}, err
 	}
-	panicVal := tools.ScrubRedact(safeFormat(r))
+	panicVal := tools.ScrubRedact(runeHead(safeFormat(r), 512))
 	lg := deps.Logger
 	if lg == nil {
 		lg = slog.Default()
 	}
-	lg.ErrorContext(ctx, "tool panicked", "tool_name", name, "panic", runeHead(panicVal, 512), "stack", string(debug.Stack()))
-	msg := fmt.Sprintf("tool %q panicked (type: %T): %s", name, r, runeHead(panicVal, 120))
+	lg.ErrorContext(ctx, "tool panicked", "tool_name", name, "panic", panicVal, "stack", string(debug.Stack()))
+	msg := fmt.Sprintf("tool %q panicked (type: %T)", name, r)
 	return tools.Envelope{
 		Outcome:   tools.OutcomeError,
 		Summary:   msg,
