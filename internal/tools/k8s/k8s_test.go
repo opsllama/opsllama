@@ -39,6 +39,34 @@ func makeDeps(kube *fake.Clientset) tools.Deps {
 	}
 }
 
+func makeCrashLoopPod(name string) corev1.Pod {
+	return corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"},
+		Status: corev1.PodStatus{
+			Phase: corev1.PodRunning,
+			ContainerStatuses: []corev1.ContainerStatus{{
+				Name:  "app",
+				State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "CrashLoopBackOff"}},
+			}},
+		},
+	}
+}
+
+func makeRestartedPod(name string) corev1.Pod {
+	return corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"},
+		Status: corev1.PodStatus{
+			ContainerStatuses: []corev1.ContainerStatus{{
+				Name:         "api",
+				RestartCount: 3,
+				LastTerminationState: corev1.ContainerState{
+					Terminated: &corev1.ContainerStateTerminated{Reason: "OOMKilled", ExitCode: 137},
+				},
+			}},
+		},
+	}
+}
+
 // ─── k8s_list_unhealthy_pods ─────────────────────────────────────────────────
 
 func TestListUnhealthyPods_EmptyCluster(t *testing.T) {
@@ -75,28 +103,19 @@ func TestListUnhealthyPods_FindsCrashLoop(t *testing.T) {
 
 func TestListUnhealthyPods_PaginatesMultiplePages(t *testing.T) {
 	kube := fake.NewSimpleClientset()
-	makePod := func(name string) corev1.Pod {
-		return corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"},
-			Status: corev1.PodStatus{
-				Phase: corev1.PodRunning,
-				ContainerStatuses: []corev1.ContainerStatus{{
-					Name:  "app",
-					State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "CrashLoopBackOff"}},
-				}},
-			},
-		}
-	}
 	calls := 0
-	kube.PrependReactor("list", "pods", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+	kube.PrependReactor("list", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		la := action.(k8stesting.ListActionImpl)
 		calls++
 		if calls == 1 {
+			assert.Empty(t, la.ListOptions.Continue)
 			return true, &corev1.PodList{
 				ListMeta: metav1.ListMeta{Continue: "page2"},
-				Items:    []corev1.Pod{makePod("pod1"), makePod("pod2")},
+				Items:    []corev1.Pod{makeCrashLoopPod("pod1"), makeCrashLoopPod("pod2")},
 			}, nil
 		}
-		return true, &corev1.PodList{Items: []corev1.Pod{makePod("pod3")}}, nil
+		assert.Equal(t, "page2", la.ListOptions.Continue)
+		return true, &corev1.PodList{Items: []corev1.Pod{makeCrashLoopPod("pod3")}}, nil
 	})
 	tool := k8stools.ListUnhealthyPodsTool{}
 	args, _ := tool.Validate([]byte(`{"namespace":"default","limit":50}`))
@@ -109,24 +128,12 @@ func TestListUnhealthyPods_PaginatesMultiplePages(t *testing.T) {
 
 func TestListUnhealthyPods_StopsAtLimit(t *testing.T) {
 	kube := fake.NewSimpleClientset()
-	makeCrashPod := func(name string) corev1.Pod {
-		return corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"},
-			Status: corev1.PodStatus{
-				Phase: corev1.PodRunning,
-				ContainerStatuses: []corev1.ContainerStatus{{
-					Name:  "app",
-					State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "CrashLoopBackOff"}},
-				}},
-			},
-		}
-	}
 	calls := 0
 	kube.PrependReactor("list", "pods", func(_ k8stesting.Action) (bool, runtime.Object, error) {
 		calls++
 		return true, &corev1.PodList{
 			ListMeta: metav1.ListMeta{Continue: "more"},
-			Items:    []corev1.Pod{makeCrashPod("pod1"), makeCrashPod("pod2")},
+			Items:    []corev1.Pod{makeCrashLoopPod("pod1"), makeCrashLoopPod("pod2")},
 		}, nil
 	})
 	tool := k8stools.ListUnhealthyPodsTool{}
@@ -167,30 +174,19 @@ func TestListRestartedPods_FindsRestarts(t *testing.T) {
 
 func TestListRestartedPods_PaginatesMultiplePages(t *testing.T) {
 	kube := fake.NewSimpleClientset()
-	makePod := func(name string) corev1.Pod {
-		return corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"},
-			Status: corev1.PodStatus{
-				ContainerStatuses: []corev1.ContainerStatus{{
-					Name:         "api",
-					RestartCount: 3,
-					LastTerminationState: corev1.ContainerState{
-						Terminated: &corev1.ContainerStateTerminated{Reason: "OOMKilled", ExitCode: 137},
-					},
-				}},
-			},
-		}
-	}
 	calls := 0
-	kube.PrependReactor("list", "pods", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+	kube.PrependReactor("list", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		la := action.(k8stesting.ListActionImpl)
 		calls++
 		if calls == 1 {
+			assert.Empty(t, la.ListOptions.Continue)
 			return true, &corev1.PodList{
 				ListMeta: metav1.ListMeta{Continue: "page2"},
-				Items:    []corev1.Pod{makePod("pod1")},
+				Items:    []corev1.Pod{makeRestartedPod("pod1")},
 			}, nil
 		}
-		return true, &corev1.PodList{Items: []corev1.Pod{makePod("pod2")}}, nil
+		assert.Equal(t, "page2", la.ListOptions.Continue)
+		return true, &corev1.PodList{Items: []corev1.Pod{makeRestartedPod("pod2")}}, nil
 	})
 	tool := k8stools.ListRestartedPodsTool{}
 	args, _ := tool.Validate([]byte(`{"namespace":"default","min_restarts":1,"limit":50}`))
@@ -199,6 +195,24 @@ func TestListRestartedPods_PaginatesMultiplePages(t *testing.T) {
 	assert.Equal(t, tools.OutcomeOK, env.Outcome)
 	assert.Contains(t, env.Summary, "2 container(s)")
 	assert.Equal(t, 2, calls)
+}
+
+func TestListRestartedPods_StopsAtLimit(t *testing.T) {
+	kube := fake.NewSimpleClientset()
+	calls := 0
+	kube.PrependReactor("list", "pods", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		calls++
+		return true, &corev1.PodList{
+			ListMeta: metav1.ListMeta{Continue: "more"},
+			Items:    []corev1.Pod{makeRestartedPod("pod1"), makeRestartedPod("pod2")},
+		}, nil
+	})
+	tool := k8stools.ListRestartedPodsTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default","min_restarts":1,"limit":2}`))
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Contains(t, env.Summary, "2 container(s)")
+	assert.Equal(t, 1, calls)
 }
 
 // ─── k8s_get_pod ─────────────────────────────────────────────────────────────

@@ -81,7 +81,7 @@ func (ListUnhealthyPodsTool) Validate(raw json.RawMessage) (any, *tools.Envelope
 func (t ListUnhealthyPodsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(ListUnhealthyPodsArgs)
 	ns := a.Namespace
-	opts := metav1.ListOptions{Limit: podPageSize}
+	opts := metav1.ListOptions{Limit: int64(min(podPageSize, a.Limit))}
 	var unhealthy []podSummary
 	for {
 		page, err := deps.Kube.CoreV1().Pods(ns).List(ctx, opts)
@@ -100,6 +100,7 @@ func (t ListUnhealthyPodsTool) Execute(ctx context.Context, args any, deps tools
 			break
 		}
 		opts.Continue = page.Continue
+		opts.Limit = int64(min(podPageSize, a.Limit-len(unhealthy)))
 	}
 	data, truncated := tools.TruncateForModel(unhealthy, deps.Limits.MaxToolBytes)
 	sumText := fmt.Sprintf("%d unhealthy pod(s) found in namespace %q", len(unhealthy), coalesceNS(ns))
@@ -170,7 +171,7 @@ func (ListRestartedPodsTool) Validate(raw json.RawMessage) (any, *tools.Envelope
 // Execute runs the tool and returns an envelope.
 func (t ListRestartedPodsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(ListRestartedPodsArgs)
-	opts := metav1.ListOptions{Limit: podPageSize}
+	opts := metav1.ListOptions{Limit: int64(min(podPageSize, a.Limit))}
 	cutoff := restartCutoff(deps.Clock, a.SinceMinutes)
 	var results []restartedContainer
 	for {
@@ -184,6 +185,7 @@ func (t ListRestartedPodsTool) Execute(ctx context.Context, args any, deps tools
 			break
 		}
 		opts.Continue = page.Continue
+		opts.Limit = int64(min(podPageSize, a.Limit-len(results)))
 	}
 	data, truncated := tools.TruncateForModel(results, deps.Limits.MaxToolBytes)
 	sum := fmt.Sprintf("%d container(s) with ≥%d restarts found", len(results), a.MinRestarts)
