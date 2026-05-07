@@ -17,6 +17,7 @@ package agent_test
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -304,6 +305,81 @@ func TestLoop_PanicToolReturnsErrorEnvelope(t *testing.T) {
 		{ToolCalls: []testutil.OllamaToolCall{{Name: "panic_tool", Arguments: map[string]any{}}}},
 		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
 	}, reg, buildDeps(), minBudget())
+
+	require.NoError(t, err)
+	assert.Equal(t, agent.StatusNoFindings, report.Status)
+}
+
+// ctxPanicTool panics with context.Canceled to test the re-propagation path.
+type ctxPanicTool struct{}
+
+func (ctxPanicTool) Name() string            { return "ctx_panic_tool" }
+func (ctxPanicTool) Description() string     { return "panics with context.Canceled" }
+func (ctxPanicTool) Schema() json.RawMessage { return json.RawMessage(`{}`) }
+func (ctxPanicTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
+	return raw, nil
+}
+func (ctxPanicTool) Execute(_ context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
+	panic(context.Canceled)
+}
+
+// TestLoop_PanicWithContextCanceled_ReturnsError — a panic(context.Canceled)
+// is re-propagated as an error rather than being wrapped in an error envelope.
+func TestLoop_PanicWithContextCanceled_ReturnsError(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(ctxPanicTool{})
+	reg.Register(agent.FinalReportTool{})
+
+	_, err := runLoop(t, []testutil.OllamaTurn{
+		{ToolCalls: []testutil.OllamaToolCall{{Name: "ctx_panic_tool", Arguments: map[string]any{}}}},
+	}, reg, buildDeps(), minBudget())
+
+	require.ErrorIs(t, err, context.Canceled)
+}
+
+// longPanicTool panics with a message longer than 120 characters.
+type longPanicTool struct{}
+
+func (longPanicTool) Name() string            { return "long_panic_tool" }
+func (longPanicTool) Description() string     { return "panics with a long message" }
+func (longPanicTool) Schema() json.RawMessage { return json.RawMessage(`{}`) }
+func (longPanicTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
+	return raw, nil
+}
+func (longPanicTool) Execute(_ context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
+	panic(strings.Repeat("x", 150))
+}
+
+// TestLoop_PanicToolLongMessage_ContinuesLoop — a panic with a >120-char message
+// is truncated in the envelope summary and the loop continues normally.
+func TestLoop_PanicToolLongMessage_ContinuesLoop(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(longPanicTool{})
+	reg.Register(agent.FinalReportTool{})
+
+	report, err := runLoop(t, []testutil.OllamaTurn{
+		{ToolCalls: []testutil.OllamaToolCall{{Name: "long_panic_tool", Arguments: map[string]any{}}}},
+		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
+	}, reg, buildDeps(), minBudget())
+
+	require.NoError(t, err)
+	assert.Equal(t, agent.StatusNoFindings, report.Status)
+}
+
+// TestLoop_PanicToolNilLogger_UsesDefault — when deps.Logger is nil the panic
+// guard falls back to slog.Default() rather than panicking itself.
+func TestLoop_PanicToolNilLogger_UsesDefault(t *testing.T) {
+	deps := buildDeps()
+	deps.Logger = nil
+
+	reg := tools.NewRegistry()
+	reg.Register(panicTool{})
+	reg.Register(agent.FinalReportTool{})
+
+	report, err := runLoop(t, []testutil.OllamaTurn{
+		{ToolCalls: []testutil.OllamaToolCall{{Name: "panic_tool", Arguments: map[string]any{}}}},
+		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
+	}, reg, deps, minBudget())
 
 	require.NoError(t, err)
 	assert.Equal(t, agent.StatusNoFindings, report.Status)
