@@ -179,7 +179,7 @@ func TestLoop_ModelError_ReturnsBlockedReport(t *testing.T) {
 
 func TestLoop_LogToolSetsLogsAvailable(t *testing.T) {
 	reg := tools.NewRegistry()
-	reg.Register(namedSuccessTool("k8s_get_pod_logs"))
+	reg.Register(stubTool{name: "k8s_get_pod_logs"})
 	reg.Register(agent.FinalReportTool{})
 
 	report, err := runLoop(t, []testutil.OllamaTurn{
@@ -193,7 +193,7 @@ func TestLoop_LogToolSetsLogsAvailable(t *testing.T) {
 
 func TestLoop_RestartEvidenceToolSetsLogsAvailable(t *testing.T) {
 	reg := tools.NewRegistry()
-	reg.Register(namedSuccessTool("k8s_get_pod_restart_evidence"))
+	reg.Register(stubTool{name: "k8s_get_pod_restart_evidence"})
 	reg.Register(agent.FinalReportTool{})
 
 	report, err := runLoop(t, []testutil.OllamaTurn{
@@ -216,18 +216,4 @@ func TestLoop_ContextCancelled_ReturnsError(t *testing.T) {
 
 	_, runErr := runLoopWithCtx(ctx, t, nil, reg, buildDeps(), minBudget())
 	assert.Error(t, runErr)
-}
-
-// ─── namedSuccessTool helper ──────────────────────────────────────────────────
-
-type namedSuccessTool string
-
-func (n namedSuccessTool) Name() string            { return string(n) }
-func (n namedSuccessTool) Description() string     { return "stub" }
-func (n namedSuccessTool) Schema() json.RawMessage { return json.RawMessage(`{}`) }
-func (n namedSuccessTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
-	return raw, nil
-}
-func (n namedSuccessTool) Execute(_ context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
-	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: "done"}, nil
 }

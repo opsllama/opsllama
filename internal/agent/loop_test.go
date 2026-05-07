@@ -57,32 +57,74 @@ func minBudget() guard.BudgetConfig {
 	return cfg
 }
 
-// echoTool echoes its raw args in the Data field.
-type echoTool struct{ name string }
+// stubTool is a configurable test double for the tools.Tool interface.
+// validate defaults to a raw passthrough; execute defaults to OutcomeOK.
+type stubTool struct {
+	name     string
+	validate func(json.RawMessage) (any, *tools.Envelope)
+	execute  func(context.Context, any, tools.Deps) (tools.Envelope, error)
+}
 
-func (e echoTool) Name() string            { return e.name }
-func (e echoTool) Description() string     { return "echo" }
-func (e echoTool) Schema() json.RawMessage { return json.RawMessage(`{}`) }
-func (e echoTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
+func (s stubTool) Name() string            { return s.name }
+func (s stubTool) Description() string     { return s.name }
+func (s stubTool) Schema() json.RawMessage { return json.RawMessage(`{}`) }
+func (s stubTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
+	if s.validate != nil {
+		return s.validate(raw)
+	}
 	return raw, nil
 }
-func (e echoTool) Execute(_ context.Context, args any, _ tools.Deps) (tools.Envelope, error) {
-	raw := args.(json.RawMessage)
-	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: "echo", Data: raw}, nil
+func (s stubTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
+	if s.execute == nil {
+		return tools.Envelope{Outcome: tools.OutcomeOK, Summary: "done"}, nil
+	}
+	return s.execute(ctx, args, deps)
 }
 
-// panicTool always panics in Execute to test the panic recovery path.
-type panicTool struct{}
+// newEchoTool returns a stubTool that echoes its raw args in the Data field.
+func newEchoTool(name string) stubTool {
+	return stubTool{
+		name: name,
+		execute: func(_ context.Context, args any, _ tools.Deps) (tools.Envelope, error) {
+			raw := args.(json.RawMessage)
+			return tools.Envelope{Outcome: tools.OutcomeOK, Summary: "echo", Data: raw}, nil
+		},
+	}
+}
 
-func (panicTool) Name() string            { return "panic_tool" }
-func (panicTool) Description() string     { return "always panics" }
-func (panicTool) Schema() json.RawMessage { return json.RawMessage(`{}`) }
-func (panicTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
-	return raw, nil
-}
-func (panicTool) Execute(_ context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
-	panic("simulated bug")
-}
+// panic tool stubs — each exercises a different panic-guard path in executeTool.
+var (
+	panicTool = stubTool{
+		name: "panic_tool",
+		execute: func(_ context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
+			panic("simulated bug")
+		},
+	}
+	ctxPanicTool = stubTool{
+		name: "ctx_panic_tool",
+		execute: func(_ context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
+			panic(context.Canceled)
+		},
+	}
+	longPanicTool = stubTool{
+		name: "long_panic_tool",
+		execute: func(_ context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
+			panic(strings.Repeat("x", 150))
+		},
+	}
+	panicNilTool = stubTool{
+		name: "panic_nil_tool",
+		execute: func(_ context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
+			panic(nil)
+		},
+	}
+	validatePanicTool = stubTool{
+		name: "validate_panic_tool",
+		validate: func(_ json.RawMessage) (any, *tools.Envelope) {
+			panic("validate panic")
+		},
+	}
+)
 
 func goodFinalReport() map[string]any {
 	return map[string]any{
@@ -158,7 +200,7 @@ func TestLoop_DirectFinalReport(t *testing.T) {
 // TestLoop_MultiToolThenFinalReport — model calls a tool, then final_report.
 func TestLoop_MultiToolThenFinalReport(t *testing.T) {
 	reg := tools.NewRegistry()
-	reg.Register(echoTool{"echo"})
+	reg.Register(newEchoTool("echo"))
 	reg.Register(agent.FinalReportTool{})
 
 	report, err := runLoop(t, []testutil.OllamaTurn{
@@ -192,7 +234,7 @@ func TestLoop_NoToolCallsExhaustsBudget(t *testing.T) {
 // call twice → force-close.
 func TestLoop_FinalReportNotAlone_ForceClose(t *testing.T) {
 	reg := tools.NewRegistry()
-	reg.Register(echoTool{"echo"})
+	reg.Register(newEchoTool("echo"))
 	reg.Register(agent.FinalReportTool{})
 
 	notAlone := testutil.OllamaTurn{
@@ -210,7 +252,7 @@ func TestLoop_FinalReportNotAlone_ForceClose(t *testing.T) {
 // TestLoop_FinalReportNotAlone_ThenCorrect — first attempt mixed, second clean.
 func TestLoop_FinalReportNotAlone_ThenCorrect(t *testing.T) {
 	reg := tools.NewRegistry()
-	reg.Register(echoTool{"echo"})
+	reg.Register(newEchoTool("echo"))
 	reg.Register(agent.FinalReportTool{})
 
 	report, err := runLoop(t, []testutil.OllamaTurn{
@@ -251,7 +293,7 @@ func TestLoop_SchemaRetry_ThenOK(t *testing.T) {
 // TestLoop_SplitRetryBudgets — both failure modes get independent retries.
 func TestLoop_SplitRetryBudgets(t *testing.T) {
 	reg := tools.NewRegistry()
-	reg.Register(echoTool{"echo"})
+	reg.Register(newEchoTool("echo"))
 	reg.Register(agent.FinalReportTool{})
 
 	report, err := runLoop(t, []testutil.OllamaTurn{
@@ -281,7 +323,7 @@ func TestLoop_SplitRetryBudgets(t *testing.T) {
 // TestLoop_BudgetExhaustion — tool call budget is respected.
 func TestLoop_BudgetExhaustion(t *testing.T) {
 	reg := tools.NewRegistry()
-	reg.Register(echoTool{"echo"})
+	reg.Register(newEchoTool("echo"))
 	reg.Register(agent.FinalReportTool{})
 
 	turns := make([]testutil.OllamaTurn, 30)
@@ -317,7 +359,7 @@ func TestLoop_UnknownToolEnvelope(t *testing.T) {
 // OutcomeError envelope (not a crash) and the loop continues to completion.
 func TestLoop_PanicToolReturnsErrorEnvelope(t *testing.T) {
 	reg := tools.NewRegistry()
-	reg.Register(panicTool{})
+	reg.Register(panicTool)
 	reg.Register(agent.FinalReportTool{})
 
 	report, captureH, err := runLoopCapture(t, []testutil.OllamaTurn{
@@ -339,24 +381,11 @@ func TestLoop_PanicToolReturnsErrorEnvelope(t *testing.T) {
 	assert.True(t, found, "expected a 'tool executed' log entry for panic_tool")
 }
 
-// ctxPanicTool panics with context.Canceled to test the re-propagation path.
-type ctxPanicTool struct{}
-
-func (ctxPanicTool) Name() string            { return "ctx_panic_tool" }
-func (ctxPanicTool) Description() string     { return "panics with context.Canceled" }
-func (ctxPanicTool) Schema() json.RawMessage { return json.RawMessage(`{}`) }
-func (ctxPanicTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
-	return raw, nil
-}
-func (ctxPanicTool) Execute(_ context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
-	panic(context.Canceled)
-}
-
 // TestLoop_PanicWithContextCanceled_ReturnsError — a panic(context.Canceled)
 // is re-propagated as an error rather than being wrapped in an error envelope.
 func TestLoop_PanicWithContextCanceled_ReturnsError(t *testing.T) {
 	reg := tools.NewRegistry()
-	reg.Register(ctxPanicTool{})
+	reg.Register(ctxPanicTool)
 	reg.Register(agent.FinalReportTool{})
 
 	_, err := runLoop(t, []testutil.OllamaTurn{
@@ -366,25 +395,12 @@ func TestLoop_PanicWithContextCanceled_ReturnsError(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 }
 
-// longPanicTool panics with a message longer than 120 characters.
-type longPanicTool struct{}
-
-func (longPanicTool) Name() string            { return "long_panic_tool" }
-func (longPanicTool) Description() string     { return "panics with a long message" }
-func (longPanicTool) Schema() json.RawMessage { return json.RawMessage(`{}`) }
-func (longPanicTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
-	return raw, nil
-}
-func (longPanicTool) Execute(_ context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
-	panic(strings.Repeat("x", 150))
-}
-
 // TestLoop_PanicToolLongMessage_ContinuesLoop — a panic with a >120-char message
 // is truncated in the model-facing summary; the full value must still appear in
 // the structured log so operators can diagnose it.
 func TestLoop_PanicToolLongMessage_ContinuesLoop(t *testing.T) {
 	reg := tools.NewRegistry()
-	reg.Register(longPanicTool{})
+	reg.Register(longPanicTool)
 	reg.Register(agent.FinalReportTool{})
 
 	report, captureH, err := runLoopCapture(t, []testutil.OllamaTurn{
@@ -429,7 +445,7 @@ func TestLoop_PanicToolNilLogger_UsesDefault(t *testing.T) {
 	deps.Logger = nil
 
 	reg := tools.NewRegistry()
-	reg.Register(panicTool{})
+	reg.Register(panicTool)
 	reg.Register(agent.FinalReportTool{})
 
 	srv := testutil.NewFakeOllamaServer(t, []testutil.OllamaTurn{
@@ -462,26 +478,11 @@ func TestLoop_PanicToolNilLogger_UsesDefault(t *testing.T) {
 	assert.True(t, found, "expected panic to be logged via slog.Default()")
 }
 
-// panicNilTool calls panic(nil) to verify that the guard handles it correctly.
-// Since Go 1.21 recover() returns *runtime.PanicNilError (non-nil) for panic(nil),
-// so the r != nil guard catches it and produces an OutcomeError envelope.
-type panicNilTool struct{}
-
-func (panicNilTool) Name() string            { return "panic_nil_tool" }
-func (panicNilTool) Description() string     { return "calls panic(nil)" }
-func (panicNilTool) Schema() json.RawMessage { return json.RawMessage(`{}`) }
-func (panicNilTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
-	return raw, nil
-}
-func (panicNilTool) Execute(_ context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
-	panic(nil)
-}
-
 // TestLoop_PanicNilReturnsErrorEnvelope — panic(nil) is caught by the guard because
 // Go 1.21+ recover() returns *runtime.PanicNilError (non-nil) for panic(nil).
 func TestLoop_PanicNilReturnsErrorEnvelope(t *testing.T) {
 	reg := tools.NewRegistry()
-	reg.Register(panicNilTool{})
+	reg.Register(panicNilTool)
 	reg.Register(agent.FinalReportTool{})
 
 	report, captureH, err := runLoopCapture(t, []testutil.OllamaTurn{
@@ -502,24 +503,11 @@ func TestLoop_PanicNilReturnsErrorEnvelope(t *testing.T) {
 	assert.True(t, found, "expected 'tool executed' log entry for panic_nil_tool with OutcomeError")
 }
 
-// validatePanicTool panics inside Validate to test the Validate guard path.
-type validatePanicTool struct{}
-
-func (validatePanicTool) Name() string            { return "validate_panic_tool" }
-func (validatePanicTool) Description() string     { return "panics inside Validate" }
-func (validatePanicTool) Schema() json.RawMessage { return json.RawMessage(`{}`) }
-func (validatePanicTool) Validate(_ json.RawMessage) (any, *tools.Envelope) {
-	panic("validate panic")
-}
-func (validatePanicTool) Execute(_ context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
-	return tools.Envelope{Outcome: tools.OutcomeOK}, nil
-}
-
 // TestLoop_ValidatePanicReturnsErrorEnvelope — a panic inside Validate is caught
 // by its own guard and returned as an OutcomeError envelope.
 func TestLoop_ValidatePanicReturnsErrorEnvelope(t *testing.T) {
 	reg := tools.NewRegistry()
-	reg.Register(validatePanicTool{})
+	reg.Register(validatePanicTool)
 	reg.Register(agent.FinalReportTool{})
 
 	report, err := runLoop(t, []testutil.OllamaTurn{
