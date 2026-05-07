@@ -79,3 +79,19 @@ func TestSetup_OTelEndpoint_GracefulDegradation(t *testing.T) {
 	defer cancel()
 	p.Shutdown(ctx)
 }
+
+func TestSetup_OTelEndpoint_Insecure(t *testing.T) {
+	// Insecure:true exercises the WithInsecure() branch in both builder functions.
+	p := telemetry.Setup(context.Background(), telemetry.Config{
+		ServiceName:  "test",
+		OTelEndpoint: "localhost:19999", // nothing listening
+		Insecure:     true,
+	})
+	assert.NotNil(t, p.Logger)
+	assert.NotNil(t, p.Tracer)
+	assert.NotNil(t, p.Meter)
+	assert.NotNil(t, p.Shutdown)
+	ctx, cancel := context.WithTimeout(context.Background(), 0)
+	defer cancel()
+	p.Shutdown(ctx)
+}

@@ -293,7 +293,7 @@ specific need (e.g. `--max-duration 30m` for very large namespaces).
 | Flag | Env | Default | Description |
 |------|-----|---------|-------------|
 | `--otel-endpoint` | `OPSLLAMA_OTEL_ENDPOINT` | — | OTLP gRPC endpoint (e.g. `localhost:4317`) |
-| `--otel-insecure` | `OPSLLAMA_OTEl_INSECURE` | `false` | Disable TLS for the OTLP gRPC connection |
+| `--otel-insecure` | `OPSLLAMA_OTEL_INSECURE` | `false` | Disable TLS for the OTLP gRPC connection |
 
 Telemetry is **off by default**. Set `--otel-endpoint` to an OTLP gRPC endpoint
 (e.g. `localhost:4317`) to enable traces and metrics. A local OpenTelemetry Collector,
