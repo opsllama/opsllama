@@ -18,8 +18,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-
-	"k8s.io/client-go/tools/clientcmd"
+	"os"
+	"path/filepath"
 
 	"github.com/devops-thiago/opsllama/internal/clients"
 	"github.com/devops-thiago/opsllama/internal/config"
@@ -63,7 +63,8 @@ func connectViaEKS(ctx context.Context, cfg *config.Config, logger *slog.Logger)
 func connectViaKubeconfig(cfg *config.Config, logger *slog.Logger) (*clients.KubeClients, error) {
 	kubeconfigPath := cfg.Kubeconfig
 	if kubeconfigPath == "" {
-		kubeconfigPath = clientcmd.RecommendedHomeFile
+		home, _ := os.UserHomeDir()
+		kubeconfigPath = filepath.Join(home, ".kube", "config")
 	}
 	kubeCtx := cfg.KubeContext
 	logger.Info("connecting via kubeconfig", "path", kubeconfigPath)
