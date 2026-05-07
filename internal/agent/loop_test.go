@@ -435,6 +435,7 @@ func TestLoop_PanicToolLongMessage_ContinuesLoop(t *testing.T) {
 			summary, _ := rec.Attrs["summary"].(string)
 			assert.Contains(t, summary, "(type: string)", "summary must include the panic value type")
 			assert.NotContains(t, summary, strings.Repeat("x", 150), "summary must not contain the raw uncapped payload")
+			assert.True(t, strings.HasSuffix(summary, "…"), "summary must end with ellipsis when truncated")
 		}
 	}
 	assertToolOutcome(t, recs, "long_panic_tool", tools.OutcomeError)
@@ -477,7 +478,6 @@ func TestLoop_PanicToolNilLogger_UsesDefault(t *testing.T) {
 	require.NoError(t, runErr)
 	assert.Equal(t, agent.StatusNoFindings, report.Status)
 
-	// Panic must have been logged via slog.Default() since deps.Logger was nil.
 	assertPanicLogged(t, captureH.Records())
 }
 
