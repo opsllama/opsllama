@@ -36,6 +36,9 @@ type Event struct {
 	Outcome    string    `json:"outcome"`
 	Error      string    `json:"error,omitempty"`
 	PromptHash string    `json:"prompt_hash,omitempty"`
+	RunID      string    `json:"run_id,omitempty"`
+	TraceID    string    `json:"trace_id,omitempty"`
+	SpanID     string    `json:"span_id,omitempty"`
 }
 
 // WorkloadKey identifies the target workload for audit events.
