@@ -137,6 +137,31 @@ func goodFinalReport() map[string]any {
 	}
 }
 
+// assertToolOutcome searches captured log records for a "tool executed" entry
+// matching toolName and asserts its outcome equals want.
+func assertToolOutcome(t *testing.T, recs []testutil.LogRecord, toolName string, want tools.Outcome) {
+	t.Helper()
+	var found bool
+	for _, rec := range recs {
+		if rec.Message == "tool executed" && rec.Attrs["tool_name"] == toolName {
+			assert.Equal(t, want, rec.Attrs["outcome"])
+			found = true
+		}
+	}
+	assert.True(t, found, "expected 'tool executed' log entry for %s", toolName)
+}
+
+// assertPanicLogged asserts that at least one "tool panicked" record exists.
+func assertPanicLogged(t *testing.T, recs []testutil.LogRecord) {
+	t.Helper()
+	for _, rec := range recs {
+		if rec.Message == "tool panicked" {
+			return
+		}
+	}
+	t.Error("expected at least one 'tool panicked' log entry")
+}
+
 // runLoop spins up a fake Ollama server, creates a real client pointed at it,
 // and runs the agent loop with the provided turns.
 func runLoop(
@@ -369,16 +394,7 @@ func TestLoop_PanicToolReturnsErrorEnvelope(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, agent.StatusNoFindings, report.Status)
-
-	// The loop logs "tool executed" with the envelope outcome — assert OutcomeError.
-	var found bool
-	for _, rec := range captureH.Records() {
-		if rec.Message == "tool executed" && rec.Attrs["tool_name"] == "panic_tool" {
-			assert.Equal(t, tools.OutcomeError, rec.Attrs["outcome"], "panic_tool envelope must be OutcomeError")
-			found = true
-		}
-	}
-	assert.True(t, found, "expected a 'tool executed' log entry for panic_tool")
+	assertToolOutcome(t, captureH.Records(), "panic_tool", tools.OutcomeError)
 }
 
 // TestLoop_PanicWithContextCanceled_ReturnsError — a panic(context.Canceled)
@@ -411,24 +427,23 @@ func TestLoop_PanicToolLongMessage_ContinuesLoop(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, agent.StatusNoFindings, report.Status)
 
-	// The panic value (150 chars, under the 512-rune log cap) must appear in
-	// the structured log; the model-facing summary must be capped at 120 runes.
-	var panicLogged, outcomeLogged bool
-	for _, rec := range captureH.Records() {
+	// Panic value (150 chars, under 512-rune log cap) must be logged in full;
+	// model-facing summary in "tool executed" must be capped at 120 runes.
+	recs := captureH.Records()
+	assertPanicLogged(t, recs)
+	for _, rec := range recs {
 		if rec.Message == "tool panicked" {
 			panicAttr, _ := rec.Attrs["panic"].(string)
 			assert.Len(t, panicAttr, 150, "panic value under log cap must be logged in full")
-			panicLogged = true
-		}
-		if rec.Message == "tool executed" && rec.Attrs["tool_name"] == "long_panic_tool" {
-			assert.Equal(t, tools.OutcomeError, rec.Attrs["outcome"], "long_panic_tool envelope must be OutcomeError")
-			summary, _ := rec.Attrs["summary"].(string)
-			assert.True(t, strings.HasSuffix(summary, "…"), "model-facing summary must be truncated with ellipsis")
-			outcomeLogged = true
 		}
 	}
-	assert.True(t, panicLogged, "expected a 'tool panicked' ERROR log entry")
-	assert.True(t, outcomeLogged, "expected a 'tool executed' log entry for long_panic_tool")
+	for _, rec := range recs {
+		if rec.Message == "tool executed" && rec.Attrs["tool_name"] == "long_panic_tool" {
+			summary, _ := rec.Attrs["summary"].(string)
+			assert.True(t, strings.HasSuffix(summary, "…"), "model-facing summary must end with ellipsis")
+		}
+	}
+	assertToolOutcome(t, recs, "long_panic_tool", tools.OutcomeError)
 }
 
 // TestLoop_PanicToolNilLogger_UsesDefault — when deps.Logger is nil the panic
@@ -469,13 +484,7 @@ func TestLoop_PanicToolNilLogger_UsesDefault(t *testing.T) {
 	assert.Equal(t, agent.StatusNoFindings, report.Status)
 
 	// Panic must have been logged via slog.Default() since deps.Logger was nil.
-	var found bool
-	for _, rec := range captureH.Records() {
-		if rec.Message == "tool panicked" {
-			found = true
-		}
-	}
-	assert.True(t, found, "expected panic to be logged via slog.Default()")
+	assertPanicLogged(t, captureH.Records())
 }
 
 // TestLoop_PanicNilReturnsErrorEnvelope — panic(nil) is caught by the guard because
@@ -492,15 +501,7 @@ func TestLoop_PanicNilReturnsErrorEnvelope(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, agent.StatusNoFindings, report.Status)
-
-	var found bool
-	for _, rec := range captureH.Records() {
-		if rec.Message == "tool executed" && rec.Attrs["tool_name"] == "panic_nil_tool" {
-			assert.Equal(t, tools.OutcomeError, rec.Attrs["outcome"])
-			found = true
-		}
-	}
-	assert.True(t, found, "expected 'tool executed' log entry for panic_nil_tool with OutcomeError")
+	assertToolOutcome(t, captureH.Records(), "panic_nil_tool", tools.OutcomeError)
 }
 
 // TestLoop_ValidatePanicReturnsErrorEnvelope — a panic inside Validate is caught
