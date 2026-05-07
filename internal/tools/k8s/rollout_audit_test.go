@@ -21,6 +21,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
 	metricsfake "k8s.io/metrics/pkg/client/clientset/versioned/fake"
 
@@ -70,6 +71,35 @@ func TestRolloutRestart_AuditEmitted(t *testing.T) {
 	assert.Equal(t, "Deployment", ev.Kind)
 	assert.Equal(t, "api", ev.Name)
 	assert.NotEmpty(t, ev.PromptHash, "prompt hash should be derived from run_id")
+	assert.Equal(t, "run-abc123", ev.RunID, "run_id should be propagated to audit event")
+	// No active OTel span in background context — trace/span IDs stay empty.
+	assert.Empty(t, ev.TraceID)
+	assert.Empty(t, ev.SpanID)
+}
+
+// TestRolloutRestart_AuditEmitted_WithSpan verifies that when an active OTel span
+// is present in the context, its trace_id and span_id are captured in the audit event.
+func TestRolloutRestart_AuditEmitted_WithSpan(t *testing.T) {
+	auditSink := &testutil.CaptureAudit{}
+	deps := buildDepsWithAudit(auditSink)
+
+	tp := sdktrace.NewTracerProvider()
+	defer func() { _ = tp.Shutdown(context.Background()) }()
+	ctx, span := tp.Tracer("test").Start(context.Background(), "test-op")
+	defer span.End()
+
+	tool := k8stools.RolloutRestartTool{}
+	args, failEnv := tool.Validate(json.RawMessage(`{"namespace":"default","kind":"Deployment","name":"api"}`))
+	require.Nil(t, failEnv)
+
+	_, err := tool.Execute(ctx, args, deps)
+	require.NoError(t, err)
+
+	require.Len(t, auditSink.Events, 1)
+	ev := auditSink.Events[0]
+	assert.NotEmpty(t, ev.TraceID, "trace_id should be set when an active span exists")
+	assert.NotEmpty(t, ev.SpanID, "span_id should be set when an active span exists")
+	assert.Equal(t, "run-abc123", ev.RunID)
 }
 
 // TestRolloutRestart_NoAuditWithNilEmitter verifies the tool does not panic
