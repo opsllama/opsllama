@@ -64,6 +64,15 @@ func TestConnectKubernetes_NoFlags_FallsBackToKubeconfig(_ *testing.T) {
 	_ = err
 }
 
+func TestConnectKubernetes_EKSPath_ReturnsError(t *testing.T) {
+	// Cluster set with no kubeconfig → takes the EKS path. Without real AWS
+	// credentials the call fails, but the EKS branch of connectKubernetes and
+	// the entry of connectViaEKS are exercised.
+	cfg := &config.Config{Cluster: "test-cluster", Region: "us-east-1"}
+	_, _, err := connectKubernetes(context.Background(), cfg, slog.Default())
+	require.Error(t, err)
+}
+
 // ─── connectViaKubeconfig ─────────────────────────────────────────────────────
 
 func TestConnectViaKubeconfig_ValidKubeconfig_Succeeds(t *testing.T) {
