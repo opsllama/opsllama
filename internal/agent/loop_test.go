@@ -351,8 +351,13 @@ func (longPanicTool) Execute(_ context.Context, _ any, _ tools.Deps) (tools.Enve
 }
 
 // TestLoop_PanicToolLongMessage_ContinuesLoop — a panic with a >120-char message
-// is truncated in the envelope summary and the loop continues normally.
+// is truncated in the model-facing summary; the full value must still appear in
+// the structured log so operators can diagnose it.
 func TestLoop_PanicToolLongMessage_ContinuesLoop(t *testing.T) {
+	logger, captureH := testutil.NewCaptureLogger()
+	deps := buildDeps()
+	deps.Logger = logger
+
 	reg := tools.NewRegistry()
 	reg.Register(longPanicTool{})
 	reg.Register(agent.FinalReportTool{})
@@ -360,10 +365,21 @@ func TestLoop_PanicToolLongMessage_ContinuesLoop(t *testing.T) {
 	report, err := runLoop(t, []testutil.OllamaTurn{
 		{ToolCalls: []testutil.OllamaToolCall{{Name: "long_panic_tool", Arguments: map[string]any{}}}},
 		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
-	}, reg, buildDeps(), minBudget())
+	}, reg, deps, minBudget())
 
 	require.NoError(t, err)
 	assert.Equal(t, agent.StatusNoFindings, report.Status)
+
+	// The full (un-truncated) panic value must be in the structured log.
+	var found bool
+	for _, rec := range captureH.Records() {
+		if rec.Message == "tool panicked" {
+			panicAttr, _ := rec.Attrs["panic"].(string)
+			assert.Len(t, panicAttr, 150, "full panic value must be logged without truncation")
+			found = true
+		}
+	}
+	assert.True(t, found, "expected a 'tool panicked' ERROR log entry")
 }
 
 // TestLoop_PanicToolNilLogger_UsesDefault — when deps.Logger is nil the panic
@@ -380,6 +396,35 @@ func TestLoop_PanicToolNilLogger_UsesDefault(t *testing.T) {
 		{ToolCalls: []testutil.OllamaToolCall{{Name: "panic_tool", Arguments: map[string]any{}}}},
 		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
 	}, reg, deps, minBudget())
+
+	require.NoError(t, err)
+	assert.Equal(t, agent.StatusNoFindings, report.Status)
+}
+
+// validatePanicTool panics inside Validate to test the Validate guard path.
+type validatePanicTool struct{}
+
+func (validatePanicTool) Name() string            { return "validate_panic_tool" }
+func (validatePanicTool) Description() string     { return "panics inside Validate" }
+func (validatePanicTool) Schema() json.RawMessage { return json.RawMessage(`{}`) }
+func (validatePanicTool) Validate(_ json.RawMessage) (any, *tools.Envelope) {
+	panic("validate panic")
+}
+func (validatePanicTool) Execute(_ context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
+	return tools.Envelope{Outcome: tools.OutcomeOK}, nil
+}
+
+// TestLoop_ValidatePanicReturnsErrorEnvelope — a panic inside Validate is caught
+// by its own guard and returned as an OutcomeError envelope.
+func TestLoop_ValidatePanicReturnsErrorEnvelope(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(validatePanicTool{})
+	reg.Register(agent.FinalReportTool{})
+
+	report, err := runLoop(t, []testutil.OllamaTurn{
+		{ToolCalls: []testutil.OllamaToolCall{{Name: "validate_panic_tool", Arguments: map[string]any{}}}},
+		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
+	}, reg, buildDeps(), minBudget())
 
 	require.NoError(t, err)
 	assert.Equal(t, agent.StatusNoFindings, report.Status)

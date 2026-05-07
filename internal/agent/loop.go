@@ -449,33 +449,9 @@ func (s *runState) updateScopeFromTool(tc ollamaapi.ToolCall, env tools.Envelope
 // Validate errors and unknown tool names become Envelope results so the
 // model can self-correct rather than crashing the loop.
 // context.Canceled is returned as an error so the loop can bail immediately.
-func executeTool(ctx context.Context, name string, raw json.RawMessage, reg *tools.Registry, deps tools.Deps) (env tools.Envelope, err error) {
-	defer func() {
-		r := recover()
-		if r == nil {
-			return
-		}
-		if rerr, ok := r.(error); ok && (errors.Is(rerr, context.Canceled) || errors.Is(rerr, context.DeadlineExceeded)) {
-			env, err = tools.Envelope{}, rerr
-			return
-		}
-		panicVal := fmt.Sprintf("%v", r)
-		lg := deps.Logger
-		if lg == nil {
-			lg = slog.Default()
-		}
-		lg.ErrorContext(ctx, "tool panicked", "tool", name, "panic", panicVal, "stack", string(debug.Stack()))
-		summary := panicVal
-		if len(summary) > 120 {
-			summary = summary[:120] + "…"
-		}
-		env = tools.Envelope{
-			Outcome:   tools.OutcomeError,
-			Summary:   fmt.Sprintf("tool %q panicked: %s", name, summary),
-			Retryable: false,
-		}
-	}()
-
+// Panics inside t.Validate and t.Execute are caught and converted to OutcomeError
+// envelopes; panics in harness code (registry lookup, nil checks) propagate normally.
+func executeTool(ctx context.Context, name string, raw json.RawMessage, reg *tools.Registry, deps tools.Deps) (tools.Envelope, error) {
 	t, ok := reg.Lookup(name)
 	if !ok {
 		return tools.Envelope{
@@ -486,7 +462,27 @@ func executeTool(ctx context.Context, name string, raw json.RawMessage, reg *too
 		}, nil
 	}
 
-	parsed, failEnv := t.Validate(raw)
+	// Guard only t.Validate against panics so harness bugs propagate normally.
+	var (
+		parsed    any
+		failEnv   *tools.Envelope
+		vEnv      tools.Envelope
+		vErr      error
+		vPanicked bool
+	)
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				vEnv, vErr = handlePanic(ctx, name, deps, r)
+				vPanicked = true
+			}
+		}()
+		parsed, failEnv = t.Validate(raw)
+	}()
+	if vPanicked {
+		return vEnv, vErr
+	}
+
 	if failEnv != nil {
 		return *failEnv, nil
 	}
@@ -499,7 +495,17 @@ func executeTool(ctx context.Context, name string, raw json.RawMessage, reg *too
 		}, nil
 	}
 
-	env, err = t.Execute(ctx, parsed, deps)
+	// Guard only t.Execute against panics so harness bugs propagate normally.
+	var env tools.Envelope
+	var err error
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				env, err = handlePanic(ctx, name, deps, r)
+			}
+		}()
+		env, err = t.Execute(ctx, parsed, deps)
+	}()
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return tools.Envelope{}, err
@@ -507,6 +513,30 @@ func executeTool(ctx context.Context, name string, raw json.RawMessage, reg *too
 		return tools.Envelope{Outcome: tools.OutcomeError, Summary: err.Error(), Error: err.Error(), Retryable: true}, nil
 	}
 	return env, nil
+}
+
+// handlePanic converts a recovered panic value into an (Envelope, error) pair.
+// Context errors are re-propagated so the loop can bail; other panics become
+// OutcomeError envelopes with a scrubbed, length-capped summary safe for the model.
+func handlePanic(ctx context.Context, name string, deps tools.Deps, r any) (tools.Envelope, error) {
+	if rerr, ok := r.(error); ok && (errors.Is(rerr, context.Canceled) || errors.Is(rerr, context.DeadlineExceeded)) {
+		return tools.Envelope{}, rerr
+	}
+	panicVal := tools.ScrubRedact(fmt.Sprintf("%v", r))
+	lg := deps.Logger
+	if lg == nil {
+		lg = slog.Default()
+	}
+	lg.ErrorContext(ctx, "tool panicked", "tool", name, "panic", panicVal, "stack", string(debug.Stack()))
+	summary := panicVal
+	if runes := []rune(summary); len(runes) > 120 {
+		summary = string(runes[:120]) + "…"
+	}
+	return tools.Envelope{
+		Outcome:   tools.OutcomeError,
+		Summary:   fmt.Sprintf("tool %q panicked: %s", name, summary),
+		Retryable: false,
+	}, nil
 }
 
 // rawArgsFor extracts the raw JSON arguments from a tool call.
