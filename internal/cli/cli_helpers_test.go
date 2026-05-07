@@ -21,6 +21,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -56,21 +57,22 @@ func TestConnectKubernetes_AmbiguousFlags_ReturnsError(t *testing.T) {
 	assert.Contains(t, err.Error(), "ambiguous")
 }
 
-func TestConnectKubernetes_NoFlags_FallsBackToKubeconfig(_ *testing.T) {
-	// Neither cluster nor kubeconfig set → attempts default kubeconfig.
-	// In most CI environments ~/.kube/config does not exist → returns error.
-	cfg := &config.Config{}
+func TestConnectKubernetes_NoFlags_FallsBackToKubeconfig(t *testing.T) {
+	// Point at a guaranteed-absent path so the test is deterministic regardless
+	// of whether a real ~/.kube/config exists in the environment.
+	cfg := &config.Config{Kubeconfig: "/no/such/kubeconfig/file"}
 	_, _, err := connectKubernetes(context.Background(), cfg, slog.Default())
-	// Accept either success (kubeconfig present) or an error (file not found).
-	// We only care that it does not panic and chooses the kubeconfig path.
-	_ = err
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "kubernetes")
 }
 
 func TestConnectKubernetes_EKSPath_ReturnsError(t *testing.T) {
 	// Point the EKS client at a local httptest server that always returns 403
 	// so DescribeCluster fails offline, covering the error-return path in
 	// connectViaEKS without making real AWS API calls.
+	var requests atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
 		w.WriteHeader(http.StatusForbidden)
 	}))
 	defer srv.Close()
@@ -82,6 +84,7 @@ func TestConnectKubernetes_EKSPath_ReturnsError(t *testing.T) {
 	cfg := &config.Config{Cluster: "test-cluster", Region: "us-east-1"}
 	_, _, err := connectKubernetes(context.Background(), cfg, slog.Default())
 	require.Error(t, err)
+	assert.Positive(t, requests.Load(), "AWS_ENDPOINT_URL_EKS must be honoured: local server received no requests")
 }
 
 func TestConnectViaEKS_NoRegion_ReturnsError(t *testing.T) {
