@@ -47,6 +47,9 @@ type Config struct {
 	// OTelEndpoint is the OTLP gRPC endpoint (e.g. "localhost:4317").
 	// If empty, OTel exporters are replaced with no-op providers.
 	OTelEndpoint string
+	// Insecure disables TLS for the OTLP gRPC connection.
+	// Set true for local/dev collectors; leave false (default) for production.
+	Insecure bool
 }
 
 // Providers holds the initialised telemetry providers.
@@ -69,8 +72,8 @@ func Setup(ctx context.Context, cfg Config) Providers {
 		return noopProviders(cfg.ServiceName, logger)
 	}
 
-	tp, traceShutdown := buildTracerProvider(ctx, cfg.OTelEndpoint, res, logger)
-	mp, metricShutdown := buildMeterProvider(ctx, cfg.OTelEndpoint, res, logger)
+	tp, traceShutdown := buildTracerProvider(ctx, cfg.OTelEndpoint, cfg.Insecure, res, logger)
+	mp, metricShutdown := buildMeterProvider(ctx, cfg.OTelEndpoint, cfg.Insecure, res, logger)
 
 	shutdowns := append([]func(context.Context) error{}, traceShutdown...)
 	shutdowns = append(shutdowns, metricShutdown...)
@@ -142,12 +145,13 @@ func noopProviders(serviceName string, logger *slog.Logger) Providers {
 // a TracerProvider. On exporter failure, falls back to the global TracerProvider
 // so the rest of the run still gets a valid tracer.
 func buildTracerProvider(
-	ctx context.Context, endpoint string, res *resource.Resource, logger *slog.Logger,
+	ctx context.Context, endpoint string, insecure bool, res *resource.Resource, logger *slog.Logger,
 ) (trace.TracerProvider, []func(context.Context) error) {
-	exp, err := otlptracegrpc.New(ctx,
-		otlptracegrpc.WithEndpoint(endpoint),
-		otlptracegrpc.WithInsecure(),
-	)
+	opts := []otlptracegrpc.Option{otlptracegrpc.WithEndpoint(endpoint)}
+	if insecure {
+		opts = append(opts, otlptracegrpc.WithInsecure())
+	}
+	exp, err := otlptracegrpc.New(ctx, opts...)
 	if err != nil {
 		logger.Warn("otel: failed to create trace exporter; traces disabled", "error", err)
 		return otel.GetTracerProvider(), nil
@@ -163,12 +167,13 @@ func buildTracerProvider(
 
 // buildMeterProvider mirrors buildTracerProvider for metrics.
 func buildMeterProvider(
-	ctx context.Context, endpoint string, res *resource.Resource, logger *slog.Logger,
+	ctx context.Context, endpoint string, insecure bool, res *resource.Resource, logger *slog.Logger,
 ) (metric.MeterProvider, []func(context.Context) error) {
-	exp, err := otlpmetricgrpc.New(ctx,
-		otlpmetricgrpc.WithEndpoint(endpoint),
-		otlpmetricgrpc.WithInsecure(),
-	)
+	opts := []otlpmetricgrpc.Option{otlpmetricgrpc.WithEndpoint(endpoint)}
+	if insecure {
+		opts = append(opts, otlpmetricgrpc.WithInsecure())
+	}
+	exp, err := otlpmetricgrpc.New(ctx, opts...)
 	if err != nil {
 		logger.Warn("otel: failed to create metric exporter; metrics disabled", "error", err)
 		return otel.GetMeterProvider(), nil
