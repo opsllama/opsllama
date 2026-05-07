@@ -17,6 +17,10 @@ package k8s_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -28,7 +32,9 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	eventsv1 "k8s.io/api/events/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	k8s "k8s.io/client-go/kubernetes"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/rest"
 	metricsfake "k8s.io/metrics/pkg/client/clientset/versioned/fake"
 
 	"github.com/devops-thiago/opsllama/internal/tools"
@@ -683,4 +689,138 @@ func TestAllK8sToolsMetadata(t *testing.T) {
 			assert.NotEmpty(t, tool.Schema())
 		})
 	}
+}
+
+// ─── k8s_get_pod_logs context cancellation ────────────────────────────────────
+
+func TestGetPodLogs_Execute_ContextCancelledMidStream(t *testing.T) {
+	// streamStarted is closed by the server once headers are flushed and the
+	// body phase begins — ensuring Stream() has already returned before we
+	// cancel the context.
+	streamStarted := make(chan struct{})
+	releaseServer := make(chan struct{})
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		close(streamStarted)
+		<-releaseServer // block until the test tears down
+	}))
+	t.Cleanup(func() { close(releaseServer); srv.Close() })
+
+	kube, err := k8s.NewForConfig(&rest.Config{Host: srv.URL})
+	require.NoError(t, err)
+
+	deps := makeFullDeps(k8sfake.NewSimpleClientset())
+	deps.Kube = kube
+
+	tool := k8stools.GetPodLogsTool{}
+	args, failEnv := tool.Validate([]byte(`{"namespace":"default","pod":"app"}`))
+	require.Nil(t, failEnv)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	type execResult struct {
+		env tools.Envelope
+		err error
+	}
+	resultCh := make(chan execResult, 1)
+	go func() {
+		env, err := tool.Execute(ctx, args, deps)
+		resultCh <- execResult{env, err}
+	}()
+
+	// Wait until Stream() has returned (headers received) before cancelling,
+	// so the cancellation is observed during io.ReadFull not during Stream().
+	const timeout = 5 * time.Second
+	select {
+	case <-streamStarted:
+	case <-time.After(timeout):
+		t.Fatal("timed out waiting for stream to start")
+	}
+	cancel()
+
+	select {
+	case r := <-resultCh:
+		assert.ErrorIs(t, r.err, context.Canceled)
+		assert.Equal(t, tools.Envelope{}, r.env)
+	case <-time.After(timeout):
+		t.Fatal("timed out waiting for Execute to return after cancellation")
+	}
+}
+
+func TestGetPodLogs_Execute_Success(t *testing.T) {
+	const logContent = "2026-01-01T00:00:00Z ERR something failed\n"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(logContent))
+	}))
+	defer srv.Close()
+
+	kube, err := k8s.NewForConfig(&rest.Config{Host: srv.URL})
+	require.NoError(t, err)
+
+	deps := makeFullDeps(k8sfake.NewSimpleClientset())
+	deps.Kube = kube
+
+	tool := k8stools.GetPodLogsTool{}
+	args, failEnv := tool.Validate([]byte(`{"namespace":"default","pod":"myapp"}`))
+	require.Nil(t, failEnv)
+
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.False(t, env.Truncated)
+}
+
+func TestGetPodLogs_Execute_StreamReadError(t *testing.T) {
+	// Server sends HTTP 200 headers successfully so Stream() returns, but the
+	// transport wrapper replaces the response body with a reader that always
+	// returns a non-EOF error, exercising the error-envelope path.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	kube, err := k8s.NewForConfig(&rest.Config{
+		Host: srv.URL,
+		WrapTransport: func(rt http.RoundTripper) http.RoundTripper {
+			return &readErrorTransport{base: rt}
+		},
+	})
+	require.NoError(t, err)
+
+	deps := makeFullDeps(k8sfake.NewSimpleClientset())
+	deps.Kube = kube
+
+	tool := k8stools.GetPodLogsTool{}
+	args, failEnv := tool.Validate([]byte(`{"namespace":"default","pod":"app"}`))
+	require.Nil(t, failEnv)
+
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	assert.True(t, env.Retryable)
+}
+
+// readErrorTransport wraps a RoundTripper and replaces every response body
+// with a reader that immediately returns a synthetic transport error.
+type readErrorTransport struct{ base http.RoundTripper }
+
+func (r *readErrorTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := r.base.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	resp.Body = &alwaysErrorReader{resp.Body}
+	return resp, nil
+}
+
+type alwaysErrorReader struct{ io.ReadCloser }
+
+func (alwaysErrorReader) Read(_ []byte) (int, error) {
+	return 0, errors.New("simulated transport error")
 }
