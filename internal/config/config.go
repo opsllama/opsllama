@@ -43,7 +43,7 @@ type Config struct {
 	Pod          string
 	Selector     string
 
-	Kubeconfig  string // path to kubeconfig file; empty = default (~/.kube/config)
+	Kubeconfig  string // path to kubeconfig file; empty = clientcmd.RecommendedHomeFile
 	KubeContext string // kubeconfig context; empty = current context
 
 	// Capability gates (disabled by default; require explicit opt-in)
