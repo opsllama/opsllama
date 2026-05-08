@@ -33,6 +33,11 @@ type ListUnhealthyPodsArgs struct {
 	Limit     int    `json:"limit,omitempty"`
 }
 
+// podPageSize is the Kubernetes API list chunk size used for server-side
+// pagination. It is independent of the tool-level result limit (a.Limit),
+// which only caps how many matching pods are returned to the caller.
+const podPageSize = 500
+
 // ListUnhealthyPodsTool implements tools.Tool for k8s_list_unhealthy_pods.
 type ListUnhealthyPodsTool struct{}
 
@@ -79,18 +84,25 @@ func (ListUnhealthyPodsTool) Validate(raw json.RawMessage) (any, *tools.Envelope
 func (t ListUnhealthyPodsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(ListUnhealthyPodsArgs)
 	ns := a.Namespace
-	pods, err := deps.Kube.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return tools.TryMapKubeError(err)
-	}
+	opts := metav1.ListOptions{Limit: podPageSize}
 	var unhealthy []podSummary
-	for _, p := range pods.Items {
-		if s := podHealthSummary(&p); s != nil {
-			unhealthy = append(unhealthy, *s)
-			if len(unhealthy) >= a.Limit {
-				break
+	for {
+		page, err := deps.Kube.CoreV1().Pods(ns).List(ctx, opts)
+		if err != nil {
+			return tools.TryMapKubeError(err)
+		}
+		for _, p := range page.Items {
+			if s := podHealthSummary(&p); s != nil {
+				unhealthy = append(unhealthy, *s)
+				if len(unhealthy) >= a.Limit {
+					break
+				}
 			}
 		}
+		if page.Continue == "" || len(unhealthy) >= a.Limit {
+			break
+		}
+		opts.Continue = page.Continue
 	}
 	data, truncated := tools.TruncateForModel(unhealthy, deps.Limits.MaxToolBytes)
 	sumText := fmt.Sprintf("%d unhealthy pod(s) found in namespace %q", len(unhealthy), coalesceNS(ns))
@@ -161,13 +173,21 @@ func (ListRestartedPodsTool) Validate(raw json.RawMessage) (any, *tools.Envelope
 // Execute runs the tool and returns an envelope.
 func (t ListRestartedPodsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(ListRestartedPodsArgs)
-	pods, err := deps.Kube.CoreV1().Pods(a.Namespace).List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return tools.TryMapKubeError(err)
-	}
+	opts := metav1.ListOptions{Limit: podPageSize}
 	cutoff := restartCutoff(deps.Clock, a.SinceMinutes)
-	results := collectRestartedContainers(pods.Items, a.MinRestarts, a.Limit, cutoff)
-
+	var results []restartedContainer
+	for {
+		page, err := deps.Kube.CoreV1().Pods(a.Namespace).List(ctx, opts)
+		if err != nil {
+			return tools.TryMapKubeError(err)
+		}
+		remaining := a.Limit - len(results)
+		results = append(results, collectRestartedContainers(page.Items, a.MinRestarts, remaining, cutoff)...)
+		if page.Continue == "" || len(results) >= a.Limit {
+			break
+		}
+		opts.Continue = page.Continue
+	}
 	data, truncated := tools.TruncateForModel(results, deps.Limits.MaxToolBytes)
 	sum := fmt.Sprintf("%d container(s) with ≥%d restarts found", len(results), a.MinRestarts)
 	if truncated {
