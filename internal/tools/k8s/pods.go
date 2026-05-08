@@ -33,6 +33,9 @@ type ListUnhealthyPodsArgs struct {
 	Limit     int    `json:"limit,omitempty"`
 }
 
+// podPageSize is the Kubernetes API list chunk size used for server-side
+// pagination. It is independent of the tool-level result limit (a.Limit),
+// which only caps how many matching pods are returned to the caller.
 const podPageSize = 500
 
 // ListUnhealthyPodsTool implements tools.Tool for k8s_list_unhealthy_pods.
@@ -81,7 +84,7 @@ func (ListUnhealthyPodsTool) Validate(raw json.RawMessage) (any, *tools.Envelope
 func (t ListUnhealthyPodsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(ListUnhealthyPodsArgs)
 	ns := a.Namespace
-	opts := metav1.ListOptions{Limit: int64(min(podPageSize, a.Limit))}
+	opts := metav1.ListOptions{Limit: podPageSize}
 	var unhealthy []podSummary
 	for {
 		page, err := deps.Kube.CoreV1().Pods(ns).List(ctx, opts)
@@ -100,7 +103,6 @@ func (t ListUnhealthyPodsTool) Execute(ctx context.Context, args any, deps tools
 			break
 		}
 		opts.Continue = page.Continue
-		opts.Limit = int64(min(podPageSize, a.Limit-len(unhealthy)))
 	}
 	data, truncated := tools.TruncateForModel(unhealthy, deps.Limits.MaxToolBytes)
 	sumText := fmt.Sprintf("%d unhealthy pod(s) found in namespace %q", len(unhealthy), coalesceNS(ns))
@@ -171,7 +173,7 @@ func (ListRestartedPodsTool) Validate(raw json.RawMessage) (any, *tools.Envelope
 // Execute runs the tool and returns an envelope.
 func (t ListRestartedPodsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(ListRestartedPodsArgs)
-	opts := metav1.ListOptions{Limit: int64(min(podPageSize, a.Limit))}
+	opts := metav1.ListOptions{Limit: podPageSize}
 	cutoff := restartCutoff(deps.Clock, a.SinceMinutes)
 	var results []restartedContainer
 	for {
@@ -185,7 +187,6 @@ func (t ListRestartedPodsTool) Execute(ctx context.Context, args any, deps tools
 			break
 		}
 		opts.Continue = page.Continue
-		opts.Limit = int64(min(podPageSize, a.Limit-len(results)))
 	}
 	data, truncated := tools.TruncateForModel(results, deps.Limits.MaxToolBytes)
 	sum := fmt.Sprintf("%d container(s) with ≥%d restarts found", len(results), a.MinRestarts)
