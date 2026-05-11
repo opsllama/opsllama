@@ -204,8 +204,9 @@ func (s *runState) callModel(
 
 // appendNudgeForFinalReport handles the case where the model returned a
 // plain text answer instead of calling any tool.
-// If the iteration budget has only 1 (or fewer) remaining, it synthesises a
-// forced report immediately rather than wasting the last iteration on a nudge.
+// If no iterations remain after this turn (i.e. this is the last one), it
+// synthesises a forced report immediately rather than wasting the turn on a
+// nudge that can never be honoured.
 func (s *runState) appendNudgeForFinalReport(
 	ctx context.Context, turn ollama.TurnResult, budget *guard.Budget, logger *slog.Logger,
 ) (FinalReport, bool) {
