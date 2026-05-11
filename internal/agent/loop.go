@@ -209,10 +209,10 @@ func (s *runState) callModel(
 func (s *runState) appendNudgeForFinalReport(
 	ctx context.Context, turn ollama.TurnResult, budget *guard.Budget, logger *slog.Logger,
 ) (FinalReport, bool) {
-	if budget.IterationsRemaining() <= 1 {
-		logger.WarnContext(ctx, "budget near-exhausted with no tool calls; synthesising forced report",
+	if budget.IterationsRemaining() <= 0 {
+		logger.WarnContext(ctx, "budget exhausted with no tool calls; synthesising forced report",
 			"iteration", budget.Iterations)
-		summary := turn.Message.Content
+		summary := tools.ScrubRedact(turn.Message.Content)
 		if summary == "" {
 			summary = "Budget exhausted before final_report was called."
 		}

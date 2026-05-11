@@ -383,6 +383,24 @@ func TestLoop_NudgeShortCircuitsWhenBudgetCritical(t *testing.T) {
 	assert.Contains(t, report.Summary, "investigated")
 }
 
+// TestLoop_NudgeFiresWhenBudgetNonCritical — when iterations are still available
+// the nudge path runs normally and the model can comply on the next turn.
+func TestLoop_NudgeFiresWhenBudgetNonCritical(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(agent.FinalReportTool{})
+
+	budget := guard.DefaultBudget()
+	budget.MaxIterations = 2
+
+	report, err := runLoop(t, []testutil.OllamaTurn{
+		{Content: "I investigated the cluster."},
+		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
+	}, reg, buildDeps(), budget)
+
+	require.NoError(t, err)
+	assert.Equal(t, agent.StatusNoFindings, report.Status)
+}
+
 // TestLoop_UnknownToolEnvelope — loop handles unregistered tool names gracefully.
 func TestLoop_UnknownToolEnvelope(t *testing.T) {
 	reg := tools.NewRegistry()
