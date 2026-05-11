@@ -78,3 +78,27 @@ func TestBudget_Tokens(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "max context tokens")
 }
+
+func TestBudget_IterationsRemaining(t *testing.T) {
+	t.Run("counts down as iterations are consumed", func(t *testing.T) {
+		b := guard.NewBudget(guard.BudgetConfig{MaxIterations: 3})
+		assert.Equal(t, 3, b.IterationsRemaining())
+		require.NoError(t, b.CheckIteration()) // Iterations → 1
+		assert.Equal(t, 2, b.IterationsRemaining())
+		require.NoError(t, b.CheckIteration()) // Iterations → 2
+		assert.Equal(t, 1, b.IterationsRemaining())
+		require.NoError(t, b.CheckIteration()) // Iterations → 3
+		assert.Equal(t, 0, b.IterationsRemaining())
+	})
+
+	t.Run("clamps to zero when at limit", func(t *testing.T) {
+		b := guard.NewBudget(guard.BudgetConfig{MaxIterations: 1})
+		require.NoError(t, b.CheckIteration()) // Iterations → 1
+		assert.Equal(t, 0, b.IterationsRemaining())
+	})
+
+	t.Run("returns large value when limit is unset", func(t *testing.T) {
+		b := guard.NewBudget(guard.BudgetConfig{MaxIterations: 0})
+		assert.Greater(t, b.IterationsRemaining(), 1_000_000)
+	})
+}
