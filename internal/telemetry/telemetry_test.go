@@ -113,9 +113,9 @@ func TestSetup_HTTPProtobufProtocol(t *testing.T) {
 	p.Shutdown(ctx)
 }
 
-func TestSetup_SampleRatioZeroDefaultsToOne(t *testing.T) {
-	// SampleRatio left as zero value → withDefaults sets 1.0 (always sample).
-	p := telemetry.Setup(context.Background(), telemetry.Config{})
+func TestSetup_SampleRatioZero_NeverSample(t *testing.T) {
+	// Explicit 0.0 is valid (never sample) and must not be rewritten.
+	p := telemetry.Setup(context.Background(), telemetry.Config{SampleRatio: 0.0})
 	assert.NotNil(t, p.Tracer)
 }
 
@@ -123,6 +123,19 @@ func TestSetup_SampleRatioHalf(t *testing.T) {
 	// Non-default SampleRatio is accepted without panic (noop endpoint).
 	p := telemetry.Setup(context.Background(), telemetry.Config{SampleRatio: 0.5})
 	assert.NotNil(t, p.Tracer)
+}
+
+func TestSetup_UnknownProtocol_FallsBackToGRPC(t *testing.T) {
+	// Unknown protocol must log a warning and fall back to gRPC, not panic.
+	p := telemetry.Setup(context.Background(), telemetry.Config{
+		OTelEndpoint: "localhost:19999",
+		Protocol:     "mqtt",
+		Insecure:     true,
+	})
+	assert.NotNil(t, p.Tracer)
+	ctx, cancel := context.WithTimeout(context.Background(), 0)
+	defer cancel()
+	p.Shutdown(ctx)
 }
 
 func TestParseHeaders_Valid(t *testing.T) {
@@ -146,9 +159,8 @@ func TestParseHeaders_Malformed(t *testing.T) {
 }
 
 func TestParseHeaders_Whitespace(t *testing.T) {
-	// Leading/trailing whitespace around the pair is stripped; key is trimmed;
-	// value retains its own leading whitespace (after the "=").
+	// Whitespace around both key and value is trimmed.
 	got := telemetry.ParseHeaders(" x-key = val ")
 	require.NotNil(t, got)
-	assert.Equal(t, " val", got["x-key"])
+	assert.Equal(t, "val", got["x-key"])
 }

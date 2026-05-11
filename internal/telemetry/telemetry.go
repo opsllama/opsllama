@@ -61,7 +61,7 @@ type Config struct {
 	Headers map[string]string
 	// SampleRatio is the fraction of traces to sample (0.0–1.0).
 	// 1.0 = always sample (default); 0.0 = never sample.
-	// The zero value is treated as "unset" and replaced with 1.0 by withDefaults.
+	// Negative values are clamped to 0.0 by withDefaults.
 	SampleRatio float64
 }
 
@@ -83,6 +83,11 @@ func Setup(ctx context.Context, cfg Config) Providers {
 
 	if cfg.OTelEndpoint == "" {
 		return noopProviders(cfg.ServiceName, logger)
+	}
+
+	if cfg.Protocol != "grpc" && cfg.Protocol != "http/protobuf" {
+		logger.Warn("otel: unknown protocol; falling back to grpc", "protocol", cfg.Protocol)
+		cfg.Protocol = "grpc"
 	}
 
 	tp, traceShutdown := buildTracerProvider(ctx, cfg, res, logger)
@@ -111,10 +116,9 @@ func (c Config) withDefaults() Config {
 	if c.Protocol == "" {
 		c.Protocol = "grpc"
 	}
-	// SampleRatio zero value means "not set by caller" → default to always-sample.
-	// Callers wishing to sample 0% of traces must use a small positive value.
-	if c.SampleRatio == 0 {
-		c.SampleRatio = 1.0
+	// Clamp negative values; 0.0 is valid (never sample).
+	if c.SampleRatio < 0 {
+		c.SampleRatio = 0
 	}
 	return c
 }
@@ -257,7 +261,7 @@ func ParseHeaders(raw string) map[string]string {
 		if !ok || strings.TrimSpace(k) == "" {
 			continue
 		}
-		out[strings.TrimSpace(k)] = v
+		out[strings.TrimSpace(k)] = strings.TrimSpace(v)
 	}
 	if len(out) == 0 {
 		return nil
