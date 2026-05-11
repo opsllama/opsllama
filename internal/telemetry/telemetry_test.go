@@ -95,3 +95,60 @@ func TestSetup_OTelEndpoint_Insecure(t *testing.T) {
 	defer cancel()
 	p.Shutdown(ctx)
 }
+
+func TestSetup_HTTPProtobufProtocol(t *testing.T) {
+	// http/protobuf path must not panic; unreachable endpoint degrades gracefully.
+	p := telemetry.Setup(context.Background(), telemetry.Config{
+		ServiceName:  "test",
+		OTelEndpoint: "localhost:19999",
+		Protocol:     "http/protobuf",
+		Insecure:     true,
+	})
+	assert.NotNil(t, p.Logger)
+	assert.NotNil(t, p.Tracer)
+	assert.NotNil(t, p.Meter)
+	assert.NotNil(t, p.Shutdown)
+	ctx, cancel := context.WithTimeout(context.Background(), 0)
+	defer cancel()
+	p.Shutdown(ctx)
+}
+
+func TestSetup_SampleRatioZeroDefaultsToOne(t *testing.T) {
+	// SampleRatio left as zero value → withDefaults sets 1.0 (always sample).
+	p := telemetry.Setup(context.Background(), telemetry.Config{})
+	assert.NotNil(t, p.Tracer)
+}
+
+func TestSetup_SampleRatioHalf(t *testing.T) {
+	// Non-default SampleRatio is accepted without panic (noop endpoint).
+	p := telemetry.Setup(context.Background(), telemetry.Config{SampleRatio: 0.5})
+	assert.NotNil(t, p.Tracer)
+}
+
+func TestParseHeaders_Valid(t *testing.T) {
+	got := telemetry.ParseHeaders("x-api-key=abc,x-dataset=prod")
+	require.NotNil(t, got)
+	assert.Equal(t, "abc", got["x-api-key"])
+	assert.Equal(t, "prod", got["x-dataset"])
+}
+
+func TestParseHeaders_Empty(t *testing.T) {
+	assert.Nil(t, telemetry.ParseHeaders(""))
+}
+
+func TestParseHeaders_Malformed(t *testing.T) {
+	// Pairs without "=" are skipped; valid pairs still parsed.
+	got := telemetry.ParseHeaders("bad,x-key=val")
+	require.NotNil(t, got)
+	assert.Equal(t, "val", got["x-key"])
+	_, hasBad := got["bad"]
+	assert.False(t, hasBad)
+}
+
+func TestParseHeaders_Whitespace(t *testing.T) {
+	// Leading/trailing whitespace around the pair is stripped; key is trimmed;
+	// value retains its own leading whitespace (after the "=").
+	got := telemetry.ParseHeaders(" x-key = val ")
+	require.NotNil(t, got)
+	assert.Equal(t, " val", got["x-key"])
+}

@@ -57,6 +57,7 @@ func TestRootCmd_HasRequiredFlags(t *testing.T) {
 		"cluster", "region", "profile", "kubeconfig", "context", "namespace",
 		"enable-rollout-restart",
 		"json", "audit-file", "log-format", "otel-endpoint", "otel-insecure",
+		"otel-protocol", "otel-headers", "otel-sample-ratio",
 		"max-iterations", "max-tool-calls", "max-repeated-calls", "max-duration",
 		"max-tool-bytes", "max-context-tokens",
 	}

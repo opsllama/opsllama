@@ -22,10 +22,13 @@ import (
 	"context"
 	"log/slog"
 	"os"
+	"strings"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc"
+	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc"
+	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
 	"go.opentelemetry.io/otel/metric"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/resource"
@@ -44,12 +47,22 @@ type Config struct {
 	ServiceVersion string
 	// LogFormat is "json" (default) or "text".
 	LogFormat string
-	// OTelEndpoint is the OTLP gRPC endpoint (e.g. "localhost:4317").
-	// If empty, OTel exporters are replaced with no-op providers.
+	// OTelEndpoint is the OTLP endpoint (e.g. "localhost:4317" for gRPC or
+	// "localhost:4318" for http/protobuf). If empty, OTel exporters are
+	// replaced with no-op providers.
 	OTelEndpoint string
-	// Insecure disables TLS for the OTLP gRPC connection.
+	// Insecure disables TLS for the OTLP connection.
 	// Set true for local/dev collectors; leave false (default) for production.
 	Insecure bool
+	// Protocol selects the OTLP wire protocol: "grpc" (default) or "http/protobuf".
+	Protocol string
+	// Headers are additional key/value pairs sent with every OTLP request,
+	// useful for vendor API keys (e.g. Honeycomb, Grafana Cloud).
+	Headers map[string]string
+	// SampleRatio is the fraction of traces to sample (0.0–1.0).
+	// 1.0 = always sample (default); 0.0 = never sample.
+	// The zero value is treated as "unset" and replaced with 1.0 by withDefaults.
+	SampleRatio float64
 }
 
 // Providers holds the initialised telemetry providers.
@@ -72,8 +85,8 @@ func Setup(ctx context.Context, cfg Config) Providers {
 		return noopProviders(cfg.ServiceName, logger)
 	}
 
-	tp, traceShutdown := buildTracerProvider(ctx, cfg.OTelEndpoint, cfg.Insecure, res, logger)
-	mp, metricShutdown := buildMeterProvider(ctx, cfg.OTelEndpoint, cfg.Insecure, res, logger)
+	tp, traceShutdown := buildTracerProvider(ctx, cfg, res, logger)
+	mp, metricShutdown := buildMeterProvider(ctx, cfg, res, logger)
 
 	shutdowns := append([]func(context.Context) error{}, traceShutdown...)
 	shutdowns = append(shutdowns, metricShutdown...)
@@ -94,6 +107,14 @@ func (c Config) withDefaults() Config {
 	}
 	if c.ServiceVersion == "" {
 		c.ServiceVersion = build.Version
+	}
+	if c.Protocol == "" {
+		c.Protocol = "grpc"
+	}
+	// SampleRatio zero value means "not set by caller" → default to always-sample.
+	// Callers wishing to sample 0% of traces must use a small positive value.
+	if c.SampleRatio == 0 {
+		c.SampleRatio = 1.0
 	}
 	return c
 }
@@ -141,25 +162,44 @@ func noopProviders(serviceName string, logger *slog.Logger) Providers {
 	}
 }
 
-// buildTracerProvider creates an OTLP gRPC trace exporter and wires it into
-// a TracerProvider. On exporter failure, falls back to the global TracerProvider
-// so the rest of the run still gets a valid tracer.
+// buildTracerProvider creates an OTLP trace exporter (gRPC or HTTP/protobuf)
+// and wires it into a TracerProvider. On exporter failure, falls back to the
+// global TracerProvider so the rest of the run still gets a valid tracer.
 func buildTracerProvider(
-	ctx context.Context, endpoint string, insecure bool, res *resource.Resource, logger *slog.Logger,
+	ctx context.Context, cfg Config, res *resource.Resource, logger *slog.Logger,
 ) (trace.TracerProvider, []func(context.Context) error) {
-	opts := []otlptracegrpc.Option{otlptracegrpc.WithEndpoint(endpoint)}
-	if insecure {
-		opts = append(opts, otlptracegrpc.WithInsecure())
+	var (
+		exp sdktrace.SpanExporter
+		err error
+	)
+	if cfg.Protocol == "http/protobuf" {
+		opts := []otlptracehttp.Option{otlptracehttp.WithEndpoint(cfg.OTelEndpoint)}
+		if cfg.Insecure {
+			opts = append(opts, otlptracehttp.WithInsecure())
+		}
+		if len(cfg.Headers) > 0 {
+			opts = append(opts, otlptracehttp.WithHeaders(cfg.Headers))
+		}
+		exp, err = otlptracehttp.New(ctx, opts...)
+	} else {
+		opts := []otlptracegrpc.Option{otlptracegrpc.WithEndpoint(cfg.OTelEndpoint)}
+		if cfg.Insecure {
+			opts = append(opts, otlptracegrpc.WithInsecure())
+		}
+		if len(cfg.Headers) > 0 {
+			opts = append(opts, otlptracegrpc.WithHeaders(cfg.Headers))
+		}
+		exp, err = otlptracegrpc.New(ctx, opts...)
 	}
-	exp, err := otlptracegrpc.New(ctx, opts...)
 	if err != nil {
 		logger.Warn("otel: failed to create trace exporter; traces disabled", "error", err)
 		return otel.GetTracerProvider(), nil
 	}
+	sampler := sdktrace.ParentBased(sdktrace.TraceIDRatioBased(cfg.SampleRatio))
 	sdkTP := sdktrace.NewTracerProvider(
 		sdktrace.WithBatcher(exp),
 		sdktrace.WithResource(res),
-		sdktrace.WithSampler(sdktrace.AlwaysSample()),
+		sdktrace.WithSampler(sampler),
 	)
 	otel.SetTracerProvider(sdkTP)
 	return sdkTP, []func(context.Context) error{sdkTP.Shutdown}
@@ -167,13 +207,31 @@ func buildTracerProvider(
 
 // buildMeterProvider mirrors buildTracerProvider for metrics.
 func buildMeterProvider(
-	ctx context.Context, endpoint string, insecure bool, res *resource.Resource, logger *slog.Logger,
+	ctx context.Context, cfg Config, res *resource.Resource, logger *slog.Logger,
 ) (metric.MeterProvider, []func(context.Context) error) {
-	opts := []otlpmetricgrpc.Option{otlpmetricgrpc.WithEndpoint(endpoint)}
-	if insecure {
-		opts = append(opts, otlpmetricgrpc.WithInsecure())
+	var (
+		exp sdkmetric.Exporter
+		err error
+	)
+	if cfg.Protocol == "http/protobuf" {
+		opts := []otlpmetrichttp.Option{otlpmetrichttp.WithEndpoint(cfg.OTelEndpoint)}
+		if cfg.Insecure {
+			opts = append(opts, otlpmetrichttp.WithInsecure())
+		}
+		if len(cfg.Headers) > 0 {
+			opts = append(opts, otlpmetrichttp.WithHeaders(cfg.Headers))
+		}
+		exp, err = otlpmetrichttp.New(ctx, opts...)
+	} else {
+		opts := []otlpmetricgrpc.Option{otlpmetricgrpc.WithEndpoint(cfg.OTelEndpoint)}
+		if cfg.Insecure {
+			opts = append(opts, otlpmetricgrpc.WithInsecure())
+		}
+		if len(cfg.Headers) > 0 {
+			opts = append(opts, otlpmetricgrpc.WithHeaders(cfg.Headers))
+		}
+		exp, err = otlpmetricgrpc.New(ctx, opts...)
 	}
-	exp, err := otlpmetricgrpc.New(ctx, opts...)
 	if err != nil {
 		logger.Warn("otel: failed to create metric exporter; metrics disabled", "error", err)
 		return otel.GetMeterProvider(), nil
@@ -184,6 +242,27 @@ func buildMeterProvider(
 	)
 	otel.SetMeterProvider(sdkMP)
 	return sdkMP, []func(context.Context) error{sdkMP.Shutdown}
+}
+
+// ParseHeaders splits a "key1=val1,key2=val2" string into a map. Malformed
+// pairs (missing "=") are silently skipped. An empty input returns nil.
+func ParseHeaders(raw string) map[string]string {
+	if raw == "" {
+		return nil
+	}
+	out := make(map[string]string)
+	for _, pair := range strings.Split(raw, ",") {
+		pair = strings.TrimSpace(pair)
+		k, v, ok := strings.Cut(pair, "=")
+		if !ok || strings.TrimSpace(k) == "" {
+			continue
+		}
+		out[strings.TrimSpace(k)] = v
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // makeShutdown returns a function that flushes every registered shutdown,
