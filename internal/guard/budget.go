@@ -109,6 +109,15 @@ func (b *Budget) CheckWallClock() error {
 	return nil
 }
 
+// IterationsRemaining returns how many more iterations are available after the
+// current one. Returns a large positive value when no limit is configured.
+func (b *Budget) IterationsRemaining() int {
+	if b.cfg.MaxIterations <= 0 {
+		return 1<<31 - 1 // effectively unlimited
+	}
+	return b.cfg.MaxIterations - b.Iterations
+}
+
 // RecordCallKey tracks equivalent call counts and returns true when the
 // repeated-action breaker threshold is reached.
 func (b *Budget) RecordCallKey(key string) (open bool) {

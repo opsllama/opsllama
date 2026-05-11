@@ -364,6 +364,25 @@ func TestLoop_BudgetExhaustion(t *testing.T) {
 	assert.Equal(t, agent.StatusBudgetExhausted, report.Status)
 }
 
+// TestLoop_NudgeShortCircuitsWhenBudgetCritical — when only 1 iteration remains
+// and the model returns plain text, the loop synthesises a forced report
+// instead of spending the last iteration on a nudge that may never be honoured.
+func TestLoop_NudgeShortCircuitsWhenBudgetCritical(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(agent.FinalReportTool{})
+
+	budget := guard.DefaultBudget()
+	budget.MaxIterations = 1
+
+	report, err := runLoop(t, []testutil.OllamaTurn{
+		{Content: "I investigated but found nothing suspicious."},
+	}, reg, buildDeps(), budget)
+
+	require.NoError(t, err)
+	assert.Equal(t, agent.StatusBudgetExhausted, report.Status)
+	assert.Contains(t, report.Summary, "investigated")
+}
+
 // TestLoop_UnknownToolEnvelope — loop handles unregistered tool names gracefully.
 func TestLoop_UnknownToolEnvelope(t *testing.T) {
 	reg := tools.NewRegistry()
