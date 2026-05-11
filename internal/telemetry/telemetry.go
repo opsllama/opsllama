@@ -21,6 +21,7 @@ package telemetry
 import (
 	"context"
 	"log/slog"
+	"math"
 	"os"
 	"strings"
 
@@ -60,9 +61,11 @@ type Config struct {
 	// useful for vendor API keys (e.g. Honeycomb, Grafana Cloud).
 	Headers map[string]string
 	// SampleRatio is the fraction of traces to sample (0.0–1.0).
-	// 1.0 = always sample (default); 0.0 = never sample.
-	// Negative values are clamped to 0.0 by withDefaults.
-	SampleRatio float64
+	// nil means "use default" (1.0 = always sample).
+	// A non-nil pointer allows callers to set 0.0 (never sample) explicitly.
+	// Values outside [0, 1] and non-finite values are clamped to the nearest
+	// bound by withDefaults.
+	SampleRatio *float64
 }
 
 // Providers holds the initialised telemetry providers.
@@ -116,10 +119,19 @@ func (c Config) withDefaults() Config {
 	if c.Protocol == "" {
 		c.Protocol = "grpc"
 	}
-	// Clamp negative values; 0.0 is valid (never sample).
-	if c.SampleRatio < 0 {
-		c.SampleRatio = 0
+	// nil = unset → default to 1.0 (always sample).
+	if c.SampleRatio == nil {
+		one := 1.0
+		c.SampleRatio = &one
 	}
+	// Clamp non-finite and out-of-range values to [0, 1].
+	r := *c.SampleRatio
+	if math.IsNaN(r) || math.IsInf(r, 0) || r > 1 {
+		r = 1.0
+	} else if r < 0 {
+		r = 0
+	}
+	c.SampleRatio = &r
 	return c
 }
 
@@ -199,7 +211,7 @@ func buildTracerProvider(
 		logger.Warn("otel: failed to create trace exporter; traces disabled", "error", err)
 		return otel.GetTracerProvider(), nil
 	}
-	sampler := sdktrace.ParentBased(sdktrace.TraceIDRatioBased(cfg.SampleRatio))
+	sampler := sdktrace.ParentBased(sdktrace.TraceIDRatioBased(*cfg.SampleRatio))
 	sdkTP := sdktrace.NewTracerProvider(
 		sdktrace.WithBatcher(exp),
 		sdktrace.WithResource(res),

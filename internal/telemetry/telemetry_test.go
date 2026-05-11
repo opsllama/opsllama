@@ -16,6 +16,7 @@ package telemetry_test
 
 import (
 	"context"
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -23,6 +24,9 @@ import (
 
 	"github.com/devops-thiago/opsllama/internal/telemetry"
 )
+
+// ptr returns a pointer to v, for use in Config literal fields.
+func ptr[T any](v T) *T { return &v }
 
 func TestSetup_NoopWhenNoEndpoint(t *testing.T) {
 	p := telemetry.Setup(context.Background(), telemetry.Config{})
@@ -57,7 +61,7 @@ func TestSetup_JSONLogFormat(t *testing.T) {
 }
 
 func TestSetup_DefaultsApplied(t *testing.T) {
-	// Empty config — withDefaults fills ServiceName and ServiceVersion.
+	// Empty config — withDefaults fills ServiceName, ServiceVersion, and SampleRatio.
 	p := telemetry.Setup(context.Background(), telemetry.Config{})
 	require.NotNil(t, p.Logger)
 	// No assertion on the name itself — just exercising withDefaults code path.
@@ -113,15 +117,39 @@ func TestSetup_HTTPProtobufProtocol(t *testing.T) {
 	p.Shutdown(ctx)
 }
 
+func TestSetup_SampleRatioNil_DefaultsToAlwaysSample(t *testing.T) {
+	// nil SampleRatio → withDefaults sets 1.0 (always sample); must not panic.
+	p := telemetry.Setup(context.Background(), telemetry.Config{SampleRatio: nil})
+	assert.NotNil(t, p.Tracer)
+}
+
 func TestSetup_SampleRatioZero_NeverSample(t *testing.T) {
-	// Explicit 0.0 is valid (never sample) and must not be rewritten.
-	p := telemetry.Setup(context.Background(), telemetry.Config{SampleRatio: 0.0})
+	// Explicit 0.0 is valid (never sample) and must not be rewritten to 1.0.
+	p := telemetry.Setup(context.Background(), telemetry.Config{SampleRatio: ptr(0.0)})
 	assert.NotNil(t, p.Tracer)
 }
 
 func TestSetup_SampleRatioHalf(t *testing.T) {
 	// Non-default SampleRatio is accepted without panic (noop endpoint).
-	p := telemetry.Setup(context.Background(), telemetry.Config{SampleRatio: 0.5})
+	p := telemetry.Setup(context.Background(), telemetry.Config{SampleRatio: ptr(0.5)})
+	assert.NotNil(t, p.Tracer)
+}
+
+func TestSetup_SampleRatioAboveOne_ClampedToOne(t *testing.T) {
+	// Values > 1.0 are clamped to 1.0; must not panic.
+	p := telemetry.Setup(context.Background(), telemetry.Config{SampleRatio: ptr(1.5)})
+	assert.NotNil(t, p.Tracer)
+}
+
+func TestSetup_SampleRatioNaN_ClampedToOne(t *testing.T) {
+	// NaN is clamped to 1.0; must not panic.
+	p := telemetry.Setup(context.Background(), telemetry.Config{SampleRatio: ptr(math.NaN())})
+	assert.NotNil(t, p.Tracer)
+}
+
+func TestSetup_SampleRatioInf_ClampedToOne(t *testing.T) {
+	// +Inf is clamped to 1.0; must not panic.
+	p := telemetry.Setup(context.Background(), telemetry.Config{SampleRatio: ptr(math.Inf(1))})
 	assert.NotNil(t, p.Tracer)
 }
 

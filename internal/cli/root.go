@@ -137,13 +137,14 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 	defer stop()
 
 	runID := uuid.New().String()
+	sampleRatio := v.GetFloat64("otel-sample-ratio")
 	tel := telemetry.Setup(ctx, telemetry.Config{
 		LogFormat:    cfg.LogFormat,
 		OTelEndpoint: v.GetString("otel-endpoint"),
 		Insecure:     v.GetBool("otel-insecure"),
 		Protocol:     v.GetString("otel-protocol"),
 		Headers:      telemetry.ParseHeaders(v.GetString("otel-headers")),
-		SampleRatio:  v.GetFloat64("otel-sample-ratio"),
+		SampleRatio:  &sampleRatio,
 	})
 	defer func() {
 		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
