@@ -17,7 +17,6 @@ package telemetry
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -102,9 +101,9 @@ func Setup(ctx context.Context, cfg Config) Providers {
 	tp, traceShutdown := buildTracerProvider(ctx, cfg, res, logger)
 	mp, metricShutdown := buildMeterProvider(ctx, cfg, res, logger)
 
-	shutdowns := append([]func(context.Context) error{}, logShutdown...)
-	shutdowns = append(shutdowns, traceShutdown...)
+	shutdowns := append([]func(context.Context) error{}, traceShutdown...)
 	shutdowns = append(shutdowns, metricShutdown...)
+	shutdowns = append(shutdowns, logShutdown...)
 
 	return Providers{
 		Logger: logger,
@@ -333,8 +332,6 @@ func ParseHeaders(raw string) map[string]string {
 	return out
 }
 
-// buildLogProvider creates an OTLP log exporter and wires it into a LoggerProvider.
-// On failure it returns nil so the caller falls back to local-only slog output.
 func buildLogProvider(
 	ctx context.Context, cfg Config, res *resource.Resource, logger *slog.Logger,
 ) (*sdklog.LoggerProvider, []func(context.Context) error) {
@@ -372,8 +369,6 @@ func buildLogProvider(
 	return sdkLP, []func(context.Context) error{sdkLP.Shutdown}
 }
 
-// fanoutHandler forwards slog records to multiple handlers. It is used to
-// write to both the local stderr handler and the OTel log bridge simultaneously.
 type fanoutHandler struct{ hs []slog.Handler }
 
 func (f fanoutHandler) Enabled(ctx context.Context, l slog.Level) bool {
@@ -386,15 +381,16 @@ func (f fanoutHandler) Enabled(ctx context.Context, l slog.Level) bool {
 }
 
 func (f fanoutHandler) Handle(ctx context.Context, r slog.Record) error {
-	var errs []error
-	for _, h := range f.hs {
-		if h.Enabled(ctx, r.Level) {
-			if err := h.Handle(ctx, r); err != nil {
-				errs = append(errs, err)
-			}
+	var first error
+	for i, h := range f.hs {
+		if !h.Enabled(ctx, r.Level) {
+			continue
+		}
+		if err := h.Handle(ctx, r); err != nil && i == 0 {
+			first = err
 		}
 	}
-	return errors.Join(errs...)
+	return first
 }
 
 func (f fanoutHandler) WithAttrs(attrs []slog.Attr) slog.Handler {

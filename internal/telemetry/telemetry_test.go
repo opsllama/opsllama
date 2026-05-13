@@ -210,15 +210,80 @@ func TestSetup_OTelEndpoint_Insecure(t *testing.T) {
 	p.Shutdown(ctx)
 }
 
-func TestSetup_OTelLogs_GracefulDegradation(t *testing.T) {
-	// With an unreachable endpoint the log bridge is wired but the exporter
-	// fails gracefully — the returned logger must still be usable.
+func TestSetup_OTelLogs_GrpcBridge(t *testing.T) {
 	p := telemetry.Setup(context.Background(), telemetry.Config{
 		ServiceName:  "test",
-		OTelEndpoint: "localhost:19999", // nothing listening
+		OTelEndpoint: "localhost:19999",
 	})
 	assert.NotNil(t, p.Logger)
-	p.Logger.Info("log bridge test", "key", "value")
+	p.Logger.Info("grpc bridge", "k", "v")
+	ctx, cancel := context.WithTimeout(context.Background(), 0)
+	defer cancel()
+	p.Shutdown(ctx)
+}
+
+func TestSetup_OTelLogs_HTTPBridge(t *testing.T) {
+	p := telemetry.Setup(context.Background(), telemetry.Config{
+		ServiceName:  "test",
+		OTelEndpoint: "localhost:19999",
+		Protocol:     "http/protobuf",
+	})
+	assert.NotNil(t, p.Logger)
+	p.Logger.Info("http bridge", "k", "v")
+	ctx, cancel := context.WithTimeout(context.Background(), 0)
+	defer cancel()
+	p.Shutdown(ctx)
+}
+
+func TestSetup_OTelLogs_WithHeaders(t *testing.T) {
+	p := telemetry.Setup(context.Background(), telemetry.Config{
+		ServiceName:  "test",
+		OTelEndpoint: "localhost:19999",
+		Headers:      map[string]string{"x-tenant": "acme"},
+	})
+	assert.NotNil(t, p.Logger)
+	ctx, cancel := context.WithTimeout(context.Background(), 0)
+	defer cancel()
+	p.Shutdown(ctx)
+}
+
+func TestSetup_OTelLogs_Insecure(t *testing.T) {
+	p := telemetry.Setup(context.Background(), telemetry.Config{
+		ServiceName:  "test",
+		OTelEndpoint: "localhost:19999",
+		Insecure:     true,
+	})
+	assert.NotNil(t, p.Logger)
+	ctx, cancel := context.WithTimeout(context.Background(), 0)
+	defer cancel()
+	p.Shutdown(ctx)
+}
+
+func TestSetup_OTelLogs_LoggerWith(t *testing.T) {
+	p := telemetry.Setup(context.Background(), telemetry.Config{
+		ServiceName:  "test",
+		OTelEndpoint: "localhost:19999",
+	})
+	l := p.Logger.With("run_id", "abc")
+	assert.NotNil(t, l)
+	l.Info("with attrs")
+	g := p.Logger.WithGroup("tool")
+	assert.NotNil(t, g)
+	g.Info("with group")
+	ctx, cancel := context.WithTimeout(context.Background(), 0)
+	defer cancel()
+	p.Shutdown(ctx)
+}
+
+func TestSetup_OTelLogs_InsecureHTTP(t *testing.T) {
+	p := telemetry.Setup(context.Background(), telemetry.Config{
+		ServiceName:  "test",
+		OTelEndpoint: "localhost:19999",
+		Protocol:     "http/protobuf",
+		Insecure:     true,
+		Headers:      map[string]string{"x-key": "val"},
+	})
+	assert.NotNil(t, p.Logger)
 	ctx, cancel := context.WithTimeout(context.Background(), 0)
 	defer cancel()
 	p.Shutdown(ctx)
