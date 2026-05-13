@@ -36,10 +36,15 @@ var argoAppGVR = schema.GroupVersionResource{
 // ArgoListAppsTool implements tools.Tool for argo_list_apps.
 type ArgoListAppsTool struct{}
 
+// Name returns the tool identifier.
 func (ArgoListAppsTool) Name() string { return "argo_list_apps" }
+
+// Description returns a short summary for the model.
 func (ArgoListAppsTool) Description() string {
 	return "List Argo CD applications and their sync/health status. Requires --enable-argocd."
 }
+
+// Schema returns the JSON Schema for the tool's arguments.
 func (ArgoListAppsTool) Schema() json.RawMessage {
 	return json.RawMessage(`{
 		"type":"object",
@@ -56,6 +61,7 @@ type ArgoListAppsArgs struct {
 	Namespace string `json:"namespace"`
 }
 
+// Validate parses and validates raw JSON arguments.
 func (ArgoListAppsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	var a ArgoListAppsArgs
 	if err := json.Unmarshal(raw, &a); err != nil {
@@ -64,6 +70,7 @@ func (ArgoListAppsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	return a, nil
 }
 
+// Execute runs the tool and returns an envelope.
 func (ArgoListAppsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(ArgoListAppsArgs)
 
@@ -77,8 +84,14 @@ func (ArgoListAppsTool) Execute(ctx context.Context, args any, deps tools.Deps) 
 		DestNamespace string `json:"dest_namespace"`
 	}
 
+	limit := deps.Limits.MaxItems
+	if limit <= 0 {
+		limit = 100
+	}
+	pageSize := int64(limit)
+
 	var results []appSummary
-	opts := metav1.ListOptions{Limit: 100}
+	opts := metav1.ListOptions{Limit: pageSize}
 
 	for {
 		list, env, ctxErr := listDynamic(ctx, deps, argoAppGVR, a.Namespace, opts)
@@ -107,7 +120,7 @@ func (ArgoListAppsTool) Execute(ctx context.Context, args any, deps tools.Deps) 
 			})
 		}
 
-		if list.GetContinue() == "" || len(results) >= 100 {
+		if list.GetContinue() == "" || len(results) >= limit {
 			break
 		}
 		opts.Continue = list.GetContinue()
@@ -124,10 +137,15 @@ func (ArgoListAppsTool) Execute(ctx context.Context, args any, deps tools.Deps) 
 // ArgoGetAppTool implements tools.Tool for argo_get_app.
 type ArgoGetAppTool struct{}
 
+// Name returns the tool identifier.
 func (ArgoGetAppTool) Name() string { return "argo_get_app" }
+
+// Description returns a short summary for the model.
 func (ArgoGetAppTool) Description() string {
-	return "Get detailed sync status, resource health, and recent sync history for an Argo CD application."
+	return "Get detailed sync status, resource health, and recent sync history for an Argo CD application. Requires --enable-argocd."
 }
+
+// Schema returns the JSON Schema for the tool's arguments.
 func (ArgoGetAppTool) Schema() json.RawMessage {
 	return json.RawMessage(`{
 		"type":"object",
@@ -146,6 +164,7 @@ type ArgoGetAppArgs struct {
 	Name      string `json:"name"`
 }
 
+// Validate parses and validates raw JSON arguments.
 func (ArgoGetAppTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	var a ArgoGetAppArgs
 	if err := json.Unmarshal(raw, &a); err != nil {
@@ -157,6 +176,7 @@ func (ArgoGetAppTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	return a, nil
 }
 
+// Execute runs the tool and returns an envelope.
 func (ArgoGetAppTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(ArgoGetAppArgs)
 

@@ -41,10 +41,15 @@ var (
 // FluxListKustomizationsTool implements tools.Tool for flux_list_kustomizations.
 type FluxListKustomizationsTool struct{}
 
+// Name returns the tool identifier.
 func (FluxListKustomizationsTool) Name() string { return "flux_list_kustomizations" }
+
+// Description returns a short summary for the model.
 func (FluxListKustomizationsTool) Description() string {
 	return "List Flux Kustomization resources and their ready/suspended status. Requires --enable-flux."
 }
+
+// Schema returns the JSON Schema for the tool's arguments.
 func (FluxListKustomizationsTool) Schema() json.RawMessage {
 	return json.RawMessage(`{
 		"type":"object",
@@ -61,6 +66,7 @@ type FluxListKustomizationsArgs struct {
 	Namespace string `json:"namespace"`
 }
 
+// Validate parses and validates raw JSON arguments.
 func (FluxListKustomizationsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	var a FluxListKustomizationsArgs
 	if err := json.Unmarshal(raw, &a); err != nil {
@@ -69,6 +75,7 @@ func (FluxListKustomizationsTool) Validate(raw json.RawMessage) (any, *tools.Env
 	return a, nil
 }
 
+// Execute runs the tool and returns an envelope.
 func (FluxListKustomizationsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(FluxListKustomizationsArgs)
 
@@ -84,8 +91,14 @@ func (FluxListKustomizationsTool) Execute(ctx context.Context, args any, deps to
 		Message             string `json:"message"`
 	}
 
+	limit := deps.Limits.MaxItems
+	if limit <= 0 {
+		limit = 100
+	}
+	pageSize := int64(limit)
+
 	var results []kustomizationSummary
-	opts := metav1.ListOptions{Limit: 100}
+	opts := metav1.ListOptions{Limit: pageSize}
 
 	for {
 		list, env, ctxErr := listDynamic(ctx, deps, fluxKustomizationGVR, a.Namespace, opts)
@@ -103,7 +116,6 @@ func (FluxListKustomizationsTool) Execute(ctx context.Context, args any, deps to
 			spec, _ := nestedMap(item.Object, "spec")
 			status, _ := nestedMap(item.Object, "status")
 			sourceRef, _ := nestedMap(spec, "sourceRef")
-			conditions := conditionMessage(status)
 
 			suspended := false
 			if v, ok := spec["suspend"]; ok {
@@ -119,11 +131,11 @@ func (FluxListKustomizationsTool) Execute(ctx context.Context, args any, deps to
 				SourceRefName:       strField(sourceRef, "name"),
 				Path:                strField(spec, "path"),
 				LastAppliedRevision: strField(status, "lastAppliedRevision"),
-				Message:             conditions,
+				Message:             conditionMessage(status),
 			})
 		}
 
-		if list.GetContinue() == "" || len(results) >= 100 {
+		if list.GetContinue() == "" || len(results) >= limit {
 			break
 		}
 		opts.Continue = list.GetContinue()
@@ -140,10 +152,15 @@ func (FluxListKustomizationsTool) Execute(ctx context.Context, args any, deps to
 // FluxListHelmReleasesTool implements tools.Tool for flux_list_helmreleases.
 type FluxListHelmReleasesTool struct{}
 
+// Name returns the tool identifier.
 func (FluxListHelmReleasesTool) Name() string { return "flux_list_helmreleases" }
+
+// Description returns a short summary for the model.
 func (FluxListHelmReleasesTool) Description() string {
 	return "List Flux HelmRelease resources and their ready/suspended status. Requires --enable-flux."
 }
+
+// Schema returns the JSON Schema for the tool's arguments.
 func (FluxListHelmReleasesTool) Schema() json.RawMessage {
 	return json.RawMessage(`{
 		"type":"object",
@@ -160,6 +177,7 @@ type FluxListHelmReleasesArgs struct {
 	Namespace string `json:"namespace"`
 }
 
+// Validate parses and validates raw JSON arguments.
 func (FluxListHelmReleasesTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	var a FluxListHelmReleasesArgs
 	if err := json.Unmarshal(raw, &a); err != nil {
@@ -168,6 +186,7 @@ func (FluxListHelmReleasesTool) Validate(raw json.RawMessage) (any, *tools.Envel
 	return a, nil
 }
 
+// Execute runs the tool and returns an envelope.
 func (FluxListHelmReleasesTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(FluxListHelmReleasesArgs)
 
@@ -183,8 +202,14 @@ func (FluxListHelmReleasesTool) Execute(ctx context.Context, args any, deps tool
 		Message             string `json:"message"`
 	}
 
+	limit := deps.Limits.MaxItems
+	if limit <= 0 {
+		limit = 100
+	}
+	pageSize := int64(limit)
+
 	var results []helmReleaseSummary
-	opts := metav1.ListOptions{Limit: 100}
+	opts := metav1.ListOptions{Limit: pageSize}
 
 	for {
 		list, env, ctxErr := listDynamic(ctx, deps, fluxHelmReleaseGVR, a.Namespace, opts)
@@ -223,7 +248,7 @@ func (FluxListHelmReleasesTool) Execute(ctx context.Context, args any, deps tool
 			})
 		}
 
-		if list.GetContinue() == "" || len(results) >= 100 {
+		if list.GetContinue() == "" || len(results) >= limit {
 			break
 		}
 		opts.Continue = list.GetContinue()
@@ -258,7 +283,8 @@ func readyCondition(status map[string]any) string {
 	return ""
 }
 
-// conditionMessage extracts the message from the first non-True condition, or the Ready condition message.
+// conditionMessage extracts the message from the Ready condition in a Flux status block.
+// Returns an empty string if the Ready condition is absent.
 func conditionMessage(status map[string]any) string {
 	if status == nil {
 		return ""
