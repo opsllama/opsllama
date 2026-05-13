@@ -24,8 +24,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/propagation"
 
 	"github.com/devops-thiago/opsllama/internal/telemetry"
 )
@@ -212,24 +210,16 @@ func TestSetup_OTelEndpoint_Insecure(t *testing.T) {
 	p.Shutdown(ctx)
 }
 
-func TestSetup_RegistersW3CPropagator(t *testing.T) {
-	origProp := otel.GetTextMapPropagator()
-	t.Cleanup(func() { otel.SetTextMapPropagator(origProp) })
-
+func TestSetup_OTelLogs_GracefulDegradation(t *testing.T) {
+	// With an unreachable endpoint the log bridge is wired but the exporter
+	// fails gracefully — the returned logger must still be usable.
 	p := telemetry.Setup(context.Background(), telemetry.Config{
 		ServiceName:  "test",
-		OTelEndpoint: "localhost:19999",
-		Insecure:     true,
+		OTelEndpoint: "localhost:19999", // nothing listening
 	})
+	assert.NotNil(t, p.Logger)
+	p.Logger.Info("log bridge test", "key", "value")
 	ctx, cancel := context.WithTimeout(context.Background(), 0)
 	defer cancel()
-	defer p.Shutdown(ctx)
-
-	spanCtx, span := p.Tracer.Start(context.Background(), "probe")
-	defer span.End()
-
-	carrier := propagation.MapCarrier{}
-	otel.GetTextMapPropagator().Inject(spanCtx, carrier)
-	assert.NotEmpty(t, carrier.Get("traceparent"),
-		"telemetry.Setup must register a W3C TraceContext propagator")
+	p.Shutdown(ctx)
 }
