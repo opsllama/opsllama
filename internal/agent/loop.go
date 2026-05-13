@@ -213,13 +213,11 @@ func (s *runState) appendNudgeForFinalReport(
 	if budget.IterationsRemaining() <= 0 {
 		logger.WarnContext(ctx, "budget exhausted with no tool calls; synthesising forced report",
 			"iteration", budget.Iterations)
-		summary := tools.ScrubRedact(turn.Message.Content)
+		summary := runeHead(tools.ScrubRedact(turn.Message.Content), 512)
 		if summary == "" {
 			summary = "Budget exhausted before final_report was called."
 		}
-		r := forceReport(StatusBudgetExhausted, summary, s.scope)
-		s.mergeScopeIntoReport(&r)
-		return r, true
+		return forceReport(StatusBudgetExhausted, summary, s.scope), true
 	}
 	logger.WarnContext(ctx, "model produced no tool calls; nudging to use final_report",
 		"iteration", budget.Iterations)
