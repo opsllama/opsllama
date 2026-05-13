@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	eksTypes "github.com/aws/aws-sdk-go-v2/service/eks/types"
@@ -27,12 +28,12 @@ import (
 	smithyhttp "github.com/aws/smithy-go/transport/http"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 
 	metricsclient "k8s.io/metrics/pkg/client/clientset/versioned"
 
-	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
@@ -48,7 +49,6 @@ const (
 type KubeClients struct {
 	Kube    kubernetes.Interface
 	Metrics metricsclient.Interface
-	Dynamic dynamic.Interface
 }
 
 // NewKubeClientsFromEKS builds Kubernetes clients from an EKS DescribeCluster
@@ -149,26 +149,34 @@ func validateKubeconfig(cfg *clientcmdapi.Config) error {
 }
 
 var (
-	// kubeNsRe templates the namespace value in Kubernetes API paths.
+	// kubeNsRe replaces the namespace value in namespaced API paths.
 	kubeNsRe = regexp.MustCompile(`(/namespaces/)[^/]+`)
-	// kubeNameRe templates the object name that follows a namespaced resource type.
-	// Pattern: /namespaces/{ns}/{resource}/{name} → replaces {name}.
+	// kubeNameRe replaces the object name after a namespaced resource type.
 	kubeNameRe = regexp.MustCompile(`(/namespaces/[^/]+/[^/]+/)[^/]+`)
+	// kubeAPINameRe replaces object names in cluster-scoped /api paths.
+	kubeAPINameRe = regexp.MustCompile(`(/api/[^/]+/[^/]+/)[^/]+`)
+	// kubeAPIsNameRe replaces object names in cluster-scoped /apis paths.
+	kubeAPIsNameRe = regexp.MustCompile(`(/apis/[^/]+/[^/]+/[^/]+/)[^/]+`)
 )
 
 // templateKubePath replaces namespace values and object names in Kubernetes API
-// URL paths with placeholders so that span attributes do not leak workload
-// identifiers. Query parameters are never included.
+// URL paths with placeholders to prevent workload identifiers from appearing in
+// span attributes. Query parameters are never included.
 func templateKubePath(path string) string {
-	path = kubeNsRe.ReplaceAllString(path, "${1}{namespace}")
-	path = kubeNameRe.ReplaceAllString(path, "${1}{name}")
+	if strings.Contains(path, "/namespaces/") {
+		path = kubeNsRe.ReplaceAllString(path, "${1}{namespace}")
+		path = kubeNameRe.ReplaceAllString(path, "${1}{name}")
+	} else {
+		path = kubeAPINameRe.ReplaceAllString(path, "${1}{name}")
+		path = kubeAPIsNameRe.ReplaceAllString(path, "${1}{name}")
+	}
 	return path
 }
 
 // kubeTracingTransport is an http.RoundTripper that emits OTel child spans for
 // each Kubernetes API call. Namespace values and object names are replaced with
 // placeholders before being recorded as span attributes, and W3C trace context
-// is propagated to upstream servers via request headers.
+// is propagated via request headers.
 type kubeTracingTransport struct {
 	inner http.RoundTripper
 }
@@ -185,16 +193,19 @@ func (t *kubeTracingTransport) RoundTrip(req *http.Request) (*http.Response, err
 	)
 	defer span.End()
 
-	// Propagate trace context to the Kubernetes API server via W3C headers.
 	req = req.Clone(ctx)
 	otel.GetTextMapPropagator().Inject(ctx, propagation.HeaderCarrier(req.Header))
 
 	resp, err := t.inner.RoundTrip(req)
 	if err != nil {
 		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
 		return nil, err
 	}
 	span.SetAttributes(attribute.Int("http.status_code", resp.StatusCode))
+	if resp.StatusCode >= http.StatusInternalServerError {
+		span.SetStatus(codes.Error, http.StatusText(resp.StatusCode))
+	}
 	return resp, nil
 }
 
@@ -211,11 +222,7 @@ func buildClients(restCfg *rest.Config) (*KubeClients, error) {
 	if err != nil {
 		return nil, fmt.Errorf("kube: create metrics clientset: %w", err)
 	}
-	dyn, err := dynamic.NewForConfig(restCfg)
-	if err != nil {
-		return nil, fmt.Errorf("kube: create dynamic client: %w", err)
-	}
-	return &KubeClients{Kube: kube, Metrics: metrics, Dynamic: dyn}, nil
+	return &KubeClients{Kube: kube, Metrics: metrics}, nil
 }
 
 func safeStr(s *string) string {

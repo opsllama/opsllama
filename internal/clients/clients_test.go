@@ -212,6 +212,26 @@ func TestNewKubeClientsFromEKS_InvalidBase64CA_ReturnsError(t *testing.T) {
 	assert.Contains(t, err.Error(), "decode CA")
 }
 
+// ─── ListClusters / DescribeCluster ──────────────────────────────────────────
+
+func TestListClusters_CanceledContext_ReturnsError(t *testing.T) {
+	c, err := clients.NewAWSClients(context.Background(), "", "us-east-1")
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err = c.ListClusters(ctx)
+	require.Error(t, err)
+}
+
+func TestDescribeCluster_CanceledContext_ReturnsError(t *testing.T) {
+	c, err := clients.NewAWSClients(context.Background(), "", "us-east-1")
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err = c.DescribeCluster(ctx, "any-cluster")
+	require.Error(t, err)
+}
+
 // ─── helpers ──────────────────────────────────────────────────────────────────
 
 func writeKubeconfig(t *testing.T, content string) string {
