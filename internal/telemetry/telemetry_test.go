@@ -17,6 +17,7 @@ package telemetry_test
 import (
 	"context"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -123,6 +124,64 @@ func TestSetup_LogFile_Symlink_DoesNotPanic(t *testing.T) {
 	p := telemetry.Setup(context.Background(), telemetry.Config{LogFile: link})
 	assert.NotNil(t, p.Logger)
 	p.Shutdown(context.Background())
+}
+
+func TestSetup_LogLevel_Unrecognized(t *testing.T) {
+	p := telemetry.Setup(context.Background(), telemetry.Config{LogLevel: "foobar"})
+	assert.NotNil(t, p.Logger)
+	assert.True(t, p.Logger.Enabled(context.Background(), slog.LevelInfo))
+	p.Shutdown(context.Background())
+}
+
+func TestSetup_LogFile_NonRegular_DoesNotPanic(t *testing.T) {
+	dir := t.TempDir()
+	p := telemetry.Setup(context.Background(), telemetry.Config{LogFile: dir})
+	assert.NotNil(t, p.Logger)
+	p.Shutdown(context.Background())
+}
+
+func TestSetup_SampleRatio_Clamped(t *testing.T) {
+	nan := math.NaN()
+	pNaN := telemetry.Setup(context.Background(), telemetry.Config{SampleRatio: &nan})
+	assert.NotNil(t, pNaN.Logger)
+	pNaN.Shutdown(context.Background())
+
+	neg := -1.0
+	pNeg := telemetry.Setup(context.Background(), telemetry.Config{SampleRatio: &neg})
+	assert.NotNil(t, pNeg.Logger)
+	pNeg.Shutdown(context.Background())
+
+	over := 2.0
+	pOver := telemetry.Setup(context.Background(), telemetry.Config{SampleRatio: &over})
+	assert.NotNil(t, pOver.Logger)
+	pOver.Shutdown(context.Background())
+}
+
+func TestParseHeaders_Empty(t *testing.T) {
+	assert.Nil(t, telemetry.ParseHeaders(""))
+}
+
+func TestParseHeaders_Single(t *testing.T) {
+	assert.Equal(t, map[string]string{"Authorization": "Bearer tok"}, telemetry.ParseHeaders("Authorization=Bearer tok"))
+}
+
+func TestParseHeaders_Multiple(t *testing.T) {
+	got := telemetry.ParseHeaders("k1=v1,k2=v2")
+	assert.Equal(t, map[string]string{"k1": "v1", "k2": "v2"}, got)
+}
+
+func TestParseHeaders_SkipsMalformed(t *testing.T) {
+	got := telemetry.ParseHeaders("good=val,badpair,other=ok")
+	assert.Equal(t, map[string]string{"good": "val", "other": "ok"}, got)
+}
+
+func TestParseHeaders_AllMalformed_ReturnsNil(t *testing.T) {
+	assert.Nil(t, telemetry.ParseHeaders("noequalssign"))
+}
+
+func TestParseHeaders_TrimsSpaces(t *testing.T) {
+	got := telemetry.ParseHeaders("  key  =  value  ")
+	assert.Equal(t, map[string]string{"key": "value"}, got)
 }
 
 func TestSetup_OTelEndpoint_GracefulDegradation(t *testing.T) {
