@@ -190,7 +190,7 @@ func TestFluxListKustomizations_CRDAbsent(t *testing.T) {
 	dynClient := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(scheme,
 		map[schema.GroupVersionResource]string{ksGVR: "KustomizationList"},
 	)
-	dynClient.Fake.PrependReactor("list", "kustomizations", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+	dynClient.PrependReactor("list", "kustomizations", func(_ k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, k8serrors.NewNotFound(schema.GroupResource{Group: "kustomize.toolkit.fluxcd.io", Resource: "kustomizations"}, "")
 	})
 	deps := tools.Deps{Dynamic: dynClient, Limits: tools.Limits{MaxToolBytes: 1024 * 1024}}
@@ -263,7 +263,7 @@ func TestFluxListHelmReleases_CRDAbsent(t *testing.T) {
 	dynClient := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(scheme,
 		map[schema.GroupVersionResource]string{hrGVR: "HelmReleaseList"},
 	)
-	dynClient.Fake.PrependReactor("list", "helmreleases", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+	dynClient.PrependReactor("list", "helmreleases", func(_ k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, k8serrors.NewNotFound(schema.GroupResource{Group: "helm.toolkit.fluxcd.io", Resource: "helmreleases"}, "")
 	})
 	deps := tools.Deps{Dynamic: dynClient, Limits: tools.Limits{MaxToolBytes: 1024 * 1024}}

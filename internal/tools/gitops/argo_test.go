@@ -132,7 +132,7 @@ func TestArgoListApps_CRDAbsent(t *testing.T) {
 	dynClient := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(scheme,
 		map[schema.GroupVersionResource]string{argoGVR: "ApplicationList"},
 	)
-	dynClient.Fake.PrependReactor("list", "applications", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+	dynClient.PrependReactor("list", "applications", func(_ k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, k8serrors.NewNotFound(schema.GroupResource{Group: "argoproj.io", Resource: "applications"}, "")
 	})
 	deps := tools.Deps{Dynamic: dynClient, Limits: tools.Limits{MaxToolBytes: 1024 * 1024}}
