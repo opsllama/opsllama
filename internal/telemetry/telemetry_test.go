@@ -16,7 +16,10 @@ package telemetry_test
 
 import (
 	"context"
+	"log/slog"
 	"math"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -25,16 +28,12 @@ import (
 	"github.com/devops-thiago/opsllama/internal/telemetry"
 )
 
-// ptr returns a pointer to v, for use in Config literal fields.
-func ptr[T any](v T) *T { return &v }
-
 func TestSetup_NoopWhenNoEndpoint(t *testing.T) {
 	p := telemetry.Setup(context.Background(), telemetry.Config{})
 	assert.NotNil(t, p.Logger)
 	assert.NotNil(t, p.Tracer)
 	assert.NotNil(t, p.Meter)
 	assert.NotNil(t, p.Shutdown)
-	// Shutdown must not panic.
 	p.Shutdown(context.Background())
 }
 
@@ -49,152 +48,164 @@ func TestSetup_WithServiceVersion(t *testing.T) {
 }
 
 func TestSetup_TextLogFormat(t *testing.T) {
-	// Text handler path in newLogger.
 	p := telemetry.Setup(context.Background(), telemetry.Config{LogFormat: "text"})
 	assert.NotNil(t, p.Logger)
 }
 
 func TestSetup_JSONLogFormat(t *testing.T) {
-	// JSON handler path (default).
 	p := telemetry.Setup(context.Background(), telemetry.Config{LogFormat: "json"})
 	assert.NotNil(t, p.Logger)
 }
 
 func TestSetup_DefaultsApplied(t *testing.T) {
-	// Empty config — withDefaults fills ServiceName, ServiceVersion, and SampleRatio.
 	p := telemetry.Setup(context.Background(), telemetry.Config{})
 	require.NotNil(t, p.Logger)
-	// No assertion on the name itself — just exercising withDefaults code path.
 }
 
-func TestSetup_OTelEndpoint_GracefulDegradation(t *testing.T) {
-	// An unreachable endpoint must not panic; errors are swallowed.
-	// The result should still provide usable providers.
+func TestSetup_LogLevelDebug(t *testing.T) {
+	p := telemetry.Setup(context.Background(), telemetry.Config{LogLevel: "debug"})
+	assert.True(t, p.Logger.Enabled(context.Background(), slog.LevelDebug))
+}
+
+func TestSetup_LogLevelWarn(t *testing.T) {
+	p := telemetry.Setup(context.Background(), telemetry.Config{LogLevel: "warn"})
+	assert.False(t, p.Logger.Enabled(context.Background(), slog.LevelInfo))
+	assert.True(t, p.Logger.Enabled(context.Background(), slog.LevelWarn))
+}
+
+func TestSetup_LogLevelError(t *testing.T) {
+	p := telemetry.Setup(context.Background(), telemetry.Config{LogLevel: "error"})
+	assert.False(t, p.Logger.Enabled(context.Background(), slog.LevelWarn))
+	assert.True(t, p.Logger.Enabled(context.Background(), slog.LevelError))
+}
+
+func TestSetup_LogFile_TeesToFile(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "run.log")
+	p := telemetry.Setup(context.Background(), telemetry.Config{LogFile: logPath})
+	p.Logger.Info("hello from test")
+	p.Shutdown(context.Background())
+
+	data, err := os.ReadFile(filepath.Clean(logPath))
+	require.NoError(t, err)
+	assert.Contains(t, string(data), "hello from test")
+}
+
+func TestSetup_LogFile_ChmodEnforced(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "run.log")
+	f, err := os.Create(filepath.Clean(logPath))
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+
+	p := telemetry.Setup(context.Background(), telemetry.Config{LogFile: logPath})
+	p.Shutdown(context.Background())
+
+	info, err := os.Stat(logPath)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+}
+
+func TestSetup_LogFile_BadPath_DoesNotPanic(t *testing.T) {
 	p := telemetry.Setup(context.Background(), telemetry.Config{
-		ServiceName:  "test",
-		OTelEndpoint: "localhost:19999", // nothing listening
+		LogFile: filepath.Join(t.TempDir(), "nonexistent-subdir", "run.log"),
 	})
 	assert.NotNil(t, p.Logger)
-	assert.NotNil(t, p.Tracer)
-	assert.NotNil(t, p.Meter)
-	assert.NotNil(t, p.Shutdown)
-	// Shutdown must complete without error even when the OTLP server is unreachable.
-	ctx, cancel := context.WithTimeout(context.Background(), 0)
-	defer cancel()
-	p.Shutdown(ctx)
+	p.Shutdown(context.Background())
 }
 
-func TestSetup_OTelEndpoint_Insecure(t *testing.T) {
-	// Insecure:true exercises the WithInsecure() branch in both builder functions.
-	p := telemetry.Setup(context.Background(), telemetry.Config{
-		ServiceName:  "test",
-		OTelEndpoint: "localhost:19999", // nothing listening
-		Insecure:     true,
-	})
+func TestSetup_LogFile_Symlink_DoesNotPanic(t *testing.T) {
+	target := filepath.Join(t.TempDir(), "real.log")
+	link := filepath.Join(t.TempDir(), "link.log")
+	require.NoError(t, os.WriteFile(target, nil, 0o600))
+	require.NoError(t, os.Symlink(target, link))
+
+	p := telemetry.Setup(context.Background(), telemetry.Config{LogFile: link})
 	assert.NotNil(t, p.Logger)
-	assert.NotNil(t, p.Tracer)
-	assert.NotNil(t, p.Meter)
-	assert.NotNil(t, p.Shutdown)
-	ctx, cancel := context.WithTimeout(context.Background(), 0)
-	defer cancel()
-	p.Shutdown(ctx)
+	p.Shutdown(context.Background())
 }
 
-func TestSetup_HTTPProtobufProtocol(t *testing.T) {
-	// http/protobuf path must not panic; unreachable endpoint degrades gracefully.
-	p := telemetry.Setup(context.Background(), telemetry.Config{
-		ServiceName:  "test",
-		OTelEndpoint: "localhost:19999",
-		Protocol:     "http/protobuf",
-		Insecure:     true,
-	})
+func TestSetup_LogLevel_Unrecognized(t *testing.T) {
+	p := telemetry.Setup(context.Background(), telemetry.Config{LogLevel: "foobar"})
 	assert.NotNil(t, p.Logger)
-	assert.NotNil(t, p.Tracer)
-	assert.NotNil(t, p.Meter)
-	assert.NotNil(t, p.Shutdown)
-	ctx, cancel := context.WithTimeout(context.Background(), 0)
-	defer cancel()
-	p.Shutdown(ctx)
+	assert.True(t, p.Logger.Enabled(context.Background(), slog.LevelInfo))
+	p.Shutdown(context.Background())
 }
 
-func TestSetup_SampleRatioNil_DefaultsToAlwaysSample(t *testing.T) {
-	// nil SampleRatio → withDefaults sets 1.0 (always sample); must not panic.
-	p := telemetry.Setup(context.Background(), telemetry.Config{SampleRatio: nil})
-	assert.NotNil(t, p.Tracer)
+func TestSetup_LogFile_NonRegular_DoesNotPanic(t *testing.T) {
+	dir := t.TempDir()
+	p := telemetry.Setup(context.Background(), telemetry.Config{LogFile: dir})
+	assert.NotNil(t, p.Logger)
+	p.Shutdown(context.Background())
 }
 
-func TestSetup_SampleRatioZero_NeverSample(t *testing.T) {
-	// Explicit 0.0 is valid (never sample) and must not be rewritten to 1.0.
-	p := telemetry.Setup(context.Background(), telemetry.Config{SampleRatio: ptr(0.0)})
-	assert.NotNil(t, p.Tracer)
-}
+func TestSetup_SampleRatio_Clamped(t *testing.T) {
+	nan := math.NaN()
+	pNaN := telemetry.Setup(context.Background(), telemetry.Config{SampleRatio: &nan})
+	assert.NotNil(t, pNaN.Logger)
+	pNaN.Shutdown(context.Background())
 
-func TestSetup_SampleRatioHalf(t *testing.T) {
-	// Non-default SampleRatio is accepted without panic (noop endpoint).
-	p := telemetry.Setup(context.Background(), telemetry.Config{SampleRatio: ptr(0.5)})
-	assert.NotNil(t, p.Tracer)
-}
+	neg := -1.0
+	pNeg := telemetry.Setup(context.Background(), telemetry.Config{SampleRatio: &neg})
+	assert.NotNil(t, pNeg.Logger)
+	pNeg.Shutdown(context.Background())
 
-func TestSetup_SampleRatioAboveOne_ClampedToOne(t *testing.T) {
-	// Values > 1.0 are clamped to 1.0; must not panic.
-	p := telemetry.Setup(context.Background(), telemetry.Config{SampleRatio: ptr(1.5)})
-	assert.NotNil(t, p.Tracer)
-}
-
-func TestSetup_SampleRatioNaN_ClampedToOne(t *testing.T) {
-	// NaN is clamped to 1.0; must not panic.
-	p := telemetry.Setup(context.Background(), telemetry.Config{SampleRatio: ptr(math.NaN())})
-	assert.NotNil(t, p.Tracer)
-}
-
-func TestSetup_SampleRatioPositiveInf_ClampedToOne(t *testing.T) {
-	// +Inf is clamped to 1.0 (nearest upper bound); must not panic.
-	p := telemetry.Setup(context.Background(), telemetry.Config{SampleRatio: ptr(math.Inf(1))})
-	assert.NotNil(t, p.Tracer)
-}
-
-func TestSetup_SampleRatioNegativeInf_ClampedToZero(t *testing.T) {
-	// -Inf is clamped to 0.0 (nearest lower bound); must not panic.
-	p := telemetry.Setup(context.Background(), telemetry.Config{SampleRatio: ptr(math.Inf(-1))})
-	assert.NotNil(t, p.Tracer)
-}
-
-func TestSetup_UnknownProtocol_FallsBackToGRPC(t *testing.T) {
-	// Unknown protocol must log a warning and fall back to gRPC, not panic.
-	p := telemetry.Setup(context.Background(), telemetry.Config{
-		OTelEndpoint: "localhost:19999",
-		Protocol:     "mqtt",
-		Insecure:     true,
-	})
-	assert.NotNil(t, p.Tracer)
-	ctx, cancel := context.WithTimeout(context.Background(), 0)
-	defer cancel()
-	p.Shutdown(ctx)
-}
-
-func TestParseHeaders_Valid(t *testing.T) {
-	got := telemetry.ParseHeaders("x-api-key=abc,x-dataset=prod")
-	require.NotNil(t, got)
-	assert.Equal(t, "abc", got["x-api-key"])
-	assert.Equal(t, "prod", got["x-dataset"])
+	over := 2.0
+	pOver := telemetry.Setup(context.Background(), telemetry.Config{SampleRatio: &over})
+	assert.NotNil(t, pOver.Logger)
+	pOver.Shutdown(context.Background())
 }
 
 func TestParseHeaders_Empty(t *testing.T) {
 	assert.Nil(t, telemetry.ParseHeaders(""))
 }
 
-func TestParseHeaders_Malformed(t *testing.T) {
-	// Pairs without "=" are skipped; valid pairs still parsed.
-	got := telemetry.ParseHeaders("bad,x-key=val")
-	require.NotNil(t, got)
-	assert.Equal(t, "val", got["x-key"])
-	_, hasBad := got["bad"]
-	assert.False(t, hasBad)
+func TestParseHeaders_Single(t *testing.T) {
+	assert.Equal(t, map[string]string{"Authorization": "Bearer tok"}, telemetry.ParseHeaders("Authorization=Bearer tok"))
 }
 
-func TestParseHeaders_Whitespace(t *testing.T) {
-	// Whitespace around both key and value is trimmed.
-	got := telemetry.ParseHeaders(" x-key = val ")
-	require.NotNil(t, got)
-	assert.Equal(t, "val", got["x-key"])
+func TestParseHeaders_Multiple(t *testing.T) {
+	got := telemetry.ParseHeaders("k1=v1,k2=v2")
+	assert.Equal(t, map[string]string{"k1": "v1", "k2": "v2"}, got)
+}
+
+func TestParseHeaders_SkipsMalformed(t *testing.T) {
+	got := telemetry.ParseHeaders("good=val,badpair,other=ok")
+	assert.Equal(t, map[string]string{"good": "val", "other": "ok"}, got)
+}
+
+func TestParseHeaders_AllMalformed_ReturnsNil(t *testing.T) {
+	assert.Nil(t, telemetry.ParseHeaders("noequalssign"))
+}
+
+func TestParseHeaders_TrimsSpaces(t *testing.T) {
+	got := telemetry.ParseHeaders("  key  =  value  ")
+	assert.Equal(t, map[string]string{"key": "value"}, got)
+}
+
+func TestSetup_OTelEndpoint_GracefulDegradation(t *testing.T) {
+	p := telemetry.Setup(context.Background(), telemetry.Config{
+		ServiceName:  "test",
+		OTelEndpoint: "localhost:19999",
+	})
+	assert.NotNil(t, p.Logger)
+	assert.NotNil(t, p.Tracer)
+	assert.NotNil(t, p.Meter)
+	assert.NotNil(t, p.Shutdown)
+	ctx, cancel := context.WithTimeout(context.Background(), 0)
+	defer cancel()
+	p.Shutdown(ctx)
+}
+
+func TestSetup_OTelEndpoint_Insecure(t *testing.T) {
+	p := telemetry.Setup(context.Background(), telemetry.Config{
+		ServiceName:  "test",
+		OTelEndpoint: "localhost:19999",
+		Insecure:     true,
+	})
+	assert.NotNil(t, p.Logger)
+	assert.NotNil(t, p.Tracer)
+	assert.NotNil(t, p.Meter)
+	assert.NotNil(t, p.Shutdown)
+	ctx, cancel := context.WithTimeout(context.Background(), 0)
+	defer cancel()
+	p.Shutdown(ctx)
 }

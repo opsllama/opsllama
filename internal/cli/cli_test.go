@@ -23,17 +23,13 @@ import (
 	"github.com/devops-thiago/opsllama/internal/cli"
 )
 
-// TestRootCmd_UsesPositionalArg verifies the root command uses a positional arg
-// (not a subcommand) and accepts exactly one argument.
 func TestRootCmd_UsesPositionalArg(t *testing.T) {
 	root := cli.NewRootCmd()
 
-	// The command should accept exactly one positional arg; no subcommands.
 	assert.Equal(t, "opsllama <task>", root.Use)
 	assert.Equal(t, 0, len(root.Commands()), "root should have no subcommands")
 }
 
-// TestRootCmd_DefaultFlags verifies critical flag defaults.
 func TestRootCmd_DefaultFlags(t *testing.T) {
 	root := cli.NewRootCmd()
 	f := root.Flags()
@@ -45,9 +41,20 @@ func TestRootCmd_DefaultFlags(t *testing.T) {
 	logFmt, err := f.GetString("log-format")
 	require.NoError(t, err)
 	assert.Equal(t, "json", logFmt, "--log-format must default to json")
+
+	logLevel, err := f.GetString("log-level")
+	require.NoError(t, err)
+	assert.Equal(t, "info", logLevel, "--log-level must default to info")
+
+	logFile, err := f.GetString("log-file")
+	require.NoError(t, err)
+	assert.Equal(t, "", logFile, "--log-file must default to empty")
+
+	logBodies, err := f.GetBool("log-tool-bodies")
+	require.NoError(t, err)
+	assert.False(t, logBodies, "--log-tool-bodies must default to false")
 }
 
-// TestRootCmd_HasRequiredFlags verifies the expected flags are registered.
 func TestRootCmd_HasRequiredFlags(t *testing.T) {
 	root := cli.NewRootCmd()
 	f := root.Flags()
@@ -56,8 +63,8 @@ func TestRootCmd_HasRequiredFlags(t *testing.T) {
 		"model", "ollama-host", "enable-thinking",
 		"cluster", "region", "profile", "kubeconfig", "context", "namespace",
 		"enable-rollout-restart",
-		"json", "audit-file", "log-format", "otel-endpoint", "otel-insecure",
-		"otel-protocol", "otel-headers", "otel-sample-ratio",
+		"json", "audit-file", "log-format", "log-level", "log-file", "log-tool-bodies",
+		"otel-endpoint", "otel-insecure", "otel-protocol", "otel-headers", "otel-sample-ratio",
 		"max-iterations", "max-tool-calls", "max-repeated-calls", "max-duration",
 		"max-tool-bytes", "max-context-tokens",
 	}

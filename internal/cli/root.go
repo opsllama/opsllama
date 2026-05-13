@@ -45,7 +45,6 @@ import (
 )
 
 // NewRootCmd builds the root command.
-// Usage: opsllama "<task>" [flags]
 func NewRootCmd() *cobra.Command {
 	v := viper.New()
 	config.SetDefaults(v)
@@ -84,8 +83,6 @@ Example:
 	return root
 }
 
-// registerFlags wires every CLI flag onto the root command.
-// Extracted from NewRootCmd so the latter stays focused on cobra wiring.
 func registerFlags(root *cobra.Command) {
 	f := root.Flags()
 
@@ -109,6 +106,9 @@ func registerFlags(root *cobra.Command) {
 	f.Bool("json", false, "Output final report as JSON")
 	f.String("audit-file", "", "Optional JSONL audit file path (also written to stderr)")
 	f.String("log-format", "json", "Log format: json or text")
+	f.String("log-level", "info", "Log verbosity: debug, info, warn, error")
+	f.String("log-file", "", "Duplicate stderr logs to this file")
+	f.Bool("log-tool-bodies", false, "Log raw tool arguments and results at debug level")
 
 	f.String("otel-endpoint", "", "OTLP endpoint for traces and metrics (e.g. localhost:4317 for gRPC, localhost:4318 for HTTP)")
 	f.Bool("otel-insecure", false, "Disable TLS for the OTLP connection (for local/dev collectors)")
@@ -140,6 +140,8 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 	sampleRatio := v.GetFloat64("otel-sample-ratio")
 	tel := telemetry.Setup(ctx, telemetry.Config{
 		LogFormat:    cfg.LogFormat,
+		LogLevel:     cfg.LogLevel,
+		LogFile:      cfg.LogFile,
 		OTelEndpoint: v.GetString("otel-endpoint"),
 		Insecure:     v.GetBool("otel-insecure"),
 		Protocol:     v.GetString("otel-protocol"),
@@ -183,6 +185,7 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 		JSONOutput:     cfg.JSONOutput,
 		Out:            cmd.OutOrStdout(),
 		EnableThinking: cfg.EnableThinking,
+		LogToolBodies:  cfg.LogToolBodies,
 		RunID:          runID,
 		Logger:         logger,
 	}
@@ -202,8 +205,6 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 	return nil
 }
 
-// newOllamaClient initialises the Ollama HTTP client and runs both server-
-// reachability and tool-capability preflights.
 func newOllamaClient(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*ollama.Client, error) {
 	c, err := ollama.New(cfg.Model, ollama.Options{EnableThinkingAllTurns: cfg.EnableThinking})
 	if err != nil {
@@ -220,8 +221,6 @@ func newOllamaClient(ctx context.Context, cfg *config.Config, logger *slog.Logge
 	return c, nil
 }
 
-// buildToolRegistry wires every diagnostic tool the agent can call. Recovery
-// tools (k8s_rollout_restart and friends) are gated by --enable-rollout-restart.
 func buildToolRegistry(cfg *config.Config, logger *slog.Logger) *tools.Registry {
 	reg := tools.NewRegistry()
 	reg.Register(preflight.Tool{})
@@ -247,14 +246,13 @@ func buildToolRegistry(cfg *config.Config, logger *slog.Logger) *tools.Registry 
 	return reg
 }
 
-// buildDeps constructs the dependency bundle handed to every tool's Execute.
 func buildDeps(
 	cfg *config.Config, runID string,
 	kubeClients *clients.KubeClients, awsClients *clients.AWSClients,
 	auditWriter audit.Emitter, tel telemetry.Providers,
 	logger *slog.Logger,
 ) tools.Deps {
-	_ = logger // tel.Logger is the canonical run-scoped logger; arg kept for symmetry.
+	_ = logger
 	breakers := guard.NewBreakers()
 	state := &tools.ToolState{}
 	return tools.Deps{

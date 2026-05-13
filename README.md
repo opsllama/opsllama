@@ -273,6 +273,9 @@ comfortable with the agent autonomously restarting workloads.
 | `--json` | `OPSLLAMA_JSON` | `false` |
 | `--audit-file` | `OPSLLAMA_AUDIT_FILE` | — |
 | `--log-format` | `OPSLLAMA_LOG_FORMAT` | `json` |
+| `--log-level` | `OPSLLAMA_LOG_LEVEL` | `info` |
+| `--log-file` | `OPSLLAMA_LOG_FILE` | — |
+| `--log-tool-bodies` | `OPSLLAMA_LOG_TOOL_BODIES` | `false` |
 
 ### Run budgets
 

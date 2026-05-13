@@ -33,8 +33,6 @@ linters-settings:
   goimports:
     local-prefixes: github.com/devops-thiago/opsllama
 
-  # Deny os/exec and syscall execution helpers inside tool and agent packages.
-  # All external interactions must go through mapped Go SDK clients.
   forbidigo:
     forbid:
       - pattern: "^os/exec"
@@ -50,9 +48,6 @@ issues:
   max-issues-per-linter: 0
   max-same-issues: 0
   exclude-rules:
-    # forbidigo restrictions apply only to the tool and agent packages where
-    # arbitrary exec calls would bypass the safety model. Other packages
-    # (CLI bootstrap, scripts, test helpers) may use os/exec legitimately.
     - path-except: "internal/(tools|agent)/"
       linters:
         - forbidigo

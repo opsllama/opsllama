@@ -41,27 +41,20 @@ type RunConfig struct {
 	SystemPrompt   string
 	Budget         guard.BudgetConfig
 	JSONOutput     bool
-	Out            io.Writer // human output; defaults to os.Stdout
+	Out            io.Writer
 	EnableThinking bool
+	LogToolBodies  bool
 	RunID          string
 	Logger         *slog.Logger
 }
 
-// runState holds the mutable per-loop bookkeeping for a single Run() call.
-// Bundled into a struct so the iteration helpers can be method-receivers
-// without long parameter lists.
 type runState struct {
 	msgs  []ollamaapi.Message
 	scope Scope
 
-	// Two independent retry budgets for the two distinct final_report
-	// failure modes, so a model that hits one still gets a retry on the other.
-	finalNotAloneRetried bool // final_report was not the only call in the turn
-	finalSchemaRetried   bool // final_report had a schema-invalid payload
-
-	// needsFinalTurn signals that the NEXT model call should have
-	// isFinalTurn=true so thinking is enabled for the synthesis turn.
-	needsFinalTurn bool
+	finalNotAloneRetried bool
+	finalSchemaRetried   bool
+	needsFinalTurn       bool
 }
 
 // Run executes the bounded SRE agent loop and returns the final report.
@@ -101,12 +94,6 @@ func Run(
 	}
 }
 
-// iterate runs one cycle of the agent loop.
-//
-// Return semantics:
-//   - (report, true,  nil) → terminate the run with this report
-//   - (zero,   true,  err) → terminate the run with this error (caller-visible)
-//   - (zero,   false, nil) → continue the loop (state has been updated)
 func (s *runState) iterate(
 	ctx context.Context,
 	cfg RunConfig,
@@ -150,8 +137,6 @@ func (s *runState) iterate(
 	return FinalReport{}, false, nil
 }
 
-// checkPreCallBudget enforces wall-clock and iteration limits before each
-// model call. Returns (forceReport, true) when the budget is exhausted.
 func (s *runState) checkPreCallBudget(budget *guard.Budget) (FinalReport, bool) {
 	if err := budget.CheckWallClock(); err != nil {
 		return forceReport(StatusBudgetExhausted, err.Error(), s.scope), true
@@ -162,12 +147,6 @@ func (s *runState) checkPreCallBudget(budget *guard.Budget) (FinalReport, bool) 
 	return FinalReport{}, false
 }
 
-// callModel issues one chat turn and accounts for tokens.
-//
-// Return semantics:
-//   - (turn, nil,         nil) → continue normally
-//   - (zero, *report,     nil) → terminal report (e.g. blocked / budget exhausted)
-//   - (zero, nil,         err) → propagate ctx error to caller
 func (s *runState) callModel(
 	ctx context.Context,
 	client *ollama.Client,
@@ -202,11 +181,6 @@ func (s *runState) callModel(
 	return turn, nil, nil
 }
 
-// appendNudgeForFinalReport handles the case where the model returned a
-// plain text answer instead of calling any tool.
-// If no iterations remain after this turn (i.e. this is the last one), it
-// synthesises a forced report immediately rather than wasting the turn on a
-// nudge that can never be honoured.
 func (s *runState) appendNudgeForFinalReport(
 	ctx context.Context, turn ollama.TurnResult, budget *guard.Budget, logger *slog.Logger,
 ) (FinalReport, bool) {
@@ -229,7 +203,6 @@ func (s *runState) appendNudgeForFinalReport(
 	return FinalReport{}, false
 }
 
-// hasFinalReportCall reports whether any tool call in the turn is final_report.
 func hasFinalReportCall(calls []ollamaapi.ToolCall) bool {
 	for _, tc := range calls {
 		if tc.Function.Name == finalReportTool {
@@ -239,13 +212,6 @@ func hasFinalReportCall(calls []ollamaapi.ToolCall) bool {
 	return false
 }
 
-// handleFinalReport validates the model's final_report call, applying the two
-// retry budgets (must-be-alone, schema-valid) and merging loop-scope into the
-// returned report.
-//
-// Return semantics:
-//   - (report, true)  → terminal report to return from Run()
-//   - (zero,   false) → retry: state has been updated, continue the loop
 func (s *runState) handleFinalReport(
 	ctx context.Context, turn ollama.TurnResult, budget *guard.Budget, logger *slog.Logger,
 ) (FinalReport, bool) {
@@ -270,9 +236,6 @@ func (s *runState) handleFinalReport(
 	return report, true
 }
 
-// retryFinalNotAlone handles the "final_report was sent with sibling tool
-// calls" failure mode. Returns (report, true) to force-close on the second
-// occurrence; otherwise queues a retry message and returns (zero, false).
 func (s *runState) retryFinalNotAlone(
 	ctx context.Context, turn ollama.TurnResult, budget *guard.Budget, logger *slog.Logger,
 ) (FinalReport, bool) {
@@ -292,9 +255,6 @@ func (s *runState) retryFinalNotAlone(
 	return FinalReport{}, false
 }
 
-// retryFinalSchema handles the "final_report payload didn't validate" failure
-// mode. Returns (report, true) to force-close on the second occurrence;
-// otherwise queues a retry message and returns (zero, false).
 func (s *runState) retryFinalSchema(
 	ctx context.Context, turn ollama.TurnResult, vErr error, budget *guard.Budget, logger *slog.Logger,
 ) (FinalReport, bool) {
@@ -315,9 +275,6 @@ func (s *runState) retryFinalSchema(
 	return FinalReport{}, false
 }
 
-// mergeScopeIntoReport fills empty scope fields in the model's report from the
-// loop's preflight-derived scope. Boolean availability fields are upgraded
-// (loop=true overrides report=false) but never downgraded.
 func (s *runState) mergeScopeIntoReport(report *FinalReport) {
 	if report.Scope.Cluster == "" {
 		report.Scope.Cluster = s.scope.Cluster
@@ -336,13 +293,6 @@ func (s *runState) mergeScopeIntoReport(report *FinalReport) {
 	}
 }
 
-// executeToolBatch runs every tool call in the turn sequentially, applying
-// the per-call breaker, byte accounting, scope updates, and audit logging.
-//
-// Return semantics:
-//   - (report, true,  nil) → terminal (budget exhausted, etc.)
-//   - (zero,   true,  err) → propagate ctx error
-//   - (zero,   false, nil) → continue the loop (state mutated)
 func (s *runState) executeToolBatch(
 	ctx context.Context,
 	turn ollama.TurnResult,
@@ -367,12 +317,6 @@ func (s *runState) executeToolBatch(
 	return FinalReport{}, false, nil
 }
 
-// runOneToolCall dispatches and post-processes a single tool call.
-//
-// Return semantics:
-//   - (env, nil,      nil) → success, append to toolResults
-//   - (zero, *report, nil) → terminal (budget exhausted)
-//   - (zero, nil,     err) → propagate ctx error
 func (s *runState) runOneToolCall(
 	ctx context.Context,
 	tc ollamaapi.ToolCall,
@@ -388,9 +332,23 @@ func (s *runState) runOneToolCall(
 	}
 
 	rawArgs := rawArgsFor(tc)
+	if cfg.LogToolBodies && logger.Enabled(ctx, slog.LevelDebug) {
+		logger.DebugContext(ctx, "tool input",
+			"tool_name", tc.Function.Name,
+			"args", truncateLogBody(tools.ScrubRedact(string(rawArgs))),
+		)
+	}
 	env, execErr := executeTool(ctx, tc.Function.Name, rawArgs, reg, deps)
 	if execErr != nil {
 		return tools.Envelope{}, nil, execErr
+	}
+	if cfg.LogToolBodies && logger.Enabled(ctx, slog.LevelDebug) {
+		logger.DebugContext(ctx, "tool output",
+			"tool_name", tc.Function.Name,
+			"outcome", env.Outcome,
+			"summary", tools.ScrubRedact(env.Summary),
+			"data", truncateLogBody(tools.ScrubRedact(string(env.Data))),
+		)
 	}
 
 	env = applyRepeatedCallBreaker(env, tc, rawArgs, cfg, deps, budget)
@@ -414,9 +372,6 @@ func (s *runState) runOneToolCall(
 	return env, nil, nil
 }
 
-// applyRepeatedCallBreaker swaps the envelope for a synthetic
-// OutcomeBreakerOpen one when the same call+outcome has been seen too often.
-// Pure function so the breaker logic is independently testable.
 func applyRepeatedCallBreaker(
 	env tools.Envelope, tc ollamaapi.ToolCall, rawArgs json.RawMessage,
 	cfg RunConfig, deps tools.Deps, budget *guard.Budget,
@@ -436,9 +391,6 @@ func applyRepeatedCallBreaker(
 	}
 }
 
-// updateScopeFromTool mutates s.scope based on the most-recent tool result:
-// target_preflight populates the canonical scope, and any successful log tool
-// flips LogsAvailable=true.
 func (s *runState) updateScopeFromTool(tc ollamaapi.ToolCall, env tools.Envelope) {
 	if tc.Function.Name == targetPreflightTool && env.Outcome == tools.OutcomeOK && env.Data != nil {
 		var pr preflight.Result
@@ -459,12 +411,6 @@ func (s *runState) updateScopeFromTool(tc ollamaapi.ToolCall, env tools.Envelope
 	}
 }
 
-// executeTool dispatches a single tool call and returns its Envelope.
-// Validate errors and unknown tool names become Envelope results so the
-// model can self-correct rather than crashing the loop.
-// context.Canceled is returned as an error so the loop can bail immediately.
-// Panics inside t.Validate and t.Execute are caught and converted to OutcomeError
-// envelopes; panics in harness code (registry lookup, nil checks) propagate normally.
 func executeTool(ctx context.Context, name string, raw json.RawMessage, reg *tools.Registry, deps tools.Deps) (tools.Envelope, error) {
 	t, ok := reg.Lookup(name)
 	if !ok {
@@ -499,7 +445,6 @@ func executeTool(ctx context.Context, name string, raw json.RawMessage, reg *too
 	if failEnv != nil {
 		return *failEnv, nil
 	}
-	// programming error: Validate returned (nil, nil)
 	if parsed == nil {
 		return tools.Envelope{
 			Outcome:   tools.OutcomeError,
@@ -527,17 +472,10 @@ func executeTool(ctx context.Context, name string, raw json.RawMessage, reg *too
 	return env, nil
 }
 
-// handlePanic converts a recovered panic value into an (Envelope, error) pair.
-// Context errors are re-propagated so the loop can bail; other panics become
-// OutcomeError envelopes. The model-facing message includes only the type of
-// the recovered value; formatted content (which may contain addresses or other
-// internal state) is kept out of the model context and logged instead.
 func handlePanic(ctx context.Context, name string, deps tools.Deps, r any) (tools.Envelope, error) {
 	if rerr, ok := r.(error); ok && (errors.Is(rerr, context.Canceled) || errors.Is(rerr, context.DeadlineExceeded)) {
 		return tools.Envelope{}, rerr
 	}
-	// Also bail if the context was already canceled when the panic fired, regardless
-	// of what the panic value was (it may be a non-error string, integer, etc.).
 	if err := ctx.Err(); err != nil {
 		return tools.Envelope{}, err
 	}
@@ -556,8 +494,6 @@ func handlePanic(ctx context.Context, name string, deps tools.Deps, r any) (tool
 	}, nil
 }
 
-// runeHead returns s truncated to at most n runes, appending "…" if cut.
-// It scans only up to n runes so it avoids allocating a full []rune slice.
 func runeHead(s string, n int) string {
 	count := 0
 	for i := range s {
@@ -569,8 +505,6 @@ func runeHead(s string, n int) string {
 	return s
 }
 
-// safeFormat converts a recovered panic value to a string without itself panicking.
-// If the value's String()/Error() method panics, it falls back to the type name.
 func safeFormat(r any) (s string) {
 	defer func() {
 		if rec := recover(); rec != nil {
@@ -580,8 +514,20 @@ func safeFormat(r any) (s string) {
 	return fmt.Sprintf("%v", r)
 }
 
-// rawArgsFor extracts the raw JSON arguments from a tool call.
 func rawArgsFor(tc ollamaapi.ToolCall) json.RawMessage {
 	b, _ := json.Marshal(tc.Function.Arguments)
 	return json.RawMessage(b)
+}
+
+const maxLogBodyBytes = 4096
+
+func truncateLogBody(s string) string {
+	if len(s) <= maxLogBodyBytes {
+		return s
+	}
+	cut := maxLogBodyBytes
+	for cut > 0 && s[cut]&0xC0 == 0x80 {
+		cut--
+	}
+	return s[:cut] + fmt.Sprintf("…[%d bytes truncated]", len(s)-cut)
 }
