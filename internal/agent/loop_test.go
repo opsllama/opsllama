@@ -383,6 +383,24 @@ func TestLoop_NudgeShortCircuitsWhenBudgetCritical(t *testing.T) {
 	assert.Contains(t, report.Summary, "investigated")
 }
 
+// TestLoop_NudgeShortCircuitsEmptyContent — when the model returns an empty
+// plain-text turn on the last iteration, the fallback summary is used.
+func TestLoop_NudgeShortCircuitsEmptyContent(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(agent.FinalReportTool{})
+
+	budget := guard.DefaultBudget()
+	budget.MaxIterations = 1
+
+	report, err := runLoop(t, []testutil.OllamaTurn{
+		{Content: ""}, // empty content → fallback summary
+	}, reg, buildDeps(), budget)
+
+	require.NoError(t, err)
+	assert.Equal(t, agent.StatusBudgetExhausted, report.Status)
+	assert.Equal(t, "Budget exhausted before final_report was called.", report.Summary)
+}
+
 // TestLoop_NudgeFiresWhenBudgetNonCritical — when iterations are still available
 // the nudge path runs normally and the model can comply on the next turn.
 func TestLoop_NudgeFiresWhenBudgetNonCritical(t *testing.T) {
