@@ -15,7 +15,7 @@ permissions:
 jobs:
   analyze:
     name: codeql
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v6
 
