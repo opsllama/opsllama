@@ -295,15 +295,26 @@ specific need (e.g. `--max-duration 30m` for very large namespaces).
 
 | Flag | Env | Default | Description |
 |------|-----|---------|-------------|
-| `--otel-endpoint` | `OPSLLAMA_OTEL_ENDPOINT` | — | OTLP gRPC endpoint (e.g. `localhost:4317`) |
-| `--otel-insecure` | `OPSLLAMA_OTEL_INSECURE` | `false` | Disable TLS for the OTLP gRPC connection |
+| `--otel-endpoint` | `OPSLLAMA_OTEL_ENDPOINT` | — | OTLP endpoint (e.g. `localhost:4317` for gRPC, `localhost:4318` for HTTP) |
+| `--otel-insecure` | `OPSLLAMA_OTEL_INSECURE` | `false` | Disable TLS for the OTLP connection |
+| `--otel-protocol` | `OPSLLAMA_OTEL_PROTOCOL` | `grpc` | OTLP wire protocol: `grpc` or `http/protobuf` |
+| `--otel-headers` | `OPSLLAMA_OTEL_HEADERS` | — | Comma-separated `key=value` headers sent with every OTLP request (e.g. vendor API keys) |
+| `--otel-sample-ratio` | `OPSLLAMA_OTEL_SAMPLE_RATIO` | `1.0` | Fraction of traces to sample (`0.0` = never, `1.0` = always) |
 
-Telemetry is **off by default**. Set `--otel-endpoint` to an OTLP gRPC endpoint
-(e.g. `localhost:4317`) to enable traces and metrics. A local OpenTelemetry Collector,
-Grafana Alloy, or any OTLP-compatible backend works.
+Telemetry is **off by default**. Set `--otel-endpoint` to enable traces and metrics. A local
+OpenTelemetry Collector, Grafana Alloy, or any OTLP-compatible backend works.
 
-By default the exporter uses TLS. Pass `--otel-insecure` for local/dev collectors
-(e.g. a localhost Collector) that do not require TLS.
+Use `--otel-protocol grpc` (default, port 4317) or `--otel-protocol http/protobuf` (port 4318)
+depending on your collector's configured receiver. Pass `--otel-insecure` for local/dev
+collectors that do not require TLS.
+
+Pass `--otel-headers` to authenticate with hosted OTLP backends:
+
+```bash
+opsllama "why is checkout-api down?" \
+  --otel-endpoint api.honeycomb.io:443 \
+  --otel-headers "x-honeycomb-team=YOUR_API_KEY,x-honeycomb-dataset=opsllama"
+```
 
 The OTel trace and metric providers are initialised at startup and flushed on exit.
 
