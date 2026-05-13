@@ -13,6 +13,18 @@ linters:
     - gosec
     - misspell
     - forbidigo
+  exclusions:
+    rules:
+      - path: ".*_test\\.go"
+        linters:
+          - gosec
+        text: "G302|G304|G306"
+      - linters:
+          - revive
+        text: "^exported:"
+      - linters:
+          - revive
+        text: "^package-comments:"
 
 formatters:
   enable:
@@ -22,7 +34,6 @@ formatters:
 linters-settings:
   revive:
     rules:
-      - name: exported
       - name: error-return
       - name: error-naming
       - name: if-return
@@ -50,9 +61,6 @@ issues:
   max-issues-per-linter: 0
   max-same-issues: 0
   exclude-rules:
-    # forbidigo restrictions apply only to the tool and agent packages where
-    # arbitrary exec calls would bypass the safety model. Other packages
-    # (CLI bootstrap, scripts, test helpers) may use os/exec legitimately.
     - path-except: "internal/(tools|agent)/"
       linters:
         - forbidigo

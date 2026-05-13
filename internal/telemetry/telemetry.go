@@ -12,14 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Package telemetry initialises the slog handler stack and OpenTelemetry
-// providers for a run. All setup errors are logged once and never abort the
-// main process — a degraded run with no telemetry is strictly better than a
-// run that fails to start.
 package telemetry
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"log/slog"
 	"math"
 	"os"
@@ -40,35 +38,19 @@ import (
 	"github.com/devops-thiago/opsllama/internal/build"
 )
 
-// Config controls telemetry initialisation.
 type Config struct {
-	// ServiceName is the OTel service.name resource attribute.
-	ServiceName string
-	// ServiceVersion is the OTel service.version attribute.
+	ServiceName    string
 	ServiceVersion string
-	// LogFormat is "json" (default) or "text".
-	LogFormat string
-	// OTelEndpoint is the OTLP endpoint (e.g. "localhost:4317" for gRPC or
-	// "localhost:4318" for http/protobuf). If empty, OTel exporters are
-	// replaced with no-op providers.
-	OTelEndpoint string
-	// Insecure disables TLS for the OTLP connection.
-	// Set true for local/dev collectors; leave false (default) for production.
-	Insecure bool
-	// Protocol selects the OTLP wire protocol: "grpc" (default) or "http/protobuf".
-	Protocol string
-	// Headers are additional key/value pairs sent with every OTLP request,
-	// useful for vendor API keys (e.g. Honeycomb, Grafana Cloud).
-	Headers map[string]string
-	// SampleRatio is the fraction of traces to sample.
-	// nil → default (1.0, always sample).
-	// Non-nil values are clamped to [0, 1] by withDefaults:
-	//   NaN / +Inf / > 1  → 1.0 (always sample)
-	//   -Inf / < 0        → 0.0 (never sample)
-	SampleRatio *float64
+	LogFormat      string
+	LogLevel       string
+	LogFile        string
+	OTelEndpoint   string
+	Insecure       bool
+	Protocol       string
+	Headers        map[string]string
+	SampleRatio    *float64
 }
 
-// Providers holds the initialised telemetry providers.
 type Providers struct {
 	Logger   *slog.Logger
 	Tracer   trace.Tracer
@@ -76,16 +58,19 @@ type Providers struct {
 	Shutdown func(ctx context.Context)
 }
 
-// Setup initialises the slog handler and, if OTelEndpoint is non-empty,
-// the OTel SDK providers. It never returns an error; failures are logged
-// to stderr and a noop provider is substituted.
 func Setup(ctx context.Context, cfg Config) Providers {
 	cfg = cfg.withDefaults()
-	logger := newLogger(cfg.LogFormat)
+	logger, logCleanup := newLogger(cfg)
 	res := buildResource(ctx, cfg, logger)
 
 	if cfg.OTelEndpoint == "" {
-		return noopProviders(cfg.ServiceName, logger)
+		p := noopProviders(cfg.ServiceName, logger)
+		origShutdown := p.Shutdown
+		p.Shutdown = func(ctx context.Context) {
+			defer logCleanup()
+			origShutdown(ctx)
+		}
+		return p
 	}
 
 	if cfg.Protocol != "grpc" && cfg.Protocol != "http/protobuf" {
@@ -100,15 +85,16 @@ func Setup(ctx context.Context, cfg Config) Providers {
 	shutdowns = append(shutdowns, metricShutdown...)
 
 	return Providers{
-		Logger:   logger,
-		Tracer:   tp.Tracer(cfg.ServiceName),
-		Meter:    mp.Meter(cfg.ServiceName),
-		Shutdown: makeShutdown(shutdowns, logger),
+		Logger: logger,
+		Tracer: tp.Tracer(cfg.ServiceName),
+		Meter:  mp.Meter(cfg.ServiceName),
+		Shutdown: func(ctx context.Context) {
+			defer logCleanup()
+			makeShutdown(shutdowns, logger)(ctx)
+		},
 	}
 }
 
-// withDefaults fills empty fields with sensible defaults so call sites can
-// pass a partial Config.
 func (c Config) withDefaults() Config {
 	if c.ServiceName == "" {
 		c.ServiceName = "opsllama"
@@ -119,15 +105,10 @@ func (c Config) withDefaults() Config {
 	if c.Protocol == "" {
 		c.Protocol = "grpc"
 	}
-	// nil = unset → default to 1.0 (always sample).
 	if c.SampleRatio == nil {
 		one := 1.0
 		c.SampleRatio = &one
 	}
-	// Clamp non-finite and out-of-range values to the nearest bound in [0, 1]:
-	//   NaN or +Inf → 1.0 (upper bound / always sample)
-	//   -Inf or < 0 → 0.0 (lower bound / never sample)
-	//   > 1         → 1.0
 	r := *c.SampleRatio
 	switch {
 	case math.IsNaN(r) || math.IsInf(r, 1) || r > 1:
@@ -139,22 +120,74 @@ func (c Config) withDefaults() Config {
 	return c
 }
 
-// newLogger creates the slog logger and installs it as the default handler.
-func newLogger(format string) *slog.Logger {
-	opts := &slog.HandlerOptions{Level: slog.LevelInfo}
+func newLogger(cfg Config) (*slog.Logger, func()) {
+	var lvl slog.Level
+	var unknownLevel string
+	switch strings.ToLower(cfg.LogLevel) {
+	case "", "info":
+		lvl = slog.LevelInfo
+	case "debug":
+		lvl = slog.LevelDebug
+	case "warn":
+		lvl = slog.LevelWarn
+	case "error":
+		lvl = slog.LevelError
+	default:
+		lvl = slog.LevelInfo
+		unknownLevel = cfg.LogLevel
+	}
+
+	opts := &slog.HandlerOptions{Level: lvl}
+
+	var w io.Writer = os.Stderr
+	prev := slog.Default()
+	cleanup := func() { slog.SetDefault(prev) }
+	var fileOpenErr, chmodErr error
+	if cfg.LogFile != "" {
+		if fi, err := os.Lstat(cfg.LogFile); err == nil {
+			if fi.Mode()&os.ModeSymlink != 0 {
+				fileOpenErr = fmt.Errorf("log file path is a symlink; use a regular file path")
+			} else if !fi.Mode().IsRegular() {
+				fileOpenErr = fmt.Errorf("log file path is not a regular file")
+			}
+		}
+		if fileOpenErr == nil {
+			f, err := os.OpenFile(cfg.LogFile, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+			if err == nil {
+				chmodErr = f.Chmod(0o600)
+				w = io.MultiWriter(os.Stderr, f)
+				cleanup = func() {
+					slog.SetDefault(prev)
+					_ = f.Close()
+				}
+			} else {
+				fileOpenErr = err
+			}
+		}
+	}
+
 	var handler slog.Handler
-	if format == "text" {
-		handler = slog.NewTextHandler(os.Stderr, opts)
+	if strings.ToLower(cfg.LogFormat) == "text" {
+		handler = slog.NewTextHandler(w, opts)
 	} else {
-		handler = slog.NewJSONHandler(os.Stderr, opts)
+		handler = slog.NewJSONHandler(w, opts)
 	}
 	logger := slog.New(handler)
 	slog.SetDefault(logger)
-	return logger
+	if fileOpenErr != nil {
+		logger.Error("log-file: failed to open; logging to stderr only",
+			"path", cfg.LogFile, "error", fileOpenErr)
+	}
+	if chmodErr != nil {
+		logger.Warn("log-file: chmod 0600 failed; file may have broader permissions",
+			"path", cfg.LogFile, "error", chmodErr)
+	}
+	if unknownLevel != "" {
+		logger.Warn("log-level: unrecognized value; defaulting to info", "value", unknownLevel)
+	}
+	return logger, cleanup
 }
 
-// buildResource returns an OTel resource describing this service. Falls back
-// to the default resource if attribute construction fails.
 func buildResource(ctx context.Context, cfg Config, logger *slog.Logger) *resource.Resource {
 	res, err := resource.New(ctx,
 		resource.WithAttributes(
@@ -169,22 +202,15 @@ func buildResource(ctx context.Context, cfg Config, logger *slog.Logger) *resour
 	return res
 }
 
-// noopProviders returns Providers wired to global no-op tracers/meters,
-// used when OTelEndpoint is empty.
 func noopProviders(serviceName string, logger *slog.Logger) Providers {
 	return Providers{
-		Logger: logger,
-		Tracer: otel.GetTracerProvider().Tracer(serviceName),
-		Meter:  otel.GetMeterProvider().Meter(serviceName),
-		Shutdown: func(_ context.Context) {
-			// No-op: no exporters were started, so there is nothing to flush.
-		},
+		Logger:   logger,
+		Tracer:   otel.GetTracerProvider().Tracer(serviceName),
+		Meter:    otel.GetMeterProvider().Meter(serviceName),
+		Shutdown: func(_ context.Context) {},
 	}
 }
 
-// buildTracerProvider creates an OTLP trace exporter (gRPC or HTTP/protobuf)
-// and wires it into a TracerProvider. On exporter failure, falls back to the
-// global TracerProvider so the rest of the run still gets a valid tracer.
 func buildTracerProvider(
 	ctx context.Context, cfg Config, res *resource.Resource, logger *slog.Logger,
 ) (trace.TracerProvider, []func(context.Context) error) {
@@ -225,7 +251,6 @@ func buildTracerProvider(
 	return sdkTP, []func(context.Context) error{sdkTP.Shutdown}
 }
 
-// buildMeterProvider mirrors buildTracerProvider for metrics.
 func buildMeterProvider(
 	ctx context.Context, cfg Config, res *resource.Resource, logger *slog.Logger,
 ) (metric.MeterProvider, []func(context.Context) error) {
@@ -264,8 +289,6 @@ func buildMeterProvider(
 	return sdkMP, []func(context.Context) error{sdkMP.Shutdown}
 }
 
-// ParseHeaders splits a "key1=val1,key2=val2" string into a map. Malformed
-// pairs (missing "=") are silently skipped. An empty input returns nil.
 func ParseHeaders(raw string) map[string]string {
 	if raw == "" {
 		return nil
@@ -285,8 +308,6 @@ func ParseHeaders(raw string) map[string]string {
 	return out
 }
 
-// makeShutdown returns a function that flushes every registered shutdown,
-// logging (but not aborting on) failures.
 func makeShutdown(shutdowns []func(context.Context) error, logger *slog.Logger) func(context.Context) {
 	return func(ctx context.Context) {
 		for _, fn := range shutdowns {

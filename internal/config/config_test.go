@@ -77,10 +77,7 @@ func TestLoad_InvalidMaxToolCalls(t *testing.T) {
 }
 
 func TestLoad_ZeroBudgetFieldsSubstituteDefaults(t *testing.T) {
-	// When flags default to 0, Load must substitute compiled defaults so
-	// validation does not reject the config and safety limits are not silently disabled.
 	v := viper.New()
-	// Do NOT call SetDefaults — simulate pure CLI with all zeros
 	v.Set("max-iterations", 0)
 	v.Set("max-tool-calls", 0)
 	v.Set("max-repeated-calls", 0)
@@ -128,6 +125,40 @@ func TestLoad_Target(t *testing.T) {
 	assert.Equal(t, "my-cluster", cfg.Cluster)
 	assert.Equal(t, "eu-west-1", cfg.Region)
 	assert.Equal(t, "production", cfg.Namespace)
+}
+
+func TestLoad_LoggingFlags(t *testing.T) {
+	cfg, err := config.Load(newViper())
+	require.NoError(t, err)
+	assert.Equal(t, "info", cfg.LogLevel, "LogLevel must default to info")
+	assert.Equal(t, "", cfg.LogFile, "LogFile must default to empty")
+	assert.False(t, cfg.LogToolBodies, "LogToolBodies must default to false")
+
+	v := newViper()
+	v.Set("log-level", "debug")
+	v.Set("log-file", "/tmp/test.log")
+	v.Set("log-tool-bodies", true)
+	cfg, err = config.Load(v)
+	require.NoError(t, err)
+	assert.Equal(t, "debug", cfg.LogLevel)
+	assert.Equal(t, "/tmp/test.log", cfg.LogFile)
+	assert.True(t, cfg.LogToolBodies)
+}
+
+func TestLoad_InvalidLogLevel(t *testing.T) {
+	v := newViper()
+	v.Set("log-level", "debgu")
+	_, err := config.Load(v)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "log-level")
+}
+
+func TestLoad_InvalidLogFormat(t *testing.T) {
+	v := newViper()
+	v.Set("log-format", "xml")
+	_, err := config.Load(v)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "log-format")
 }
 
 func TestSetDefaults_RegistersAllBudgetFields(t *testing.T) {

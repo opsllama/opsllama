@@ -24,11 +24,8 @@ import (
 	"github.com/devops-thiago/opsllama/internal/guard"
 )
 
-// DefaultModel is the default Ollama model used when no model flag is provided.
 const DefaultModel = "qwen3.6:35b"
 
-// Config holds the full resolved runtime configuration for a run.
-// Precedence: CLI flag → environment variable → config file → compiled default.
 type Config struct {
 	Model          string
 	OllamaHost     string
@@ -43,20 +40,21 @@ type Config struct {
 	Pod          string
 	Selector     string
 
-	Kubeconfig  string // path to kubeconfig file; empty = $HOME/.kube/config
-	KubeContext string // kubeconfig context; empty = current context
+	Kubeconfig  string
+	KubeContext string
 
-	// Capability gates (disabled by default; require explicit opt-in)
 	EnableRolloutRestart bool
 
-	JSONOutput bool
-	AuditFile  string
-	LogFormat  string // "json" (default) or "text"
+	JSONOutput    bool
+	AuditFile     string
+	LogFormat     string
+	LogLevel      string
+	LogFile       string
+	LogToolBodies bool
 
 	Budget guard.BudgetConfig
 }
 
-// Load reads config from viper (which already merges flags → env → file → defaults).
 func Load(v *viper.Viper) (*Config, error) {
 	cfg := &Config{
 		Model:          v.GetString("model"),
@@ -77,9 +75,12 @@ func Load(v *viper.Viper) (*Config, error) {
 
 		EnableRolloutRestart: v.GetBool("enable-rollout-restart"),
 
-		JSONOutput: v.GetBool("json"),
-		AuditFile:  v.GetString("audit-file"),
-		LogFormat:  v.GetString("log-format"),
+		JSONOutput:    v.GetBool("json"),
+		AuditFile:     v.GetString("audit-file"),
+		LogFormat:     v.GetString("log-format"),
+		LogLevel:      v.GetString("log-level"),
+		LogFile:       v.GetString("log-file"),
+		LogToolBodies: v.GetBool("log-tool-bodies"),
 
 		Budget: guard.BudgetConfig{
 			MaxIterations:    v.GetInt("max-iterations"),
@@ -95,9 +96,6 @@ func Load(v *viper.Viper) (*Config, error) {
 		cfg.Model = DefaultModel
 	}
 
-	// CLI flags default to 0 (meaning "not set"); substitute compiled defaults
-	// so config.validate does not reject them and safety limits are not silently
-	// disabled. This applies to every budget field, not just the validated ones.
 	def := guard.DefaultBudget()
 	if cfg.Budget.MaxIterations == 0 {
 		cfg.Budget.MaxIterations = def.MaxIterations
@@ -141,13 +139,22 @@ func (c *Config) validate() error {
 	if c.Budget.MaxContextTokens < 1 {
 		errs = append(errs, "max-context-tokens must be >= 1")
 	}
+	switch strings.ToLower(c.LogLevel) {
+	case "", "debug", "info", "warn", "error":
+	default:
+		errs = append(errs, fmt.Sprintf("log-level must be one of debug, info, warn, error; got %q", c.LogLevel))
+	}
+	switch strings.ToLower(c.LogFormat) {
+	case "", "json", "text":
+	default:
+		errs = append(errs, fmt.Sprintf("log-format must be json or text; got %q", c.LogFormat))
+	}
 	if len(errs) > 0 {
 		return fmt.Errorf("config: %s", strings.Join(errs, "; "))
 	}
 	return nil
 }
 
-// SetDefaults registers viper defaults. Call before binding flags.
 func SetDefaults(v *viper.Viper) {
 	def := guard.DefaultBudget()
 	v.SetDefault("model", DefaultModel)
@@ -158,6 +165,9 @@ func SetDefaults(v *viper.Viper) {
 	v.SetDefault("json", false)
 	v.SetDefault("audit-file", "")
 	v.SetDefault("log-format", "json")
+	v.SetDefault("log-level", "info")
+	v.SetDefault("log-file", "")
+	v.SetDefault("log-tool-bodies", false)
 	v.SetDefault("max-iterations", def.MaxIterations)
 	v.SetDefault("max-tool-calls", def.MaxToolCalls)
 	v.SetDefault("max-repeated-calls", def.MaxRepeatedKey)
