@@ -19,6 +19,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"net/http"
+	"regexp"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	eksTypes "github.com/aws/aws-sdk-go-v2/service/eks/types"
@@ -26,6 +27,7 @@ import (
 	smithyhttp "github.com/aws/smithy-go/transport/http"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 
 	metricsclient "k8s.io/metrics/pkg/client/clientset/versioned"
@@ -146,17 +148,35 @@ func validateKubeconfig(cfg *clientcmdapi.Config) error {
 	return nil
 }
 
+var (
+	// kubeNsRe templates the namespace value in Kubernetes API paths.
+	kubeNsRe = regexp.MustCompile(`(/namespaces/)[^/]+`)
+	// kubeNameRe templates the object name that follows a namespaced resource type.
+	// Pattern: /namespaces/{ns}/{resource}/{name} → replaces {name}.
+	kubeNameRe = regexp.MustCompile(`(/namespaces/[^/]+/[^/]+/)[^/]+`)
+)
+
+// templateKubePath replaces namespace values and object names in Kubernetes API
+// URL paths with placeholders so that span attributes do not leak workload
+// identifiers. Query parameters are never included.
+func templateKubePath(path string) string {
+	path = kubeNsRe.ReplaceAllString(path, "${1}{namespace}")
+	path = kubeNameRe.ReplaceAllString(path, "${1}{name}")
+	return path
+}
+
 // kubeTracingTransport is an http.RoundTripper that emits OTel child spans for
-// each Kubernetes API call. Query parameters are stripped from the recorded URL
-// to avoid leaking label/field selectors that may contain workload names.
+// each Kubernetes API call. Namespace values and object names are replaced with
+// placeholders before being recorded as span attributes, and W3C trace context
+// is propagated to upstream servers via request headers.
 type kubeTracingTransport struct {
 	inner http.RoundTripper
 }
 
 func (t *kubeTracingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	// Record scheme+host+path only; query may contain user-controlled label selectors.
-	safeURL := req.URL.Scheme + "://" + req.URL.Host + req.URL.Path
-	ctx, span := otel.Tracer("opsllama/clients").Start(req.Context(), req.Method+" "+req.URL.Path,
+	safePath := templateKubePath(req.URL.Path)
+	safeURL := req.URL.Scheme + "://" + req.URL.Host + safePath
+	ctx, span := otel.Tracer("opsllama/clients").Start(req.Context(), req.Method+" "+safePath,
 		trace.WithSpanKind(trace.SpanKindClient),
 		trace.WithAttributes(
 			attribute.String("http.method", req.Method),
@@ -165,7 +185,11 @@ func (t *kubeTracingTransport) RoundTrip(req *http.Request) (*http.Response, err
 	)
 	defer span.End()
 
-	resp, err := t.inner.RoundTrip(req.WithContext(ctx))
+	// Propagate trace context to the Kubernetes API server via W3C headers.
+	req = req.Clone(ctx)
+	otel.GetTextMapPropagator().Inject(ctx, propagation.HeaderCarrier(req.Header))
+
+	resp, err := t.inner.RoundTrip(req)
 	if err != nil {
 		span.RecordError(err)
 		return nil, err
