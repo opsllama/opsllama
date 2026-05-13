@@ -22,6 +22,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/eks"
 	eksTypes "github.com/aws/aws-sdk-go-v2/service/eks/types"
+	"go.opentelemetry.io/contrib/instrumentation/github.com/aws/aws-sdk-go-v2/otelaws"
 )
 
 // AWSClients bundles the AWS SDK clients needed for EKS discovery.
@@ -47,6 +48,8 @@ func NewAWSClients(ctx context.Context, profile, region string) (*AWSClients, er
 	if err != nil {
 		return nil, fmt.Errorf("aws: load config: %w", err)
 	}
+
+	otelaws.AppendMiddlewares(&cfg.APIOptions)
 
 	if cfg.Region == "" {
 		return nil, fmt.Errorf("aws: region is required; set --region, AWS_REGION, or configure it in your AWS profile")

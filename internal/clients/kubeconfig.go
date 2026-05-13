@@ -18,11 +18,13 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"net/http"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	eksTypes "github.com/aws/aws-sdk-go-v2/service/eks/types"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
 	metricsclient "k8s.io/metrics/pkg/client/clientset/versioned"
 
@@ -141,6 +143,10 @@ func validateKubeconfig(cfg *clientcmdapi.Config) error {
 }
 
 func buildClients(restCfg *rest.Config) (*KubeClients, error) {
+	restCfg.WrapTransport = func(rt http.RoundTripper) http.RoundTripper {
+		return otelhttp.NewTransport(rt)
+	}
+
 	kube, err := kubernetes.NewForConfig(restCfg)
 	if err != nil {
 		return nil, fmt.Errorf("kube: create clientset: %w", err)
