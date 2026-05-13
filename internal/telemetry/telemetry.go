@@ -382,11 +382,11 @@ func (f fanoutHandler) Enabled(ctx context.Context, l slog.Level) bool {
 
 func (f fanoutHandler) Handle(ctx context.Context, r slog.Record) error {
 	var first error
-	for i, h := range f.hs {
+	for _, h := range f.hs {
 		if !h.Enabled(ctx, r.Level) {
 			continue
 		}
-		if err := h.Handle(ctx, r); err != nil && i == 0 {
+		if err := h.Handle(ctx, r); err != nil && first == nil {
 			first = err
 		}
 	}
