@@ -38,7 +38,7 @@ var (
 	hrGVR = schema.GroupVersionResource{Group: "helm.toolkit.fluxcd.io", Version: "v2", Resource: "helmreleases"}
 )
 
-func makeFluxKsDeps(objs ...runtime.Object) tools.Deps {
+func makeFluxKsDeps(maxItems int, objs ...runtime.Object) tools.Deps {
 	scheme := runtime.NewScheme()
 	scheme.AddKnownTypeWithName(
 		schema.GroupVersionKind{Group: "kustomize.toolkit.fluxcd.io", Version: "v1", Kind: "KustomizationList"},
@@ -50,7 +50,7 @@ func makeFluxKsDeps(objs ...runtime.Object) tools.Deps {
 	)
 	return tools.Deps{
 		Dynamic: dynClient,
-		Limits:  tools.Limits{MaxToolBytes: 1024 * 1024, MaxItems: 100},
+		Limits:  tools.Limits{MaxToolBytes: 1024 * 1024, MaxItems: maxItems},
 	}
 }
 
@@ -143,7 +143,7 @@ func makeHelmRelease(ns, name string, ready bool, suspended bool, chart string) 
 // --- Kustomization tests ---
 
 func TestFluxListKustomizations_HappyPath(t *testing.T) {
-	deps := makeFluxKsDeps(
+	deps := makeFluxKsDeps(100,
 		makeKustomization("flux-system", "infra", true, false, "main/abc123"),
 		makeKustomization("flux-system", "apps", false, true, "main/def456"),
 	)
@@ -170,7 +170,7 @@ func TestFluxListKustomizations_HappyPath(t *testing.T) {
 }
 
 func TestFluxListKustomizations_Empty(t *testing.T) {
-	deps := makeFluxKsDeps()
+	deps := makeFluxKsDeps(100)
 
 	tool := gitops.FluxListKustomizationsTool{}
 	args, _ := tool.Validate([]byte(`{}`))
@@ -205,7 +205,7 @@ func TestFluxListKustomizations_CRDAbsent(t *testing.T) {
 }
 
 func TestFluxListKustomizations_SuspendedFlag(t *testing.T) {
-	deps := makeFluxKsDeps(makeKustomization("flux-system", "paused", false, true, ""))
+	deps := makeFluxKsDeps(100, makeKustomization("flux-system", "paused", false, true, ""))
 
 	tool := gitops.FluxListKustomizationsTool{}
 	args, _ := tool.Validate([]byte(`{"namespace":"flux-system"}`))

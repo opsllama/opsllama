@@ -24,9 +24,6 @@ import (
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/schema"
-
-	dynamicfake "k8s.io/client-go/dynamic/fake"
 
 	"github.com/devops-thiago/opsllama/internal/guard"
 	toolspkg "github.com/devops-thiago/opsllama/internal/tools"
@@ -101,23 +98,6 @@ func makeKustomizationWithStatus(ns, name string, statusObj map[string]any) runt
 	return makeUnstructured(obj)
 }
 
-func makeFluxKsDepsWithLimits(maxItems int, objs ...runtime.Object) toolspkg.Deps {
-	scheme := runtime.NewScheme()
-	scheme.AddKnownTypeWithName(
-		schema.GroupVersionKind{Group: "kustomize.toolkit.fluxcd.io", Version: "v1", Kind: "KustomizationList"},
-		&unstructured.UnstructuredList{},
-	)
-	gvr := schema.GroupVersionResource{Group: "kustomize.toolkit.fluxcd.io", Version: "v1", Resource: "kustomizations"}
-	dynClient := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(scheme,
-		map[schema.GroupVersionResource]string{gvr: "KustomizationList"},
-		objs...,
-	)
-	return toolspkg.Deps{
-		Dynamic: dynClient,
-		Limits:  toolspkg.Limits{MaxToolBytes: 1024 * 1024, MaxItems: maxItems},
-	}
-}
-
 func TestReadyConditionEdgeCases(t *testing.T) {
 	cases := []struct {
 		name      string
@@ -148,7 +128,7 @@ func TestReadyConditionEdgeCases(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			obj := makeKustomizationWithStatus("flux-system", "test-ks", tc.statusObj)
-			deps := makeFluxKsDepsWithLimits(100, obj)
+			deps := makeFluxKsDeps(100, obj)
 
 			tool := gitops.FluxListKustomizationsTool{}
 			args, env := tool.Validate([]byte(`{"namespace":"flux-system"}`))
@@ -196,7 +176,7 @@ func TestConditionMessageEdgeCases(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			obj := makeKustomizationWithStatus("flux-system", "test-ks", tc.statusObj)
-			deps := makeFluxKsDepsWithLimits(100, obj)
+			deps := makeFluxKsDeps(100, obj)
 
 			tool := gitops.FluxListKustomizationsTool{}
 			args, env := tool.Validate([]byte(`{"namespace":"flux-system"}`))
@@ -213,8 +193,6 @@ func TestConditionMessageEdgeCases(t *testing.T) {
 		})
 	}
 }
-
-// --- strField edge cases ---
 
 func TestStrFieldEdgeCases(t *testing.T) {
 	obj := makeUnstructured(map[string]any{
@@ -258,8 +236,6 @@ func TestStrFieldEdgeCases(t *testing.T) {
 	assert.Equal(t, "", apps2[0]["project"])
 }
 
-// --- withKubeBreaker coverage ---
-
 func TestWithKubeBreakerPath(t *testing.T) {
 	obj := makeKustomizationWithStatus("flux-system", "ks1", map[string]any{
 		"conditions": []any{
@@ -267,22 +243,8 @@ func TestWithKubeBreakerPath(t *testing.T) {
 		},
 	})
 
-	scheme := runtime.NewScheme()
-	gvr := schema.GroupVersionResource{Group: "kustomize.toolkit.fluxcd.io", Version: "v1", Resource: "kustomizations"}
-	scheme.AddKnownTypeWithName(
-		schema.GroupVersionKind{Group: "kustomize.toolkit.fluxcd.io", Version: "v1", Kind: "KustomizationList"},
-		&unstructured.UnstructuredList{},
-	)
-	dynClient := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(scheme,
-		map[schema.GroupVersionResource]string{gvr: "KustomizationList"},
-		obj,
-	)
-
-	deps := toolspkg.Deps{
-		Dynamic:  dynClient,
-		Limits:   toolspkg.Limits{MaxToolBytes: 1024 * 1024, MaxItems: 100},
-		Breakers: guard.NewBreakers(),
-	}
+	deps := makeFluxKsDeps(100, obj)
+	deps.Breakers = guard.NewBreakers()
 
 	tool := gitops.FluxListKustomizationsTool{}
 	args, env := tool.Validate([]byte(`{"namespace":"flux-system"}`))
