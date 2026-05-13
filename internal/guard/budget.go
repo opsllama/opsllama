@@ -16,6 +16,7 @@ package guard
 
 import (
 	"fmt"
+	"math"
 	"time"
 )
 
@@ -116,7 +117,7 @@ func (b *Budget) CheckWallClock() error {
 // limit is configured.
 func (b *Budget) IterationsRemaining() int {
 	if b.cfg.MaxIterations <= 0 {
-		return 1<<31 - 1 // effectively unlimited
+		return math.MaxInt // effectively unlimited
 	}
 	if b.cfg.MaxIterations <= b.Iterations {
 		return 0
