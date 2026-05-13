@@ -24,10 +24,13 @@ import (
 	eksTypes "github.com/aws/aws-sdk-go-v2/service/eks/types"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
-	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 
 	metricsclient "k8s.io/metrics/pkg/client/clientset/versioned"
 
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
@@ -43,6 +46,7 @@ const (
 type KubeClients struct {
 	Kube    kubernetes.Interface
 	Metrics metricsclient.Interface
+	Dynamic dynamic.Interface
 }
 
 // NewKubeClientsFromEKS builds Kubernetes clients from an EKS DescribeCluster
@@ -142,9 +146,37 @@ func validateKubeconfig(cfg *clientcmdapi.Config) error {
 	return nil
 }
 
+// kubeTracingTransport is an http.RoundTripper that emits OTel child spans for
+// each Kubernetes API call. Query parameters are stripped from the recorded URL
+// to avoid leaking label/field selectors that may contain workload names.
+type kubeTracingTransport struct {
+	inner http.RoundTripper
+}
+
+func (t *kubeTracingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	// Record scheme+host+path only; query may contain user-controlled label selectors.
+	safeURL := req.URL.Scheme + "://" + req.URL.Host + req.URL.Path
+	ctx, span := otel.Tracer("opsllama/clients").Start(req.Context(), req.Method+" "+req.URL.Path,
+		trace.WithSpanKind(trace.SpanKindClient),
+		trace.WithAttributes(
+			attribute.String("http.method", req.Method),
+			attribute.String("http.url", safeURL),
+		),
+	)
+	defer span.End()
+
+	resp, err := t.inner.RoundTrip(req.WithContext(ctx))
+	if err != nil {
+		span.RecordError(err)
+		return nil, err
+	}
+	span.SetAttributes(attribute.Int("http.status_code", resp.StatusCode))
+	return resp, nil
+}
+
 func buildClients(restCfg *rest.Config) (*KubeClients, error) {
 	restCfg.WrapTransport = func(rt http.RoundTripper) http.RoundTripper {
-		return otelhttp.NewTransport(rt)
+		return &kubeTracingTransport{inner: rt}
 	}
 
 	kube, err := kubernetes.NewForConfig(restCfg)
@@ -155,7 +187,11 @@ func buildClients(restCfg *rest.Config) (*KubeClients, error) {
 	if err != nil {
 		return nil, fmt.Errorf("kube: create metrics clientset: %w", err)
 	}
-	return &KubeClients{Kube: kube, Metrics: metrics}, nil
+	dyn, err := dynamic.NewForConfig(restCfg)
+	if err != nil {
+		return nil, fmt.Errorf("kube: create dynamic client: %w", err)
+	}
+	return &KubeClients{Kube: kube, Metrics: metrics, Dynamic: dyn}, nil
 }
 
 func safeStr(s *string) string {

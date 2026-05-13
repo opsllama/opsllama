@@ -36,6 +36,14 @@ func TestNewAWSClients_WithRegion_Succeeds(t *testing.T) {
 	assert.NotNil(t, c)
 }
 
+func TestNewAWSClients_OtelMiddleware_Attached(t *testing.T) {
+	// AppendMiddlewares injects at least one APIOptions entry; a regression
+	// that drops the call would leave APIOptions empty and this would fail.
+	c, err := clients.NewAWSClients(context.Background(), "", "us-east-1")
+	require.NoError(t, err)
+	assert.NotEmpty(t, c.Config.APIOptions, "otelaws middleware must be appended to cfg.APIOptions")
+}
+
 func TestNewAWSClients_EmptyRegion_ReturnsError(t *testing.T) {
 	// Force no region by setting env to empty and pointing at a blank config file.
 	dir := t.TempDir()
