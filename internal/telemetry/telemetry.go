@@ -60,11 +60,11 @@ type Config struct {
 	// Headers are additional key/value pairs sent with every OTLP request,
 	// useful for vendor API keys (e.g. Honeycomb, Grafana Cloud).
 	Headers map[string]string
-	// SampleRatio is the fraction of traces to sample (0.0–1.0).
-	// nil means "use default" (1.0 = always sample).
-	// A non-nil pointer allows callers to set 0.0 (never sample) explicitly.
-	// Values outside [0, 1] and non-finite values are clamped to the nearest
-	// bound by withDefaults.
+	// SampleRatio is the fraction of traces to sample.
+	// nil → default (1.0, always sample).
+	// Non-nil values are clamped to [0, 1] by withDefaults:
+	//   NaN / +Inf / > 1  → 1.0 (always sample)
+	//   -Inf / < 0        → 0.0 (never sample)
 	SampleRatio *float64
 }
 
@@ -124,12 +124,16 @@ func (c Config) withDefaults() Config {
 		one := 1.0
 		c.SampleRatio = &one
 	}
-	// Clamp non-finite and out-of-range values to [0, 1].
+	// Clamp non-finite and out-of-range values to the nearest bound in [0, 1]:
+	//   NaN or +Inf → 1.0 (upper bound / always sample)
+	//   -Inf or < 0 → 0.0 (lower bound / never sample)
+	//   > 1         → 1.0
 	r := *c.SampleRatio
-	if math.IsNaN(r) || math.IsInf(r, 0) || r > 1 {
+	switch {
+	case math.IsNaN(r) || math.IsInf(r, 1) || r > 1:
 		r = 1.0
-	} else if r < 0 {
-		r = 0
+	case math.IsInf(r, -1) || r < 0:
+		r = 0.0
 	}
 	c.SampleRatio = &r
 	return c

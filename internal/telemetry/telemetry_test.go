@@ -147,9 +147,15 @@ func TestSetup_SampleRatioNaN_ClampedToOne(t *testing.T) {
 	assert.NotNil(t, p.Tracer)
 }
 
-func TestSetup_SampleRatioInf_ClampedToOne(t *testing.T) {
-	// +Inf is clamped to 1.0; must not panic.
+func TestSetup_SampleRatioPositiveInf_ClampedToOne(t *testing.T) {
+	// +Inf is clamped to 1.0 (nearest upper bound); must not panic.
 	p := telemetry.Setup(context.Background(), telemetry.Config{SampleRatio: ptr(math.Inf(1))})
+	assert.NotNil(t, p.Tracer)
+}
+
+func TestSetup_SampleRatioNegativeInf_ClampedToZero(t *testing.T) {
+	// -Inf is clamped to 0.0 (nearest lower bound); must not panic.
+	p := telemetry.Setup(context.Background(), telemetry.Config{SampleRatio: ptr(math.Inf(-1))})
 	assert.NotNil(t, p.Tracer)
 }
 
