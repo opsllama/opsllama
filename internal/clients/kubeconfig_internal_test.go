@@ -79,7 +79,7 @@ func TestKubeTracingTransport_RecordsSpanWithSafePath(t *testing.T) {
 
 	resp, err := tr.RoundTrip(req)
 	require.NoError(t, err)
-	resp.Body.Close()
+	t.Cleanup(func() { require.NoError(t, resp.Body.Close()) })
 
 	spans := exp.GetSpans()
 	require.Len(t, spans, 1)
@@ -121,7 +121,7 @@ func TestKubeTracingTransport_RecordsErrorSpan(t *testing.T) {
 
 	resp, err := tr.RoundTrip(req)
 	require.NoError(t, err)
-	resp.Body.Close()
+	t.Cleanup(func() { require.NoError(t, resp.Body.Close()) })
 
 	spans := exp.GetSpans()
 	require.Len(t, spans, 1)
