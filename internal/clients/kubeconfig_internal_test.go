@@ -70,20 +70,8 @@ func TestTemplateKubePath(t *testing.T) {
 // ─── kubeTracingTransport ─────────────────────────────────────────────────────
 
 func TestKubeTracingTransport_RecordsSpanWithSafePath(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer srv.Close()
-
 	exp, tr := newTracingTransport(t)
-
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet,
-		srv.URL+"/api/v1/namespaces/production/pods/my-app-abc123", nil)
-	require.NoError(t, err)
-
-	resp, err := tr.RoundTrip(req)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, resp.Body.Close()) })
+	serveAndRoundTrip(t, tr, http.StatusOK, "/api/v1/namespaces/production/pods/my-app-abc123")
 
 	spans := exp.GetSpans()
 	require.Len(t, spans, 1)
@@ -101,20 +89,8 @@ func TestKubeTracingTransport_RecordsSpanWithSafePath(t *testing.T) {
 }
 
 func TestKubeTracingTransport_SetsErrorStatusOn5xx(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusInternalServerError)
-	}))
-	defer srv.Close()
-
 	exp, tr := newTracingTransport(t)
-
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet,
-		srv.URL+"/api/v1/namespaces/default/pods", nil)
-	require.NoError(t, err)
-
-	resp, err := tr.RoundTrip(req)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, resp.Body.Close()) })
+	serveAndRoundTrip(t, tr, http.StatusInternalServerError, "/api/v1/namespaces/default/pods")
 
 	spans := exp.GetSpans()
 	require.Len(t, spans, 1)
@@ -143,6 +119,23 @@ func TestKubeTracingTransport_SetsErrorStatusOnTransportFailure(t *testing.T) {
 }
 
 // ─── helpers ──────────────────────────────────────────────────────────────────
+
+// serveAndRoundTrip starts an httptest server that always responds with statusCode,
+// sends a GET request for path through tr, and registers cleanup for the response body.
+func serveAndRoundTrip(t *testing.T, tr *kubeTracingTransport, statusCode int, path string) {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(statusCode)
+	}))
+	t.Cleanup(srv.Close)
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+path, nil)
+	require.NoError(t, err)
+
+	resp, err := tr.RoundTrip(req)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, resp.Body.Close()) })
+}
 
 func newTracingTransport(t *testing.T) (*tracetest.InMemoryExporter, *kubeTracingTransport) {
 	t.Helper()

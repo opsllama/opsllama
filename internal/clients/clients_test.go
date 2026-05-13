@@ -214,22 +214,20 @@ func TestNewKubeClientsFromEKS_InvalidBase64CA_ReturnsError(t *testing.T) {
 
 // ─── ListClusters / DescribeCluster ──────────────────────────────────────────
 
-func TestListClusters_CanceledContext_ReturnsError(t *testing.T) {
+func TestAWSClients_CanceledContext_ReturnsError(t *testing.T) {
 	c, err := clients.NewAWSClients(context.Background(), "", "us-east-1")
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err = c.ListClusters(ctx)
-	require.Error(t, err)
-}
 
-func TestDescribeCluster_CanceledContext_ReturnsError(t *testing.T) {
-	c, err := clients.NewAWSClients(context.Background(), "", "us-east-1")
-	require.NoError(t, err)
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	_, err = c.DescribeCluster(ctx, "any-cluster")
-	require.Error(t, err)
+	t.Run("ListClusters", func(t *testing.T) {
+		_, err := c.ListClusters(ctx)
+		require.Error(t, err)
+	})
+	t.Run("DescribeCluster", func(t *testing.T) {
+		_, err := c.DescribeCluster(ctx, "any-cluster")
+		require.Error(t, err)
+	})
 }
 
 // ─── helpers ──────────────────────────────────────────────────────────────────

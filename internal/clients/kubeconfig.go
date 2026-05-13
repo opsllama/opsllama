@@ -183,7 +183,11 @@ type kubeTracingTransport struct {
 
 func (t *kubeTracingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	safePath := templateKubePath(req.URL.Path)
-	safeURL := req.URL.Scheme + "://" + req.URL.Host + safePath
+	host := req.URL.Hostname()
+	if p := req.URL.Port(); p != "" {
+		host += ":" + p
+	}
+	safeURL := req.URL.Scheme + "://" + host + safePath
 	ctx, span := otel.Tracer("opsllama/clients").Start(req.Context(), req.Method+" "+safePath,
 		trace.WithSpanKind(trace.SpanKindClient),
 		trace.WithAttributes(
