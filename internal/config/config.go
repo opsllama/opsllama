@@ -28,6 +28,7 @@ import (
 const DefaultModel = "qwen3.6:35b"
 
 // Config holds the full resolved runtime configuration for a run.
+// Precedence: CLI flag → environment variable → config file → compiled default.
 type Config struct {
 	Model          string
 	OllamaHost     string
@@ -57,7 +58,7 @@ type Config struct {
 	Budget guard.BudgetConfig
 }
 
-// Load reads config from viper, which already merges flags, env vars, config file, and defaults.
+// Load reads config from viper (which already merges flags → env → file → defaults).
 func Load(v *viper.Viper) (*Config, error) {
 	cfg := &Config{
 		Model:          v.GetString("model"),

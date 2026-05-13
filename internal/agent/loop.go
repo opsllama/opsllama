@@ -58,6 +58,7 @@ type runState struct {
 }
 
 // Run executes the bounded SRE agent loop and returns the final report.
+// It returns a context.Canceled error directly if the user cancelled.
 func Run(
 	ctx context.Context,
 	cfg RunConfig,
