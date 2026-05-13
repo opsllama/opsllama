@@ -110,8 +110,11 @@ func registerFlags(root *cobra.Command) {
 	f.String("audit-file", "", "Optional JSONL audit file path (also written to stderr)")
 	f.String("log-format", "json", "Log format: json or text")
 
-	f.String("otel-endpoint", "", "OTLP gRPC endpoint for traces and metrics (e.g. localhost:4317)")
-	f.Bool("otel-insecure", false, "Disable TLS for the OTLP gRPC connection (for local/dev collectors)")
+	f.String("otel-endpoint", "", "OTLP endpoint for traces and metrics (e.g. localhost:4317 for gRPC, localhost:4318 for HTTP)")
+	f.Bool("otel-insecure", false, "Disable TLS for the OTLP connection (for local/dev collectors)")
+	f.String("otel-protocol", "grpc", `OTLP export protocol: "grpc" (default) or "http/protobuf"`)
+	f.String("otel-headers", "", `Comma-separated key=value headers sent with every OTLP request (e.g. "x-api-key=abc,x-dataset=prod")`)
+	f.Float64("otel-sample-ratio", 1.0, "Fraction of traces to sample (0.0 = never, 1.0 = always; default 1.0)")
 
 	f.Int("max-iterations", 0, "Max agent loop iterations (0 = default)")
 	f.Int("max-tool-calls", 0, "Max total tool calls (0 = default)")
@@ -134,10 +137,14 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 	defer stop()
 
 	runID := uuid.New().String()
+	sampleRatio := v.GetFloat64("otel-sample-ratio")
 	tel := telemetry.Setup(ctx, telemetry.Config{
 		LogFormat:    cfg.LogFormat,
 		OTelEndpoint: v.GetString("otel-endpoint"),
 		Insecure:     v.GetBool("otel-insecure"),
+		Protocol:     v.GetString("otel-protocol"),
+		Headers:      telemetry.ParseHeaders(v.GetString("otel-headers")),
+		SampleRatio:  &sampleRatio,
 	})
 	defer func() {
 		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
