@@ -105,11 +105,8 @@ func TestSetup_LogFile_ChmodEnforced(t *testing.T) {
 }
 
 func TestSetup_LogFile_BadPath_DoesNotPanic(t *testing.T) {
-	dir := t.TempDir()
-	require.NoError(t, os.Chmod(dir, 0o000))
-
 	p := telemetry.Setup(context.Background(), telemetry.Config{
-		LogFile: filepath.Join(dir, "run.log"),
+		LogFile: filepath.Join(t.TempDir(), "nonexistent-subdir", "run.log"),
 	})
 	assert.NotNil(t, p.Logger)
 	p.Shutdown(context.Background())
