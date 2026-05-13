@@ -129,7 +129,9 @@ func (s *runState) iterate(
 	}
 
 	if len(turn.Message.ToolCalls) == 0 {
-		s.appendNudgeForFinalReport(ctx, turn, budget, logger)
+		if r, done := s.appendNudgeForFinalReport(ctx, turn, budget, logger); done {
+			return r, true, nil
+		}
 		return FinalReport{}, false, nil
 	}
 
@@ -201,11 +203,22 @@ func (s *runState) callModel(
 }
 
 // appendNudgeForFinalReport handles the case where the model returned a
-// plain text answer instead of calling any tool — push it back toward
-// final_report with thinking enabled on the next turn.
+// plain text answer instead of calling any tool.
+// If no iterations remain after this turn (i.e. this is the last one), it
+// synthesises a forced report immediately rather than wasting the turn on a
+// nudge that can never be honoured.
 func (s *runState) appendNudgeForFinalReport(
 	ctx context.Context, turn ollama.TurnResult, budget *guard.Budget, logger *slog.Logger,
-) {
+) (FinalReport, bool) {
+	if budget.IterationsRemaining() <= 0 {
+		logger.WarnContext(ctx, "budget exhausted with no tool calls; synthesising forced report",
+			"iteration", budget.Iterations)
+		summary := runeHead(tools.ScrubRedact(turn.Message.Content), 512)
+		if summary == "" {
+			summary = "Budget exhausted before final_report was called."
+		}
+		return forceReport(StatusBudgetExhausted, summary, s.scope), true
+	}
 	logger.WarnContext(ctx, "model produced no tool calls; nudging to use final_report",
 		"iteration", budget.Iterations)
 	s.msgs = append(s.msgs, turn.Message, ollamaapi.Message{
@@ -213,6 +226,7 @@ func (s *runState) appendNudgeForFinalReport(
 		Content: "Please call the final_report tool to complete the session.",
 	})
 	s.needsFinalTurn = true
+	return FinalReport{}, false
 }
 
 // hasFinalReportCall reports whether any tool call in the turn is final_report.

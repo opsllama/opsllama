@@ -16,6 +16,7 @@ package guard
 
 import (
 	"fmt"
+	"math"
 	"time"
 )
 
@@ -107,6 +108,20 @@ func (b *Budget) CheckWallClock() error {
 		return &BudgetError{Reason: fmt.Sprintf("max wall-clock duration (%s) exceeded", b.cfg.MaxWallClock)}
 	}
 	return nil
+}
+
+// IterationsRemaining returns MaxIterations minus the number of iterations
+// already consumed by CheckIteration calls. A return value of 0 means all
+// budget has been spent and no further iterations can be started. Returns
+// math.MaxInt when no limit is configured.
+func (b *Budget) IterationsRemaining() int {
+	if b.cfg.MaxIterations <= 0 {
+		return math.MaxInt // effectively unlimited
+	}
+	if b.cfg.MaxIterations <= b.Iterations {
+		return 0
+	}
+	return b.cfg.MaxIterations - b.Iterations
 }
 
 // RecordCallKey tracks equivalent call counts and returns true when the
