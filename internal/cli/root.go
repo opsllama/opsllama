@@ -44,6 +44,7 @@ import (
 	"github.com/google/uuid"
 )
 
+// NewRootCmd builds the root command.
 func NewRootCmd() *cobra.Command {
 	v := viper.New()
 	config.SetDefaults(v)

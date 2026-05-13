@@ -35,6 +35,7 @@ import (
 const finalReportTool = "final_report"
 const targetPreflightTool = "target_preflight"
 
+// RunConfig configures a single agent run.
 type RunConfig struct {
 	Task           string
 	SystemPrompt   string
@@ -56,6 +57,7 @@ type runState struct {
 	needsFinalTurn       bool
 }
 
+// Run executes the bounded SRE agent loop and returns the final report.
 func Run(
 	ctx context.Context,
 	cfg RunConfig,

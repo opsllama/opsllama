@@ -84,14 +84,16 @@ func TestSetup_LogFile_TeesToFile(t *testing.T) {
 	p.Logger.Info("hello from test")
 	p.Shutdown(context.Background())
 
-	data, err := os.ReadFile(logPath)
+	data, err := os.ReadFile(filepath.Clean(logPath))
 	require.NoError(t, err)
 	assert.Contains(t, string(data), "hello from test")
 }
 
 func TestSetup_LogFile_ChmodEnforced(t *testing.T) {
 	logPath := filepath.Join(t.TempDir(), "run.log")
-	require.NoError(t, os.WriteFile(logPath, nil, 0o666))
+	f, err := os.Create(filepath.Clean(logPath))
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
 
 	p := telemetry.Setup(context.Background(), telemetry.Config{LogFile: logPath})
 	p.Shutdown(context.Background())
@@ -104,7 +106,6 @@ func TestSetup_LogFile_ChmodEnforced(t *testing.T) {
 func TestSetup_LogFile_BadPath_DoesNotPanic(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, os.Chmod(dir, 0o000))
-	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 
 	p := telemetry.Setup(context.Background(), telemetry.Config{
 		LogFile: filepath.Join(dir, "run.log"),

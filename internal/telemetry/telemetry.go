@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Package telemetry initialises structured logging, OpenTelemetry tracing, and metrics.
 package telemetry
 
 import (
@@ -38,6 +39,7 @@ import (
 	"github.com/devops-thiago/opsllama/internal/build"
 )
 
+// Config controls telemetry initialisation.
 type Config struct {
 	ServiceName    string
 	ServiceVersion string
@@ -51,6 +53,7 @@ type Config struct {
 	SampleRatio    *float64
 }
 
+// Providers holds the initialised telemetry providers returned by Setup.
 type Providers struct {
 	Logger   *slog.Logger
 	Tracer   trace.Tracer
@@ -58,6 +61,8 @@ type Providers struct {
 	Shutdown func(ctx context.Context)
 }
 
+// Setup initialises the logger, tracer, and meter from cfg. When OTelEndpoint is empty a noop
+// provider is substituted. Callers must invoke Providers.Shutdown to flush and close resources.
 func Setup(ctx context.Context, cfg Config) Providers {
 	cfg = cfg.withDefaults()
 	logger, logCleanup := newLogger(cfg)
@@ -289,6 +294,8 @@ func buildMeterProvider(
 	return sdkMP, []func(context.Context) error{sdkMP.Shutdown}
 }
 
+// ParseHeaders parses a comma-separated list of key=value header pairs. Entries missing "=" or
+// with an empty key are silently skipped. An empty input returns nil.
 func ParseHeaders(raw string) map[string]string {
 	if raw == "" {
 		return nil

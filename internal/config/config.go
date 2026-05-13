@@ -24,8 +24,10 @@ import (
 	"github.com/devops-thiago/opsllama/internal/guard"
 )
 
+// DefaultModel is the default Ollama model used when no model flag is provided.
 const DefaultModel = "qwen3.6:35b"
 
+// Config holds the full resolved runtime configuration for a run.
 type Config struct {
 	Model          string
 	OllamaHost     string
@@ -55,6 +57,7 @@ type Config struct {
 	Budget guard.BudgetConfig
 }
 
+// Load reads config from viper, which already merges flags, env vars, config file, and defaults.
 func Load(v *viper.Viper) (*Config, error) {
 	cfg := &Config{
 		Model:          v.GetString("model"),
@@ -155,6 +158,7 @@ func (c *Config) validate() error {
 	return nil
 }
 
+// SetDefaults registers viper defaults. Call before binding flags.
 func SetDefaults(v *viper.Viper) {
 	def := guard.DefaultBudget()
 	v.SetDefault("model", DefaultModel)
