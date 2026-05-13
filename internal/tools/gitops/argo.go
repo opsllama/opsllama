@@ -91,6 +91,7 @@ func (ArgoListAppsTool) Execute(ctx context.Context, args any, deps tools.Deps) 
 	pageSize := int64(limit)
 
 	var results []appSummary
+	var itemTruncated bool
 	opts := metav1.ListOptions{Limit: pageSize}
 
 	for {
@@ -120,13 +121,18 @@ func (ArgoListAppsTool) Execute(ctx context.Context, args any, deps tools.Deps) 
 			})
 		}
 
-		if list.GetContinue() == "" || len(results) >= limit {
+		if list.GetContinue() == "" {
+			break
+		}
+		if len(results) >= limit {
+			itemTruncated = true
 			break
 		}
 		opts.Continue = list.GetContinue()
 	}
 
-	data, truncated := tools.TruncateForModel(results, deps.Limits.MaxToolBytes)
+	data, byteTruncated := tools.TruncateForModel(results, deps.Limits.MaxToolBytes)
+	truncated := itemTruncated || byteTruncated
 	sum := fmt.Sprintf("%d Argo CD application(s)", len(results))
 	if truncated {
 		sum += " (output truncated)"

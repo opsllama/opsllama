@@ -245,7 +245,11 @@ func (b *spanBody) Close() error {
 }
 
 func buildClients(restCfg *rest.Config) (*KubeClients, error) {
+	prev := restCfg.WrapTransport
 	restCfg.WrapTransport = func(rt http.RoundTripper) http.RoundTripper {
+		if prev != nil {
+			rt = prev(rt)
+		}
 		return &kubeTracingTransport{inner: rt}
 	}
 

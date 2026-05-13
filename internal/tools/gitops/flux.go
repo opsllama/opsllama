@@ -98,6 +98,7 @@ func (FluxListKustomizationsTool) Execute(ctx context.Context, args any, deps to
 	pageSize := int64(limit)
 
 	var results []kustomizationSummary
+	var itemTruncated bool
 	opts := metav1.ListOptions{Limit: pageSize}
 
 	for {
@@ -135,13 +136,18 @@ func (FluxListKustomizationsTool) Execute(ctx context.Context, args any, deps to
 			})
 		}
 
-		if list.GetContinue() == "" || len(results) >= limit {
+		if list.GetContinue() == "" {
+			break
+		}
+		if len(results) >= limit {
+			itemTruncated = true
 			break
 		}
 		opts.Continue = list.GetContinue()
 	}
 
-	data, truncated := tools.TruncateForModel(results, deps.Limits.MaxToolBytes)
+	data, byteTruncated := tools.TruncateForModel(results, deps.Limits.MaxToolBytes)
+	truncated := itemTruncated || byteTruncated
 	sum := fmt.Sprintf("%d Flux Kustomization(s)", len(results))
 	if truncated {
 		sum += " (output truncated)"
@@ -209,6 +215,7 @@ func (FluxListHelmReleasesTool) Execute(ctx context.Context, args any, deps tool
 	pageSize := int64(limit)
 
 	var results []helmReleaseSummary
+	var itemTruncated bool
 	opts := metav1.ListOptions{Limit: pageSize}
 
 	for {
@@ -248,13 +255,18 @@ func (FluxListHelmReleasesTool) Execute(ctx context.Context, args any, deps tool
 			})
 		}
 
-		if list.GetContinue() == "" || len(results) >= limit {
+		if list.GetContinue() == "" {
+			break
+		}
+		if len(results) >= limit {
+			itemTruncated = true
 			break
 		}
 		opts.Continue = list.GetContinue()
 	}
 
-	data, truncated := tools.TruncateForModel(results, deps.Limits.MaxToolBytes)
+	data, byteTruncated := tools.TruncateForModel(results, deps.Limits.MaxToolBytes)
+	truncated := itemTruncated || byteTruncated
 	sum := fmt.Sprintf("%d Flux HelmRelease(s)", len(results))
 	if truncated {
 		sum += " (output truncated)"
