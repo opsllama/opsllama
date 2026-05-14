@@ -59,6 +59,22 @@ func makeCRDAbsentDeps(gvr schema.GroupVersionResource, listKind, resource strin
 	return toolspkg.Deps{Dynamic: dc, Limits: toolspkg.Limits{MaxToolBytes: 1024 * 1024}}
 }
 
+func makeDynDeps(gvr schema.GroupVersionResource, listKind string, maxItems int, objs ...runtime.Object) toolspkg.Deps {
+	s := runtime.NewScheme()
+	s.AddKnownTypeWithName(
+		schema.GroupVersionKind{Group: gvr.Group, Version: gvr.Version, Kind: listKind},
+		&unstructured.UnstructuredList{},
+	)
+	dc := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(s,
+		map[schema.GroupVersionResource]string{gvr: listKind},
+		objs...,
+	)
+	return toolspkg.Deps{
+		Dynamic: dc,
+		Limits:  toolspkg.Limits{MaxToolBytes: 1024 * 1024, MaxItems: maxItems},
+	}
+}
+
 type toolMetadata interface {
 	Name() string
 	Description() string

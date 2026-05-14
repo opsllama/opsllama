@@ -22,10 +22,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	dynamicfake "k8s.io/client-go/dynamic/fake"
 
 	"github.com/devops-thiago/opsllama/internal/tools"
 	"github.com/devops-thiago/opsllama/internal/tools/gitops"
@@ -37,35 +35,11 @@ var (
 )
 
 func makeFluxKsDeps(maxItems int, objs ...runtime.Object) tools.Deps {
-	scheme := runtime.NewScheme()
-	scheme.AddKnownTypeWithName(
-		schema.GroupVersionKind{Group: "kustomize.toolkit.fluxcd.io", Version: "v1", Kind: "KustomizationList"},
-		&unstructured.UnstructuredList{},
-	)
-	dynClient := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(scheme,
-		map[schema.GroupVersionResource]string{ksGVR: "KustomizationList"},
-		objs...,
-	)
-	return tools.Deps{
-		Dynamic: dynClient,
-		Limits:  tools.Limits{MaxToolBytes: 1024 * 1024, MaxItems: maxItems},
-	}
+	return makeDynDeps(ksGVR, "KustomizationList", maxItems, objs...)
 }
 
 func makeFluxHrDeps(objs ...runtime.Object) tools.Deps {
-	scheme := runtime.NewScheme()
-	scheme.AddKnownTypeWithName(
-		schema.GroupVersionKind{Group: "helm.toolkit.fluxcd.io", Version: "v2", Kind: "HelmReleaseList"},
-		&unstructured.UnstructuredList{},
-	)
-	dynClient := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(scheme,
-		map[schema.GroupVersionResource]string{hrGVR: "HelmReleaseList"},
-		objs...,
-	)
-	return tools.Deps{
-		Dynamic: dynClient,
-		Limits:  tools.Limits{MaxToolBytes: 1024 * 1024, MaxItems: 100},
-	}
+	return makeDynDeps(hrGVR, "HelmReleaseList", 100, objs...)
 }
 
 func makeKustomization(ns, name string, ready bool, suspended bool, revision string) runtime.Object {

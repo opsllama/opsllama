@@ -22,11 +22,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-
-	dynamicfake "k8s.io/client-go/dynamic/fake"
 
 	"github.com/devops-thiago/opsllama/internal/tools"
 	"github.com/devops-thiago/opsllama/internal/tools/gitops"
@@ -34,21 +31,8 @@ import (
 
 var argoGVR = schema.GroupVersionResource{Group: "argoproj.io", Version: "v1alpha1", Resource: "applications"}
 
-// makeArgoDeps builds a Deps with a fake dynamic client pre-loaded with the given objects.
 func makeArgoDeps(objs ...runtime.Object) tools.Deps {
-	scheme := runtime.NewScheme()
-	scheme.AddKnownTypeWithName(
-		schema.GroupVersionKind{Group: "argoproj.io", Version: "v1alpha1", Kind: "ApplicationList"},
-		&unstructured.UnstructuredList{},
-	)
-	dynClient := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(scheme,
-		map[schema.GroupVersionResource]string{argoGVR: "ApplicationList"},
-		objs...,
-	)
-	return tools.Deps{
-		Dynamic: dynClient,
-		Limits:  tools.Limits{MaxToolBytes: 1024 * 1024, MaxItems: 100},
-	}
+	return makeDynDeps(argoGVR, "ApplicationList", 100, objs...)
 }
 
 func makeArgoApp(ns, name, project, syncStatus, healthStatus string) runtime.Object {
