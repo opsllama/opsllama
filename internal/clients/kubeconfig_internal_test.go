@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -71,7 +72,8 @@ func TestTemplateKubePath(t *testing.T) {
 
 func TestKubeTracingTransport_RecordsSpanWithSafePath(t *testing.T) {
 	exp, tr := newTracingTransport(t)
-	serveAndRoundTrip(t, tr, http.StatusOK, "/api/v1/namespaces/production/pods/my-app-abc123")
+	resp := serveAndRoundTrip(t, tr, http.StatusOK, "/api/v1/namespaces/production/pods/my-app-abc123")
+	require.NoError(t, resp.Body.Close())
 
 	spans := exp.GetSpans()
 	require.Len(t, spans, 1)
@@ -90,12 +92,44 @@ func TestKubeTracingTransport_RecordsSpanWithSafePath(t *testing.T) {
 
 func TestKubeTracingTransport_SetsErrorStatusOn5xx(t *testing.T) {
 	exp, tr := newTracingTransport(t)
-	serveAndRoundTrip(t, tr, http.StatusInternalServerError, "/api/v1/namespaces/default/pods")
+	resp := serveAndRoundTrip(t, tr, http.StatusInternalServerError, "/api/v1/namespaces/default/pods")
+	require.NoError(t, resp.Body.Close())
 
 	spans := exp.GetSpans()
 	require.Len(t, spans, 1)
 	attrs := spanAttrs(spans[0])
 	assert.Equal(t, int64(500), attrs["http.status_code"])
+	assert.Equal(t, codes.Error, spans[0].Status.Code)
+}
+
+func TestKubeTracingTransport_SpanEndsOnBodyClose(t *testing.T) {
+	exp, tr := newTracingTransport(t)
+	resp := serveAndRoundTrip(t, tr, http.StatusOK, "/api/v1/namespaces/default/pods")
+
+	require.Empty(t, exp.GetSpans(), "span must not be exported before body is closed")
+	require.NoError(t, resp.Body.Close())
+	require.Len(t, exp.GetSpans(), 1)
+}
+
+func TestKubeTracingTransport_SetsErrorStatusOnBodyReadError(t *testing.T) {
+	exp, tr := newTracingTransport(t)
+	readErr := errors.New("unexpected EOF")
+	tr.inner = responseTransport{body: &errReader{err: readErr}}
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet,
+		"https://127.0.0.1/api/v1/namespaces/default/pods", nil)
+	require.NoError(t, err)
+
+	resp, err := tr.RoundTrip(req)
+	require.NoError(t, err)
+
+	buf := make([]byte, 4)
+	_, err = resp.Body.Read(buf)
+	assert.ErrorIs(t, err, readErr)
+	require.NoError(t, resp.Body.Close())
+
+	spans := exp.GetSpans()
+	require.Len(t, spans, 1)
 	assert.Equal(t, codes.Error, spans[0].Status.Code)
 }
 
@@ -110,7 +144,7 @@ func TestKubeTracingTransport_SetsErrorStatusOnTransportFailure(t *testing.T) {
 	resp, err := tr.RoundTrip(req)
 	require.Error(t, err)
 	if resp != nil {
-		t.Cleanup(func() { require.NoError(t, resp.Body.Close()) })
+		require.NoError(t, resp.Body.Close())
 	}
 
 	spans := exp.GetSpans()
@@ -121,8 +155,9 @@ func TestKubeTracingTransport_SetsErrorStatusOnTransportFailure(t *testing.T) {
 // ─── helpers ──────────────────────────────────────────────────────────────────
 
 // serveAndRoundTrip starts an httptest server that always responds with statusCode,
-// sends a GET request for path through tr, and registers cleanup for the response body.
-func serveAndRoundTrip(t *testing.T, tr *kubeTracingTransport, statusCode int, path string) {
+// sends a GET request for path through tr, and returns the response.
+// The caller is responsible for closing the response body (which ends the span).
+func serveAndRoundTrip(t *testing.T, tr *kubeTracingTransport, statusCode int, path string) *http.Response {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(statusCode)
@@ -134,7 +169,7 @@ func serveAndRoundTrip(t *testing.T, tr *kubeTracingTransport, statusCode int, p
 
 	resp, err := tr.RoundTrip(req)
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, resp.Body.Close()) })
+	return resp
 }
 
 func newTracingTransport(t *testing.T) (*tracetest.InMemoryExporter, *kubeTracingTransport) {
@@ -163,3 +198,14 @@ func spanAttrs(span tracetest.SpanStub) map[string]any {
 type errTransport struct{ err error }
 
 func (e errTransport) RoundTrip(_ *http.Request) (*http.Response, error) { return nil, e.err }
+
+type responseTransport struct{ body io.ReadCloser }
+
+func (r responseTransport) RoundTrip(_ *http.Request) (*http.Response, error) {
+	return &http.Response{StatusCode: http.StatusOK, Body: r.body}, nil
+}
+
+type errReader struct{ err error }
+
+func (r *errReader) Read(_ []byte) (int, error) { return 0, r.err }
+func (r *errReader) Close() error               { return nil }

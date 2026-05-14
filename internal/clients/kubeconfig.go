@@ -17,7 +17,9 @@ package clients
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"regexp"
 	"strings"
@@ -195,7 +197,6 @@ func (t *kubeTracingTransport) RoundTrip(req *http.Request) (*http.Response, err
 			attribute.String("http.url", safeURL),
 		),
 	)
-	defer span.End()
 
 	req = req.Clone(ctx)
 	otel.GetTextMapPropagator().Inject(ctx, propagation.HeaderCarrier(req.Header))
@@ -204,13 +205,41 @@ func (t *kubeTracingTransport) RoundTrip(req *http.Request) (*http.Response, err
 	if err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, err.Error())
+		span.End()
 		return nil, err
 	}
 	span.SetAttributes(attribute.Int("http.status_code", resp.StatusCode))
 	if resp.StatusCode >= http.StatusInternalServerError {
 		span.SetStatus(codes.Error, http.StatusText(resp.StatusCode))
 	}
+	resp.Body = &spanBody{ReadCloser: resp.Body, span: span}
 	return resp, nil
+}
+
+// spanBody wraps the response body and ends the tracing span on Close so that
+// span duration covers the full body read, and body-read errors are recorded.
+type spanBody struct {
+	io.ReadCloser
+	span trace.Span
+}
+
+func (b *spanBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) {
+		b.span.RecordError(err)
+		b.span.SetStatus(codes.Error, err.Error())
+	}
+	return n, err
+}
+
+func (b *spanBody) Close() error {
+	err := b.ReadCloser.Close()
+	if err != nil {
+		b.span.RecordError(err)
+		b.span.SetStatus(codes.Error, err.Error())
+	}
+	b.span.End()
+	return err
 }
 
 func buildClients(restCfg *rest.Config) (*KubeClients, error) {
