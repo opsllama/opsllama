@@ -17,7 +17,6 @@ package gitops
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -91,11 +90,7 @@ func (FluxListKustomizationsTool) Execute(ctx context.Context, args any, deps to
 		Message             string `json:"message"`
 	}
 
-	limit := deps.Limits.MaxItems
-	if limit <= 0 {
-		limit = 100
-	}
-	pageSize := int64(limit)
+	limit, pageSize := effectiveLimit(deps)
 
 	var results []kustomizationSummary
 	var itemTruncated bool
@@ -123,16 +118,17 @@ func (FluxListKustomizationsTool) Execute(ctx context.Context, args any, deps to
 				suspended, _ = v.(bool)
 			}
 
+			ready, msg := readyFields(status)
 			results = append(results, kustomizationSummary{
 				Name:                item.GetName(),
 				Namespace:           item.GetNamespace(),
-				Ready:               readyCondition(status),
+				Ready:               ready,
 				Suspended:           suspended,
 				SourceRefKind:       strField(sourceRef, "kind"),
 				SourceRefName:       strField(sourceRef, "name"),
 				Path:                strField(spec, "path"),
 				LastAppliedRevision: strField(status, "lastAppliedRevision"),
-				Message:             conditionMessage(status),
+				Message:             msg,
 			})
 		}
 
@@ -146,13 +142,7 @@ func (FluxListKustomizationsTool) Execute(ctx context.Context, args any, deps to
 		opts.Continue = list.GetContinue()
 	}
 
-	data, byteTruncated := tools.TruncateForModel(results, deps.Limits.MaxToolBytes)
-	truncated := itemTruncated || byteTruncated
-	sum := fmt.Sprintf("%d Flux Kustomization(s)", len(results))
-	if truncated {
-		sum += " (output truncated)"
-	}
-	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
+	return wrapListResult(results, len(results), "Flux Kustomization(s)", deps.Limits.MaxToolBytes, itemTruncated)
 }
 
 // FluxListHelmReleasesTool implements tools.Tool for flux_list_helmreleases.
@@ -208,11 +198,7 @@ func (FluxListHelmReleasesTool) Execute(ctx context.Context, args any, deps tool
 		Message             string `json:"message"`
 	}
 
-	limit := deps.Limits.MaxItems
-	if limit <= 0 {
-		limit = 100
-	}
-	pageSize := int64(limit)
+	limit, pageSize := effectiveLimit(deps)
 
 	var results []helmReleaseSummary
 	var itemTruncated bool
@@ -242,16 +228,17 @@ func (FluxListHelmReleasesTool) Execute(ctx context.Context, args any, deps tool
 				suspended, _ = v.(bool)
 			}
 
+			ready, msg := readyFields(status)
 			results = append(results, helmReleaseSummary{
 				Name:                item.GetName(),
 				Namespace:           item.GetNamespace(),
-				Ready:               readyCondition(status),
+				Ready:               ready,
 				Suspended:           suspended,
 				Chart:               strField(chartSpecInner, "chart"),
 				SourceRefKind:       strField(sourceRef, "kind"),
 				SourceRefName:       strField(sourceRef, "name"),
 				LastAppliedRevision: strField(status, "lastAppliedRevision"),
-				Message:             conditionMessage(status),
+				Message:             msg,
 			})
 		}
 
@@ -265,54 +252,5 @@ func (FluxListHelmReleasesTool) Execute(ctx context.Context, args any, deps tool
 		opts.Continue = list.GetContinue()
 	}
 
-	data, byteTruncated := tools.TruncateForModel(results, deps.Limits.MaxToolBytes)
-	truncated := itemTruncated || byteTruncated
-	sum := fmt.Sprintf("%d Flux HelmRelease(s)", len(results))
-	if truncated {
-		sum += " (output truncated)"
-	}
-	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
-}
-
-// readyCondition extracts the "Ready" condition status from a Flux status block.
-func readyCondition(status map[string]any) string {
-	if status == nil {
-		return ""
-	}
-	conditions, ok := status["conditions"].([]any)
-	if !ok {
-		return ""
-	}
-	for _, c := range conditions {
-		cond, ok := c.(map[string]any)
-		if !ok {
-			continue
-		}
-		if strField(cond, "type") == "Ready" {
-			return strField(cond, "status")
-		}
-	}
-	return ""
-}
-
-// conditionMessage extracts the message from the Ready condition in a Flux status block.
-// Returns an empty string if the Ready condition is absent.
-func conditionMessage(status map[string]any) string {
-	if status == nil {
-		return ""
-	}
-	conditions, ok := status["conditions"].([]any)
-	if !ok {
-		return ""
-	}
-	for _, c := range conditions {
-		cond, ok := c.(map[string]any)
-		if !ok {
-			continue
-		}
-		if strField(cond, "type") == "Ready" {
-			return strField(cond, "message")
-		}
-	}
-	return ""
+	return wrapListResult(results, len(results), "Flux HelmRelease(s)", deps.Limits.MaxToolBytes, itemTruncated)
 }

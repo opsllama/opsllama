@@ -84,11 +84,7 @@ func (ArgoListAppsTool) Execute(ctx context.Context, args any, deps tools.Deps) 
 		DestNamespace string `json:"dest_namespace"`
 	}
 
-	limit := deps.Limits.MaxItems
-	if limit <= 0 {
-		limit = 100
-	}
-	pageSize := int64(limit)
+	limit, pageSize := effectiveLimit(deps)
 
 	var results []appSummary
 	var itemTruncated bool
@@ -131,13 +127,7 @@ func (ArgoListAppsTool) Execute(ctx context.Context, args any, deps tools.Deps) 
 		opts.Continue = list.GetContinue()
 	}
 
-	data, byteTruncated := tools.TruncateForModel(results, deps.Limits.MaxToolBytes)
-	truncated := itemTruncated || byteTruncated
-	sum := fmt.Sprintf("%d Argo CD application(s)", len(results))
-	if truncated {
-		sum += " (output truncated)"
-	}
-	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
+	return wrapListResult(results, len(results), "Argo CD application(s)", deps.Limits.MaxToolBytes, itemTruncated)
 }
 
 // ArgoGetAppTool implements tools.Tool for argo_get_app.

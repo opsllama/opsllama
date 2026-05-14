@@ -16,6 +16,7 @@ package gitops
 
 import (
 	"context"
+	"fmt"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -90,4 +91,47 @@ func strField(m map[string]any, key string) string {
 	}
 	s, _ := v.(string)
 	return s
+}
+
+// readyFields scans the status conditions block for a "Ready" entry and returns its
+// status and message strings. Both are empty when the condition is absent.
+func readyFields(status map[string]any) (ready, message string) {
+	if status == nil {
+		return
+	}
+	conditions, ok := status["conditions"].([]any)
+	if !ok {
+		return
+	}
+	for _, c := range conditions {
+		cond, ok := c.(map[string]any)
+		if !ok {
+			continue
+		}
+		if strField(cond, "type") == "Ready" {
+			return strField(cond, "status"), strField(cond, "message")
+		}
+	}
+	return
+}
+
+// effectiveLimit returns the page limit from deps, defaulting to 100.
+func effectiveLimit(deps tools.Deps) (int, int64) {
+	n := deps.Limits.MaxItems
+	if n <= 0 {
+		n = 100
+	}
+	return n, int64(n)
+}
+
+// wrapListResult marshals results to JSON, applies byte-level truncation, and builds
+// an OutcomeOK envelope. noun is the human-readable resource name used in Summary.
+func wrapListResult(results any, count int, noun string, maxBytes int, itemTruncated bool) (tools.Envelope, error) {
+	data, byteTruncated := tools.TruncateForModel(results, maxBytes)
+	truncated := itemTruncated || byteTruncated
+	sum := fmt.Sprintf("%d %s", count, noun)
+	if truncated {
+		sum += " (output truncated)"
+	}
+	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
 }
