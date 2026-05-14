@@ -22,8 +22,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/devops-thiago/opsllama/internal/guard"
 	toolspkg "github.com/devops-thiago/opsllama/internal/tools"
@@ -34,6 +38,25 @@ import (
 func makeUnstructured(obj map[string]any) runtime.Object {
 	u := &unstructured.Unstructured{Object: obj}
 	return u
+}
+
+// makeCRDAbsentDeps returns a Deps whose dynamic client always returns a 404 for list calls
+// on the given resource, simulating a cluster where the CRD is not installed.
+func makeCRDAbsentDeps(gvr schema.GroupVersionResource, listKind, resource string) toolspkg.Deps {
+	s := runtime.NewScheme()
+	s.AddKnownTypeWithName(
+		schema.GroupVersionKind{Group: gvr.Group, Version: gvr.Version, Kind: listKind},
+		&unstructured.UnstructuredList{},
+	)
+	dc := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(s,
+		map[schema.GroupVersionResource]string{gvr: listKind},
+	)
+	dc.PrependReactor("list", resource, func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, k8serrors.NewNotFound(
+			schema.GroupResource{Group: gvr.Group, Resource: resource}, "",
+		)
+	})
+	return toolspkg.Deps{Dynamic: dc, Limits: toolspkg.Limits{MaxToolBytes: 1024 * 1024}}
 }
 
 type toolMetadata interface {
@@ -98,30 +121,22 @@ func makeKustomizationWithStatus(ns, name string, statusObj map[string]any) runt
 	return makeUnstructured(obj)
 }
 
-func TestReadyConditionEdgeCases(t *testing.T) {
+func TestConditionEdgeCases(t *testing.T) {
 	cases := []struct {
-		name      string
-		statusObj map[string]any
-		wantReady string
+		name        string
+		statusObj   map[string]any
+		wantReady   string
+		wantMessage string
 	}{
-		{
-			name:      "nil status",
-			statusObj: nil,
-			wantReady: "",
-		},
-		{
-			name:      "conditions wrong type",
-			statusObj: map[string]any{"conditions": "not-a-slice"},
-			wantReady: "",
-		},
+		{name: "nil status"},
+		{name: "conditions wrong type", statusObj: map[string]any{"conditions": "not-a-slice"}},
 		{
 			name: "no Ready type condition",
 			statusObj: map[string]any{
 				"conditions": []any{
-					map[string]any{"type": "Reconciling", "status": "True", "message": "ok"},
+					map[string]any{"type": "Reconciling", "status": "True", "message": "progressing"},
 				},
 			},
-			wantReady: "",
 		},
 	}
 
@@ -142,53 +157,6 @@ func TestReadyConditionEdgeCases(t *testing.T) {
 			require.NoError(t, json.Unmarshal(result.Data, &ks))
 			require.Len(t, ks, 1)
 			assert.Equal(t, tc.wantReady, ks[0]["ready"])
-		})
-	}
-}
-
-func TestConditionMessageEdgeCases(t *testing.T) {
-	cases := []struct {
-		name        string
-		statusObj   map[string]any
-		wantMessage string
-	}{
-		{
-			name:        "nil status",
-			statusObj:   nil,
-			wantMessage: "",
-		},
-		{
-			name:        "conditions wrong type",
-			statusObj:   map[string]any{"conditions": "not-a-slice"},
-			wantMessage: "",
-		},
-		{
-			name: "no Ready type condition",
-			statusObj: map[string]any{
-				"conditions": []any{
-					map[string]any{"type": "Reconciling", "status": "True", "message": "progressing"},
-				},
-			},
-			wantMessage: "",
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			obj := makeKustomizationWithStatus("flux-system", "test-ks", tc.statusObj)
-			deps := makeFluxKsDeps(100, obj)
-
-			tool := gitops.FluxListKustomizationsTool{}
-			args, env := tool.Validate([]byte(`{"namespace":"flux-system"}`))
-			require.Nil(t, env)
-
-			result, err := tool.Execute(context.Background(), args, deps)
-			require.NoError(t, err)
-			assert.Equal(t, toolspkg.OutcomeOK, result.Outcome)
-
-			var ks []map[string]any
-			require.NoError(t, json.Unmarshal(result.Data, &ks))
-			require.Len(t, ks, 1)
 			assert.Equal(t, tc.wantMessage, ks[0]["message"])
 		})
 	}
@@ -220,9 +188,7 @@ func TestStrFieldEdgeCases(t *testing.T) {
 		"apiVersion": "argoproj.io/v1alpha1",
 		"kind":       "Application",
 		"metadata":   map[string]any{"name": "app2", "namespace": "argocd"},
-		"spec": map[string]any{
-			"project": true, // bool instead of string
-		},
+		"spec":       map[string]any{"project": true},
 	})
 	deps2 := makeArgoDeps(obj2)
 	args2, _ := tool.Validate([]byte(`{"namespace":"argocd"}`))

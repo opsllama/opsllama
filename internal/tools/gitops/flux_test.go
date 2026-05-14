@@ -22,12 +22,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
-	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/devops-thiago/opsllama/internal/tools"
 	"github.com/devops-thiago/opsllama/internal/tools/gitops"
@@ -182,18 +180,7 @@ func TestFluxListKustomizations_Empty(t *testing.T) {
 }
 
 func TestFluxListKustomizations_CRDAbsent(t *testing.T) {
-	scheme := runtime.NewScheme()
-	scheme.AddKnownTypeWithName(
-		schema.GroupVersionKind{Group: "kustomize.toolkit.fluxcd.io", Version: "v1", Kind: "KustomizationList"},
-		&unstructured.UnstructuredList{},
-	)
-	dynClient := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(scheme,
-		map[schema.GroupVersionResource]string{ksGVR: "KustomizationList"},
-	)
-	dynClient.PrependReactor("list", "kustomizations", func(_ k8stesting.Action) (bool, runtime.Object, error) {
-		return true, nil, k8serrors.NewNotFound(schema.GroupResource{Group: "kustomize.toolkit.fluxcd.io", Resource: "kustomizations"}, "")
-	})
-	deps := tools.Deps{Dynamic: dynClient, Limits: tools.Limits{MaxToolBytes: 1024 * 1024}}
+	deps := makeCRDAbsentDeps(ksGVR, "KustomizationList", "kustomizations")
 
 	tool := gitops.FluxListKustomizationsTool{}
 	args, _ := tool.Validate([]byte(`{}`))
@@ -219,8 +206,6 @@ func TestFluxListKustomizations_SuspendedFlag(t *testing.T) {
 	require.Len(t, ks, 1)
 	assert.Equal(t, true, ks[0]["suspended"])
 }
-
-// --- HelmRelease tests ---
 
 func TestFluxListHelmReleases_HappyPath(t *testing.T) {
 	deps := makeFluxHrDeps(
@@ -255,18 +240,7 @@ func TestFluxListHelmReleases_Empty(t *testing.T) {
 }
 
 func TestFluxListHelmReleases_CRDAbsent(t *testing.T) {
-	scheme := runtime.NewScheme()
-	scheme.AddKnownTypeWithName(
-		schema.GroupVersionKind{Group: "helm.toolkit.fluxcd.io", Version: "v2", Kind: "HelmReleaseList"},
-		&unstructured.UnstructuredList{},
-	)
-	dynClient := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(scheme,
-		map[schema.GroupVersionResource]string{hrGVR: "HelmReleaseList"},
-	)
-	dynClient.PrependReactor("list", "helmreleases", func(_ k8stesting.Action) (bool, runtime.Object, error) {
-		return true, nil, k8serrors.NewNotFound(schema.GroupResource{Group: "helm.toolkit.fluxcd.io", Resource: "helmreleases"}, "")
-	})
-	deps := tools.Deps{Dynamic: dynClient, Limits: tools.Limits{MaxToolBytes: 1024 * 1024}}
+	deps := makeCRDAbsentDeps(hrGVR, "HelmReleaseList", "helmreleases")
 
 	tool := gitops.FluxListHelmReleasesTool{}
 	args, _ := tool.Validate([]byte(`{}`))

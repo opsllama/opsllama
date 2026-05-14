@@ -22,11 +22,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	k8stesting "k8s.io/client-go/testing"
 
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 
@@ -123,19 +121,7 @@ func TestArgoListApps_Empty(t *testing.T) {
 }
 
 func TestArgoListApps_CRDAbsent(t *testing.T) {
-	// Simulate "CRD not installed" by injecting a 404 reactor.
-	scheme := runtime.NewScheme()
-	scheme.AddKnownTypeWithName(
-		schema.GroupVersionKind{Group: "argoproj.io", Version: "v1alpha1", Kind: "ApplicationList"},
-		&unstructured.UnstructuredList{},
-	)
-	dynClient := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(scheme,
-		map[schema.GroupVersionResource]string{argoGVR: "ApplicationList"},
-	)
-	dynClient.PrependReactor("list", "applications", func(_ k8stesting.Action) (bool, runtime.Object, error) {
-		return true, nil, k8serrors.NewNotFound(schema.GroupResource{Group: "argoproj.io", Resource: "applications"}, "")
-	})
-	deps := tools.Deps{Dynamic: dynClient, Limits: tools.Limits{MaxToolBytes: 1024 * 1024}}
+	deps := makeCRDAbsentDeps(argoGVR, "ApplicationList", "applications")
 
 	tool := gitops.ArgoListAppsTool{}
 	args, _ := tool.Validate([]byte(`{"namespace":"argocd"}`))
