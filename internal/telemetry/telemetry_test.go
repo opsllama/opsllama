@@ -15,12 +15,14 @@
 package telemetry_test
 
 import (
+	"bytes"
 	"context"
 	"log/slog"
 	"math"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -212,24 +214,112 @@ func TestSetup_OTelEndpoint_Insecure(t *testing.T) {
 	p.Shutdown(ctx)
 }
 
-func TestSetup_RegistersW3CPropagator(t *testing.T) {
-	origProp := otel.GetTextMapPropagator()
-	t.Cleanup(func() { otel.SetTextMapPropagator(origProp) })
+func TestSetup_OTelLogs_GrpcBridge(t *testing.T) {
+	p := telemetry.Setup(context.Background(), telemetry.Config{
+		ServiceName:  "test",
+		OTelEndpoint: "localhost:19999",
+	})
+	assert.NotNil(t, p.Logger)
+	p.Logger.Info("grpc bridge", "k", "v")
+	ctx, cancel := context.WithTimeout(context.Background(), 0)
+	defer cancel()
+	p.Shutdown(ctx)
+}
 
+func TestSetup_OTelLogs_HTTPBridge(t *testing.T) {
+	p := telemetry.Setup(context.Background(), telemetry.Config{
+		ServiceName:  "test",
+		OTelEndpoint: "localhost:19999",
+		Protocol:     "http/protobuf",
+	})
+	assert.NotNil(t, p.Logger)
+	p.Logger.Info("http bridge", "k", "v")
+	ctx, cancel := context.WithTimeout(context.Background(), 0)
+	defer cancel()
+	p.Shutdown(ctx)
+}
+
+func TestSetup_OTelLogs_WithHeaders(t *testing.T) {
+	// Smoke test: verifies the logger is usable when OTLP log headers are
+	// configured. Header propagation to the exporter is not asserted here
+	// because the gRPC exporter requires a live server to capture metadata.
+	p := telemetry.Setup(context.Background(), telemetry.Config{
+		ServiceName:  "test",
+		OTelEndpoint: "localhost:19999",
+		Headers:      map[string]string{"x-tenant": "acme"},
+	})
+	assert.NotNil(t, p.Logger)
+	p.Logger.Info("headers smoke", "key", "value")
+	ctx, cancel := context.WithTimeout(context.Background(), 0)
+	defer cancel()
+	p.Shutdown(ctx)
+}
+
+func TestSetup_OTelLogs_Insecure(t *testing.T) {
 	p := telemetry.Setup(context.Background(), telemetry.Config{
 		ServiceName:  "test",
 		OTelEndpoint: "localhost:19999",
 		Insecure:     true,
 	})
+	assert.NotNil(t, p.Logger)
 	ctx, cancel := context.WithTimeout(context.Background(), 0)
 	defer cancel()
-	defer p.Shutdown(ctx)
+	p.Shutdown(ctx)
+}
 
-	spanCtx, span := p.Tracer.Start(context.Background(), "probe")
-	defer span.End()
+func TestSetup_OTelLogs_LoggerWith(t *testing.T) {
+	var buf bytes.Buffer
+	p := telemetry.Setup(context.Background(), telemetry.Config{
+		ServiceName:  "test",
+		OTelEndpoint: "localhost:19999",
+		Writer:       &buf,
+	})
 
-	carrier := propagation.MapCarrier{}
-	otel.GetTextMapPropagator().Inject(spanCtx, carrier)
-	assert.NotEmpty(t, carrier.Get("traceparent"),
-		"telemetry.Setup must register a W3C TraceContext propagator")
+	p.Logger.With("run_id", "abc").Info("with attrs")
+	p.Logger.WithGroup("tool").Info("with group", "msg_key", "msg_val")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 0)
+	defer cancel()
+	p.Shutdown(ctx)
+
+	out := buf.String()
+	assert.Contains(t, out, "run_id")
+	assert.Contains(t, out, "abc")
+	assert.Contains(t, out, "tool")
+	assert.Contains(t, out, "msg_key")
+}
+
+func TestSetup_OTelLogs_InsecureHTTP(t *testing.T) {
+	// Smoke test: verifies the logger is usable with insecure HTTP/protobuf
+	// and headers configured. Header propagation to the exporter is not
+	// asserted because decoding protobuf payloads from an httptest server
+	// is out of scope for a unit test.
+	p := telemetry.Setup(context.Background(), telemetry.Config{
+		ServiceName:  "test",
+		OTelEndpoint: "localhost:19999",
+		Protocol:     "http/protobuf",
+		Insecure:     true,
+		Headers:      map[string]string{"x-key": "val"},
+	})
+	assert.NotNil(t, p.Logger)
+	p.Logger.Info("insecure http smoke", "key", "value")
+	ctx, cancel := context.WithTimeout(context.Background(), 0)
+	defer cancel()
+	p.Shutdown(ctx)
+}
+
+func TestSetup_OTel_RegistersTraceContextPropagator(t *testing.T) {
+	prev := otel.GetTextMapPropagator()
+	p := telemetry.Setup(context.Background(), telemetry.Config{
+		ServiceName:  "test",
+		OTelEndpoint: "localhost:19999",
+	})
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		p.Shutdown(ctx)
+		otel.SetTextMapPropagator(prev)
+	})
+	_, ok := otel.GetTextMapPropagator().(propagation.TraceContext)
+	assert.True(t, ok, "W3C TraceContext propagator must be registered for trace/log correlation")
 }

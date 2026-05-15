@@ -24,13 +24,17 @@ import (
 	"os"
 	"strings"
 
+	"go.opentelemetry.io/contrib/bridges/otelslog"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc"
+	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp"
 	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc"
 	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/propagation"
+	sdklog "go.opentelemetry.io/otel/sdk/log"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -52,6 +56,10 @@ type Config struct {
 	Protocol       string
 	Headers        map[string]string
 	SampleRatio    *float64
+	// Writer overrides the default stderr output for the local slog handler.
+	// When LogFile is also set, Writer replaces stderr in the multi-writer
+	// so output goes to Writer and the file. Intended for tests.
+	Writer io.Writer
 }
 
 // Providers holds the initialised telemetry providers.
@@ -84,11 +92,22 @@ func Setup(ctx context.Context, cfg Config) Providers {
 		cfg.Protocol = "grpc"
 	}
 
+	lp, logShutdown := buildLogProvider(ctx, cfg, res, logger)
+	if lp != nil {
+		bridged := fanoutHandler{hs: []slog.Handler{
+			logger.Handler(),
+			otelslog.NewHandler(cfg.ServiceName, otelslog.WithLoggerProvider(lp)),
+		}}
+		logger = slog.New(bridged)
+		slog.SetDefault(logger)
+	}
+
 	tp, traceShutdown := buildTracerProvider(ctx, cfg, res, logger)
 	mp, metricShutdown := buildMeterProvider(ctx, cfg, res, logger)
 
 	shutdowns := append([]func(context.Context) error{}, traceShutdown...)
 	shutdowns = append(shutdowns, metricShutdown...)
+	shutdowns = append(shutdowns, logShutdown...)
 
 	return Providers{
 		Logger: logger,
@@ -146,6 +165,9 @@ func newLogger(cfg Config) (*slog.Logger, func()) {
 	opts := &slog.HandlerOptions{Level: lvl}
 
 	var w io.Writer = os.Stderr
+	if cfg.Writer != nil {
+		w = cfg.Writer
+	}
 	prev := slog.Default()
 	cleanup := func() { slog.SetDefault(prev) }
 	var fileOpenErr, chmodErr error
@@ -161,7 +183,7 @@ func newLogger(cfg Config) (*slog.Logger, func()) {
 			f, err := os.OpenFile(cfg.LogFile, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 			if err == nil {
 				chmodErr = f.Chmod(0o600)
-				w = io.MultiWriter(os.Stderr, f)
+				w = io.MultiWriter(w, f)
 				cleanup = func() {
 					slog.SetDefault(prev)
 					_ = f.Close()
@@ -315,6 +337,83 @@ func ParseHeaders(raw string) map[string]string {
 		return nil
 	}
 	return out
+}
+
+func buildLogProvider(
+	ctx context.Context, cfg Config, res *resource.Resource, logger *slog.Logger,
+) (*sdklog.LoggerProvider, []func(context.Context) error) {
+	var (
+		exp sdklog.Exporter
+		err error
+	)
+	if cfg.Protocol == "http/protobuf" {
+		opts := []otlploghttp.Option{otlploghttp.WithEndpoint(cfg.OTelEndpoint)}
+		if cfg.Insecure {
+			opts = append(opts, otlploghttp.WithInsecure())
+		}
+		if len(cfg.Headers) > 0 {
+			opts = append(opts, otlploghttp.WithHeaders(cfg.Headers))
+		}
+		exp, err = otlploghttp.New(ctx, opts...)
+	} else {
+		opts := []otlploggrpc.Option{otlploggrpc.WithEndpoint(cfg.OTelEndpoint)}
+		if cfg.Insecure {
+			opts = append(opts, otlploggrpc.WithInsecure())
+		}
+		if len(cfg.Headers) > 0 {
+			opts = append(opts, otlploggrpc.WithHeaders(cfg.Headers))
+		}
+		exp, err = otlploggrpc.New(ctx, opts...)
+	}
+	if err != nil {
+		logger.Warn("otel: failed to create log exporter; OTel logs disabled", "error", err)
+		return nil, nil
+	}
+	sdkLP := sdklog.NewLoggerProvider(
+		sdklog.WithProcessor(sdklog.NewBatchProcessor(exp)),
+		sdklog.WithResource(res),
+	)
+	return sdkLP, []func(context.Context) error{sdkLP.Shutdown}
+}
+
+type fanoutHandler struct{ hs []slog.Handler }
+
+func (f fanoutHandler) Enabled(ctx context.Context, l slog.Level) bool {
+	for _, h := range f.hs {
+		if h.Enabled(ctx, l) {
+			return true
+		}
+	}
+	return false
+}
+
+func (f fanoutHandler) Handle(ctx context.Context, r slog.Record) error {
+	var first error
+	for _, h := range f.hs {
+		if !h.Enabled(ctx, r.Level) {
+			continue
+		}
+		if err := h.Handle(ctx, r); err != nil && first == nil {
+			first = err
+		}
+	}
+	return first
+}
+
+func (f fanoutHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	hs := make([]slog.Handler, len(f.hs))
+	for i, h := range f.hs {
+		hs[i] = h.WithAttrs(attrs)
+	}
+	return fanoutHandler{hs: hs}
+}
+
+func (f fanoutHandler) WithGroup(name string) slog.Handler {
+	hs := make([]slog.Handler, len(f.hs))
+	for i, h := range f.hs {
+		hs[i] = h.WithGroup(name)
+	}
+	return fanoutHandler{hs: hs}
 }
 
 func makeShutdown(shutdowns []func(context.Context) error, logger *slog.Logger) func(context.Context) {
