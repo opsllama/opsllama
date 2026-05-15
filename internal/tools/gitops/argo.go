@@ -92,14 +92,11 @@ func (ArgoListAppsTool) Execute(ctx context.Context, args any, deps tools.Deps) 
 	opts := metav1.ListOptions{Limit: pageSize}
 
 	for {
-		list, env, ctxErr := listDynamic(ctx, deps, argoAppGVR, a.Namespace, opts)
+		list, env, ctxErr := listDynamic(ctx, deps, argoAppGVR, a.Namespace, opts, "Argo CD Application CRD not installed")
 		if ctxErr != nil {
 			return tools.Envelope{}, ctxErr
 		}
 		if env != nil {
-			if env.Outcome == tools.OutcomeNotFound {
-				env.Summary = "Argo CD Application CRD not installed"
-			}
 			return *env, nil
 		}
 

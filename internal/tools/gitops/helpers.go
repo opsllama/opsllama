@@ -17,6 +17,7 @@ package gitops
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -28,7 +29,9 @@ import (
 )
 
 // listDynamic pages one batch of CRD resources using the dynamic client,
-// routing through the Kubernetes circuit breaker.
+// routing through the Kubernetes circuit breaker. crdAbsentMsg is used as the
+// summary when the API server reports that the resource type does not exist
+// (CRD not installed); pass an empty string to keep the default summary.
 // Returns (list, nil, nil) on success, (nil, &env, nil) for expected API errors,
 // and (nil, nil, err) only for context cancellation so the agent loop can propagate it.
 func listDynamic(
@@ -37,6 +40,7 @@ func listDynamic(
 	gvr schema.GroupVersionResource,
 	ns string,
 	opts metav1.ListOptions,
+	crdAbsentMsg string,
 ) (*unstructured.UnstructuredList, *tools.Envelope, error) {
 	result, err := withKubeBreaker(deps, func() (any, error) {
 		var ri dynamic.ResourceInterface
@@ -50,6 +54,10 @@ func listDynamic(
 	if err != nil {
 		if guard.IsOpenCircuit(err) {
 			env := tools.Envelope{Outcome: tools.OutcomeBreakerOpen, Summary: err.Error(), Retryable: false}
+			return nil, &env, nil
+		}
+		if crdAbsentMsg != "" && strings.Contains(err.Error(), "could not find the requested resource") {
+			env := tools.Envelope{Outcome: tools.OutcomeNotFound, Summary: crdAbsentMsg}
 			return nil, &env, nil
 		}
 		env, ctxErr := tools.TryMapKubeError(err)

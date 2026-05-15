@@ -97,14 +97,11 @@ func (FluxListKustomizationsTool) Execute(ctx context.Context, args any, deps to
 	opts := metav1.ListOptions{Limit: pageSize}
 
 	for {
-		list, env, ctxErr := listDynamic(ctx, deps, fluxKustomizationGVR, a.Namespace, opts)
+		list, env, ctxErr := listDynamic(ctx, deps, fluxKustomizationGVR, a.Namespace, opts, "Flux Kustomization CRD not installed")
 		if ctxErr != nil {
 			return tools.Envelope{}, ctxErr
 		}
 		if env != nil {
-			if env.Outcome == tools.OutcomeNotFound {
-				env.Summary = "Flux Kustomization CRD not installed"
-			}
 			return *env, nil
 		}
 
@@ -205,14 +202,11 @@ func (FluxListHelmReleasesTool) Execute(ctx context.Context, args any, deps tool
 	opts := metav1.ListOptions{Limit: pageSize}
 
 	for {
-		list, env, ctxErr := listDynamic(ctx, deps, fluxHelmReleaseGVR, a.Namespace, opts)
+		list, env, ctxErr := listDynamic(ctx, deps, fluxHelmReleaseGVR, a.Namespace, opts, "Flux HelmRelease CRD not installed")
 		if ctxErr != nil {
 			return tools.Envelope{}, ctxErr
 		}
 		if env != nil {
-			if env.Outcome == tools.OutcomeNotFound {
-				env.Summary = "Flux HelmRelease CRD not installed"
-			}
 			return *env, nil
 		}
 

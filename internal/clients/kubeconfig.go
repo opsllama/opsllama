@@ -27,6 +27,7 @@ import (
 	smithyhttp "github.com/aws/smithy-go/transport/http"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 
 	metricsclient "k8s.io/metrics/pkg/client/clientset/versioned"
@@ -160,12 +161,15 @@ func (t *kubeTracingTransport) RoundTrip(req *http.Request) (*http.Response, err
 		trace.WithSpanKind(trace.SpanKindClient),
 		trace.WithAttributes(
 			attribute.String("http.request.method", req.Method),
-			attribute.String("url.full", req.URL.Scheme+"://"+req.URL.Host+req.URL.Path),
+			attribute.String("url.full", req.URL.Scheme+"://"+req.URL.Host+route),
 		),
 	)
 	defer span.End()
 
-	resp, err := t.inner.RoundTrip(req.WithContext(ctx))
+	req = req.Clone(ctx)
+	otel.GetTextMapPropagator().Inject(ctx, propagation.HeaderCarrier(req.Header))
+
+	resp, err := t.inner.RoundTrip(req)
 	if err != nil {
 		span.RecordError(err)
 		return nil, err

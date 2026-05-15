@@ -43,8 +43,8 @@ func makeUnstructured(obj map[string]any) runtime.Object {
 	return u
 }
 
-// makeCRDAbsentDeps returns a Deps whose dynamic client always returns a 404 for list calls
-// on the given resource, simulating a cluster where the CRD is not installed.
+// makeCRDAbsentDeps returns a Deps whose dynamic client returns the "server could not find
+// the requested resource" error for list calls, simulating a cluster where the CRD is not installed.
 func makeCRDAbsentDeps(gvr schema.GroupVersionResource, listKind, resource string) toolspkg.Deps {
 	s := runtime.NewScheme()
 	s.AddKnownTypeWithName(
@@ -55,9 +55,7 @@ func makeCRDAbsentDeps(gvr schema.GroupVersionResource, listKind, resource strin
 		map[schema.GroupVersionResource]string{gvr: listKind},
 	)
 	dc.PrependReactor("list", resource, func(_ k8stesting.Action) (bool, runtime.Object, error) {
-		return true, nil, k8serrors.NewNotFound(
-			schema.GroupResource{Group: gvr.Group, Resource: resource}, "",
-		)
+		return true, nil, serverNotFoundErr()
 	})
 	return toolspkg.Deps{Dynamic: dc, Limits: toolspkg.Limits{MaxToolBytes: 1024 * 1024}}
 }
