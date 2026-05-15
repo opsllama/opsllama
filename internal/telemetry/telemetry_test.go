@@ -22,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -308,9 +309,16 @@ func TestSetup_OTelLogs_InsecureHTTP(t *testing.T) {
 }
 
 func TestSetup_OTel_RegistersTraceContextPropagator(t *testing.T) {
-	telemetry.Setup(context.Background(), telemetry.Config{
+	prev := otel.GetTextMapPropagator()
+	p := telemetry.Setup(context.Background(), telemetry.Config{
 		ServiceName:  "test",
 		OTelEndpoint: "localhost:19999",
+	})
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		p.Shutdown(ctx)
+		otel.SetTextMapPropagator(prev)
 	})
 	_, ok := otel.GetTextMapPropagator().(propagation.TraceContext)
 	assert.True(t, ok, "W3C TraceContext propagator must be registered for trace/log correlation")
