@@ -155,12 +155,12 @@ type kubeTracingTransport struct {
 }
 
 func (t *kubeTracingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	safeURL := req.URL.Scheme + "://" + req.URL.Host + req.URL.Path
-	ctx, span := otel.Tracer("opsllama/clients").Start(req.Context(), req.Method+" "+req.URL.Path,
+	route := normalizeKubePath(req.URL.Path)
+	ctx, span := otel.Tracer("opsllama/clients").Start(req.Context(), req.Method+" "+route,
 		trace.WithSpanKind(trace.SpanKindClient),
 		trace.WithAttributes(
-			attribute.String("http.method", req.Method),
-			attribute.String("http.url", safeURL),
+			attribute.String("http.request.method", req.Method),
+			attribute.String("url.full", req.URL.Scheme+"://"+req.URL.Host+req.URL.Path),
 		),
 	)
 	defer span.End()
@@ -170,8 +170,37 @@ func (t *kubeTracingTransport) RoundTrip(req *http.Request) (*http.Response, err
 		span.RecordError(err)
 		return nil, err
 	}
-	span.SetAttributes(attribute.Int("http.status_code", resp.StatusCode))
+	span.SetAttributes(attribute.Int("http.response.status_code", resp.StatusCode))
 	return resp, nil
+}
+
+// normalizeKubePath replaces variable path segments (namespace values and resource
+// names) with low-cardinality placeholders so OTel span names stay aggregatable.
+// /api/v1/namespaces/default/pods/my-pod-123 → /api/v1/namespaces/{namespace}/pods/{name}
+func normalizeKubePath(path string) string {
+	segs := strings.Split(strings.TrimPrefix(path, "/"), "/")
+	var prefix int
+	switch {
+	case len(segs) > 0 && segs[0] == "api":
+		prefix = 2
+	case len(segs) > 0 && segs[0] == "apis":
+		prefix = 3
+	default:
+		return path
+	}
+	if len(segs) <= prefix {
+		return path
+	}
+	rest := segs[prefix:]
+	if rest[0] == "namespaces" && len(rest) > 1 {
+		rest[1] = "{namespace}"
+		if len(rest) > 3 {
+			rest[3] = "{name}"
+		}
+	} else if len(rest) > 1 {
+		rest[1] = "{name}"
+	}
+	return "/" + strings.Join(segs, "/")
 }
 
 func buildClients(restCfg *rest.Config) (*KubeClients, error) {

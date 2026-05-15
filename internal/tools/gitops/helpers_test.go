@@ -22,7 +22,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"net/http"
+
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -73,6 +76,43 @@ func makeDynDeps(gvr schema.GroupVersionResource, listKind string, maxItems int,
 		Dynamic: dc,
 		Limits:  toolspkg.Limits{MaxToolBytes: 1024 * 1024, MaxItems: maxItems},
 	}
+}
+
+// serverNotFoundErr returns the error the Kubernetes API server emits when the
+// requested API group/resource does not exist (CRD not installed).
+func serverNotFoundErr() error {
+	return &k8serrors.StatusError{
+		ErrStatus: metav1.Status{
+			Status:  metav1.StatusFailure,
+			Code:    http.StatusNotFound,
+			Reason:  metav1.StatusReasonNotFound,
+			Message: "the server could not find the requested resource",
+		},
+	}
+}
+
+// makeCRDAbsentGetDeps returns Deps whose dynamic client returns a server-not-found
+// error for GET calls on the given resource, simulating a missing CRD.
+func makeCRDAbsentGetDeps(gvr schema.GroupVersionResource, listKind, resource string) toolspkg.Deps {
+	deps := makeDynDeps(gvr, listKind, 100)
+	dc := deps.Dynamic.(*dynamicfake.FakeDynamicClient)
+	dc.PrependReactor("get", resource, func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, serverNotFoundErr()
+	})
+	return deps
+}
+
+func TestArgoGetApp_CRDAbsent(t *testing.T) {
+	deps := makeCRDAbsentGetDeps(argoGVR, "ApplicationList", "applications")
+
+	tool := gitops.ArgoGetAppTool{}
+	args, env := tool.Validate([]byte(`{"namespace":"argocd","name":"frontend"}`))
+	require.Nil(t, env)
+
+	result, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, toolspkg.OutcomeNotFound, result.Outcome)
+	assert.Contains(t, result.Summary, "Argo CD Application CRD not installed")
 }
 
 type toolMetadata interface {

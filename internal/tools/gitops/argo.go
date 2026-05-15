@@ -18,6 +18,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -186,7 +187,14 @@ func (ArgoGetAppTool) Execute(ctx context.Context, args any, deps tools.Deps) (t
 		if guard.IsOpenCircuit(err) {
 			return tools.Envelope{Outcome: tools.OutcomeBreakerOpen, Summary: err.Error(), Retryable: false}, nil
 		}
-		return tools.TryMapKubeError(err)
+		env, ctxErr := tools.TryMapKubeError(err)
+		if ctxErr != nil {
+			return tools.Envelope{}, ctxErr
+		}
+		if env.Outcome == tools.OutcomeNotFound && strings.Contains(err.Error(), "could not find the requested resource") {
+			env.Summary = "Argo CD Application CRD not installed"
+		}
+		return env, nil
 	}
 
 	obj := result.(*unstructured.Unstructured)
