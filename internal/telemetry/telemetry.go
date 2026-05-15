@@ -254,10 +254,7 @@ func buildTracerProvider(
 		sdktrace.WithSampler(sampler),
 	)
 	otel.SetTracerProvider(sdkTP)
-	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(
-		propagation.TraceContext{},
-		propagation.Baggage{},
-	))
+	otel.SetTextMapPropagator(propagation.TraceContext{})
 	return sdkTP, []func(context.Context) error{sdkTP.Shutdown}
 }
 

@@ -37,11 +37,12 @@ func TestNewAWSClients_WithRegion_Succeeds(t *testing.T) {
 }
 
 func TestNewAWSClients_OtelMiddleware_Attached(t *testing.T) {
-	// AppendMiddlewares injects at least one APIOptions entry; a regression
-	// that drops the call would leave APIOptions empty and this would fail.
+	// otelaws.AppendMiddlewares registers 4 APIOptions hooks (initialize,
+	// serialize, finalize, deserialize). LoadDefaultConfig with only a region
+	// adds none, so this count precisely identifies that the call was made.
 	c, err := clients.NewAWSClients(context.Background(), "", "us-east-1")
 	require.NoError(t, err)
-	assert.NotEmpty(t, c.Config.APIOptions, "otelaws middleware must be appended to cfg.APIOptions")
+	assert.Len(t, c.Config.APIOptions, 4, "otelaws.AppendMiddlewares must register its 4 middleware hooks")
 }
 
 func TestNewAWSClients_EmptyRegion_ReturnsError(t *testing.T) {

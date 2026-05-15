@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"regexp"
 	"strings"
@@ -185,9 +186,10 @@ type kubeTracingTransport struct {
 
 func (t *kubeTracingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	safePath := templateKubePath(req.URL.Path)
-	host := req.URL.Hostname()
+	hostname := req.URL.Hostname()
+	host := hostname
 	if p := req.URL.Port(); p != "" {
-		host += ":" + p
+		host = net.JoinHostPort(hostname, p)
 	}
 	safeURL := req.URL.Scheme + "://" + host + safePath
 	ctx, span := otel.Tracer("opsllama/clients").Start(req.Context(), req.Method+" "+safePath,
