@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/aws/aws-sdk-go-v2/config"
 	eksTypes "github.com/aws/aws-sdk-go-v2/service/eks/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -34,6 +35,19 @@ func TestNewAWSClients_WithRegion_Succeeds(t *testing.T) {
 	c, err := clients.NewAWSClients(context.Background(), "", "us-east-1")
 	require.NoError(t, err)
 	assert.NotNil(t, c)
+}
+
+func TestNewAWSClients_OtelMiddleware_Attached(t *testing.T) {
+	// Compare against the baseline APIOptions count from a plain LoadDefaultConfig
+	// so the test is robust to otelaws adding more or fewer hooks in future versions.
+	baseCfg, err := config.LoadDefaultConfig(context.Background(), config.WithRegion("us-east-1"))
+	require.NoError(t, err)
+	baseline := len(baseCfg.APIOptions)
+
+	c, err := clients.NewAWSClients(context.Background(), "", "us-east-1")
+	require.NoError(t, err)
+	assert.Greater(t, len(c.Config.APIOptions), baseline,
+		"NewAWSClients must append otelaws middleware (APIOptions count must exceed baseline)")
 }
 
 func TestNewAWSClients_EmptyRegion_ReturnsError(t *testing.T) {
@@ -202,6 +216,24 @@ func TestNewKubeClientsFromEKS_InvalidBase64CA_ReturnsError(t *testing.T) {
 	}, fakeAWS)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "decode CA")
+}
+
+// ─── ListClusters / DescribeCluster ──────────────────────────────────────────
+
+func TestAWSClients_CanceledContext_ReturnsError(t *testing.T) {
+	c, err := clients.NewAWSClients(context.Background(), "", "us-east-1")
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	t.Run("ListClusters", func(t *testing.T) {
+		_, err := c.ListClusters(ctx)
+		require.Error(t, err)
+	})
+	t.Run("DescribeCluster", func(t *testing.T) {
+		_, err := c.DescribeCluster(ctx, "any-cluster")
+		require.Error(t, err)
+	})
 }
 
 // ─── helpers ──────────────────────────────────────────────────────────────────
