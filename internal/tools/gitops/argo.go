@@ -96,6 +96,9 @@ func (ArgoListAppsTool) Execute(ctx context.Context, args any, deps tools.Deps) 
 			return tools.Envelope{}, ctxErr
 		}
 		if env != nil {
+			if env.Outcome == tools.OutcomeNotFound {
+				env.Summary = "Argo CD Application CRD not installed"
+			}
 			return *env, nil
 		}
 

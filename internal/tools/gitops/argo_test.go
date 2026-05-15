@@ -113,6 +113,7 @@ func TestArgoListApps_CRDAbsent(t *testing.T) {
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeNotFound, result.Outcome)
+	assert.Contains(t, result.Summary, "Argo CD Application CRD not installed")
 }
 
 func TestArgoGetApp_HappyPath(t *testing.T) {
