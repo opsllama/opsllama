@@ -57,7 +57,8 @@ type Config struct {
 	Headers        map[string]string
 	SampleRatio    *float64
 	// Writer overrides the default stderr output for the local slog handler.
-	// Intended for tests that need to capture log output.
+	// When LogFile is also set, Writer replaces stderr in the multi-writer
+	// so output goes to Writer and the file. Intended for tests.
 	Writer io.Writer
 }
 
@@ -182,7 +183,7 @@ func newLogger(cfg Config) (*slog.Logger, func()) {
 			f, err := os.OpenFile(cfg.LogFile, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 			if err == nil {
 				chmodErr = f.Chmod(0o600)
-				w = io.MultiWriter(os.Stderr, f)
+				w = io.MultiWriter(w, f)
 				cleanup = func() {
 					slog.SetDefault(prev)
 					_ = f.Close()
