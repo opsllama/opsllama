@@ -18,7 +18,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -188,7 +187,7 @@ func (ArgoGetAppTool) Execute(ctx context.Context, args any, deps tools.Deps) (t
 		if ctxErr != nil {
 			return tools.Envelope{}, ctxErr
 		}
-		if env.Outcome == tools.OutcomeNotFound && strings.Contains(err.Error(), "could not find the requested resource") {
+		if isCRDAbsent(err) {
 			env.Summary = "Argo CD Application CRD not installed"
 		}
 		return env, nil

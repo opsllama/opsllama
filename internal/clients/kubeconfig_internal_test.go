@@ -43,6 +43,12 @@ func TestNormalizeKubePath(t *testing.T) {
 		{"/apis/kustomize.toolkit.fluxcd.io/v1/kustomizations", "/apis/kustomize.toolkit.fluxcd.io/v1/kustomizations"},
 		{"/healthz", "/healthz"},
 		{"", ""},
+		// namespaced sub-resource
+		{"/api/v1/namespaces/prod/pods/my-pod/log", "/api/v1/namespaces/{namespace}/pods/{name}/log"},
+		{"/apis/apps/v1/namespaces/prod/deployments/frontend/scale", "/apis/apps/v1/namespaces/{namespace}/deployments/{name}/scale"},
+		// cluster-scoped sub-resource
+		{"/api/v1/nodes/ip-10-0-1-1/status", "/api/v1/nodes/{name}/status"},
+		{"/apis/apps/v1/deployments/my-deploy", "/apis/apps/v1/deployments/{name}"},
 	}
 
 	for _, tc := range cases {

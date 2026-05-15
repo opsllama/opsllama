@@ -16,9 +16,10 @@ package gitops
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"strings"
 
+	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -56,7 +57,7 @@ func listDynamic(
 			env := tools.Envelope{Outcome: tools.OutcomeBreakerOpen, Summary: err.Error(), Retryable: false}
 			return nil, &env, nil
 		}
-		if crdAbsentMsg != "" && strings.Contains(err.Error(), "could not find the requested resource") {
+		if crdAbsentMsg != "" && isCRDAbsent(err) {
 			env := tools.Envelope{Outcome: tools.OutcomeNotFound, Summary: crdAbsentMsg}
 			return nil, &env, nil
 		}
@@ -68,6 +69,22 @@ func listDynamic(
 	}
 
 	return result.(*unstructured.UnstructuredList), nil, nil
+}
+
+// isCRDAbsent returns true when err is a Kubernetes 404 whose Details carry no
+// Name or Kind — the signature the API server uses when the requested resource
+// type is not registered (CRD not installed), as opposed to a named object
+// simply being absent (which populates Details.Name and Details.Kind).
+func isCRDAbsent(err error) bool {
+	if !k8serrors.IsNotFound(err) {
+		return false
+	}
+	var se *k8serrors.StatusError
+	if !errors.As(err, &se) {
+		return false
+	}
+	d := se.ErrStatus.Details
+	return d == nil || (d.Name == "" && d.Kind == "")
 }
 
 // withKubeBreaker calls fn through deps.Breakers.Kubernetes when available.

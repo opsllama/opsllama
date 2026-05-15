@@ -18,6 +18,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"net"
 	"net/http"
 	"strings"
 
@@ -157,11 +158,15 @@ type kubeTracingTransport struct {
 
 func (t *kubeTracingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	route := normalizeKubePath(req.URL.Path)
+	host := req.URL.Hostname()
+	if p := req.URL.Port(); p != "" {
+		host = net.JoinHostPort(host, p)
+	}
 	ctx, span := otel.Tracer("opsllama/clients").Start(req.Context(), req.Method+" "+route,
 		trace.WithSpanKind(trace.SpanKindClient),
 		trace.WithAttributes(
 			attribute.String("http.request.method", req.Method),
-			attribute.String("url.full", req.URL.Scheme+"://"+req.URL.Host+route),
+			attribute.String("url.full", req.URL.Scheme+"://"+host+route),
 		),
 	)
 	defer span.End()
