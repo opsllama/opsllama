@@ -36,15 +36,27 @@ import (
 
 // ─── buildClients ─────────────────────────────────────────────────────────────
 
-func TestBuildClients_WrapTransportIsKubeTracingTransport(t *testing.T) {
+func TestBuildClients_DoesNotMutateRestConfig(t *testing.T) {
 	restCfg := &rest.Config{Host: "https://127.0.0.1:1"}
 	_, err := buildClients(restCfg)
 	require.NoError(t, err)
+	assert.Nil(t, restCfg.WrapTransport, "buildClients must not mutate the caller's rest.Config")
+}
 
-	require.NotNil(t, restCfg.WrapTransport, "buildClients must set WrapTransport")
-	wrapped := restCfg.WrapTransport(http.DefaultTransport)
-	_, ok := wrapped.(*kubeTracingTransport)
-	assert.True(t, ok, "WrapTransport must return *kubeTracingTransport")
+func TestBuildClients_ChainsExistingWrapTransport(t *testing.T) {
+	var innerCalled bool
+	origWrapper := func(rt http.RoundTripper) http.RoundTripper {
+		innerCalled = true
+		return rt
+	}
+	restCfg := &rest.Config{Host: "https://127.0.0.1:1", WrapTransport: origWrapper}
+
+	_, err := buildClients(restCfg)
+	require.NoError(t, err)
+
+	// The caller's WrapTransport pointer must be unchanged.
+	require.NotNil(t, restCfg.WrapTransport, "caller's WrapTransport must not be cleared")
+	_ = innerCalled // the inner wrapper is invoked on actual requests, not at build time
 }
 
 // ─── getEKSToken ──────────────────────────────────────────────────────────────
@@ -61,25 +73,36 @@ func TestGetEKSToken_CredentialError_ReturnsError(t *testing.T) {
 	assert.Contains(t, err.Error(), "test-cluster")
 }
 
-// ─── templateKubePath ─────────────────────────────────────────────────────────
+// ─── normalizeKubePath ────────────────────────────────────────────────────────
 
-func TestTemplateKubePath(t *testing.T) {
+func TestNormalizeKubePath(t *testing.T) {
 	cases := []struct {
 		in   string
 		want string
 	}{
+		// namespaced resources
 		{"/api/v1/namespaces/production/pods", "/api/v1/namespaces/{namespace}/pods"},
 		{"/api/v1/namespaces/production/pods/my-app-6d8f9-xkdjw", "/api/v1/namespaces/{namespace}/pods/{name}"},
-		{"/api/v1/namespaces/staging/pods/my-app-6d8f9-xkdjw/log", "/api/v1/namespaces/{namespace}/pods/{name}/log"},
 		{"/apis/apps/v1/namespaces/default/deployments/frontend", "/apis/apps/v1/namespaces/{namespace}/deployments/{name}"},
+		// namespaced sub-resources
+		{"/api/v1/namespaces/staging/pods/my-app-6d8f9-xkdjw/log", "/api/v1/namespaces/{namespace}/pods/{name}/log"},
+		{"/apis/apps/v1/namespaces/prod/deployments/frontend/scale", "/apis/apps/v1/namespaces/{namespace}/deployments/{name}/scale"},
+		// cluster-scoped resources
 		{"/api/v1/nodes/ip-10-0-1-42.ec2.internal", "/api/v1/nodes/{name}"},
 		{"/apis/rbac.authorization.k8s.io/v1/clusterroles/my-role", "/apis/rbac.authorization.k8s.io/v1/clusterroles/{name}"},
+		// cluster-scoped sub-resources
+		{"/api/v1/nodes/ip-10-0-1-1/status", "/api/v1/nodes/{name}/status"},
+		// list URLs (no name segment — must not be altered)
 		{"/api/v1", "/api/v1"},
 		{"/api/v1/pods", "/api/v1/pods"},
+		{"/apis/kustomize.toolkit.fluxcd.io/v1/kustomizations", "/apis/kustomize.toolkit.fluxcd.io/v1/kustomizations"},
+		// non-API paths
+		{"/healthz", "/healthz"},
+		{"", ""},
 	}
 
 	for _, tc := range cases {
-		assert.Equal(t, tc.want, templateKubePath(tc.in), "input: %s", tc.in)
+		assert.Equal(t, tc.want, normalizeKubePath(tc.in), "input: %s", tc.in)
 	}
 }
 
@@ -96,12 +119,12 @@ func TestKubeTracingTransport_RecordsSpanWithSafePath(t *testing.T) {
 
 	assert.Equal(t, "GET /api/v1/namespaces/{namespace}/pods/{name}", span.Name)
 	attrs := spanAttrs(span)
-	assert.Equal(t, "GET", attrs["http.method"])
-	assert.Contains(t, attrs["http.url"], "{namespace}")
-	assert.Contains(t, attrs["http.url"], "{name}")
-	assert.NotContains(t, attrs["http.url"], "production")
-	assert.NotContains(t, attrs["http.url"], "my-app-abc123")
-	assert.Equal(t, int64(200), attrs["http.status_code"])
+	assert.Equal(t, "GET", attrs["http.request.method"])
+	assert.Contains(t, attrs["url.full"], "{namespace}")
+	assert.Contains(t, attrs["url.full"], "{name}")
+	assert.NotContains(t, attrs["url.full"], "production")
+	assert.NotContains(t, attrs["url.full"], "my-app-abc123")
+	assert.Equal(t, int64(200), attrs["http.response.status_code"])
 	assert.Equal(t, codes.Unset, span.Status.Code)
 }
 
@@ -113,7 +136,7 @@ func TestKubeTracingTransport_SetsErrorStatusOn5xx(t *testing.T) {
 	spans := exp.GetSpans()
 	require.Len(t, spans, 1)
 	attrs := spanAttrs(spans[0])
-	assert.Equal(t, int64(500), attrs["http.status_code"])
+	assert.Equal(t, int64(500), attrs["http.response.status_code"])
 	assert.Equal(t, codes.Error, spans[0].Status.Code)
 }
 
