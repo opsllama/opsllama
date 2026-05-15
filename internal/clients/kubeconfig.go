@@ -37,6 +37,7 @@ import (
 
 	metricsclient "k8s.io/metrics/pkg/client/clientset/versioned"
 
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
@@ -52,6 +53,7 @@ const (
 type KubeClients struct {
 	Kube    kubernetes.Interface
 	Metrics metricsclient.Interface
+	Dynamic dynamic.Interface
 }
 
 // NewKubeClientsFromEKS builds Kubernetes clients from an EKS DescribeCluster
@@ -257,7 +259,11 @@ func buildClients(restCfg *rest.Config) (*KubeClients, error) {
 	if err != nil {
 		return nil, fmt.Errorf("kube: create metrics clientset: %w", err)
 	}
-	return &KubeClients{Kube: kube, Metrics: metrics}, nil
+	dyn, err := dynamic.NewForConfig(restCfg)
+	if err != nil {
+		return nil, fmt.Errorf("kube: create dynamic client: %w", err)
+	}
+	return &KubeClients{Kube: kube, Metrics: metrics, Dynamic: dyn}, nil
 }
 
 func safeStr(s *string) string {

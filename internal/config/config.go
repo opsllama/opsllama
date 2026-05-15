@@ -47,6 +47,8 @@ type Config struct {
 	KubeContext string
 
 	EnableRolloutRestart bool
+	EnableArgoCD         bool
+	EnableFlux           bool
 
 	JSONOutput    bool
 	AuditFile     string
@@ -78,6 +80,8 @@ func Load(v *viper.Viper) (*Config, error) {
 		KubeContext: v.GetString("context"),
 
 		EnableRolloutRestart: v.GetBool("enable-rollout-restart"),
+		EnableArgoCD:         v.GetBool("enable-argocd"),
+		EnableFlux:           v.GetBool("enable-flux"),
 
 		JSONOutput:    v.GetBool("json"),
 		AuditFile:     v.GetString("audit-file"),
@@ -167,6 +171,8 @@ func SetDefaults(v *viper.Viper) {
 	v.SetDefault("enable-thinking", false)
 	v.SetDefault("namespace", "")
 	v.SetDefault("enable-rollout-restart", false)
+	v.SetDefault("enable-argocd", false)
+	v.SetDefault("enable-flux", false)
 	v.SetDefault("json", false)
 	v.SetDefault("audit-file", "")
 	v.SetDefault("log-format", "json")

@@ -22,6 +22,7 @@ import (
 
 	metricsv1beta1 "k8s.io/metrics/pkg/client/clientset/versioned"
 
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 
 	"go.opentelemetry.io/otel/metric"
@@ -59,6 +60,8 @@ type ToolState struct {
 type Deps struct {
 	Kube    kubernetes.Interface
 	Metrics metricsv1beta1.Interface
+	// Dynamic is used by CRD-based tools (gitops, etc.). May be nil in tests that don't need it.
+	Dynamic dynamic.Interface
 
 	// AWS is non-nil only for EKS-backed runs.
 	AWS *clients.AWSClients

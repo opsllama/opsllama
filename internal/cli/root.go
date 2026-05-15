@@ -38,6 +38,7 @@ import (
 	"github.com/devops-thiago/opsllama/internal/telemetry"
 	"github.com/devops-thiago/opsllama/internal/tools"
 	ekstools "github.com/devops-thiago/opsllama/internal/tools/eks"
+	gitopstools "github.com/devops-thiago/opsllama/internal/tools/gitops"
 	k8stools "github.com/devops-thiago/opsllama/internal/tools/k8s"
 	"github.com/devops-thiago/opsllama/internal/tools/preflight"
 
@@ -102,6 +103,8 @@ func registerFlags(root *cobra.Command) {
 	f.String("selector", "", "Label selector")
 
 	f.Bool("enable-rollout-restart", false, "Enable the k8s_rollout_restart and k8s_watch_rollout_status tools (off by default)")
+	f.Bool("enable-argocd", false, "Enable argo_list_apps and argo_get_app tools (off by default)")
+	f.Bool("enable-flux", false, "Enable flux_list_kustomizations and flux_list_helmreleases tools (off by default)")
 
 	f.Bool("json", false, "Output final report as JSON")
 	f.String("audit-file", "", "Optional JSONL audit file path (also written to stderr)")
@@ -242,6 +245,16 @@ func buildToolRegistry(cfg *config.Config, logger *slog.Logger) *tools.Registry 
 		reg.Register(k8stools.WatchRolloutStatusTool{})
 		logger.Info("rollout-restart capability enabled")
 	}
+	if cfg.EnableArgoCD {
+		reg.Register(gitopstools.ArgoListAppsTool{})
+		reg.Register(gitopstools.ArgoGetAppTool{})
+		logger.Info("argocd capability enabled")
+	}
+	if cfg.EnableFlux {
+		reg.Register(gitopstools.FluxListKustomizationsTool{})
+		reg.Register(gitopstools.FluxListHelmReleasesTool{})
+		logger.Info("flux capability enabled")
+	}
 	reg.Register(agentpkg.FinalReportTool{})
 	return reg
 }
@@ -258,6 +271,7 @@ func buildDeps(
 	return tools.Deps{
 		Kube:    kubeClients.Kube,
 		Metrics: kubeClients.Metrics,
+		Dynamic: kubeClients.Dynamic,
 		AWS:     awsClients,
 		Target: tools.Target{
 			Cluster:   cfg.Cluster,
