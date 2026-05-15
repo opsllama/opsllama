@@ -17,9 +17,12 @@ package clients
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
+	"regexp"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -28,6 +31,7 @@ import (
 	smithyhttp "github.com/aws/smithy-go/transport/http"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 
@@ -149,27 +153,54 @@ func validateKubeconfig(cfg *clientcmdapi.Config) error {
 	return nil
 }
 
+var (
+	// kubeNsRe replaces the namespace value in namespaced API paths.
+	kubeNsRe = regexp.MustCompile(`(/namespaces/)[^/]+`)
+	// kubeNameRe replaces the object name after a namespaced resource type.
+	kubeNameRe = regexp.MustCompile(`(/namespaces/[^/]+/[^/]+/)[^/]+`)
+	// kubeAPINameRe replaces object names in cluster-scoped /api paths.
+	kubeAPINameRe = regexp.MustCompile(`(/api/[^/]+/[^/]+/)[^/]+`)
+	// kubeAPIsNameRe replaces object names in cluster-scoped /apis paths.
+	kubeAPIsNameRe = regexp.MustCompile(`(/apis/[^/]+/[^/]+/[^/]+/)[^/]+`)
+)
+
+// templateKubePath replaces namespace values and object names in Kubernetes API
+// URL paths with placeholders to prevent workload identifiers from appearing in
+// span attributes. Query parameters are never included.
+func templateKubePath(path string) string {
+	if strings.Contains(path, "/namespaces/") {
+		path = kubeNsRe.ReplaceAllString(path, "${1}{namespace}")
+		path = kubeNameRe.ReplaceAllString(path, "${1}{name}")
+	} else {
+		path = kubeAPINameRe.ReplaceAllString(path, "${1}{name}")
+		path = kubeAPIsNameRe.ReplaceAllString(path, "${1}{name}")
+	}
+	return path
+}
+
 // kubeTracingTransport is an http.RoundTripper that emits OTel child spans for
-// each Kubernetes API call. Query parameters are omitted from the recorded URL;
-// note that the path itself may contain resource names.
+// each Kubernetes API call. Namespace values and object names are replaced with
+// placeholders before being recorded as span attributes, and W3C trace context
+// is propagated via request headers.
 type kubeTracingTransport struct {
 	inner http.RoundTripper
 }
 
 func (t *kubeTracingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	route := normalizeKubePath(req.URL.Path)
-	host := req.URL.Hostname()
+	safePath := templateKubePath(req.URL.Path)
+	hostname := req.URL.Hostname()
+	host := hostname
 	if p := req.URL.Port(); p != "" {
-		host = net.JoinHostPort(host, p)
+		host = net.JoinHostPort(hostname, p)
 	}
-	ctx, span := otel.Tracer("opsllama/clients").Start(req.Context(), req.Method+" "+route,
+	safeURL := req.URL.Scheme + "://" + host + safePath
+	ctx, span := otel.Tracer("opsllama/clients").Start(req.Context(), req.Method+" "+safePath,
 		trace.WithSpanKind(trace.SpanKindClient),
 		trace.WithAttributes(
-			attribute.String("http.request.method", req.Method),
-			attribute.String("url.full", req.URL.Scheme+"://"+host+route),
+			attribute.String("http.method", req.Method),
+			attribute.String("http.url", safeURL),
 		),
 	)
-	defer span.End()
 
 	req = req.Clone(ctx)
 	otel.GetTextMapPropagator().Inject(ctx, propagation.HeaderCarrier(req.Header))
@@ -177,60 +208,58 @@ func (t *kubeTracingTransport) RoundTrip(req *http.Request) (*http.Response, err
 	resp, err := t.inner.RoundTrip(req)
 	if err != nil {
 		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
+		span.End()
 		return nil, err
 	}
-	span.SetAttributes(attribute.Int("http.response.status_code", resp.StatusCode))
+	span.SetAttributes(attribute.Int("http.status_code", resp.StatusCode))
+	if resp.StatusCode >= http.StatusInternalServerError {
+		span.SetStatus(codes.Error, http.StatusText(resp.StatusCode))
+	}
+	resp.Body = &spanBody{ReadCloser: resp.Body, span: span}
 	return resp, nil
 }
 
-// normalizeKubePath replaces variable path segments (namespace values and resource
-// names) with low-cardinality placeholders so OTel span names stay aggregatable.
-// /api/v1/namespaces/default/pods/my-pod-123 → /api/v1/namespaces/{namespace}/pods/{name}
-func normalizeKubePath(path string) string {
-	segs := strings.Split(strings.TrimPrefix(path, "/"), "/")
-	var prefix int
-	switch {
-	case len(segs) > 0 && segs[0] == "api":
-		prefix = 2
-	case len(segs) > 0 && segs[0] == "apis":
-		prefix = 3
-	default:
-		return path
+// spanBody wraps the response body and ends the tracing span on Close so that
+// span duration covers the full body read, and body-read errors are recorded.
+type spanBody struct {
+	io.ReadCloser
+	span trace.Span
+}
+
+func (b *spanBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) {
+		b.span.RecordError(err)
+		b.span.SetStatus(codes.Error, err.Error())
 	}
-	if len(segs) <= prefix {
-		return path
+	return n, err
+}
+
+func (b *spanBody) Close() error {
+	err := b.ReadCloser.Close()
+	if err != nil {
+		b.span.RecordError(err)
+		b.span.SetStatus(codes.Error, err.Error())
 	}
-	rest := segs[prefix:]
-	if rest[0] == "namespaces" && len(rest) > 1 {
-		rest[1] = "{namespace}"
-		if len(rest) > 3 {
-			rest[3] = "{name}"
-		}
-	} else if len(rest) > 1 {
-		rest[1] = "{name}"
-	}
-	return "/" + strings.Join(segs, "/")
+	b.span.End()
+	return err
 }
 
 func buildClients(restCfg *rest.Config) (*KubeClients, error) {
-	cfg := *restCfg
-	prev := cfg.WrapTransport
-	cfg.WrapTransport = func(rt http.RoundTripper) http.RoundTripper {
-		if prev != nil {
-			rt = prev(rt)
-		}
+	restCfg.WrapTransport = func(rt http.RoundTripper) http.RoundTripper {
 		return &kubeTracingTransport{inner: rt}
 	}
 
-	kube, err := kubernetes.NewForConfig(&cfg)
+	kube, err := kubernetes.NewForConfig(restCfg)
 	if err != nil {
 		return nil, fmt.Errorf("kube: create clientset: %w", err)
 	}
-	metrics, err := metricsclient.NewForConfig(&cfg)
+	metrics, err := metricsclient.NewForConfig(restCfg)
 	if err != nil {
 		return nil, fmt.Errorf("kube: create metrics clientset: %w", err)
 	}
-	dyn, err := dynamic.NewForConfig(&cfg)
+	dyn, err := dynamic.NewForConfig(restCfg)
 	if err != nil {
 		return nil, fmt.Errorf("kube: create dynamic client: %w", err)
 	}

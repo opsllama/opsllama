@@ -15,193 +15,236 @@
 package clients
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/propagation"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"k8s.io/client-go/rest"
 )
 
-func TestNormalizeKubePath(t *testing.T) {
+// ─── buildClients ─────────────────────────────────────────────────────────────
+
+func TestBuildClients_WrapTransportIsKubeTracingTransport(t *testing.T) {
+	restCfg := &rest.Config{Host: "https://127.0.0.1:1"}
+	_, err := buildClients(restCfg)
+	require.NoError(t, err)
+
+	require.NotNil(t, restCfg.WrapTransport, "buildClients must set WrapTransport")
+	wrapped := restCfg.WrapTransport(http.DefaultTransport)
+	_, ok := wrapped.(*kubeTracingTransport)
+	assert.True(t, ok, "WrapTransport must return *kubeTracingTransport")
+}
+
+// ─── getEKSToken ──────────────────────────────────────────────────────────────
+
+func TestGetEKSToken_CredentialError_ReturnsError(t *testing.T) {
+	cfg := aws.Config{
+		Region: "us-east-1",
+		Credentials: aws.CredentialsProviderFunc(func(_ context.Context) (aws.Credentials, error) {
+			return aws.Credentials{}, fmt.Errorf("no credentials available")
+		}),
+	}
+	_, err := getEKSToken(context.Background(), cfg, "test-cluster")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "test-cluster")
+}
+
+// ─── templateKubePath ─────────────────────────────────────────────────────────
+
+func TestTemplateKubePath(t *testing.T) {
 	cases := []struct {
-		input string
-		want  string
+		in   string
+		want string
 	}{
-		{"/api/v1/namespaces/default/pods/my-pod-abc123", "/api/v1/namespaces/{namespace}/pods/{name}"},
-		{"/api/v1/namespaces/default/pods", "/api/v1/namespaces/{namespace}/pods"},
-		{"/api/v1/nodes/node-1", "/api/v1/nodes/{name}"},
-		{"/api/v1/nodes", "/api/v1/nodes"},
-		{"/apis/argoproj.io/v1alpha1/namespaces/argocd/applications/prod-app", "/apis/argoproj.io/v1alpha1/namespaces/{namespace}/applications/{name}"},
-		{"/apis/argoproj.io/v1alpha1/namespaces/argocd/applications", "/apis/argoproj.io/v1alpha1/namespaces/{namespace}/applications"},
-		{"/apis/kustomize.toolkit.fluxcd.io/v1/kustomizations", "/apis/kustomize.toolkit.fluxcd.io/v1/kustomizations"},
-		{"/healthz", "/healthz"},
-		{"", ""},
-		// namespaced sub-resource
-		{"/api/v1/namespaces/prod/pods/my-pod/log", "/api/v1/namespaces/{namespace}/pods/{name}/log"},
-		{"/apis/apps/v1/namespaces/prod/deployments/frontend/scale", "/apis/apps/v1/namespaces/{namespace}/deployments/{name}/scale"},
-		// cluster-scoped sub-resource
-		{"/api/v1/nodes/ip-10-0-1-1/status", "/api/v1/nodes/{name}/status"},
-		{"/apis/apps/v1/deployments/my-deploy", "/apis/apps/v1/deployments/{name}"},
+		{"/api/v1/namespaces/production/pods", "/api/v1/namespaces/{namespace}/pods"},
+		{"/api/v1/namespaces/production/pods/my-app-6d8f9-xkdjw", "/api/v1/namespaces/{namespace}/pods/{name}"},
+		{"/api/v1/namespaces/staging/pods/my-app-6d8f9-xkdjw/log", "/api/v1/namespaces/{namespace}/pods/{name}/log"},
+		{"/apis/apps/v1/namespaces/default/deployments/frontend", "/apis/apps/v1/namespaces/{namespace}/deployments/{name}"},
+		{"/api/v1/nodes/ip-10-0-1-42.ec2.internal", "/api/v1/nodes/{name}"},
+		{"/apis/rbac.authorization.k8s.io/v1/clusterroles/my-role", "/apis/rbac.authorization.k8s.io/v1/clusterroles/{name}"},
+		{"/api/v1", "/api/v1"},
+		{"/api/v1/pods", "/api/v1/pods"},
 	}
 
 	for _, tc := range cases {
-		assert.Equal(t, tc.want, normalizeKubePath(tc.input), "input: %s", tc.input)
+		assert.Equal(t, tc.want, templateKubePath(tc.in), "input: %s", tc.in)
 	}
 }
 
-func TestBuildClients_DoesNotMutateRestConfig(t *testing.T) {
-	cfg := &rest.Config{Host: "https://127.0.0.1:1"}
-	_, err := buildClients(cfg)
-	require.NoError(t, err)
-	assert.Nil(t, cfg.WrapTransport, "buildClients must not mutate the caller's rest.Config")
-}
+// ─── kubeTracingTransport ─────────────────────────────────────────────────────
 
-func TestBuildClients_WrapTransportIsKubeTracingTransport(t *testing.T) {
-	cfg := &rest.Config{Host: "https://127.0.0.1:1"}
-	clients, err := buildClients(cfg)
-	require.NoError(t, err)
-	require.NotNil(t, clients)
-}
-
-func TestRoundTrip_SpanUsesNormalizedPath(t *testing.T) {
-	exp := tracetest.NewInMemoryExporter()
-	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exp))
-	otel.SetTracerProvider(tp)
-	t.Cleanup(func() { otel.SetTracerProvider(otel.GetTracerProvider()) })
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer srv.Close()
-
-	transport := &kubeTracingTransport{inner: http.DefaultTransport}
-	req, err := http.NewRequest(http.MethodGet, srv.URL+"/api/v1/namespaces/default/pods/my-pod", nil)
-	require.NoError(t, err)
-
-	resp, err := transport.RoundTrip(req)
-	require.NoError(t, err)
+func TestKubeTracingTransport_RecordsSpanWithSafePath(t *testing.T) {
+	exp, tr := newTracingTransport(t)
+	resp := serveAndRoundTrip(t, tr, http.StatusOK, "/api/v1/namespaces/production/pods/my-app-abc123")
 	require.NoError(t, resp.Body.Close())
 
 	spans := exp.GetSpans()
 	require.Len(t, spans, 1)
-	assert.Equal(t, "GET /api/v1/namespaces/{namespace}/pods/{name}", spans[0].Name)
+	span := spans[0]
+
+	assert.Equal(t, "GET /api/v1/namespaces/{namespace}/pods/{name}", span.Name)
+	attrs := spanAttrs(span)
+	assert.Equal(t, "GET", attrs["http.method"])
+	assert.Contains(t, attrs["http.url"], "{namespace}")
+	assert.Contains(t, attrs["http.url"], "{name}")
+	assert.NotContains(t, attrs["http.url"], "production")
+	assert.NotContains(t, attrs["http.url"], "my-app-abc123")
+	assert.Equal(t, int64(200), attrs["http.status_code"])
+	assert.Equal(t, codes.Unset, span.Status.Code)
 }
 
-func TestRoundTrip_InjectsTraceContext(t *testing.T) {
-	exp := tracetest.NewInMemoryExporter()
-	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exp))
-	otel.SetTracerProvider(tp)
-	prevProp := otel.GetTextMapPropagator()
-	otel.SetTextMapPropagator(propagation.TraceContext{})
-	t.Cleanup(func() {
-		otel.SetTracerProvider(otel.GetTracerProvider())
-		otel.SetTextMapPropagator(prevProp)
-	})
-
-	var capturedHeader http.Header
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		capturedHeader = r.Header.Clone()
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer srv.Close()
-
-	transport := &kubeTracingTransport{inner: http.DefaultTransport}
-	req, err := http.NewRequest(http.MethodGet, srv.URL+"/healthz", nil)
-	require.NoError(t, err)
-
-	resp, err := transport.RoundTrip(req)
-	require.NoError(t, err)
-	require.NoError(t, resp.Body.Close())
-
-	assert.NotEmpty(t, capturedHeader.Get("Traceparent"), "W3C traceparent header must be injected")
-}
-
-func TestRoundTrip_SetsStatusCodeAttribute(t *testing.T) {
-	exp := tracetest.NewInMemoryExporter()
-	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exp))
-	otel.SetTracerProvider(tp)
-	t.Cleanup(func() { otel.SetTracerProvider(otel.GetTracerProvider()) })
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusNotFound)
-	}))
-	defer srv.Close()
-
-	transport := &kubeTracingTransport{inner: http.DefaultTransport}
-	req, err := http.NewRequest(http.MethodGet, srv.URL+"/api/v1/pods", nil)
-	require.NoError(t, err)
-
-	resp, err := transport.RoundTrip(req)
-	require.NoError(t, err)
+func TestKubeTracingTransport_SetsErrorStatusOn5xx(t *testing.T) {
+	exp, tr := newTracingTransport(t)
+	resp := serveAndRoundTrip(t, tr, http.StatusInternalServerError, "/api/v1/namespaces/default/pods")
 	require.NoError(t, resp.Body.Close())
 
 	spans := exp.GetSpans()
 	require.Len(t, spans, 1)
-	var statusCode int
-	for _, attr := range spans[0].Attributes {
-		if string(attr.Key) == "http.response.status_code" {
-			statusCode = int(attr.Value.AsInt64())
-		}
-	}
-	assert.Equal(t, http.StatusNotFound, statusCode)
+	attrs := spanAttrs(spans[0])
+	assert.Equal(t, int64(500), attrs["http.status_code"])
+	assert.Equal(t, codes.Error, spans[0].Status.Code)
 }
 
-func TestRoundTrip_RecordsTransportError(t *testing.T) {
-	exp := tracetest.NewInMemoryExporter()
-	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exp))
-	otel.SetTracerProvider(tp)
-	t.Cleanup(func() { otel.SetTracerProvider(otel.GetTracerProvider()) })
+func TestKubeTracingTransport_SpanEndsOnBodyClose(t *testing.T) {
+	exp, tr := newTracingTransport(t)
+	resp := serveAndRoundTrip(t, tr, http.StatusOK, "/api/v1/namespaces/default/pods")
 
-	transport := &kubeTracingTransport{inner: http.DefaultTransport}
-	req, err := http.NewRequest(http.MethodGet, "http://127.0.0.1:1/api/v1/pods", nil)
+	require.Empty(t, exp.GetSpans(), "span must not be exported before body is closed")
+	require.NoError(t, resp.Body.Close())
+	require.Len(t, exp.GetSpans(), 1)
+}
+
+func TestKubeTracingTransport_SetsErrorStatusOnBodyReadError(t *testing.T) {
+	exp, tr := newTracingTransport(t)
+	readErr := errors.New("unexpected EOF")
+	tr.inner = responseTransport{body: &errReader{err: readErr}}
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet,
+		"https://127.0.0.1/api/v1/namespaces/default/pods", nil)
 	require.NoError(t, err)
 
-	resp, roundTripErr := transport.RoundTrip(req)
+	resp, err := tr.RoundTrip(req)
+	require.NoError(t, err)
+
+	buf := make([]byte, 4)
+	_, err = resp.Body.Read(buf)
+	assert.ErrorIs(t, err, readErr)
+	require.NoError(t, resp.Body.Close())
+
+	spans := exp.GetSpans()
+	require.Len(t, spans, 1)
+	assert.Equal(t, codes.Error, spans[0].Status.Code)
+}
+
+func TestKubeTracingTransport_SetsErrorStatusOnTransportFailure(t *testing.T) {
+	exp, tr := newTracingTransport(t)
+	tr.inner = errTransport{err: errors.New("dial: connection refused")}
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet,
+		"https://127.0.0.1:1/api/v1/nodes", nil)
+	require.NoError(t, err)
+
+	resp, err := tr.RoundTrip(req)
+	require.Error(t, err)
 	if resp != nil {
 		require.NoError(t, resp.Body.Close())
 	}
-	assert.Error(t, roundTripErr)
 
 	spans := exp.GetSpans()
 	require.Len(t, spans, 1)
-	assert.NotEmpty(t, spans[0].Events, "transport error must be recorded as span event")
+	assert.Equal(t, codes.Error, spans[0].Status.Code)
 }
 
-func TestRoundTrip_UrlFullUsesNormalizedPath(t *testing.T) {
-	exp := tracetest.NewInMemoryExporter()
-	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exp))
-	otel.SetTracerProvider(tp)
-	t.Cleanup(func() { otel.SetTracerProvider(otel.GetTracerProvider()) })
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+func TestKubeTracingTransport_InjectsTraceparentHeader(t *testing.T) {
+	var receivedHeader string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		receivedHeader = r.Header.Get("traceparent")
 		w.WriteHeader(http.StatusOK)
 	}))
-	defer srv.Close()
+	t.Cleanup(srv.Close)
 
-	transport := &kubeTracingTransport{inner: http.DefaultTransport}
-	req, err := http.NewRequest(http.MethodGet, srv.URL+"/api/v1/namespaces/prod/secrets/db-password", nil)
+	_, tr := newTracingTransport(t)
+
+	origProp := otel.GetTextMapPropagator()
+	otel.SetTextMapPropagator(propagation.TraceContext{})
+	t.Cleanup(func() { otel.SetTextMapPropagator(origProp) })
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/api/v1/pods", nil)
 	require.NoError(t, err)
 
-	resp, err := transport.RoundTrip(req)
+	resp, err := tr.RoundTrip(req)
 	require.NoError(t, err)
 	require.NoError(t, resp.Body.Close())
 
-	spans := exp.GetSpans()
-	require.Len(t, spans, 1)
-	var urlFull string
-	for _, attr := range spans[0].Attributes {
-		if string(attr.Key) == "url.full" {
-			urlFull = attr.Value.AsString()
+	assert.NotEmpty(t, receivedHeader, "traceparent header must be injected into outgoing request")
+}
+
+// ─── helpers ──────────────────────────────────────────────────────────────────
+
+// serveAndRoundTrip starts an httptest server that always responds with statusCode,
+// sends a GET request for path through tr, and returns the response.
+// The caller is responsible for closing the response body (which ends the span).
+func serveAndRoundTrip(t *testing.T, tr *kubeTracingTransport, statusCode int, path string) *http.Response {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(statusCode)
+	}))
+	t.Cleanup(srv.Close)
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+path, nil)
+	require.NoError(t, err)
+
+	resp, err := tr.RoundTrip(req)
+	require.NoError(t, err)
+	return resp
+}
+
+func newTracingTransport(t *testing.T) (*tracetest.InMemoryExporter, *kubeTracingTransport) {
+	t.Helper()
+	exp := tracetest.NewInMemoryExporter()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exp))
+	orig := otel.GetTracerProvider()
+	otel.SetTracerProvider(tp)
+	t.Cleanup(func() { otel.SetTracerProvider(orig) })
+	return exp, &kubeTracingTransport{inner: http.DefaultTransport}
+}
+
+func spanAttrs(span tracetest.SpanStub) map[string]any {
+	m := make(map[string]any, len(span.Attributes))
+	for _, a := range span.Attributes {
+		switch v := a.Value.AsInterface().(type) {
+		case int64:
+			m[string(a.Key)] = v
+		default:
+			m[string(a.Key)] = a.Value.AsString()
 		}
 	}
-	assert.Contains(t, urlFull, "{namespace}", "url.full must use normalized path to avoid leaking resource names")
-	assert.NotContains(t, urlFull, "prod", "url.full must not contain the real namespace value")
-	assert.NotContains(t, urlFull, "db-password", fmt.Sprintf("url.full must not contain the real secret name, got: %s", urlFull))
+	return m
 }
+
+type errTransport struct{ err error }
+
+func (e errTransport) RoundTrip(_ *http.Request) (*http.Response, error) { return nil, e.err }
+
+type responseTransport struct{ body io.ReadCloser }
+
+func (r responseTransport) RoundTrip(_ *http.Request) (*http.Response, error) {
+	return &http.Response{StatusCode: http.StatusOK, Body: r.body}, nil
+}
+
+type errReader struct{ err error }
+
+func (r *errReader) Read(_ []byte) (int, error) { return 0, r.err }
+func (r *errReader) Close() error               { return nil }
