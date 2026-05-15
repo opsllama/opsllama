@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/aws/aws-sdk-go-v2/config"
 	eksTypes "github.com/aws/aws-sdk-go-v2/service/eks/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -37,12 +38,16 @@ func TestNewAWSClients_WithRegion_Succeeds(t *testing.T) {
 }
 
 func TestNewAWSClients_OtelMiddleware_Attached(t *testing.T) {
-	// otelaws.AppendMiddlewares registers 4 APIOptions hooks (initialize,
-	// serialize, finalize, deserialize). LoadDefaultConfig with only a region
-	// adds none, so this count precisely identifies that the call was made.
+	// Compare against the baseline APIOptions count from a plain LoadDefaultConfig
+	// so the test is robust to otelaws adding more or fewer hooks in future versions.
+	baseCfg, err := config.LoadDefaultConfig(context.Background(), config.WithRegion("us-east-1"))
+	require.NoError(t, err)
+	baseline := len(baseCfg.APIOptions)
+
 	c, err := clients.NewAWSClients(context.Background(), "", "us-east-1")
 	require.NoError(t, err)
-	assert.Len(t, c.Config.APIOptions, 4, "otelaws.AppendMiddlewares must register its 4 middleware hooks")
+	assert.Greater(t, len(c.Config.APIOptions), baseline,
+		"NewAWSClients must append otelaws middleware (APIOptions count must exceed baseline)")
 }
 
 func TestNewAWSClients_EmptyRegion_ReturnsError(t *testing.T) {

@@ -31,7 +31,21 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"k8s.io/client-go/rest"
 )
+
+// ─── buildClients ─────────────────────────────────────────────────────────────
+
+func TestBuildClients_WrapTransportIsKubeTracingTransport(t *testing.T) {
+	restCfg := &rest.Config{Host: "https://127.0.0.1:1"}
+	_, err := buildClients(restCfg)
+	require.NoError(t, err)
+
+	require.NotNil(t, restCfg.WrapTransport, "buildClients must set WrapTransport")
+	wrapped := restCfg.WrapTransport(http.DefaultTransport)
+	_, ok := wrapped.(*kubeTracingTransport)
+	assert.True(t, ok, "WrapTransport must return *kubeTracingTransport")
+}
 
 // ─── getEKSToken ──────────────────────────────────────────────────────────────
 

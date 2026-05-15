@@ -24,6 +24,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
 
 	"github.com/devops-thiago/opsllama/internal/telemetry"
 )
@@ -208,4 +210,26 @@ func TestSetup_OTelEndpoint_Insecure(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 0)
 	defer cancel()
 	p.Shutdown(ctx)
+}
+
+func TestSetup_RegistersW3CPropagator(t *testing.T) {
+	origProp := otel.GetTextMapPropagator()
+	t.Cleanup(func() { otel.SetTextMapPropagator(origProp) })
+
+	p := telemetry.Setup(context.Background(), telemetry.Config{
+		ServiceName:  "test",
+		OTelEndpoint: "localhost:19999",
+		Insecure:     true,
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 0)
+	defer cancel()
+	defer p.Shutdown(ctx)
+
+	spanCtx, span := p.Tracer.Start(context.Background(), "probe")
+	defer span.End()
+
+	carrier := propagation.MapCarrier{}
+	otel.GetTextMapPropagator().Inject(spanCtx, carrier)
+	assert.NotEmpty(t, carrier.Get("traceparent"),
+		"telemetry.Setup must register a W3C TraceContext propagator")
 }
