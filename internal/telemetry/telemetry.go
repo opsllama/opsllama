@@ -56,6 +56,9 @@ type Config struct {
 	Protocol       string
 	Headers        map[string]string
 	SampleRatio    *float64
+	// Writer overrides the default stderr output for the local slog handler.
+	// Intended for tests that need to capture log output.
+	Writer io.Writer
 }
 
 // Providers holds the initialised telemetry providers.
@@ -161,6 +164,9 @@ func newLogger(cfg Config) (*slog.Logger, func()) {
 	opts := &slog.HandlerOptions{Level: lvl}
 
 	var w io.Writer = os.Stderr
+	if cfg.Writer != nil {
+		w = cfg.Writer
+	}
 	prev := slog.Default()
 	cleanup := func() { slog.SetDefault(prev) }
 	var fileOpenErr, chmodErr error
