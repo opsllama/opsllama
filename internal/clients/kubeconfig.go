@@ -177,6 +177,13 @@ func normalizeKubePath(path string) string {
 		return path
 	}
 	rest := segs[prefix:]
+	// Skip known non-resource verb prefixes (e.g. "watch" in /api/v1/watch/...).
+	if len(rest) > 0 && rest[0] == "watch" {
+		rest = rest[1:]
+	}
+	if len(rest) == 0 {
+		return path
+	}
 	if rest[0] == "namespaces" && len(rest) > 1 {
 		rest[1] = "{namespace}"
 		if len(rest) > 3 {
@@ -221,10 +228,11 @@ func (t *kubeTracingTransport) RoundTrip(req *http.Request) (*http.Response, err
 
 	resp, err := t.inner.RoundTrip(req)
 	if err != nil {
-		span.RecordError(err)
-		// Do not use err.Error() as the status message: *url.Error embeds the raw
-		// request URL (including unsanitized path segments). RecordError already
-		// captures the full error for debugging purposes.
+		// Record a sanitized error: *url.Error embeds the raw request URL in
+		// err.Error(), which would leak namespace/resource names into the span
+		// exception event. We record only the error type; the original error is
+		// returned to the caller unchanged.
+		span.RecordError(fmt.Errorf("transport error (%T)", err))
 		span.SetStatus(codes.Error, "transport error")
 		span.End()
 		return nil, err

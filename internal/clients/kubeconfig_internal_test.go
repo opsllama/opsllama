@@ -100,6 +100,9 @@ func TestNormalizeKubePath(t *testing.T) {
 		{"/api/v1", "/api/v1"},
 		{"/api/v1/pods", "/api/v1/pods"},
 		{"/apis/kustomize.toolkit.fluxcd.io/v1/kustomizations", "/apis/kustomize.toolkit.fluxcd.io/v1/kustomizations"},
+		// watch-prefixed paths
+		{"/api/v1/watch/namespaces/prod/pods/my-pod", "/api/v1/watch/namespaces/{namespace}/pods/{name}"},
+		{"/apis/apps/v1/watch/namespaces/prod/deployments/frontend", "/apis/apps/v1/watch/namespaces/{namespace}/deployments/{name}"},
 		// trailing slash is trimmed before processing — must not produce a spurious {name} segment
 		{"/api/v1/namespaces/default/pods/", "/api/v1/namespaces/{namespace}/pods"},
 		// non-API paths
