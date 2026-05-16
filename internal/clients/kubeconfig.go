@@ -161,7 +161,9 @@ func validateKubeconfig(cfg *clientcmdapi.Config) error {
 //	/api/v1/nodes/ip-10-0-1-1/status              →  /api/v1/nodes/{name}/status
 //	/apis/apps/v1/deployments/my-deploy            →  /apis/apps/v1/deployments/{name}
 func normalizeKubePath(path string) string {
-	segs := strings.Split(strings.TrimPrefix(path, "/"), "/")
+	// Trim a trailing slash before splitting; otherwise Split produces a trailing
+	// empty segment that would incorrectly be replaced with "{name}".
+	segs := strings.Split(strings.TrimPrefix(strings.TrimSuffix(path, "/"), "/"), "/")
 	var prefix int
 	switch {
 	case len(segs) > 0 && segs[0] == "api":
@@ -206,6 +208,10 @@ func (t *kubeTracingTransport) RoundTrip(req *http.Request) (*http.Response, err
 		trace.WithSpanKind(trace.SpanKindClient),
 		trace.WithAttributes(
 			attribute.String("http.request.method", req.Method),
+			// url.full intentionally uses the normalized (sanitized) path rather than
+			// the raw request URL to prevent workload identifiers (namespace, pod/secret
+			// names) from appearing in telemetry backends. This is a deliberate
+			// deviation from the strict OTel semconv definition of url.full.
 			attribute.String("url.full", safeURL),
 		),
 	)
@@ -216,7 +222,10 @@ func (t *kubeTracingTransport) RoundTrip(req *http.Request) (*http.Response, err
 	resp, err := t.inner.RoundTrip(req)
 	if err != nil {
 		span.RecordError(err)
-		span.SetStatus(codes.Error, err.Error())
+		// Do not use err.Error() as the status message: *url.Error embeds the raw
+		// request URL (including unsanitized path segments). RecordError already
+		// captures the full error for debugging purposes.
+		span.SetStatus(codes.Error, "transport error")
 		span.End()
 		return nil, err
 	}

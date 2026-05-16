@@ -45,18 +45,22 @@ func TestBuildClients_DoesNotMutateRestConfig(t *testing.T) {
 
 func TestBuildClients_ChainsExistingWrapTransport(t *testing.T) {
 	var innerCalled bool
-	origWrapper := func(rt http.RoundTripper) http.RoundTripper {
-		innerCalled = true
-		return rt
+	restCfg := &rest.Config{
+		Host: "https://127.0.0.1:1",
+		WrapTransport: func(rt http.RoundTripper) http.RoundTripper {
+			innerCalled = true
+			return rt
+		},
 	}
-	restCfg := &rest.Config{Host: "https://127.0.0.1:1", WrapTransport: origWrapper}
 
 	_, err := buildClients(restCfg)
 	require.NoError(t, err)
 
-	// The caller's WrapTransport pointer must be unchanged.
-	require.NotNil(t, restCfg.WrapTransport, "caller's WrapTransport must not be cleared")
-	_ = innerCalled // the inner wrapper is invoked on actual requests, not at build time
+	// kubernetes.NewForConfig calls WrapTransport eagerly during transport
+	// construction, so the original wrapper must have been invoked by now.
+	assert.True(t, innerCalled, "pre-existing WrapTransport must be chained and called")
+	// Caller's field must be untouched.
+	assert.NotNil(t, restCfg.WrapTransport, "caller's WrapTransport must not be cleared")
 }
 
 // ─── getEKSToken ──────────────────────────────────────────────────────────────
@@ -96,6 +100,8 @@ func TestNormalizeKubePath(t *testing.T) {
 		{"/api/v1", "/api/v1"},
 		{"/api/v1/pods", "/api/v1/pods"},
 		{"/apis/kustomize.toolkit.fluxcd.io/v1/kustomizations", "/apis/kustomize.toolkit.fluxcd.io/v1/kustomizations"},
+		// trailing slash is trimmed before processing — must not produce a spurious {name} segment
+		{"/api/v1/namespaces/default/pods/", "/api/v1/namespaces/{namespace}/pods"},
 		// non-API paths
 		{"/healthz", "/healthz"},
 		{"", ""},
