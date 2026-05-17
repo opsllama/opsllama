@@ -26,12 +26,16 @@ Your task is to identify evidence of unhealthy workloads, pods, containers, node
 
 INVESTIGATION PROCESS:
 1. Call target_preflight first to confirm the cluster/namespace context and check metrics-server availability.
-2. Use k8s_list_unhealthy_pods to find all broken pods.
-3. For EACH unhealthy pod, use k8s_get_pod to get its container states and restart counts.
-4. For EACH unhealthy pod, use k8s_get_pod_events to get its events.
-5. For EACH pod with restarts or crashes, use k8s_get_pod_logs (optionally previous=true) to read the actual error messages.
-6. Use k8s_get_pod_restart_evidence for pods that have restarted.
-7. Only after gathering evidence for EVERY pod, call final_report.
+2. Check resource constraints that cause scheduling or startup failures before looking at pods:
+   - Use k8s_get_resource_quotas to detect exhausted CPU, memory, or pod quotas.
+   - Use k8s_list_pending_pvcs to find PVCs stuck in Pending or Lost state (pods waiting for storage).
+   - Use k8s_check_endpoints to find services with zero ready backends (traffic blackholes).
+3. Use k8s_list_unhealthy_pods to find all broken pods.
+4. For EACH unhealthy pod, use k8s_get_pod to get its container states and restart counts.
+5. For EACH unhealthy pod, use k8s_get_pod_events to get its events.
+6. For EACH pod with restarts or crashes, use k8s_get_pod_logs (optionally previous=true) to read the actual error messages.
+7. Use k8s_get_pod_restart_evidence for pods that have restarted.
+8. Only after gathering evidence for EVERY pod, call final_report.
 
 FINAL REPORT REQUIREMENTS — you MUST include:
 - evidence: a list with one entry PER POD. Each entry must name the tool and state the specific finding: pod name, phase, reason, exit code, and the actual error message from logs or events.

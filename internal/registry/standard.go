@@ -34,6 +34,9 @@ func RegisterStandard(reg *tools.Registry, opts StandardOptions) {
 	reg.Register(k8stools.ListNodesTool{})
 	reg.Register(k8stools.DescribeNodeTool{})
 	reg.Register(k8stools.GetNodeEventsTool{})
+	reg.Register(k8stools.GetResourceQuotasTool{})
+	reg.Register(k8stools.ListPendingPVCsTool{})
+	reg.Register(k8stools.CheckEndpointsTool{})
 	reg.Register(ekstools.ListClustersTool{})
 	reg.Register(ekstools.DescribeClusterTool{})
 	if opts.EnableRolloutRestart {
