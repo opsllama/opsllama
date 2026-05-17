@@ -13,6 +13,7 @@ import (
 // StandardOptions gates optional tool families registered with RegisterStandard.
 type StandardOptions struct {
 	EnableRolloutRestart bool
+	EnableRolloutUndo    bool
 	EnableArgoCD         bool
 	EnableFlux           bool
 }
@@ -38,6 +39,9 @@ func RegisterStandard(reg *tools.Registry, opts StandardOptions) {
 	if opts.EnableRolloutRestart {
 		reg.Register(k8stools.RolloutRestartTool{})
 		reg.Register(k8stools.WatchRolloutStatusTool{})
+	}
+	if opts.EnableRolloutUndo {
+		reg.Register(k8stools.RolloutUndoTool{})
 	}
 	if opts.EnableArgoCD {
 		reg.Register(gitopstools.ArgoListAppsTool{})

@@ -38,6 +38,10 @@ func TestRootCmd_DefaultFlags(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, rollout, "--enable-rollout-restart must default to false")
 
+	rolloutUndo, err := f.GetBool("enable-rollout-undo")
+	require.NoError(t, err)
+	assert.False(t, rolloutUndo, "--enable-rollout-undo must default to false")
+
 	logFmt, err := f.GetString("log-format")
 	require.NoError(t, err)
 	assert.Equal(t, "json", logFmt, "--log-format must default to json")
@@ -62,7 +66,7 @@ func TestRootCmd_HasRequiredFlags(t *testing.T) {
 	expected := []string{
 		"model", "ollama-host", "enable-thinking",
 		"cluster", "region", "profile", "kubeconfig", "context", "namespace",
-		"enable-rollout-restart",
+		"enable-rollout-restart", "enable-rollout-undo",
 		"json", "audit-file", "log-format", "log-level", "log-file", "log-tool-bodies",
 		"otel-endpoint", "otel-insecure", "otel-protocol", "otel-headers", "otel-sample-ratio",
 		"max-iterations", "max-tool-calls", "max-repeated-calls", "max-duration",

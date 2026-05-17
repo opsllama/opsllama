@@ -1,0 +1,297 @@
+// Copyright 2026 Thiago Gonzaga
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package k8s
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strconv"
+
+	"go.opentelemetry.io/otel/trace"
+	appsv1 "k8s.io/api/apps/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+
+	"github.com/devops-thiago/opsllama/internal/audit"
+	"github.com/devops-thiago/opsllama/internal/tools"
+)
+
+const deploymentRevisionAnnotation = "deployment.kubernetes.io/revision"
+
+// RolloutUndoArgs holds the arguments for the k8s_rollout_undo tool.
+type RolloutUndoArgs struct {
+	Namespace string `json:"namespace"`
+	Kind      string `json:"kind"`
+	Name      string `json:"name"`
+	Revision  int64  `json:"revision,omitempty"`
+}
+
+// RolloutUndoTool implements tools.Tool for k8s_rollout_undo.
+type RolloutUndoTool struct{}
+
+func (RolloutUndoTool) Name() string { return "k8s_rollout_undo" }
+
+func (RolloutUndoTool) Description() string {
+	return "Roll back a Deployment, DaemonSet, or StatefulSet to a previous or specific revision. Only invoke after k8s_watch_rollout_status reports a degraded post-restart result."
+}
+
+func (RolloutUndoTool) Schema() json.RawMessage {
+	return json.RawMessage(`{
+		"type":"object",
+		"additionalProperties":false,
+		"properties":{
+			"namespace":{"type":"string","minLength":1,"maxLength":63,"pattern":"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"},
+			"kind":{"type":"string","enum":["Deployment","DaemonSet","StatefulSet"]},
+			"name":{"type":"string","minLength":1,"maxLength":253},
+			"revision":{"type":"integer","minimum":0,"description":"Target revision number; 0 (default) means the previous revision"}
+		},
+		"required":["namespace","kind","name"]
+	}`)
+}
+
+func (RolloutUndoTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
+	var a RolloutUndoArgs
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: invalidJSONSummary, Error: err.Error()}
+	}
+	if a.Namespace == "" || a.Name == "" {
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "namespace and name are required"}
+	}
+	if env := validateNamespaceLabel(a.Namespace); env != nil {
+		return nil, env
+	}
+	if env := validateDNS1123Subdomain("name", a.Name); env != nil {
+		return nil, env
+	}
+	switch a.Kind {
+	case "Deployment", "DaemonSet", "StatefulSet":
+	default:
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "kind must be Deployment, DaemonSet, or StatefulSet"}
+	}
+	if a.Revision < 0 {
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "revision must be >= 0"}
+	}
+	return a, nil
+}
+
+func (RolloutUndoTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
+	a := args.(RolloutUndoArgs)
+
+	var undoErr error
+	var targetRev int64
+
+	switch a.Kind {
+	case "Deployment":
+		targetRev, undoErr = undoDeployment(ctx, deps, a.Namespace, a.Name, a.Revision)
+	case "DaemonSet":
+		targetRev, undoErr = undoDaemonSet(ctx, deps, a.Namespace, a.Name, a.Revision)
+	case "StatefulSet":
+		targetRev, undoErr = undoStatefulSet(ctx, deps, a.Namespace, a.Name, a.Revision)
+	}
+
+	var env tools.Envelope
+	if undoErr != nil {
+		var execErr error
+		env, execErr = tools.TryMapKubeError(undoErr)
+		if execErr != nil {
+			return tools.Envelope{}, execErr
+		}
+	} else {
+		env = tools.Envelope{
+			Outcome: tools.OutcomeOK,
+			Summary: fmt.Sprintf("Rolled back %s %s/%s to revision %d", a.Kind, a.Namespace, a.Name, targetRev),
+		}
+	}
+
+	if deps.Audit != nil {
+		errStr := ""
+		if undoErr != nil {
+			errStr = undoErr.Error()
+		}
+		ph := ""
+		if deps.RunID != "" {
+			sum := sha256.Sum256([]byte(deps.RunID))
+			ph = fmt.Sprintf("%x", sum[:8])
+		}
+		sc := trace.SpanFromContext(ctx).SpanContext()
+		traceID, spanID := "", ""
+		if sc.IsValid() {
+			traceID = sc.TraceID().String()
+			spanID = sc.SpanID().String()
+		}
+		deps.Audit.Emit(audit.Event{
+			Action:     "k8s_rollout_undo",
+			Cluster:    deps.Target.Cluster,
+			Namespace:  a.Namespace,
+			Kind:       a.Kind,
+			Name:       a.Name,
+			Outcome:    string(env.Outcome),
+			Error:      errStr,
+			PromptHash: ph,
+			RunID:      deps.RunID,
+			TraceID:    traceID,
+			SpanID:     spanID,
+		})
+	}
+	return env, nil
+}
+
+// undoDeployment finds the target ReplicaSet for a Deployment and patches its pod template back.
+func undoDeployment(ctx context.Context, deps tools.Deps, ns, name string, revision int64) (int64, error) {
+	dep, err := deps.Kube.AppsV1().Deployments(ns).Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return 0, err
+	}
+
+	rsList, err := deps.Kube.AppsV1().ReplicaSets(ns).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return 0, err
+	}
+
+	type revRS struct {
+		rev int64
+		rs  appsv1.ReplicaSet
+	}
+	var owned []revRS
+	for _, rs := range rsList.Items {
+		for _, ref := range rs.OwnerReferences {
+			if ref.UID == dep.UID {
+				rev, _ := strconv.ParseInt(rs.Annotations[deploymentRevisionAnnotation], 10, 64)
+				owned = append(owned, revRS{rev, rs})
+				break
+			}
+		}
+	}
+	sort.Slice(owned, func(i, j int) bool { return owned[i].rev < owned[j].rev })
+
+	var target *appsv1.ReplicaSet
+	var targetRev int64
+	if revision == 0 {
+		if len(owned) < 2 {
+			return 0, fmt.Errorf("no previous revision available for Deployment %s/%s", ns, name)
+		}
+		target = &owned[len(owned)-2].rs
+		targetRev = owned[len(owned)-2].rev
+	} else {
+		for i := range owned {
+			if owned[i].rev == revision {
+				target = &owned[i].rs
+				targetRev = owned[i].rev
+				break
+			}
+		}
+		if target == nil {
+			return 0, fmt.Errorf("revision %d not found for Deployment %s/%s", revision, ns, name)
+		}
+	}
+
+	templateBytes, err := json.Marshal(target.Spec.Template)
+	if err != nil {
+		return 0, fmt.Errorf("failed to marshal pod template: %w", err)
+	}
+	patch := []byte(fmt.Sprintf(`{"spec":{"template":%s}}`, string(templateBytes)))
+
+	_, err = deps.Kube.AppsV1().Deployments(ns).Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{})
+	return targetRev, err
+}
+
+// undoDaemonSet finds the target ControllerRevision for a DaemonSet and patches its pod template back.
+func undoDaemonSet(ctx context.Context, deps tools.Deps, ns, name string, revision int64) (int64, error) {
+	ds, err := deps.Kube.AppsV1().DaemonSets(ns).Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return 0, err
+	}
+	targetRev, patch, err := undoViaControllerRevision(ctx, deps, ns, ds.UID, revision)
+	if err != nil {
+		return 0, err
+	}
+	_, err = deps.Kube.AppsV1().DaemonSets(ns).Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{})
+	return targetRev, err
+}
+
+// undoStatefulSet finds the target ControllerRevision for a StatefulSet and patches its pod template back.
+func undoStatefulSet(ctx context.Context, deps tools.Deps, ns, name string, revision int64) (int64, error) {
+	sts, err := deps.Kube.AppsV1().StatefulSets(ns).Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return 0, err
+	}
+	targetRev, patch, err := undoViaControllerRevision(ctx, deps, ns, sts.UID, revision)
+	if err != nil {
+		return 0, err
+	}
+	_, err = deps.Kube.AppsV1().StatefulSets(ns).Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{})
+	return targetRev, err
+}
+
+// undoViaControllerRevision finds the target ControllerRevision owned by ownerUID, extracts
+// spec.template from its stored data, and returns a merge patch and the revision number.
+func undoViaControllerRevision(ctx context.Context, deps tools.Deps, ns string, ownerUID types.UID, revision int64) (int64, []byte, error) {
+	crList, err := deps.Kube.AppsV1().ControllerRevisions(ns).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return 0, nil, err
+	}
+
+	var owned []appsv1.ControllerRevision
+	for _, cr := range crList.Items {
+		for _, ref := range cr.OwnerReferences {
+			if ref.UID == ownerUID {
+				owned = append(owned, cr)
+				break
+			}
+		}
+	}
+	sort.Slice(owned, func(i, j int) bool { return owned[i].Revision < owned[j].Revision })
+
+	var target *appsv1.ControllerRevision
+	var targetRev int64
+	if revision == 0 {
+		if len(owned) < 2 {
+			return 0, nil, fmt.Errorf("no previous revision available")
+		}
+		target = &owned[len(owned)-2]
+		targetRev = target.Revision
+	} else {
+		for i := range owned {
+			if owned[i].Revision == revision {
+				target = &owned[i]
+				targetRev = owned[i].Revision
+				break
+			}
+		}
+		if target == nil {
+			return 0, nil, fmt.Errorf("revision %d not found", revision)
+		}
+	}
+
+	// ControllerRevision.Data contains the serialized workload snapshot.
+	// Extract spec.template to build a merge patch.
+	var snapshot struct {
+		Spec struct {
+			Template json.RawMessage `json:"template"`
+		} `json:"spec"`
+	}
+	if err := json.Unmarshal(target.Data.Raw, &snapshot); err != nil {
+		return 0, nil, fmt.Errorf("failed to decode revision %d data: %w", targetRev, err)
+	}
+	if len(snapshot.Spec.Template) == 0 {
+		return 0, nil, fmt.Errorf("revision %d data does not contain spec.template", targetRev)
+	}
+
+	patch := []byte(fmt.Sprintf(`{"spec":{"template":%s}}`, string(snapshot.Spec.Template)))
+	return targetRev, patch, nil
+}

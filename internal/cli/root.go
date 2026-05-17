@@ -100,6 +100,7 @@ func registerFlags(root *cobra.Command) {
 	f.String("selector", "", "Label selector")
 
 	f.Bool("enable-rollout-restart", false, "Enable the k8s_rollout_restart and k8s_watch_rollout_status tools (off by default)")
+	f.Bool("enable-rollout-undo", false, "Enable the k8s_rollout_undo tool (off by default; requires --enable-rollout-restart)")
 	f.Bool("enable-argocd", false, "Enable argo_list_apps and argo_get_app tools (off by default)")
 	f.Bool("enable-flux", false, "Enable flux_list_kustomizations and flux_list_helmreleases tools (off by default)")
 
@@ -230,6 +231,10 @@ func buildToolRegistry(cfg *config.Config, logger *slog.Logger) *tools.Registry 
 	})
 	if cfg.EnableRolloutRestart {
 		logger.Info("rollout-restart capability enabled")
+	}
+	if cfg.EnableRolloutUndo {
+		reg.Register(k8stools.RolloutUndoTool{})
+		logger.Info("rollout-undo capability enabled")
 	}
 	if cfg.EnableArgoCD {
 		logger.Info("argocd capability enabled")

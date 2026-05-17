@@ -24,10 +24,11 @@ import (
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
-func buildStandardRegistry(enableRollout, enableArgoCD, enableFlux bool) *tools.Registry {
+func buildStandardRegistry(enableRollout, enableRolloutUndo, enableArgoCD, enableFlux bool) *tools.Registry {
 	reg := tools.NewRegistry()
 	registry.RegisterStandard(reg, registry.StandardOptions{
 		EnableRolloutRestart: enableRollout,
+		EnableRolloutUndo:    enableRolloutUndo,
 		EnableArgoCD:         enableArgoCD,
 		EnableFlux:           enableFlux,
 	})
@@ -36,7 +37,7 @@ func buildStandardRegistry(enableRollout, enableArgoCD, enableFlux bool) *tools.
 
 // TestRegistry_StandardToolsPresent verifies the baseline set of always-registered tools.
 func TestRegistry_StandardToolsPresent(t *testing.T) {
-	reg := buildStandardRegistry(false, false, false)
+	reg := buildStandardRegistry(false, false, false, false)
 
 	alwaysPresent := []string{
 		"target_preflight",
@@ -65,7 +66,7 @@ func TestRegistry_StandardToolsPresent(t *testing.T) {
 
 // TestRegistry_RolloutToolsGated verifies rollout tools are absent without the gate.
 func TestRegistry_RolloutToolsGated(t *testing.T) {
-	reg := buildStandardRegistry(false, false, false)
+	reg := buildStandardRegistry(false, false, false, false)
 
 	_, restartOK := reg.Lookup("k8s_rollout_restart")
 	_, watchOK := reg.Lookup("k8s_watch_rollout_status")
@@ -75,7 +76,7 @@ func TestRegistry_RolloutToolsGated(t *testing.T) {
 
 // TestRegistry_RolloutToolsEnabledByGate verifies rollout tools appear when gate is set.
 func TestRegistry_RolloutToolsEnabledByGate(t *testing.T) {
-	reg := buildStandardRegistry(true, false, false)
+	reg := buildStandardRegistry(true, false, false, false)
 
 	_, restartOK := reg.Lookup("k8s_rollout_restart")
 	_, watchOK := reg.Lookup("k8s_watch_rollout_status")
@@ -83,9 +84,23 @@ func TestRegistry_RolloutToolsEnabledByGate(t *testing.T) {
 	assert.True(t, watchOK, "k8s_watch_rollout_status should be registered with --enable-rollout-restart")
 }
 
+// TestRegistry_RolloutUndoGated verifies k8s_rollout_undo is absent without the gate.
+func TestRegistry_RolloutUndoGated(t *testing.T) {
+	reg := buildStandardRegistry(false, false, false, false)
+	_, ok := reg.Lookup("k8s_rollout_undo")
+	assert.False(t, ok, "k8s_rollout_undo must be absent without --enable-rollout-undo")
+}
+
+// TestRegistry_RolloutUndoEnabledByGate verifies k8s_rollout_undo appears when gate is set.
+func TestRegistry_RolloutUndoEnabledByGate(t *testing.T) {
+	reg := buildStandardRegistry(false, true, false, false)
+	_, ok := reg.Lookup("k8s_rollout_undo")
+	assert.True(t, ok, "k8s_rollout_undo should be registered with --enable-rollout-undo")
+}
+
 // TestRegistry_ArgoCDToolsGated verifies Argo CD tools are absent without the gate.
 func TestRegistry_ArgoCDToolsGated(t *testing.T) {
-	reg := buildStandardRegistry(false, false, false)
+	reg := buildStandardRegistry(false, false, false, false)
 	_, ok := reg.Lookup("argo_list_apps")
 	assert.False(t, ok, "argo_list_apps must be absent without --enable-argocd")
 	_, ok = reg.Lookup("argo_get_app")
@@ -94,7 +109,7 @@ func TestRegistry_ArgoCDToolsGated(t *testing.T) {
 
 // TestRegistry_ArgoCDToolsEnabledByGate verifies Argo CD tools appear when gate is set.
 func TestRegistry_ArgoCDToolsEnabledByGate(t *testing.T) {
-	reg := buildStandardRegistry(false, true, false)
+	reg := buildStandardRegistry(false, false, true, false)
 	_, ok := reg.Lookup("argo_list_apps")
 	assert.True(t, ok, "argo_list_apps should be registered with --enable-argocd")
 	_, ok = reg.Lookup("argo_get_app")
@@ -103,7 +118,7 @@ func TestRegistry_ArgoCDToolsEnabledByGate(t *testing.T) {
 
 // TestRegistry_FluxToolsGated verifies Flux tools are absent without the gate.
 func TestRegistry_FluxToolsGated(t *testing.T) {
-	reg := buildStandardRegistry(false, false, false)
+	reg := buildStandardRegistry(false, false, false, false)
 	_, ok := reg.Lookup("flux_list_kustomizations")
 	assert.False(t, ok, "flux_list_kustomizations must be absent without --enable-flux")
 	_, ok = reg.Lookup("flux_list_helmreleases")
@@ -112,7 +127,7 @@ func TestRegistry_FluxToolsGated(t *testing.T) {
 
 // TestRegistry_FluxToolsEnabledByGate verifies Flux tools appear when gate is set.
 func TestRegistry_FluxToolsEnabledByGate(t *testing.T) {
-	reg := buildStandardRegistry(false, false, true)
+	reg := buildStandardRegistry(false, false, false, true)
 	_, ok := reg.Lookup("flux_list_kustomizations")
 	assert.True(t, ok, "flux_list_kustomizations should be registered with --enable-flux")
 	_, ok = reg.Lookup("flux_list_helmreleases")
@@ -121,7 +136,7 @@ func TestRegistry_FluxToolsEnabledByGate(t *testing.T) {
 
 // TestRegistry_EKSToolsRegistered verifies EKS tools are always registered.
 func TestRegistry_EKSToolsRegistered(t *testing.T) {
-	reg := buildStandardRegistry(false, false, false)
+	reg := buildStandardRegistry(false, false, false, false)
 
 	listTool, ok := reg.Lookup("eks_list_clusters")
 	require.True(t, ok, "eks_list_clusters should be registered")
@@ -134,7 +149,7 @@ func TestRegistry_EKSToolsRegistered(t *testing.T) {
 
 // TestRegistry_PreflightToolRegistered verifies target_preflight is always registered.
 func TestRegistry_PreflightToolRegistered(t *testing.T) {
-	reg := buildStandardRegistry(false, false, false)
+	reg := buildStandardRegistry(false, false, false, false)
 	_, ok := reg.Lookup("target_preflight")
 	assert.True(t, ok, "target_preflight should always be registered")
 }

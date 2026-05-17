@@ -893,6 +893,7 @@ func TestAllK8sToolsMetadata(t *testing.T) {
 		k8stools.ListNodesTool{},
 		k8stools.DescribeNodeTool{},
 		k8stools.GetNodeEventsTool{},
+		k8stools.RolloutUndoTool{},
 	}
 	for _, tool := range toolList {
 		t.Run(tool.Name(), func(t *testing.T) {
