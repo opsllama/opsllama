@@ -890,6 +890,9 @@ func TestAllK8sToolsMetadata(t *testing.T) {
 		k8stools.GetWorkloadStatusTool{},
 		k8stools.RolloutRestartTool{},
 		k8stools.WatchRolloutStatusTool{},
+		k8stools.ListNodesTool{},
+		k8stools.DescribeNodeTool{},
+		k8stools.GetNodeEventsTool{},
 	}
 	for _, tool := range toolList {
 		t.Run(tool.Name(), func(t *testing.T) {

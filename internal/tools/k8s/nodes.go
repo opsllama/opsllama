@@ -1,0 +1,306 @@
+// Copyright 2026 Thiago Gonzaga
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package k8s
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/devops-thiago/opsllama/internal/tools"
+)
+
+type nodeCondition struct {
+	Type    string `json:"type"`
+	Status  string `json:"status"`
+	Reason  string `json:"reason,omitempty"`
+	Message string `json:"message,omitempty"`
+}
+
+type nodeTaint struct {
+	Key    string `json:"key"`
+	Value  string `json:"value,omitempty"`
+	Effect string `json:"effect"`
+}
+
+type nodeListEntry struct {
+	Name           string            `json:"name"`
+	Ready          bool              `json:"ready"`
+	Conditions     []nodeCondition   `json:"conditions"`
+	Allocatable    map[string]string `json:"allocatable"`
+	Capacity       map[string]string `json:"capacity"`
+	Taints         []nodeTaint       `json:"taints,omitempty"`
+	KubeletVersion string            `json:"kubelet_version"`
+}
+
+type nodeDetail struct {
+	Name           string            `json:"name"`
+	Ready          bool              `json:"ready"`
+	Conditions     []nodeCondition   `json:"conditions"`
+	Allocatable    map[string]string `json:"allocatable"`
+	Capacity       map[string]string `json:"capacity"`
+	Taints         []nodeTaint       `json:"taints,omitempty"`
+	KubeletVersion string            `json:"kubelet_version"`
+	OSImage        string            `json:"os_image"`
+	Architecture   string            `json:"architecture"`
+}
+
+// resourceMap converts a ResourceList to a string map using quantity string representation.
+func resourceMap(rl corev1.ResourceList) map[string]string {
+	m := make(map[string]string, len(rl))
+	for k, v := range rl {
+		m[string(k)] = v.String()
+	}
+	return m
+}
+
+func nodeConditions(n *corev1.Node) ([]nodeCondition, bool) {
+	var conds []nodeCondition
+	ready := false
+	for _, c := range n.Status.Conditions {
+		conds = append(conds, nodeCondition{
+			Type:    string(c.Type),
+			Status:  string(c.Status),
+			Reason:  c.Reason,
+			Message: c.Message,
+		})
+		if c.Type == corev1.NodeReady && c.Status == corev1.ConditionTrue {
+			ready = true
+		}
+	}
+	return conds, ready
+}
+
+func nodeTaints(n *corev1.Node) []nodeTaint {
+	if len(n.Spec.Taints) == 0 {
+		return nil
+	}
+	taints := make([]nodeTaint, 0, len(n.Spec.Taints))
+	for _, t := range n.Spec.Taints {
+		taints = append(taints, nodeTaint{
+			Key:    t.Key,
+			Value:  t.Value,
+			Effect: string(t.Effect),
+		})
+	}
+	return taints
+}
+
+// ─── k8s_list_nodes ──────────────────────────────────────────────────────────
+
+// ListNodesArgs holds the (empty) arguments for the k8s_list_nodes tool.
+type ListNodesArgs struct{}
+
+// ListNodesTool implements tools.Tool for k8s_list_nodes.
+type ListNodesTool struct{}
+
+// Name returns the tool identifier.
+func (ListNodesTool) Name() string { return "k8s_list_nodes" }
+
+// Description returns a short summary for the model.
+func (ListNodesTool) Description() string {
+	return "List all cluster nodes with conditions (Ready, MemoryPressure, DiskPressure, PIDPressure, NetworkUnavailable), allocatable vs capacity, taints, and kubelet version."
+}
+
+// Schema returns the JSON Schema for the tool's arguments.
+func (ListNodesTool) Schema() json.RawMessage {
+	return json.RawMessage(`{
+		"type":"object",
+		"additionalProperties":false,
+		"properties":{}
+	}`)
+}
+
+// Validate parses and validates raw JSON arguments.
+func (ListNodesTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
+	var a ListNodesArgs
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: invalidJSONSummary, Error: err.Error()}
+	}
+	return a, nil
+}
+
+// Execute runs the tool and returns an envelope.
+func (ListNodesTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
+	nodeList, err := deps.Kube.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return tools.TryMapKubeError(err)
+	}
+	entries := make([]nodeListEntry, 0, len(nodeList.Items))
+	for i := range nodeList.Items {
+		n := &nodeList.Items[i]
+		conds, ready := nodeConditions(n)
+		entries = append(entries, nodeListEntry{
+			Name:           n.Name,
+			Ready:          ready,
+			Conditions:     conds,
+			Allocatable:    resourceMap(n.Status.Allocatable),
+			Capacity:       resourceMap(n.Status.Capacity),
+			Taints:         nodeTaints(n),
+			KubeletVersion: n.Status.NodeInfo.KubeletVersion,
+		})
+	}
+	data, truncated := tools.TruncateForModel(entries, deps.Limits.MaxToolBytes)
+	sum := fmt.Sprintf("%d node(s)", len(entries))
+	if truncated {
+		sum += truncatedSuffix
+	}
+	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
+}
+
+// ─── k8s_describe_node ───────────────────────────────────────────────────────
+
+// DescribeNodeArgs holds the arguments for the k8s_describe_node tool.
+type DescribeNodeArgs struct {
+	Name string `json:"name"`
+}
+
+// DescribeNodeTool implements tools.Tool for k8s_describe_node.
+type DescribeNodeTool struct{}
+
+// Name returns the tool identifier.
+func (DescribeNodeTool) Name() string { return "k8s_describe_node" }
+
+// Description returns a short summary for the model.
+func (DescribeNodeTool) Description() string {
+	return "Get full detail for a single node: all conditions, capacity, allocatable resources, taints, OS image, architecture, and kubelet version."
+}
+
+// Schema returns the JSON Schema for the tool's arguments.
+func (DescribeNodeTool) Schema() json.RawMessage {
+	return json.RawMessage(`{
+		"type":"object",
+		"additionalProperties":false,
+		"properties":{
+			"name":{"type":"string","minLength":1,"maxLength":253}
+		},
+		"required":["name"]
+	}`)
+}
+
+// Validate parses and validates raw JSON arguments.
+func (DescribeNodeTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
+	var a DescribeNodeArgs
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: invalidJSONSummary, Error: err.Error()}
+	}
+	if a.Name == "" {
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "name is required"}
+	}
+	if env := validateDNS1123Subdomain("name", a.Name); env != nil {
+		return nil, env
+	}
+	return a, nil
+}
+
+// Execute runs the tool and returns an envelope.
+func (DescribeNodeTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
+	a := args.(DescribeNodeArgs)
+	n, err := deps.Kube.CoreV1().Nodes().Get(ctx, a.Name, metav1.GetOptions{})
+	if err != nil {
+		return tools.TryMapKubeError(err)
+	}
+	conds, ready := nodeConditions(n)
+	detail := nodeDetail{
+		Name:           n.Name,
+		Ready:          ready,
+		Conditions:     conds,
+		Allocatable:    resourceMap(n.Status.Allocatable),
+		Capacity:       resourceMap(n.Status.Capacity),
+		Taints:         nodeTaints(n),
+		KubeletVersion: n.Status.NodeInfo.KubeletVersion,
+		OSImage:        n.Status.NodeInfo.OSImage,
+		Architecture:   n.Status.NodeInfo.Architecture,
+	}
+	data, _ := json.Marshal(detail)
+	sum := fmt.Sprintf("node %s: ready=%v", a.Name, ready)
+	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: json.RawMessage(data)}, nil
+}
+
+// ─── k8s_get_node_events ─────────────────────────────────────────────────────
+
+// GetNodeEventsArgs holds the arguments for the k8s_get_node_events tool.
+type GetNodeEventsArgs struct {
+	Name  string `json:"name"`
+	Limit int    `json:"limit,omitempty"`
+}
+
+// GetNodeEventsTool implements tools.Tool for k8s_get_node_events.
+type GetNodeEventsTool struct{}
+
+// Name returns the tool identifier.
+func (GetNodeEventsTool) Name() string { return "k8s_get_node_events" }
+
+// Description returns a short summary for the model.
+func (GetNodeEventsTool) Description() string {
+	return "Get Warning-type Kubernetes events for a specific node."
+}
+
+// Schema returns the JSON Schema for the tool's arguments.
+func (GetNodeEventsTool) Schema() json.RawMessage {
+	return json.RawMessage(`{
+		"type":"object",
+		"additionalProperties":false,
+		"properties":{
+			"name":{"type":"string","minLength":1,"maxLength":253},
+			"limit":{"type":"integer","description":"Max events (default 30)","minimum":1,"maximum":200}
+		},
+		"required":["name"]
+	}`)
+}
+
+// Validate parses and validates raw JSON arguments.
+func (GetNodeEventsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
+	var a GetNodeEventsArgs
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: invalidJSONSummary, Error: err.Error()}
+	}
+	if a.Name == "" {
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "name is required"}
+	}
+	if env := validateDNS1123Subdomain("name", a.Name); env != nil {
+		return nil, env
+	}
+	if a.Limit <= 0 {
+		a.Limit = 30
+	}
+	if a.Limit > 200 {
+		a.Limit = 200
+	}
+	return a, nil
+}
+
+// Execute runs the tool and returns an envelope.
+func (GetNodeEventsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
+	a := args.(GetNodeEventsArgs)
+	fieldSel := "involvedObject.kind=Node,involvedObject.name=" + a.Name + ",type=Warning"
+	coreList, err := deps.Kube.CoreV1().Events("").List(ctx, metav1.ListOptions{
+		FieldSelector: fieldSel,
+		Limit:         int64(a.Limit),
+	})
+	if err != nil {
+		return tools.TryMapKubeError(err)
+	}
+	entries := coreEventsToEntries(coreList.Items, a.Limit)
+	data, truncated := tools.TruncateForModel(entries, deps.Limits.MaxToolBytes)
+	sum := fmt.Sprintf("%d warning event(s) for node %s", len(entries), a.Name)
+	if truncated {
+		sum += truncatedSuffix
+	}
+	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
+}

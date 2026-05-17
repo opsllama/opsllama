@@ -1,0 +1,228 @@
+// Copyright 2026 Thiago Gonzaga
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package k8s_test
+
+import (
+	"context"
+	"encoding/json"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes/fake"
+
+	"github.com/devops-thiago/opsllama/internal/tools"
+	k8stools "github.com/devops-thiago/opsllama/internal/tools/k8s"
+)
+
+func makeReadyNode(name string) *corev1.Node {
+	return &corev1.Node{
+		ObjectMeta: metav1.ObjectMeta{Name: name},
+		Status: corev1.NodeStatus{
+			Conditions: []corev1.NodeCondition{
+				{Type: corev1.NodeReady, Status: corev1.ConditionTrue, Reason: "KubeletReady"},
+				{Type: corev1.NodeMemoryPressure, Status: corev1.ConditionFalse},
+				{Type: corev1.NodeDiskPressure, Status: corev1.ConditionFalse},
+			},
+			Capacity: corev1.ResourceList{
+				corev1.ResourceCPU:    resource.MustParse("4"),
+				corev1.ResourceMemory: resource.MustParse("8Gi"),
+			},
+			Allocatable: corev1.ResourceList{
+				corev1.ResourceCPU:    resource.MustParse("3800m"),
+				corev1.ResourceMemory: resource.MustParse("7Gi"),
+			},
+			NodeInfo: corev1.NodeSystemInfo{
+				KubeletVersion: "v1.29.0",
+				OSImage:        "Ubuntu 22.04",
+				Architecture:   "amd64",
+			},
+		},
+	}
+}
+
+func makePressureNode(name string) *corev1.Node {
+	return &corev1.Node{
+		ObjectMeta: metav1.ObjectMeta{Name: name},
+		Status: corev1.NodeStatus{
+			Conditions: []corev1.NodeCondition{
+				{Type: corev1.NodeReady, Status: corev1.ConditionFalse, Reason: "KubeletNotReady", Message: "node is under memory pressure"},
+				{Type: corev1.NodeMemoryPressure, Status: corev1.ConditionTrue, Reason: "MemoryThresholdExceeded", Message: "memory usage above threshold"},
+			},
+			NodeInfo: corev1.NodeSystemInfo{KubeletVersion: "v1.29.0"},
+		},
+	}
+}
+
+// ─── k8s_list_nodes ──────────────────────────────────────────────────────────
+
+func TestListNodes_Empty(t *testing.T) {
+	kube := fake.NewSimpleClientset()
+	tool := k8stools.ListNodesTool{}
+	args, failEnv := tool.Validate([]byte(`{}`))
+	require.Nil(t, failEnv)
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.Contains(t, env.Summary, "0 node(s)")
+}
+
+func TestListNodes_ReadyNode(t *testing.T) {
+	kube := fake.NewSimpleClientset(makeReadyNode("node-1"))
+	tool := k8stools.ListNodesTool{}
+	args, _ := tool.Validate([]byte(`{}`))
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.Contains(t, env.Summary, "1 node(s)")
+
+	var entries []map[string]any
+	require.NoError(t, json.Unmarshal(env.Data, &entries))
+	require.Len(t, entries, 1)
+	assert.Equal(t, "node-1", entries[0]["name"])
+	assert.Equal(t, true, entries[0]["ready"])
+	assert.Equal(t, "v1.29.0", entries[0]["kubelet_version"])
+}
+
+func TestListNodes_PressureNode(t *testing.T) {
+	kube := fake.NewSimpleClientset(makePressureNode("node-bad"))
+	tool := k8stools.ListNodesTool{}
+	args, _ := tool.Validate([]byte(`{}`))
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+
+	var entries []map[string]any
+	require.NoError(t, json.Unmarshal(env.Data, &entries))
+	require.Len(t, entries, 1)
+	assert.Equal(t, false, entries[0]["ready"])
+
+	conds := entries[0]["conditions"].([]any)
+	var memPressure map[string]any
+	for _, c := range conds {
+		cm := c.(map[string]any)
+		if cm["type"] == "MemoryPressure" {
+			memPressure = cm
+		}
+	}
+	require.NotNil(t, memPressure, "MemoryPressure condition should be present")
+	assert.Equal(t, "True", memPressure["status"])
+}
+
+func TestListNodes_Validate_NoArgs(t *testing.T) {
+	tool := k8stools.ListNodesTool{}
+	_, failEnv := tool.Validate([]byte(`{}`))
+	assert.Nil(t, failEnv)
+}
+
+// ─── k8s_describe_node ───────────────────────────────────────────────────────
+
+func TestDescribeNode_Found(t *testing.T) {
+	kube := fake.NewSimpleClientset(makeReadyNode("node-1"))
+	tool := k8stools.DescribeNodeTool{}
+	args, failEnv := tool.Validate([]byte(`{"name":"node-1"}`))
+	require.Nil(t, failEnv)
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.Contains(t, env.Summary, "node-1")
+	assert.Contains(t, env.Summary, "ready=true")
+
+	var detail map[string]any
+	require.NoError(t, json.Unmarshal(env.Data, &detail))
+	assert.Equal(t, "node-1", detail["name"])
+	assert.Equal(t, true, detail["ready"])
+	assert.Equal(t, "v1.29.0", detail["kubelet_version"])
+	assert.Equal(t, "Ubuntu 22.04", detail["os_image"])
+	assert.Equal(t, "amd64", detail["architecture"])
+}
+
+func TestDescribeNode_NotFound(t *testing.T) {
+	kube := fake.NewSimpleClientset()
+	tool := k8stools.DescribeNodeTool{}
+	args, _ := tool.Validate([]byte(`{"name":"ghost-node"}`))
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
+}
+
+func TestDescribeNode_Validate_MissingName(t *testing.T) {
+	tool := k8stools.DescribeNodeTool{}
+	_, failEnv := tool.Validate([]byte(`{}`))
+	require.NotNil(t, failEnv)
+	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+}
+
+func TestDescribeNode_Validate_InvalidName(t *testing.T) {
+	tool := k8stools.DescribeNodeTool{}
+	_, failEnv := tool.Validate([]byte(`{"name":"INVALID_NODE!"}`))
+	require.NotNil(t, failEnv)
+	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+}
+
+// ─── k8s_get_node_events ─────────────────────────────────────────────────────
+
+func TestGetNodeEvents_Empty(t *testing.T) {
+	kube := fake.NewSimpleClientset()
+	tool := k8stools.GetNodeEventsTool{}
+	args, failEnv := tool.Validate([]byte(`{"name":"node-1"}`))
+	require.Nil(t, failEnv)
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.Contains(t, env.Summary, "0 warning event(s)")
+	assert.Contains(t, env.Summary, "node-1")
+}
+
+func TestGetNodeEvents_HasWarning(t *testing.T) {
+	ev := &corev1.Event{
+		ObjectMeta:     metav1.ObjectMeta{Name: "ev1", Namespace: ""},
+		InvolvedObject: corev1.ObjectReference{Kind: "Node", Name: "node-1"},
+		Reason:         "NodeNotReady",
+		Message:        "node is not ready",
+		Type:           "Warning",
+		Count:          3,
+	}
+	kube := fake.NewSimpleClientset(ev)
+	tool := k8stools.GetNodeEventsTool{}
+	args, _ := tool.Validate([]byte(`{"name":"node-1"}`))
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+
+	var entries []map[string]any
+	require.NoError(t, json.Unmarshal(env.Data, &entries))
+	require.Len(t, entries, 1)
+	assert.Equal(t, "NodeNotReady", entries[0]["reason"])
+}
+
+func TestGetNodeEvents_Validate_MissingName(t *testing.T) {
+	tool := k8stools.GetNodeEventsTool{}
+	_, failEnv := tool.Validate([]byte(`{}`))
+	require.NotNil(t, failEnv)
+	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+}
+
+func TestGetNodeEvents_Validate_DefaultLimit(t *testing.T) {
+	tool := k8stools.GetNodeEventsTool{}
+	args, failEnv := tool.Validate([]byte(`{"name":"node-1"}`))
+	require.Nil(t, failEnv)
+	// Validate that it succeeds — the default limit is applied internally
+	assert.NotNil(t, args)
+}
