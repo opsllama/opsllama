@@ -11,9 +11,6 @@ permissions:
   contents: read
 
 jobs:
-  # RUNNER repo/org variable format: JSON array string, e.g. '["self-hosted","linux","x64"]'
-  # Leave unset to default to ubuntu-latest.
-
   # ─── Lint ───────────────────────────────────────────────────────────────────
   lint:
     name: Lint

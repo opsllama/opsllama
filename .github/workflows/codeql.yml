@@ -13,8 +13,6 @@ permissions:
   security-events: write
 
 jobs:
-  # RUNNER repo/org variable format: JSON array string, e.g. '["self-hosted","linux","x64"]'
-  # Leave unset to default to ubuntu-latest.
   analyze:
     name: codeql
     runs-on: ${{ vars.RUNNER && fromJSON(vars.RUNNER) || 'ubuntu-latest' }}
