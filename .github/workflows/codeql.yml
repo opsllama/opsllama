@@ -15,7 +15,7 @@ permissions:
 jobs:
   analyze:
     name: codeql
-    runs-on: ${{ vars.RUNNER && fromJSON(vars.RUNNER) || 'ubuntu-latest' }}
+    runs-on: ${{ vars.RUNNER && (startsWith(vars.RUNNER, '[') && fromJSON(vars.RUNNER) || vars.RUNNER) || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
