@@ -31,6 +31,14 @@ type GetWorkloadStatusArgs struct {
 	Name      string `json:"name"`
 }
 
+type workloadCondition struct {
+	Type               string `json:"type"`
+	Status             string `json:"status"`
+	Reason             string `json:"reason,omitempty"`
+	Message            string `json:"message,omitempty"`
+	LastTransitionTime string `json:"last_transition_time,omitempty"`
+}
+
 // GetWorkloadStatusTool implements tools.Tool for k8s_get_workload_status.
 type GetWorkloadStatusTool struct{}
 
@@ -39,7 +47,7 @@ func (GetWorkloadStatusTool) Name() string { return "k8s_get_workload_status" }
 
 // Description returns a short summary for the model.
 func (GetWorkloadStatusTool) Description() string {
-	return "Get replica/rollout status for a Deployment, DaemonSet, or StatefulSet."
+	return "Get replica/rollout status and conditions for a Deployment, DaemonSet, or StatefulSet."
 }
 
 // Schema returns the JSON Schema for the tool's arguments.
@@ -52,7 +60,8 @@ func (GetWorkloadStatusTool) Schema() json.RawMessage {
 			"kind":{"type":"string","enum":["Deployment","DaemonSet","StatefulSet"]},
 			"name":{"type":"string","minLength":1,"maxLength":253}
 		},
-		"required":["namespace","kind","name"]
+		"required":["namespace","kind","name"],
+		"description":"Returns replica counts and a conditions array. Each condition has type, status (True/False/Unknown), reason, message, and last_transition_time. Key Deployment conditions: Available, Progressing (Progressing=False indicates a stuck rollout). Key DaemonSet condition: ReplicaFailure."
 	}`)
 }
 
@@ -83,13 +92,14 @@ func (GetWorkloadStatusTool) Validate(raw json.RawMessage) (any, *tools.Envelope
 func (GetWorkloadStatusTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(GetWorkloadStatusArgs)
 	type status struct {
-		Kind              string `json:"kind"`
-		Namespace         string `json:"namespace"`
-		Name              string `json:"name"`
-		DesiredReplicas   int32  `json:"desired_replicas"`
-		ReadyReplicas     int32  `json:"ready_replicas"`
-		UpdatedReplicas   int32  `json:"updated_replicas"`
-		AvailableReplicas int32  `json:"available_replicas"`
+		Kind              string              `json:"kind"`
+		Namespace         string              `json:"namespace"`
+		Name              string              `json:"name"`
+		DesiredReplicas   int32               `json:"desired_replicas"`
+		ReadyReplicas     int32               `json:"ready_replicas"`
+		UpdatedReplicas   int32               `json:"updated_replicas"`
+		AvailableReplicas int32               `json:"available_replicas"`
+		Conditions        []workloadCondition `json:"conditions,omitempty"`
 	}
 	var s status
 	s.Kind, s.Namespace, s.Name = a.Kind, a.Namespace, a.Name
@@ -101,6 +111,15 @@ func (GetWorkloadStatusTool) Execute(ctx context.Context, args any, deps tools.D
 		}
 		s.DesiredReplicas = derefInt32(d.Spec.Replicas)
 		s.ReadyReplicas, s.UpdatedReplicas, s.AvailableReplicas = d.Status.ReadyReplicas, d.Status.UpdatedReplicas, d.Status.AvailableReplicas
+		for _, c := range d.Status.Conditions {
+			s.Conditions = append(s.Conditions, workloadCondition{
+				Type:               string(c.Type),
+				Status:             string(c.Status),
+				Reason:             c.Reason,
+				Message:            c.Message,
+				LastTransitionTime: formatOptionalTime(c.LastTransitionTime.Time),
+			})
+		}
 	case "DaemonSet":
 		d, err := deps.Kube.AppsV1().DaemonSets(a.Namespace).Get(ctx, a.Name, metav1.GetOptions{})
 		if err != nil {
@@ -110,6 +129,15 @@ func (GetWorkloadStatusTool) Execute(ctx context.Context, args any, deps tools.D
 		s.ReadyReplicas = d.Status.NumberReady
 		s.AvailableReplicas = d.Status.NumberAvailable
 		s.UpdatedReplicas = d.Status.UpdatedNumberScheduled
+		for _, c := range d.Status.Conditions {
+			s.Conditions = append(s.Conditions, workloadCondition{
+				Type:               string(c.Type),
+				Status:             string(c.Status),
+				Reason:             c.Reason,
+				Message:            c.Message,
+				LastTransitionTime: formatOptionalTime(c.LastTransitionTime.Time),
+			})
+		}
 	case "StatefulSet":
 		d, err := deps.Kube.AppsV1().StatefulSets(a.Namespace).Get(ctx, a.Name, metav1.GetOptions{})
 		if err != nil {
@@ -119,10 +147,38 @@ func (GetWorkloadStatusTool) Execute(ctx context.Context, args any, deps tools.D
 		s.ReadyReplicas = d.Status.ReadyReplicas
 		s.UpdatedReplicas = d.Status.UpdatedReplicas
 		s.AvailableReplicas = d.Status.AvailableReplicas
+		for _, c := range d.Status.Conditions {
+			s.Conditions = append(s.Conditions, workloadCondition{
+				Type:               string(c.Type),
+				Status:             string(c.Status),
+				Reason:             c.Reason,
+				Message:            c.Message,
+				LastTransitionTime: formatOptionalTime(c.LastTransitionTime.Time),
+			})
+		}
 	}
 	data, _ := json.Marshal(s)
-	sum := fmt.Sprintf("%s %s/%s: desired=%d ready=%d", a.Kind, a.Namespace, a.Name, s.DesiredReplicas, s.ReadyReplicas)
+	unhealthy := countUnhealthyConditions(s.Conditions)
+	sum := fmt.Sprintf("%s %s/%s: desired=%d ready=%d conditions=%d unhealthy=%d",
+		a.Kind, a.Namespace, a.Name, s.DesiredReplicas, s.ReadyReplicas, len(s.Conditions), unhealthy)
 	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: json.RawMessage(data)}, nil
+}
+
+func countUnhealthyConditions(conds []workloadCondition) int {
+	n := 0
+	for _, c := range conds {
+		if c.Status == "False" || c.Status == "Unknown" {
+			n++
+		}
+	}
+	return n
+}
+
+func formatOptionalTime(t interface{ IsZero() bool; Format(string) string }) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.Format("2006-01-02T15:04:05Z")
 }
 
 func derefInt32(p *int32) int32 {
