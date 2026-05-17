@@ -52,6 +52,7 @@ func makeReadyNode(name string) *corev1.Node {
 				KubeletVersion: "v1.29.0",
 				OSImage:        "Ubuntu 22.04",
 				Architecture:   "amd64",
+				KernelVersion:  "5.15.0-generic",
 			},
 		},
 	}
@@ -151,6 +152,7 @@ func TestDescribeNode_Found(t *testing.T) {
 	assert.Equal(t, "v1.29.0", detail["kubelet_version"])
 	assert.Equal(t, "Ubuntu 22.04", detail["os_image"])
 	assert.Equal(t, "amd64", detail["architecture"])
+	assert.Equal(t, "5.15.0-generic", detail["kernel_version"])
 }
 
 func TestDescribeNode_NotFound(t *testing.T) {

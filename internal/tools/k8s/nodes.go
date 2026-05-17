@@ -58,9 +58,9 @@ type nodeDetail struct {
 	KubeletVersion string            `json:"kubelet_version"`
 	OSImage        string            `json:"os_image"`
 	Architecture   string            `json:"architecture"`
+	KernelVersion  string            `json:"kernel_version"`
 }
 
-// resourceMap converts a ResourceList to a string map using quantity string representation.
 func resourceMap(rl corev1.ResourceList) map[string]string {
 	m := make(map[string]string, len(rl))
 	for k, v := range rl {
@@ -103,7 +103,7 @@ func nodeTaints(n *corev1.Node) []nodeTaint {
 
 // ─── k8s_list_nodes ──────────────────────────────────────────────────────────
 
-// ListNodesArgs holds the (empty) arguments for the k8s_list_nodes tool.
+// ListNodesArgs holds the arguments for the k8s_list_nodes tool.
 type ListNodesArgs struct{}
 
 // ListNodesTool implements tools.Tool for k8s_list_nodes.
@@ -136,7 +136,7 @@ func (ListNodesTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 }
 
 // Execute runs the tool and returns an envelope.
-func (ListNodesTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
+func (ListNodesTool) Execute(ctx context.Context, _ any, deps tools.Deps) (tools.Envelope, error) {
 	nodeList, err := deps.Kube.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return tools.TryMapKubeError(err)
@@ -178,7 +178,7 @@ func (DescribeNodeTool) Name() string { return "k8s_describe_node" }
 
 // Description returns a short summary for the model.
 func (DescribeNodeTool) Description() string {
-	return "Get full detail for a single node: all conditions, capacity, allocatable resources, taints, OS image, architecture, and kubelet version."
+	return "Get full detail for a single node: all conditions, capacity, allocatable resources, taints, OS image, architecture, kernel version, and kubelet version."
 }
 
 // Schema returns the JSON Schema for the tool's arguments.
@@ -226,10 +226,14 @@ func (DescribeNodeTool) Execute(ctx context.Context, args any, deps tools.Deps) 
 		KubeletVersion: n.Status.NodeInfo.KubeletVersion,
 		OSImage:        n.Status.NodeInfo.OSImage,
 		Architecture:   n.Status.NodeInfo.Architecture,
+		KernelVersion:  n.Status.NodeInfo.KernelVersion,
 	}
-	data, _ := json.Marshal(detail)
+	data, truncated := tools.TruncateForModel(detail, deps.Limits.MaxToolBytes)
 	sum := fmt.Sprintf("node %s: ready=%v", a.Name, ready)
-	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: json.RawMessage(data)}, nil
+	if truncated {
+		sum += truncatedSuffix
+	}
+	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
 }
 
 // ─── k8s_get_node_events ─────────────────────────────────────────────────────
