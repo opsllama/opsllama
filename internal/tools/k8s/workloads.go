@@ -18,6 +18,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -174,11 +175,11 @@ func countUnhealthyConditions(conds []workloadCondition) int {
 	return n
 }
 
-func formatOptionalTime(t interface{ IsZero() bool; Format(string) string }) string {
+func formatOptionalTime(t time.Time) string {
 	if t.IsZero() {
 		return ""
 	}
-	return t.Format("2006-01-02T15:04:05Z")
+	return t.UTC().Format("2006-01-02T15:04:05Z")
 }
 
 func derefInt32(p *int32) int32 {
