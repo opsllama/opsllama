@@ -11,10 +11,13 @@ permissions:
   contents: read
 
 jobs:
+  # RUNNER repo/org variable format: JSON array string, e.g. '["self-hosted","linux","x64"]'
+  # Leave unset to default to ubuntu-latest.
+
   # ─── Lint ───────────────────────────────────────────────────────────────────
   lint:
     name: Lint
-    runs-on: ${{ vars.RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.RUNNER && fromJSON(vars.RUNNER) || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
@@ -39,7 +42,7 @@ jobs:
   # ─── Test ───────────────────────────────────────────────────────────────────
   test:
     name: Test
-    runs-on: ${{ vars.RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.RUNNER && fromJSON(vars.RUNNER) || 'ubuntu-latest' }}
     env:
       HAS_CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN != '' }}
     steps:
@@ -98,7 +101,7 @@ jobs:
   # remove this flag once an unaffected version is available upstream.
   security:
     name: Security (warning)
-    runs-on: ${{ vars.RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.RUNNER && fromJSON(vars.RUNNER) || 'ubuntu-latest' }}
     continue-on-error: true
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -117,7 +120,7 @@ jobs:
   # Runs after `test` so it can ingest the Go coverage profile produced there.
   sonarqube:
     name: SonarQube
-    runs-on: ${{ vars.RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.RUNNER && fromJSON(vars.RUNNER) || 'ubuntu-latest' }}
     needs: test
     env:
       HAS_SONAR_TOKEN: ${{ secrets.SONAR_TOKEN != '' }}
