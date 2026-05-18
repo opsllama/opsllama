@@ -118,11 +118,7 @@ func (RolloutUndoTool) Execute(ctx context.Context, args any, deps tools.Deps) (
 		}
 		var statusErr *k8serrors.StatusError
 		if errors.As(undoErr, &statusErr) {
-			var execErr error
-			env, execErr = tools.TryMapKubeError(undoErr)
-			if execErr != nil {
-				return tools.Envelope{}, execErr
-			}
+			env = tools.MapKubeError(undoErr)
 		} else {
 			env = tools.Envelope{Outcome: tools.OutcomeError, Summary: undoErr.Error(), Retryable: false}
 		}
@@ -246,20 +242,11 @@ func undoDaemonSet(ctx context.Context, deps tools.Deps, ns, name string, revisi
 	if err != nil {
 		return 0, err
 	}
-	labelSelector := ""
-	if ds.Spec.Selector != nil {
-		sel, selErr := metav1.LabelSelectorAsSelector(ds.Spec.Selector)
-		if selErr != nil {
-			return 0, fmt.Errorf("invalid selector for DaemonSet %s/%s: %w", ns, name, selErr)
-		}
-		labelSelector = sel.String()
-	}
-	targetRev, patch, err := undoViaControllerRevision(ctx, deps, "DaemonSet", ns, name, labelSelector, ds.UID, revision)
-	if err != nil {
-		return 0, err
-	}
-	_, err = deps.Kube.AppsV1().DaemonSets(ns).Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{})
-	return targetRev, err
+	return undoWithControllerRevision(ctx, deps, "DaemonSet", ns, name, revision, ds.UID, ds.Spec.Selector,
+		func(patch []byte) error {
+			_, err := deps.Kube.AppsV1().DaemonSets(ns).Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{})
+			return err
+		})
 }
 
 // undoStatefulSet finds the target ControllerRevision for a StatefulSet and patches its pod template back.
@@ -268,20 +255,30 @@ func undoStatefulSet(ctx context.Context, deps tools.Deps, ns, name string, revi
 	if err != nil {
 		return 0, err
 	}
+	return undoWithControllerRevision(ctx, deps, "StatefulSet", ns, name, revision, sts.UID, sts.Spec.Selector,
+		func(patch []byte) error {
+			_, err := deps.Kube.AppsV1().StatefulSets(ns).Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{})
+			return err
+		})
+}
+
+// undoWithControllerRevision converts an optional selector to a label selector string,
+// locates the target ControllerRevision via undoViaControllerRevision, and applies the
+// resulting merge patch via applyPatch.
+func undoWithControllerRevision(ctx context.Context, deps tools.Deps, kind, ns, name string, revision int64, uid types.UID, selector *metav1.LabelSelector, applyPatch func([]byte) error) (int64, error) {
 	labelSelector := ""
-	if sts.Spec.Selector != nil {
-		sel, selErr := metav1.LabelSelectorAsSelector(sts.Spec.Selector)
+	if selector != nil {
+		sel, selErr := metav1.LabelSelectorAsSelector(selector)
 		if selErr != nil {
-			return 0, fmt.Errorf("invalid selector for StatefulSet %s/%s: %w", ns, name, selErr)
+			return 0, fmt.Errorf("invalid selector for %s %s/%s: %w", kind, ns, name, selErr)
 		}
 		labelSelector = sel.String()
 	}
-	targetRev, patch, err := undoViaControllerRevision(ctx, deps, "StatefulSet", ns, name, labelSelector, sts.UID, revision)
+	targetRev, patch, err := undoViaControllerRevision(ctx, deps, kind, ns, name, labelSelector, uid, revision)
 	if err != nil {
 		return 0, err
 	}
-	_, err = deps.Kube.AppsV1().StatefulSets(ns).Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{})
-	return targetRev, err
+	return targetRev, applyPatch(patch)
 }
 
 // undoViaControllerRevision finds the target ControllerRevision owned by ownerUID,
