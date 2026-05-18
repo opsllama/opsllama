@@ -18,12 +18,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
 
 	"go.opentelemetry.io/otel/trace"
 	appsv1 "k8s.io/api/apps/v1"
+	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
@@ -44,12 +46,15 @@ type RolloutUndoArgs struct {
 // RolloutUndoTool implements tools.Tool for k8s_rollout_undo.
 type RolloutUndoTool struct{}
 
+// Name returns the tool identifier.
 func (RolloutUndoTool) Name() string { return "k8s_rollout_undo" }
 
+// Description returns a short summary for the model.
 func (RolloutUndoTool) Description() string {
 	return "Roll back a Deployment, DaemonSet, or StatefulSet to a previous or specific revision. Only invoke after k8s_watch_rollout_status reports a degraded post-restart result."
 }
 
+// Schema returns the JSON Schema for the tool's arguments.
 func (RolloutUndoTool) Schema() json.RawMessage {
 	return json.RawMessage(`{
 		"type":"object",
@@ -64,6 +69,7 @@ func (RolloutUndoTool) Schema() json.RawMessage {
 	}`)
 }
 
+// Validate parses and validates raw JSON arguments.
 func (RolloutUndoTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	var a RolloutUndoArgs
 	if err := json.Unmarshal(raw, &a); err != nil {
@@ -89,6 +95,7 @@ func (RolloutUndoTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	return a, nil
 }
 
+// Execute runs the tool and returns an envelope.
 func (RolloutUndoTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(RolloutUndoArgs)
 
@@ -106,10 +113,18 @@ func (RolloutUndoTool) Execute(ctx context.Context, args any, deps tools.Deps) (
 
 	var env tools.Envelope
 	if undoErr != nil {
-		var execErr error
-		env, execErr = tools.TryMapKubeError(undoErr)
-		if execErr != nil {
-			return tools.Envelope{}, execErr
+		if errors.Is(undoErr, context.Canceled) || errors.Is(undoErr, context.DeadlineExceeded) {
+			return tools.Envelope{}, undoErr
+		}
+		var statusErr *k8serrors.StatusError
+		if errors.As(undoErr, &statusErr) {
+			var execErr error
+			env, execErr = tools.TryMapKubeError(undoErr)
+			if execErr != nil {
+				return tools.Envelope{}, execErr
+			}
+		} else {
+			env = tools.Envelope{Outcome: tools.OutcomeError, Summary: undoErr.Error(), Retryable: false}
 		}
 	} else {
 		env = tools.Envelope{

@@ -46,7 +46,7 @@ func makeUndoDeps(kube *k8sfake.Clientset) tools.Deps {
 		Metrics: metricsfake.NewSimpleClientset(),
 		Target:  tools.Target{Cluster: "test-cluster", Namespace: "default"},
 		Limits:  tools.Limits{MaxToolBytes: 64 * 1024, MaxLogBytes: 64 * 1024, MaxItems: 50},
-		Clock:   tools.RealClock{},
+		Clock:   tools.RealClocker{},
 		State:   &tools.ToolState{},
 		Logger:  logger,
 	}
@@ -78,9 +78,9 @@ func TestRolloutUndo_Deployment_Success(t *testing.T) {
 	}
 	rs1 := &appsv1.ReplicaSet{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "web-old",
-			Namespace: "default",
-			Annotations: map[string]string{"deployment.kubernetes.io/revision": "1"},
+			Name:            "web-old",
+			Namespace:       "default",
+			Annotations:     map[string]string{"deployment.kubernetes.io/revision": "1"},
 			OwnerReferences: []metav1.OwnerReference{{UID: "dep-uid-1"}},
 		},
 		Spec: appsv1.ReplicaSetSpec{Template: corev1.PodTemplateSpec{
@@ -89,9 +89,9 @@ func TestRolloutUndo_Deployment_Success(t *testing.T) {
 	}
 	rs2 := &appsv1.ReplicaSet{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      "web-new",
-			Namespace: "default",
-			Annotations: map[string]string{"deployment.kubernetes.io/revision": "2"},
+			Name:            "web-new",
+			Namespace:       "default",
+			Annotations:     map[string]string{"deployment.kubernetes.io/revision": "2"},
 			OwnerReferences: []metav1.OwnerReference{{UID: "dep-uid-1"}},
 		},
 		Spec: appsv1.ReplicaSetSpec{Template: corev1.PodTemplateSpec{
@@ -169,7 +169,7 @@ func TestRolloutUndo_Deployment_NoHistory(t *testing.T) {
 	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Error, "no previous revision")
+	assert.Contains(t, env.Summary, "no previous revision")
 }
 
 func TestRolloutUndo_Deployment_RBACDenied(t *testing.T) {
@@ -192,7 +192,7 @@ func TestRolloutUndo_Deployment_RBACDenied(t *testing.T) {
 	}
 
 	kube := k8sfake.NewSimpleClientset(dep, rs1, rs2)
-	kube.Fake.PrependReactor("patch", "deployments", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+	kube.PrependReactor("patch", "deployments", func(_ k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, k8serrors.NewForbidden(
 			schema.GroupResource{Group: "apps", Resource: "deployments"}, "web", fmt.Errorf("access denied"))
 	})
