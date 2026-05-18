@@ -54,38 +54,17 @@ func (GetWorkloadStatusTool) Description() string {
 
 // Schema returns the JSON Schema for the tool's arguments.
 func (GetWorkloadStatusTool) Schema() json.RawMessage {
-	return json.RawMessage(`{
-		"type":"object",
-		"additionalProperties":false,
-		"properties":{
-			"namespace":{"type":"string","minLength":1,"maxLength":63,"pattern":"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"},
-			"kind":{"type":"string","enum":["Deployment","DaemonSet","StatefulSet"]},
-			"name":{"type":"string","minLength":1,"maxLength":253}
-		},
-		"required":["namespace","kind","name"],
-		"description":"Returns replica counts and a conditions array. Each condition has type, status (True/False/Unknown), reason, message, and last_transition_time. Key Deployment conditions: Available, Progressing (Progressing=False indicates a stuck rollout). Key DaemonSet condition: ReplicaFailure."
-	}`)
+	return json.RawMessage(schemaWorkloadRefRequired)
 }
 
 // Validate parses and validates raw JSON arguments.
 func (GetWorkloadStatusTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
-	var a GetWorkloadStatusArgs
-	if err := json.Unmarshal(raw, &a); err != nil {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: invalidJSONSummary, Error: err.Error()}
-	}
-	if a.Namespace == "" || a.Name == "" {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "namespace and name are required"}
-	}
-	if env := validateNamespaceLabel(a.Namespace); env != nil {
+	a, env := unmarshalArgs[GetWorkloadStatusArgs](raw)
+	if env != nil {
 		return nil, env
 	}
-	if env := validateDNS1123Subdomain("name", a.Name); env != nil {
+	if env := validateWorkloadRef(a.Namespace, a.Kind, a.Name); env != nil {
 		return nil, env
-	}
-	switch a.Kind {
-	case "Deployment", "DaemonSet", "StatefulSet":
-	default:
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "kind must be Deployment, DaemonSet, or StatefulSet"}
 	}
 	return a, nil
 }
@@ -103,49 +82,57 @@ func (GetWorkloadStatusTool) Execute(ctx context.Context, args any, deps tools.D
 		AvailableReplicas int32               `json:"available_replicas"`
 		Conditions        []workloadCondition `json:"conditions,omitempty"`
 	}
+	rep, err := getWorkloadReplicas(ctx, deps, a.Kind, a.Namespace, a.Name)
+	if err != nil {
+		return tools.TryMapKubeError(err)
+	}
 	var s status
 	s.Kind, s.Namespace, s.Name = a.Kind, a.Namespace, a.Name
-	switch a.Kind {
-	case "Deployment":
-		d, err := deps.Kube.AppsV1().Deployments(a.Namespace).Get(ctx, a.Name, metav1.GetOptions{})
-		if err != nil {
-			return tools.TryMapKubeError(err)
-		}
-		s.DesiredReplicas = derefInt32(d.Spec.Replicas)
-		s.ReadyReplicas, s.UpdatedReplicas, s.AvailableReplicas = d.Status.ReadyReplicas, d.Status.UpdatedReplicas, d.Status.AvailableReplicas
-		s.Conditions = collectConditions(d.Status.Conditions, func(c appsv1.DeploymentCondition) workloadCondition {
-			return mapCondition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime.Time)
-		})
-	case "DaemonSet":
-		d, err := deps.Kube.AppsV1().DaemonSets(a.Namespace).Get(ctx, a.Name, metav1.GetOptions{})
-		if err != nil {
-			return tools.TryMapKubeError(err)
-		}
-		s.DesiredReplicas = d.Status.DesiredNumberScheduled
-		s.ReadyReplicas = d.Status.NumberReady
-		s.AvailableReplicas = d.Status.NumberAvailable
-		s.UpdatedReplicas = d.Status.UpdatedNumberScheduled
-		s.Conditions = collectConditions(d.Status.Conditions, func(c appsv1.DaemonSetCondition) workloadCondition {
-			return mapCondition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime.Time)
-		})
-	case "StatefulSet":
-		d, err := deps.Kube.AppsV1().StatefulSets(a.Namespace).Get(ctx, a.Name, metav1.GetOptions{})
-		if err != nil {
-			return tools.TryMapKubeError(err)
-		}
-		s.DesiredReplicas = derefInt32(d.Spec.Replicas)
-		s.ReadyReplicas = d.Status.ReadyReplicas
-		s.UpdatedReplicas = d.Status.UpdatedReplicas
-		s.AvailableReplicas = d.Status.AvailableReplicas
-		s.Conditions = collectConditions(d.Status.Conditions, func(c appsv1.StatefulSetCondition) workloadCondition {
-			return mapCondition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime.Time)
-		})
+	s.DesiredReplicas = rep.Desired
+	s.ReadyReplicas = rep.Ready
+	s.UpdatedReplicas = rep.Updated
+	s.AvailableReplicas = rep.Available
+	s.Conditions, err = getWorkloadConditions(ctx, deps, a.Kind, a.Namespace, a.Name)
+	if err != nil {
+		return tools.TryMapKubeError(err)
 	}
 	data, _ := json.Marshal(s)
 	unhealthy := countUnhealthyConditions(s.Conditions)
 	sum := fmt.Sprintf("%s %s/%s: desired=%d ready=%d conditions=%d unhealthy=%d",
 		a.Kind, a.Namespace, a.Name, s.DesiredReplicas, s.ReadyReplicas, len(s.Conditions), unhealthy)
 	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: json.RawMessage(data)}, nil
+}
+
+// getWorkloadConditions fetches only the conditions slice for a workload.
+func getWorkloadConditions(ctx context.Context, deps tools.Deps, kind, ns, name string) ([]workloadCondition, error) {
+	switch kind {
+	case "Deployment":
+		d, err := deps.Kube.AppsV1().Deployments(ns).Get(ctx, name, metav1.GetOptions{})
+		if err != nil {
+			return nil, err
+		}
+		return collectConditions(d.Status.Conditions, func(c appsv1.DeploymentCondition) workloadCondition {
+			return mapCondition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime.Time)
+		}), nil
+	case "DaemonSet":
+		d, err := deps.Kube.AppsV1().DaemonSets(ns).Get(ctx, name, metav1.GetOptions{})
+		if err != nil {
+			return nil, err
+		}
+		return collectConditions(d.Status.Conditions, func(c appsv1.DaemonSetCondition) workloadCondition {
+			return mapCondition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime.Time)
+		}), nil
+	case "StatefulSet":
+		d, err := deps.Kube.AppsV1().StatefulSets(ns).Get(ctx, name, metav1.GetOptions{})
+		if err != nil {
+			return nil, err
+		}
+		return collectConditions(d.Status.Conditions, func(c appsv1.StatefulSetCondition) workloadCondition {
+			return mapCondition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime.Time)
+		}), nil
+	default:
+		return nil, nil
+	}
 }
 
 // negativePolarity holds condition types where Status=True indicates a problem.
@@ -190,11 +177,4 @@ func formatOptionalTime(t time.Time) string {
 		return ""
 	}
 	return t.UTC().Format(time.RFC3339)
-}
-
-func derefInt32(p *int32) int32 {
-	if p == nil {
-		return 0
-	}
-	return *p
 }

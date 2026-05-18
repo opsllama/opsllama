@@ -59,39 +59,19 @@ func (GetPodEventsTool) Description() string {
 
 // Schema returns the JSON Schema for the tool's arguments.
 func (GetPodEventsTool) Schema() json.RawMessage {
-	return json.RawMessage(`{
-		"type":"object",
-		"additionalProperties":false,
-		"properties":{
-			"namespace":{"type":"string","minLength":1,"maxLength":63,"pattern":"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"},
-			"pod":{"type":"string","minLength":1,"maxLength":253},
-			"limit":{"type":"integer","description":"Max events (default 30)","minimum":1,"maximum":200}
-		},
-		"required":["namespace","pod"]
-	}`)
+	return json.RawMessage(schemaGetPodEvents)
 }
 
 // Validate parses and validates raw JSON arguments.
 func (GetPodEventsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
-	var a GetPodEventsArgs
-	if err := json.Unmarshal(raw, &a); err != nil {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: invalidJSONSummary, Error: err.Error()}
-	}
-	if a.Namespace == "" || a.Pod == "" {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "namespace and pod are required"}
-	}
-	if env := validateNamespaceLabel(a.Namespace); env != nil {
+	a, env := unmarshalArgs[GetPodEventsArgs](raw)
+	if env != nil {
 		return nil, env
 	}
-	if env := validateDNS1123Subdomain("pod", a.Pod); env != nil {
+	if env := validateRequiredNamespaceAndPod(a.Namespace, a.Pod); env != nil {
 		return nil, env
 	}
-	if a.Limit <= 0 {
-		a.Limit = 30
-	}
-	if a.Limit > 200 {
-		a.Limit = 200
-	}
+	a.Limit = normalizeLimit(a.Limit, 30, 200)
 	return a, nil
 }
 
@@ -207,31 +187,17 @@ func (ListWarningEventsTool) Description() string {
 
 // Schema returns the JSON Schema for the tool's arguments.
 func (ListWarningEventsTool) Schema() json.RawMessage {
-	return json.RawMessage(`{
-		"type":"object",
-		"additionalProperties":false,
-		"properties":{
-			"namespace":{"type":"string","maxLength":63,"pattern":"^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$"},
-			"limit":{"type":"integer","description":"Max events (default 50)","minimum":1,"maximum":200}
-		},
-		"required":[]
-	}`)
+	return json.RawMessage(schemaListWarningEvents)
 }
 
 // Validate parses and validates raw JSON arguments.
 func (ListWarningEventsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
-	var a ListWarningEventsArgs
-	if err := json.Unmarshal(raw, &a); err != nil {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: invalidJSONSummary, Error: err.Error()}
-	}
-	if env := validateOptionalNamespaceLabel(a.Namespace); env != nil {
+	a, env := unmarshalArgs[ListWarningEventsArgs](raw)
+	if env != nil {
 		return nil, env
 	}
-	if a.Limit <= 0 {
-		a.Limit = 50
-	}
-	if a.Limit > 200 {
-		a.Limit = 200
+	if env := validateOptionalNamespaceAndLimit(a.Namespace, &a.Limit, 50, 200); env != nil {
+		return nil, env
 	}
 	return a, nil
 }
@@ -274,34 +240,16 @@ func (GetPodRestartEvidenceTool) Description() string {
 
 // Schema returns the JSON Schema for the tool's arguments.
 func (GetPodRestartEvidenceTool) Schema() json.RawMessage {
-	return json.RawMessage(`{
-		"type":"object",
-		"additionalProperties":false,
-		"properties":{
-			"namespace":{"type":"string","minLength":1,"maxLength":63,"pattern":"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"},
-			"pod":{"type":"string","minLength":1,"maxLength":253},
-			"container":{"type":"string","description":"Container name (defaults to first container)","maxLength":63,"pattern":"^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$"}
-		},
-		"required":["namespace","pod"]
-	}`)
+	return json.RawMessage(schemaGetPodRestartEvidence)
 }
 
 // Validate parses and validates raw JSON arguments.
 func (GetPodRestartEvidenceTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
-	var a GetPodRestartEvidenceArgs
-	if err := json.Unmarshal(raw, &a); err != nil {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: invalidJSONSummary, Error: err.Error()}
-	}
-	if a.Namespace == "" || a.Pod == "" {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "namespace and pod are required"}
-	}
-	if env := validateNamespaceLabel(a.Namespace); env != nil {
+	a, env := unmarshalArgs[GetPodRestartEvidenceArgs](raw)
+	if env != nil {
 		return nil, env
 	}
-	if env := validateDNS1123Subdomain("pod", a.Pod); env != nil {
-		return nil, env
-	}
-	if env := validateDNS1123LabelOptional("container", a.Container); env != nil {
+	if env := validateRequiredNamespacePodOptionalContainer(a.Namespace, a.Pod, a.Container); env != nil {
 		return nil, env
 	}
 	return a, nil

@@ -1,0 +1,48 @@
+// Package registry provides shared tool registration for the CLI and tests.
+package registry
+
+import (
+	agentpkg "github.com/devops-thiago/opsllama/internal/agent"
+	"github.com/devops-thiago/opsllama/internal/tools"
+	ekstools "github.com/devops-thiago/opsllama/internal/tools/eks"
+	gitopstools "github.com/devops-thiago/opsllama/internal/tools/gitops"
+	k8stools "github.com/devops-thiago/opsllama/internal/tools/k8s"
+	"github.com/devops-thiago/opsllama/internal/tools/preflight"
+)
+
+// StandardOptions gates optional tool families registered with RegisterStandard.
+type StandardOptions struct {
+	EnableRolloutRestart bool
+	EnableArgoCD         bool
+	EnableFlux           bool
+}
+
+// RegisterStandard registers the baseline opsllama tool set on reg.
+func RegisterStandard(reg *tools.Registry, opts StandardOptions) {
+	reg.Register(preflight.Tool{})
+	reg.Register(k8stools.ListUnhealthyPodsTool{})
+	reg.Register(k8stools.ListRestartedPodsTool{})
+	reg.Register(k8stools.GetWorkloadStatusTool{})
+	reg.Register(k8stools.GetPodTool{})
+	reg.Register(k8stools.GetPodEventsTool{})
+	reg.Register(k8stools.GetPodRestartEvidenceTool{})
+	reg.Register(k8stools.GetPodLogsTool{})
+	reg.Register(k8stools.TopNodesTool{})
+	reg.Register(k8stools.TopPodsTool{})
+	reg.Register(k8stools.ListWarningEventsTool{})
+	reg.Register(ekstools.ListClustersTool{})
+	reg.Register(ekstools.DescribeClusterTool{})
+	if opts.EnableRolloutRestart {
+		reg.Register(k8stools.RolloutRestartTool{})
+		reg.Register(k8stools.WatchRolloutStatusTool{})
+	}
+	if opts.EnableArgoCD {
+		reg.Register(gitopstools.ArgoListAppsTool{})
+		reg.Register(gitopstools.ArgoGetAppTool{})
+	}
+	if opts.EnableFlux {
+		reg.Register(gitopstools.FluxListKustomizationsTool{})
+		reg.Register(gitopstools.FluxListHelmReleasesTool{})
+	}
+	reg.Register(agentpkg.FinalReportTool{})
+}

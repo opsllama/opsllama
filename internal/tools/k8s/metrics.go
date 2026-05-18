@@ -133,23 +133,17 @@ func (TopPodsTool) Description() string {
 
 // Schema returns the JSON Schema for the tool's arguments.
 func (TopPodsTool) Schema() json.RawMessage {
-	return json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"namespace":{"type":"string","maxLength":63,"pattern":"^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$"},"limit":{"type":"integer","minimum":1,"maximum":500}},"required":[]}`)
+	return json.RawMessage(schemaTopPods)
 }
 
 // Validate parses and validates raw JSON arguments.
 func (TopPodsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
-	var a TopPodsArgs
-	if err := json.Unmarshal(raw, &a); err != nil {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: invalidJSONSummary, Error: err.Error()}
-	}
-	if env := validateOptionalNamespaceLabel(a.Namespace); env != nil {
+	a, env := unmarshalArgs[TopPodsArgs](raw)
+	if env != nil {
 		return nil, env
 	}
-	if a.Limit <= 0 {
-		a.Limit = 50
-	}
-	if a.Limit > 500 {
-		a.Limit = 500
+	if env := validateOptionalNamespaceAndLimit(a.Namespace, &a.Limit, 50, 500); env != nil {
+		return nil, env
 	}
 	return a, nil
 }
