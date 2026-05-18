@@ -21,6 +21,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -36,15 +37,31 @@ import (
 
 // ─── buildClients ─────────────────────────────────────────────────────────────
 
-func TestBuildClients_WrapTransportIsKubeTracingTransport(t *testing.T) {
+func TestBuildClients_DoesNotMutateRestConfig(t *testing.T) {
 	restCfg := &rest.Config{Host: "https://127.0.0.1:1"}
 	_, err := buildClients(restCfg)
 	require.NoError(t, err)
+	assert.Nil(t, restCfg.WrapTransport, "buildClients must not mutate the caller's rest.Config")
+}
 
-	require.NotNil(t, restCfg.WrapTransport, "buildClients must set WrapTransport")
-	wrapped := restCfg.WrapTransport(http.DefaultTransport)
-	_, ok := wrapped.(*kubeTracingTransport)
-	assert.True(t, ok, "WrapTransport must return *kubeTracingTransport")
+func TestBuildClients_ChainsExistingWrapTransport(t *testing.T) {
+	var innerCalled bool
+	restCfg := &rest.Config{
+		Host: "https://127.0.0.1:1",
+		WrapTransport: func(rt http.RoundTripper) http.RoundTripper {
+			innerCalled = true
+			return rt
+		},
+	}
+
+	_, err := buildClients(restCfg)
+	require.NoError(t, err)
+
+	// kubernetes.NewForConfig calls WrapTransport eagerly during transport
+	// construction, so the original wrapper must have been invoked by now.
+	assert.True(t, innerCalled, "pre-existing WrapTransport must be chained and called")
+	// Caller's field must be untouched.
+	assert.NotNil(t, restCfg.WrapTransport, "caller's WrapTransport must not be cleared")
 }
 
 // ─── getEKSToken ──────────────────────────────────────────────────────────────
@@ -61,25 +78,44 @@ func TestGetEKSToken_CredentialError_ReturnsError(t *testing.T) {
 	assert.Contains(t, err.Error(), "test-cluster")
 }
 
-// ─── templateKubePath ─────────────────────────────────────────────────────────
+// ─── normalizeKubePath ────────────────────────────────────────────────────────
 
-func TestTemplateKubePath(t *testing.T) {
+func TestNormalizeKubePath(t *testing.T) {
 	cases := []struct {
 		in   string
 		want string
 	}{
+		// namespaced resources
 		{"/api/v1/namespaces/production/pods", "/api/v1/namespaces/{namespace}/pods"},
 		{"/api/v1/namespaces/production/pods/my-app-6d8f9-xkdjw", "/api/v1/namespaces/{namespace}/pods/{name}"},
-		{"/api/v1/namespaces/staging/pods/my-app-6d8f9-xkdjw/log", "/api/v1/namespaces/{namespace}/pods/{name}/log"},
 		{"/apis/apps/v1/namespaces/default/deployments/frontend", "/apis/apps/v1/namespaces/{namespace}/deployments/{name}"},
+		// namespaced sub-resources
+		{"/api/v1/namespaces/staging/pods/my-app-6d8f9-xkdjw/log", "/api/v1/namespaces/{namespace}/pods/{name}/log"},
+		{"/apis/apps/v1/namespaces/prod/deployments/frontend/scale", "/apis/apps/v1/namespaces/{namespace}/deployments/{name}/scale"},
+		// cluster-scoped resources
 		{"/api/v1/nodes/ip-10-0-1-42.ec2.internal", "/api/v1/nodes/{name}"},
 		{"/apis/rbac.authorization.k8s.io/v1/clusterroles/my-role", "/apis/rbac.authorization.k8s.io/v1/clusterroles/{name}"},
+		// cluster-scoped sub-resources
+		{"/api/v1/nodes/ip-10-0-1-1/status", "/api/v1/nodes/{name}/status"},
+		// list URLs (no name segment — must not be altered)
 		{"/api/v1", "/api/v1"},
 		{"/api/v1/pods", "/api/v1/pods"},
+		{"/apis/kustomize.toolkit.fluxcd.io/v1/kustomizations", "/apis/kustomize.toolkit.fluxcd.io/v1/kustomizations"},
+		// watch-prefixed paths
+		{"/api/v1/watch/namespaces/prod/pods/my-pod", "/api/v1/watch/namespaces/{namespace}/pods/{name}"},
+		{"/apis/apps/v1/watch/namespaces/prod/deployments/frontend", "/apis/apps/v1/watch/namespaces/{namespace}/deployments/{name}"},
+		// prefix-only paths with trailing slash — trailing slash must be stripped
+		{"/api/v1/", "/api/v1"},
+		{"/apis/apps/v1/", "/apis/apps/v1"},
+		// trailing slash on list URL — must not produce a spurious {name} segment
+		{"/api/v1/namespaces/default/pods/", "/api/v1/namespaces/{namespace}/pods"},
+		// non-API paths
+		{"/healthz", "/healthz"},
+		{"", ""},
 	}
 
 	for _, tc := range cases {
-		assert.Equal(t, tc.want, templateKubePath(tc.in), "input: %s", tc.in)
+		assert.Equal(t, tc.want, normalizeKubePath(tc.in), "input: %s", tc.in)
 	}
 }
 
@@ -96,12 +132,12 @@ func TestKubeTracingTransport_RecordsSpanWithSafePath(t *testing.T) {
 
 	assert.Equal(t, "GET /api/v1/namespaces/{namespace}/pods/{name}", span.Name)
 	attrs := spanAttrs(span)
-	assert.Equal(t, "GET", attrs["http.method"])
-	assert.Contains(t, attrs["http.url"], "{namespace}")
-	assert.Contains(t, attrs["http.url"], "{name}")
-	assert.NotContains(t, attrs["http.url"], "production")
-	assert.NotContains(t, attrs["http.url"], "my-app-abc123")
-	assert.Equal(t, int64(200), attrs["http.status_code"])
+	assert.Equal(t, "GET", attrs["http.request.method"])
+	assert.Contains(t, attrs["url.full"], "{namespace}")
+	assert.Contains(t, attrs["url.full"], "{name}")
+	assert.NotContains(t, attrs["url.full"], "production")
+	assert.NotContains(t, attrs["url.full"], "my-app-abc123")
+	assert.Equal(t, int64(200), attrs["http.response.status_code"])
 	assert.Equal(t, codes.Unset, span.Status.Code)
 }
 
@@ -113,7 +149,7 @@ func TestKubeTracingTransport_SetsErrorStatusOn5xx(t *testing.T) {
 	spans := exp.GetSpans()
 	require.Len(t, spans, 1)
 	attrs := spanAttrs(spans[0])
-	assert.Equal(t, int64(500), attrs["http.status_code"])
+	assert.Equal(t, int64(500), attrs["http.response.status_code"])
 	assert.Equal(t, codes.Error, spans[0].Status.Code)
 }
 
@@ -165,6 +201,26 @@ func TestKubeTracingTransport_SetsErrorStatusOnTransportFailure(t *testing.T) {
 	spans := exp.GetSpans()
 	require.Len(t, spans, 1)
 	assert.Equal(t, codes.Error, spans[0].Status.Code)
+}
+
+func TestKubeTracingTransport_IPv6HostInUrlFull(t *testing.T) {
+	exp, tr := newTracingTransport(t)
+	// url.full is set from req.URL.Host before the actual transport call, so we
+	// can use a stub transport to avoid needing a real IPv6 listener.
+	tr.inner = responseTransport{body: io.NopCloser(strings.NewReader(""))}
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet,
+		"https://[::1]:6443/api/v1/pods", nil)
+	require.NoError(t, err)
+
+	resp, err := tr.RoundTrip(req)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+
+	spans := exp.GetSpans()
+	require.Len(t, spans, 1)
+	urlFull := spanAttrs(spans[0])["url.full"]
+	assert.Contains(t, urlFull, "[::1]:6443", "url.full must preserve bracketed IPv6 host and port")
 }
 
 func TestKubeTracingTransport_InjectsTraceparentHeader(t *testing.T) {
