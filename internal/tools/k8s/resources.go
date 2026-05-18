@@ -234,7 +234,7 @@ func (CheckEndpointsTool) Schema() json.RawMessage {
 		"additionalProperties":false,
 		"properties":{
 			"namespace":{"type":"string","maxLength":63,"pattern":"^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$","description":"Namespace to inspect. Omit or leave empty for all namespaces."},
-			"service":{"type":"string","minLength":1,"maxLength":63,"pattern":"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$","description":"Service name. If provided, returns full endpoint detail for that service only."}
+			"service":{"type":"string","maxLength":63,"pattern":"^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$","description":"Service name. If provided, returns full endpoint detail for that service only. Omit or leave empty to list all services with zero ready endpoints."}
 		}
 	}`)
 }
@@ -264,14 +264,18 @@ type endpointEntry struct {
 	Ports             []string `json:"ports,omitempty"`
 }
 
-func groupByService(items []discoveryv1.EndpointSlice) map[string][]discoveryv1.EndpointSlice {
-	m := map[string][]discoveryv1.EndpointSlice{}
+// svcKey uniquely identifies a service by namespace and name.
+type svcKey struct{ ns, name string }
+
+func groupByService(items []discoveryv1.EndpointSlice) map[svcKey][]discoveryv1.EndpointSlice {
+	m := map[svcKey][]discoveryv1.EndpointSlice{}
 	for _, sl := range items {
 		svc := sl.Labels[discoveryv1.LabelServiceName]
 		if svc == "" {
 			svc = sl.Name
 		}
-		m[svc] = append(m[svc], sl)
+		k := svcKey{ns: sl.Namespace, name: svc}
+		m[k] = append(m[k], sl)
 	}
 	return m
 }
@@ -323,10 +327,30 @@ func (CheckEndpointsTool) Execute(ctx context.Context, args any, deps tools.Deps
 		if len(matching) == 0 {
 			return tools.Envelope{Outcome: tools.OutcomeNotFound, Summary: "no endpoints found for service " + a.Service, Error: "service not found"}, nil
 		}
-		e := summariseEndpoints(a.Service, a.Namespace, matching)
-		data, _ := json.Marshal(e)
-		sum := fmt.Sprintf("service %s/%s: %d ready, %d not-ready", a.Namespace, a.Service, e.ReadyAddresses, e.NotReadyAddresses)
-		return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: json.RawMessage(data)}, nil
+		if a.Namespace != "" {
+			e := summariseEndpoints(a.Service, a.Namespace, matching)
+			data, truncated := tools.TruncateForModel(e, deps.Limits.MaxToolBytes)
+			sum := fmt.Sprintf("service %s/%s: %d ready, %d not-ready", a.Namespace, a.Service, e.ReadyAddresses, e.NotReadyAddresses)
+			if truncated {
+				sum += truncatedSuffix
+			}
+			return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
+		}
+		// All-namespaces: return one entry per namespace that has the service.
+		byNS := map[string][]discoveryv1.EndpointSlice{}
+		for _, sl := range matching {
+			byNS[sl.Namespace] = append(byNS[sl.Namespace], sl)
+		}
+		entries := make([]endpointEntry, 0, len(byNS))
+		for ns, group := range byNS {
+			entries = append(entries, summariseEndpoints(a.Service, ns, group))
+		}
+		data, truncated := tools.TruncateForModel(entries, deps.Limits.MaxToolBytes)
+		sum := fmt.Sprintf("service %s found in %d namespace(s)", a.Service, len(entries))
+		if truncated {
+			sum += truncatedSuffix
+		}
+		return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
 	}
 
 	list, err := deps.Kube.DiscoveryV1().EndpointSlices(a.Namespace).List(ctx, metav1.ListOptions{})
@@ -336,12 +360,8 @@ func (CheckEndpointsTool) Execute(ctx context.Context, args any, deps tools.Deps
 
 	byService := groupByService(list.Items)
 	var unhealthy []endpointEntry
-	for svcName, group := range byService {
-		ns := a.Namespace
-		if ns == "" && len(group) > 0 {
-			ns = group[0].Namespace
-		}
-		if e := summariseEndpoints(svcName, ns, group); e.ReadyAddresses == 0 {
+	for k, group := range byService {
+		if e := summariseEndpoints(k.name, k.ns, group); e.ReadyAddresses == 0 {
 			unhealthy = append(unhealthy, e)
 		}
 	}

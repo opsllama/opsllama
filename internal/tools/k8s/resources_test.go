@@ -303,6 +303,42 @@ func TestCheckEndpoints_SpecificService(t *testing.T) {
 	assert.Len(t, notReadyIPs, 1)
 }
 
+func TestCheckEndpoints_SpecificServiceAllNamespaces(t *testing.T) {
+	kube := fake.NewSimpleClientset(
+		makeEndpointSlice("svc-ns1-slice", "my-svc", "ns1", 2, 0),
+		makeEndpointSlice("svc-ns2-slice", "my-svc", "ns2", 0, 1),
+	)
+	tool := k8stools.CheckEndpointsTool{}
+	args, failEnv := tool.Validate([]byte(`{"service":"my-svc"}`))
+	require.Nil(t, failEnv)
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.Contains(t, env.Summary, "my-svc")
+	assert.Contains(t, env.Summary, "2 namespace(s)")
+
+	var entries []map[string]any
+	require.NoError(t, json.Unmarshal(env.Data, &entries))
+	assert.Len(t, entries, 2)
+	nsSeen := map[string]bool{}
+	for _, e := range entries {
+		nsSeen[e["namespace"].(string)] = true
+	}
+	assert.True(t, nsSeen["ns1"], "ns1 should be present")
+	assert.True(t, nsSeen["ns2"], "ns2 should be present")
+}
+
+func TestCheckEndpoints_SpecificServiceTruncated(t *testing.T) {
+	kube := fake.NewSimpleClientset(makeEndpointSlice("my-svc-slice", "my-svc", "default", 3, 1))
+	tool := k8stools.CheckEndpointsTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default","service":"my-svc"}`))
+	env, err := tool.Execute(context.Background(), args, makeDepsWithLimit(kube, 1))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.True(t, env.Truncated)
+	assert.Contains(t, env.Summary, "truncated")
+}
+
 func TestCheckEndpoints_ServiceNotFound(t *testing.T) {
 	kube := fake.NewSimpleClientset()
 	tool := k8stools.CheckEndpointsTool{}
