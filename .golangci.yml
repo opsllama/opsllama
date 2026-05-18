@@ -27,9 +27,6 @@ linters-settings:
       - name: error-naming
       - name: if-return
       - name: var-naming
-  gosec:
-    excludes:
-      - G304
   goimports:
     local-prefixes: github.com/devops-thiago/opsllama
 
@@ -43,11 +40,6 @@ linters-settings:
         msg: "syscall.ForkExec is forbidden; use a mapped Go SDK instead"
     exclude-godoc-examples: true
 
-
 issues:
   max-issues-per-linter: 0
   max-same-issues: 0
-  exclude-rules:
-    - path-except: "internal/(tools|agent)/"
-      linters:
-        - forbidigo

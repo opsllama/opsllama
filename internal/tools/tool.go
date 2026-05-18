@@ -68,7 +68,7 @@ type Deps struct {
 
 	Target Target
 	Limits Limits
-	Clock  Clock
+	Clock  Clocker
 	RunID  string // unique per agent run, for audit/log correlation
 
 	// State is shared mutable per-run cache. May be nil; tools must nil-check
@@ -104,13 +104,13 @@ type Limits struct {
 	MaxItems     int
 }
 
-// Clock is an interface for time operations, injected for deterministic tests.
-type Clock interface {
+// Clocker is an interface for time operations, injected for deterministic tests.
+type Clocker interface {
 	Now() time.Time
 }
 
-// RealClock implements Clock using the system clock.
-type RealClock struct{}
+// RealClocker implements Clocker using the system clock.
+type RealClocker struct{}
 
 // Now returns the current system time.
-func (RealClock) Now() time.Time { return time.Now() }
+func (RealClocker) Now() time.Time { return time.Now() }

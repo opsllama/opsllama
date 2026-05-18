@@ -163,7 +163,7 @@ func MinimalDeps(t *testing.T) tools.Deps {
 		Metrics: metrics,
 		Target:  tools.Target{Cluster: "test-cluster", Region: "us-east-1", Namespace: "default"},
 		Limits:  tools.Limits{MaxToolBytes: 256 * 1024, MaxLogBytes: 64 * 1024, MaxItems: 50},
-		Clock:   tools.RealClock{},
+		Clock:   tools.RealClocker{},
 		State:   &tools.ToolState{},
 		Audit:   &CaptureAudit{},
 		Logger:  logger,

@@ -23,6 +23,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
 
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
@@ -83,33 +84,41 @@ func (ListUnhealthyPodsTool) Validate(raw json.RawMessage) (any, *tools.Envelope
 // Execute runs the tool and returns an envelope.
 func (t ListUnhealthyPodsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(ListUnhealthyPodsArgs)
-	ns := a.Namespace
-	opts := metav1.ListOptions{Limit: podPageSize}
-	var unhealthy []podSummary
-	for {
-		page, err := deps.Kube.CoreV1().Pods(ns).List(ctx, opts)
-		if err != nil {
-			return tools.TryMapKubeError(err)
-		}
-		for _, p := range page.Items {
-			if s := podHealthSummary(&p); s != nil {
-				unhealthy = append(unhealthy, *s)
-				if len(unhealthy) >= a.Limit {
-					break
-				}
-			}
-		}
-		if page.Continue == "" || len(unhealthy) >= a.Limit {
-			break
-		}
-		opts.Continue = page.Continue
+	unhealthy, err := collectUnhealthyPods(ctx, deps.Kube, a.Namespace, a.Limit)
+	if err != nil {
+		return tools.TryMapKubeError(err)
 	}
 	data, truncated := tools.TruncateForModel(unhealthy, deps.Limits.MaxToolBytes)
-	sumText := fmt.Sprintf("%d unhealthy pod(s) found in namespace %q", len(unhealthy), coalesceNS(ns))
+	sumText := fmt.Sprintf("%d unhealthy pod(s) found in namespace %q", len(unhealthy), coalesceNS(a.Namespace))
 	if truncated {
 		sumText += " (output truncated to byte limit; not all pods shown)"
 	}
 	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sumText, Data: data, Truncated: truncated}, nil
+}
+
+// collectUnhealthyPods pages through pods in ns and returns up to limit unhealthy summaries.
+func collectUnhealthyPods(ctx context.Context, kube kubernetes.Interface, ns string, limit int) ([]podSummary, error) {
+	opts := metav1.ListOptions{Limit: podPageSize}
+	var unhealthy []podSummary
+	for {
+		page, err := kube.CoreV1().Pods(ns).List(ctx, opts)
+		if err != nil {
+			return nil, err
+		}
+		for i := range page.Items {
+			if s := podHealthSummary(&page.Items[i]); s != nil {
+				unhealthy = append(unhealthy, *s)
+				if len(unhealthy) >= limit {
+					return unhealthy, nil
+				}
+			}
+		}
+		if page.Continue == "" || len(unhealthy) >= limit {
+			break
+		}
+		opts.Continue = page.Continue
+	}
+	return unhealthy, nil
 }
 
 // ListRestartedPodsArgs holds the arguments for the k8s_list_restarted_pods tool.
@@ -198,7 +207,7 @@ func (t ListRestartedPodsTool) Execute(ctx context.Context, args any, deps tools
 
 // restartCutoff returns the earliest LastFinished timestamp a restart must
 // have to be reported. Zero means "no time filter".
-func restartCutoff(clock tools.Clock, sinceMinutes int) time.Time {
+func restartCutoff(clock tools.Clocker, sinceMinutes int) time.Time {
 	if sinceMinutes <= 0 {
 		return time.Time{}
 	}

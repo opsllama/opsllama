@@ -69,12 +69,12 @@ func validateOptionalNamespaceLabel(ns string) *tools.Envelope {
 }
 
 // validateDNS1123Subdomain validates pod / workload / rollout resource names.
-func validateDNS1123Subdomain(field string, name string) *tools.Envelope {
+func validateDNS1123Subdomain(field, name string) *tools.Envelope {
 	return envelopeDNS1123SubdomainErrors(field, validation.IsDNS1123Subdomain(name))
 }
 
 // validateDNS1123LabelOptional validates an optional label-shaped field (e.g. container name).
-func validateDNS1123LabelOptional(field string, s string) *tools.Envelope {
+func validateDNS1123LabelOptional(field, s string) *tools.Envelope {
 	if s == "" {
 		return nil
 	}

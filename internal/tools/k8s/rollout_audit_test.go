@@ -37,7 +37,7 @@ func buildDepsWithAudit(auditSink *testutil.CaptureAudit) tools.Deps {
 		Metrics: metricsfake.NewSimpleClientset(),
 		Target:  tools.Target{Cluster: "test-cluster", Namespace: "default"},
 		Limits:  tools.Limits{MaxToolBytes: 64 * 1024, MaxLogBytes: 64 * 1024, MaxItems: 50},
-		Clock:   tools.RealClock{},
+		Clock:   tools.RealClocker{},
 		State:   &tools.ToolState{},
 		Audit:   auditSink,
 		RunID:   "run-abc123",
@@ -111,7 +111,7 @@ func TestMetricsAvailability_CachedInState(t *testing.T) {
 		Metrics: metricsfake.NewSimpleClientset(),
 		State:   state,
 		Limits:  tools.Limits{MaxToolBytes: 64 * 1024},
-		Clock:   tools.RealClock{},
+		Clock:   tools.RealClocker{},
 		Logger:  logger,
 	}
 

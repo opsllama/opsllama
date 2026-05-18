@@ -284,7 +284,7 @@ func buildDeps(
 			MaxLogBytes:  256 * 1024,
 			MaxItems:     100,
 		},
-		Clock:    tools.RealClock{},
+		Clock:    tools.RealClocker{},
 		RunID:    runID,
 		State:    state,
 		Audit:    auditWriter,
