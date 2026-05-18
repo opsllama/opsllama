@@ -253,6 +253,31 @@ func TestGetPodLogs_Validate_MissingPod(t *testing.T) {
 	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 }
 
+// ─── k8s_get_workload_status helpers ─────────────────────────────────────────
+
+func runGetWorkloadStatus(t *testing.T, kube *k8sfake.Clientset, kind, namespace, name string) tools.Envelope {
+	t.Helper()
+	tool := k8stools.GetWorkloadStatusTool{}
+	b, _ := json.Marshal(map[string]string{"kind": kind, "namespace": namespace, "name": name})
+	args, failEnv := tool.Validate(b)
+	require.Nil(t, failEnv)
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	return env
+}
+
+func conditionsFromEnvelope(t *testing.T, env tools.Envelope) []map[string]any {
+	t.Helper()
+	var data map[string]any
+	require.NoError(t, json.Unmarshal(env.Data, &data))
+	raw, _ := data["conditions"].([]any)
+	out := make([]map[string]any, len(raw))
+	for i, c := range raw {
+		out[i] = c.(map[string]any)
+	}
+	return out
+}
+
 // ─── k8s_get_workload_status ─────────────────────────────────────────────────
 
 func TestGetWorkloadStatus_Deployment(t *testing.T) {
@@ -357,31 +382,19 @@ func TestGetWorkloadStatus_Deployment_StuckRollout(t *testing.T) {
 					Reason:  "ProgressDeadlineExceeded",
 					Message: "Deployment \"web\" has timed out progressing.",
 				},
-				{
-					Type:   appsv1.DeploymentAvailable,
-					Status: "True",
-					Reason: "MinimumReplicasAvailable",
-				},
+				{Type: appsv1.DeploymentAvailable, Status: "True", Reason: "MinimumReplicasAvailable"},
 			},
 		},
 	})
-	tool := k8stools.GetWorkloadStatusTool{}
-	args, failEnv := tool.Validate([]byte(`{"namespace":"default","kind":"Deployment","name":"web"}`))
-	require.Nil(t, failEnv)
-	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
-	require.NoError(t, err)
+	env := runGetWorkloadStatus(t, kube, "Deployment", "default", "web")
 	assert.Equal(t, tools.OutcomeOK, env.Outcome)
 	assert.Contains(t, env.Summary, "conditions=2")
 	assert.Contains(t, env.Summary, "unhealthy=1")
-
-	var data map[string]any
-	require.NoError(t, json.Unmarshal(env.Data, &data))
-	conds := data["conditions"].([]any)
+	conds := conditionsFromEnvelope(t, env)
 	require.Len(t, conds, 2)
-	first := conds[0].(map[string]any)
-	assert.Equal(t, "Progressing", first["type"])
-	assert.Equal(t, "False", first["status"])
-	assert.Equal(t, "ProgressDeadlineExceeded", first["reason"])
+	assert.Equal(t, "Progressing", conds[0]["type"])
+	assert.Equal(t, "False", conds[0]["status"])
+	assert.Equal(t, "ProgressDeadlineExceeded", conds[0]["reason"])
 }
 
 func TestGetWorkloadStatus_Deployment_Healthy_NoUnhealthy(t *testing.T) {
@@ -399,10 +412,7 @@ func TestGetWorkloadStatus_Deployment_Healthy_NoUnhealthy(t *testing.T) {
 			},
 		},
 	})
-	tool := k8stools.GetWorkloadStatusTool{}
-	args, _ := tool.Validate([]byte(`{"namespace":"prod","kind":"Deployment","name":"api"}`))
-	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
-	require.NoError(t, err)
+	env := runGetWorkloadStatus(t, kube, "Deployment", "prod", "api")
 	assert.Equal(t, tools.OutcomeOK, env.Outcome)
 	assert.Contains(t, env.Summary, "conditions=2")
 	assert.Contains(t, env.Summary, "unhealthy=0")
@@ -417,19 +427,11 @@ func TestGetWorkloadStatus_StatefulSet_WithConditions(t *testing.T) {
 			ReadyReplicas:   2,
 			UpdatedReplicas: 2,
 			Conditions: []appsv1.StatefulSetCondition{
-				{
-					Type:    "Available",
-					Status:  "False",
-					Reason:  "NotEnoughReplicas",
-					Message: "2/3 replicas ready",
-				},
+				{Type: "Available", Status: "False", Reason: "NotEnoughReplicas", Message: "2/3 replicas ready"},
 			},
 		},
 	})
-	tool := k8stools.GetWorkloadStatusTool{}
-	args, _ := tool.Validate([]byte(`{"namespace":"data","kind":"StatefulSet","name":"db"}`))
-	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
-	require.NoError(t, err)
+	env := runGetWorkloadStatus(t, kube, "StatefulSet", "data", "db")
 	assert.Equal(t, tools.OutcomeOK, env.Outcome)
 	assert.Contains(t, env.Summary, "conditions=1")
 	assert.Contains(t, env.Summary, "unhealthy=1")
@@ -444,29 +446,17 @@ func TestGetWorkloadStatus_DaemonSet_ReplicaFailure(t *testing.T) {
 			NumberAvailable:        2,
 			UpdatedNumberScheduled: 2,
 			Conditions: []appsv1.DaemonSetCondition{
-				{
-					Type:    "ReplicaFailure",
-					Status:  "True",
-					Reason:  "FailedCreate",
-					Message: "pod quota exceeded",
-				},
+				{Type: "ReplicaFailure", Status: "True", Reason: "FailedCreate", Message: "pod quota exceeded"},
 			},
 		},
 	})
-	tool := k8stools.GetWorkloadStatusTool{}
-	args, _ := tool.Validate([]byte(`{"namespace":"monitoring","kind":"DaemonSet","name":"agent"}`))
-	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
-	require.NoError(t, err)
+	env := runGetWorkloadStatus(t, kube, "DaemonSet", "monitoring", "agent")
 	assert.Equal(t, tools.OutcomeOK, env.Outcome)
 	assert.Contains(t, env.Summary, "conditions=1")
 	assert.Contains(t, env.Summary, "unhealthy=1")
-
-	var data map[string]any
-	require.NoError(t, json.Unmarshal(env.Data, &data))
-	conds := data["conditions"].([]any)
-	first := conds[0].(map[string]any)
-	assert.Equal(t, "ReplicaFailure", first["type"])
-	assert.Equal(t, "True", first["status"])
+	conds := conditionsFromEnvelope(t, env)
+	assert.Equal(t, "ReplicaFailure", conds[0]["type"])
+	assert.Equal(t, "True", conds[0]["status"])
 }
 
 func TestGetWorkloadStatus_Deployment_LastTransitionTime_Formatted(t *testing.T) {
@@ -478,25 +468,14 @@ func TestGetWorkloadStatus_Deployment_LastTransitionTime_Formatted(t *testing.T)
 		Status: appsv1.DeploymentStatus{
 			ReadyReplicas: 1,
 			Conditions: []appsv1.DeploymentCondition{
-				{
-					Type:               appsv1.DeploymentAvailable,
-					Status:             "True",
-					LastTransitionTime: metav1.NewTime(ts),
-				},
+				{Type: appsv1.DeploymentAvailable, Status: "True", LastTransitionTime: metav1.NewTime(ts)},
 			},
 		},
 	})
-	tool := k8stools.GetWorkloadStatusTool{}
-	args, _ := tool.Validate([]byte(`{"namespace":"default","kind":"Deployment","name":"web"}`))
-	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
-	require.NoError(t, err)
+	env := runGetWorkloadStatus(t, kube, "Deployment", "default", "web")
 	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-
-	var data map[string]any
-	require.NoError(t, json.Unmarshal(env.Data, &data))
-	conds := data["conditions"].([]any)
-	first := conds[0].(map[string]any)
-	assert.Equal(t, "2026-01-15T10:30:00Z", first["last_transition_time"])
+	conds := conditionsFromEnvelope(t, env)
+	assert.Equal(t, "2026-01-15T10:30:00Z", conds[0]["last_transition_time"])
 }
 
 func TestGetWorkloadStatus_UnknownConditionStatus(t *testing.T) {
@@ -511,10 +490,7 @@ func TestGetWorkloadStatus_UnknownConditionStatus(t *testing.T) {
 			},
 		},
 	})
-	tool := k8stools.GetWorkloadStatusTool{}
-	args, _ := tool.Validate([]byte(`{"namespace":"default","kind":"Deployment","name":"web"}`))
-	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
-	require.NoError(t, err)
+	env := runGetWorkloadStatus(t, kube, "Deployment", "default", "web")
 	assert.Equal(t, tools.OutcomeOK, env.Outcome)
 	assert.Contains(t, env.Summary, "unhealthy=1")
 }
@@ -526,13 +502,9 @@ func TestGetWorkloadStatus_NoConditions(t *testing.T) {
 		Spec:       appsv1.DeploymentSpec{Replicas: &desired},
 		Status:     appsv1.DeploymentStatus{ReadyReplicas: 1},
 	})
-	tool := k8stools.GetWorkloadStatusTool{}
-	args, _ := tool.Validate([]byte(`{"namespace":"default","kind":"Deployment","name":"minimal"}`))
-	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
-	require.NoError(t, err)
+	env := runGetWorkloadStatus(t, kube, "Deployment", "default", "minimal")
 	assert.Equal(t, tools.OutcomeOK, env.Outcome)
 	assert.Contains(t, env.Summary, "conditions=0")
-
 	var data map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &data))
 	_, hasConditions := data["conditions"]

@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/devops-thiago/opsllama/internal/tools"
@@ -112,9 +113,9 @@ func (GetWorkloadStatusTool) Execute(ctx context.Context, args any, deps tools.D
 		}
 		s.DesiredReplicas = derefInt32(d.Spec.Replicas)
 		s.ReadyReplicas, s.UpdatedReplicas, s.AvailableReplicas = d.Status.ReadyReplicas, d.Status.UpdatedReplicas, d.Status.AvailableReplicas
-		for _, c := range d.Status.Conditions {
-			s.Conditions = append(s.Conditions, mapCondition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime.Time))
-		}
+		s.Conditions = collectConditions(d.Status.Conditions, func(c appsv1.DeploymentCondition) workloadCondition {
+			return mapCondition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime.Time)
+		})
 	case "DaemonSet":
 		d, err := deps.Kube.AppsV1().DaemonSets(a.Namespace).Get(ctx, a.Name, metav1.GetOptions{})
 		if err != nil {
@@ -124,9 +125,9 @@ func (GetWorkloadStatusTool) Execute(ctx context.Context, args any, deps tools.D
 		s.ReadyReplicas = d.Status.NumberReady
 		s.AvailableReplicas = d.Status.NumberAvailable
 		s.UpdatedReplicas = d.Status.UpdatedNumberScheduled
-		for _, c := range d.Status.Conditions {
-			s.Conditions = append(s.Conditions, mapCondition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime.Time))
-		}
+		s.Conditions = collectConditions(d.Status.Conditions, func(c appsv1.DaemonSetCondition) workloadCondition {
+			return mapCondition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime.Time)
+		})
 	case "StatefulSet":
 		d, err := deps.Kube.AppsV1().StatefulSets(a.Namespace).Get(ctx, a.Name, metav1.GetOptions{})
 		if err != nil {
@@ -136,9 +137,9 @@ func (GetWorkloadStatusTool) Execute(ctx context.Context, args any, deps tools.D
 		s.ReadyReplicas = d.Status.ReadyReplicas
 		s.UpdatedReplicas = d.Status.UpdatedReplicas
 		s.AvailableReplicas = d.Status.AvailableReplicas
-		for _, c := range d.Status.Conditions {
-			s.Conditions = append(s.Conditions, mapCondition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime.Time))
-		}
+		s.Conditions = collectConditions(d.Status.Conditions, func(c appsv1.StatefulSetCondition) workloadCondition {
+			return mapCondition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime.Time)
+		})
 	}
 	data, _ := json.Marshal(s)
 	unhealthy := countUnhealthyConditions(s.Conditions)
@@ -150,6 +151,14 @@ func (GetWorkloadStatusTool) Execute(ctx context.Context, args any, deps tools.D
 // negativePolarity holds condition types where Status=True indicates a problem.
 var negativePolarity = map[string]bool{
 	"ReplicaFailure": true,
+}
+
+func collectConditions[T any](in []T, extract func(T) workloadCondition) []workloadCondition {
+	out := make([]workloadCondition, len(in))
+	for i, c := range in {
+		out[i] = extract(c)
+	}
+	return out
 }
 
 func mapCondition(typ, status, reason, message string, t time.Time) workloadCondition {
