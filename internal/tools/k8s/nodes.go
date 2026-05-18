@@ -122,7 +122,8 @@ func (ListNodesTool) Schema() json.RawMessage {
 	return json.RawMessage(`{
 		"type":"object",
 		"additionalProperties":false,
-		"properties":{}
+		"properties":{},
+		"required":[]
 	}`)
 }
 

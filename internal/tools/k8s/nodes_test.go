@@ -98,6 +98,9 @@ func filterEventsByFieldSelector(action k8stesting.Action, all []*corev1.Event) 
 	fields := parseFieldSelector(la.GetListRestrictions().Fields.String())
 	var items []corev1.Event
 	for _, ev := range all {
+		if wantKind, ok := fields["involvedObject.kind"]; ok && ev.InvolvedObject.Kind != wantKind {
+			continue
+		}
 		if wantName, ok := fields["involvedObject.name"]; ok && ev.InvolvedObject.Name != wantName {
 			continue
 		}
@@ -325,8 +328,16 @@ func TestGetNodeEvents_FiltersToMatchingNode(t *testing.T) {
 		Type:           "Warning",
 		Count:          1,
 	}
-	all := []*corev1.Event{matchingWarning, normalEvent, otherNodeWarning}
-	kube := fake.NewSimpleClientset(matchingWarning, normalEvent, otherNodeWarning)
+	podWarning := &corev1.Event{
+		ObjectMeta:     metav1.ObjectMeta{Name: "ev-warn-pod-node1"},
+		InvolvedObject: corev1.ObjectReference{Kind: "Pod", Name: "node-1"},
+		Reason:         "Failed",
+		Message:        "pod failed",
+		Type:           "Warning",
+		Count:          1,
+	}
+	all := []*corev1.Event{matchingWarning, normalEvent, otherNodeWarning, podWarning}
+	kube := fake.NewSimpleClientset(matchingWarning, normalEvent, otherNodeWarning, podWarning)
 	kube.PrependReactor("list", "events", func(action k8stesting.Action) (bool, runtime.Object, error) {
 		return filterEventsByFieldSelector(action, all)
 	})
