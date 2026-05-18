@@ -31,7 +31,7 @@ import (
 
 // buildStandardRegistry mirrors the registration in internal/cli/root.go
 // without capability-gated tools.
-func buildStandardRegistry(enableRollout bool, enableArgoCD bool, enableFlux bool) *tools.Registry {
+func buildStandardRegistry(enableRollout, enableArgoCD, enableFlux bool) *tools.Registry {
 	reg := tools.NewRegistry()
 	reg.Register(preflight.Tool{})
 	reg.Register(k8stools.ListUnhealthyPodsTool{})

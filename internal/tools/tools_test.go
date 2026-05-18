@@ -38,8 +38,8 @@ func TestEquivalentCallKey_StableAndCanonical(t *testing.T) {
 	assert.NotEqual(t, k1, kOther, "different errClass should produce different key")
 }
 
-func TestRealClock_Now(t *testing.T) {
-	var c tools.RealClock
+func TestRealClocker_Now(t *testing.T) {
+	var c tools.RealClocker
 	before := time.Now()
 	got := c.Now()
 	after := time.Now()

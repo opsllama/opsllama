@@ -159,6 +159,12 @@ func validateKubeconfig(cfg *clientcmdapi.Config) error {
 //	/api/v1/namespaces/default/pods/my-pod-abc123  →  /api/v1/namespaces/{namespace}/pods/{name}
 //	/api/v1/nodes/ip-10-0-1-1/status              →  /api/v1/nodes/{name}/status
 //	/apis/apps/v1/deployments/my-deploy            →  /apis/apps/v1/deployments/{name}
+
+const (
+	placeholderNamespace = "{namespace}"
+	placeholderName      = "{name}"
+)
+
 func normalizeKubePath(path string) string {
 	// Trim a trailing slash before splitting; otherwise Split produces a trailing
 	// empty segment that would incorrectly be replaced with "{name}".
@@ -184,12 +190,12 @@ func normalizeKubePath(path string) string {
 		return "/" + strings.Join(segs, "/")
 	}
 	if rest[0] == "namespaces" && len(rest) > 1 {
-		rest[1] = "{namespace}"
+		rest[1] = placeholderNamespace
 		if len(rest) > 3 {
-			rest[3] = "{name}"
+			rest[3] = placeholderName
 		}
 	} else if len(rest) > 1 {
-		rest[1] = "{name}"
+		rest[1] = placeholderName
 	}
 	return "/" + strings.Join(segs, "/")
 }

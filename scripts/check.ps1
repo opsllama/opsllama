@@ -6,7 +6,7 @@ $fail = $false
 
 function Run {
     param([string[]]$cmd)
-    Write-Host "==> $($cmd -join ' ')"
+    Write-Output "==> $($cmd -join ' ')"
     & $cmd[0] $cmd[1..($cmd.Length-1)]
     if ($LASTEXITCODE -ne 0) { $script:fail = $true }
 }

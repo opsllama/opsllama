@@ -41,7 +41,7 @@ func buildDeps() tools.Deps {
 		Metrics: metricsfake.NewSimpleClientset(),
 		Target:  tools.Target{Cluster: "test", Region: "us-east-1", Namespace: "default"},
 		Limits:  tools.Limits{MaxToolBytes: 64 * 1024, MaxLogBytes: 64 * 1024, MaxItems: 50},
-		Clock:   tools.RealClock{},
+		Clock:   tools.RealClocker{},
 		State:   &tools.ToolState{},
 		Audit:   &testutil.CaptureAudit{},
 		Logger:  logger,

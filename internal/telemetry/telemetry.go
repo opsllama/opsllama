@@ -44,6 +44,11 @@ import (
 	"github.com/devops-thiago/opsllama/internal/build"
 )
 
+const (
+	protocolGRPC         = "grpc"
+	protocolHTTPProtobuf = "http/protobuf"
+)
+
 // Config controls telemetry initialisation.
 type Config struct {
 	ServiceName    string
@@ -87,9 +92,9 @@ func Setup(ctx context.Context, cfg Config) Providers {
 		return p
 	}
 
-	if cfg.Protocol != "grpc" && cfg.Protocol != "http/protobuf" {
+	if cfg.Protocol != protocolGRPC && cfg.Protocol != protocolHTTPProtobuf {
 		logger.Warn("otel: unknown protocol; falling back to grpc", "protocol", cfg.Protocol)
-		cfg.Protocol = "grpc"
+		cfg.Protocol = protocolGRPC
 	}
 
 	lp, logShutdown := buildLogProvider(ctx, cfg, res, logger)
@@ -128,7 +133,7 @@ func (c Config) withDefaults() Config {
 		c.ServiceVersion = build.Version
 	}
 	if c.Protocol == "" {
-		c.Protocol = "grpc"
+		c.Protocol = protocolGRPC
 	}
 	if c.SampleRatio == nil {
 		one := 1.0
@@ -145,62 +150,72 @@ func (c Config) withDefaults() Config {
 	return c
 }
 
-func newLogger(cfg Config) (*slog.Logger, func()) {
-	var lvl slog.Level
-	var unknownLevel string
-	switch strings.ToLower(cfg.LogLevel) {
+func parseLogLevel(raw string) (slog.Level, string) {
+	switch strings.ToLower(raw) {
 	case "", "info":
-		lvl = slog.LevelInfo
+		return slog.LevelInfo, ""
 	case "debug":
-		lvl = slog.LevelDebug
+		return slog.LevelDebug, ""
 	case "warn":
-		lvl = slog.LevelWarn
+		return slog.LevelWarn, ""
 	case "error":
-		lvl = slog.LevelError
+		return slog.LevelError, ""
 	default:
-		lvl = slog.LevelInfo
-		unknownLevel = cfg.LogLevel
+		return slog.LevelInfo, raw
 	}
+}
 
+func buildSlogHandler(format string, w io.Writer, opts *slog.HandlerOptions) slog.Handler {
+	if strings.ToLower(format) == "text" {
+		return slog.NewTextHandler(w, opts)
+	}
+	return slog.NewJSONHandler(w, opts)
+}
+
+// openLogFileWriter appends cfg.LogFile to base when set. Returns the combined writer,
+// an updated cleanup func, and any non-fatal open/chmod errors for logging.
+func openLogFileWriter(cfg Config, base io.Writer, cleanup func()) (io.Writer, func(), error, error) {
+	if cfg.LogFile == "" {
+		return base, cleanup, nil, nil
+	}
+	var fileOpenErr error
+	if fi, err := os.Lstat(cfg.LogFile); err == nil {
+		if fi.Mode()&os.ModeSymlink != 0 {
+			fileOpenErr = fmt.Errorf("log file path is a symlink; use a regular file path")
+		} else if !fi.Mode().IsRegular() {
+			fileOpenErr = fmt.Errorf("log file path is not a regular file")
+		}
+	}
+	if fileOpenErr != nil {
+		return base, cleanup, fileOpenErr, nil
+	}
+	f, err := os.OpenFile(cfg.LogFile, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600) //nolint:gosec // G304: user-configured path validated above
+	if err != nil {
+		return base, cleanup, err, nil
+	}
+	chmodErr := f.Chmod(0o600)
+	newCleanup := func() {
+		cleanup()
+		_ = f.Close()
+	}
+	return io.MultiWriter(base, f), newCleanup, nil, chmodErr
+}
+
+func newLogger(cfg Config) (*slog.Logger, func()) {
+	lvl, unknownLevel := parseLogLevel(cfg.LogLevel)
 	opts := &slog.HandlerOptions{Level: lvl}
 
-	var w io.Writer = os.Stderr
+	w := io.Writer(os.Stderr)
 	if cfg.Writer != nil {
 		w = cfg.Writer
 	}
 	prev := slog.Default()
 	cleanup := func() { slog.SetDefault(prev) }
-	var fileOpenErr, chmodErr error
-	if cfg.LogFile != "" {
-		if fi, err := os.Lstat(cfg.LogFile); err == nil {
-			if fi.Mode()&os.ModeSymlink != 0 {
-				fileOpenErr = fmt.Errorf("log file path is a symlink; use a regular file path")
-			} else if !fi.Mode().IsRegular() {
-				fileOpenErr = fmt.Errorf("log file path is not a regular file")
-			}
-		}
-		if fileOpenErr == nil {
-			f, err := os.OpenFile(cfg.LogFile, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-			if err == nil {
-				chmodErr = f.Chmod(0o600)
-				w = io.MultiWriter(w, f)
-				cleanup = func() {
-					slog.SetDefault(prev)
-					_ = f.Close()
-				}
-			} else {
-				fileOpenErr = err
-			}
-		}
-	}
 
-	var handler slog.Handler
-	if strings.ToLower(cfg.LogFormat) == "text" {
-		handler = slog.NewTextHandler(w, opts)
-	} else {
-		handler = slog.NewJSONHandler(w, opts)
-	}
-	logger := slog.New(handler)
+	var fileOpenErr, chmodErr error
+	w, cleanup, fileOpenErr, chmodErr = openLogFileWriter(cfg, w, cleanup)
+
+	logger := slog.New(buildSlogHandler(cfg.LogFormat, w, opts))
 	slog.SetDefault(logger)
 	if fileOpenErr != nil {
 		logger.Error("log-file: failed to open; logging to stderr only",
@@ -232,10 +247,12 @@ func buildResource(ctx context.Context, cfg Config, logger *slog.Logger) *resour
 
 func noopProviders(serviceName string, logger *slog.Logger) Providers {
 	return Providers{
-		Logger:   logger,
-		Tracer:   otel.GetTracerProvider().Tracer(serviceName),
-		Meter:    otel.GetMeterProvider().Meter(serviceName),
-		Shutdown: func(_ context.Context) {},
+		Logger: logger,
+		Tracer: otel.GetTracerProvider().Tracer(serviceName),
+		Meter:  otel.GetMeterProvider().Meter(serviceName),
+		Shutdown: func(_ context.Context) {
+			// No-op: no exporters were started, so there is nothing to flush.
+		},
 	}
 }
 
@@ -246,7 +263,7 @@ func buildTracerProvider(
 		exp sdktrace.SpanExporter
 		err error
 	)
-	if cfg.Protocol == "http/protobuf" {
+	if cfg.Protocol == protocolHTTPProtobuf {
 		opts := []otlptracehttp.Option{otlptracehttp.WithEndpoint(cfg.OTelEndpoint)}
 		if cfg.Insecure {
 			opts = append(opts, otlptracehttp.WithInsecure())
@@ -287,7 +304,7 @@ func buildMeterProvider(
 		exp sdkmetric.Exporter
 		err error
 	)
-	if cfg.Protocol == "http/protobuf" {
+	if cfg.Protocol == protocolHTTPProtobuf {
 		opts := []otlpmetrichttp.Option{otlpmetrichttp.WithEndpoint(cfg.OTelEndpoint)}
 		if cfg.Insecure {
 			opts = append(opts, otlpmetrichttp.WithInsecure())
@@ -346,7 +363,7 @@ func buildLogProvider(
 		exp sdklog.Exporter
 		err error
 	)
-	if cfg.Protocol == "http/protobuf" {
+	if cfg.Protocol == protocolHTTPProtobuf {
 		opts := []otlploghttp.Option{otlploghttp.WithEndpoint(cfg.OTelEndpoint)}
 		if cfg.Insecure {
 			opts = append(opts, otlploghttp.WithInsecure())

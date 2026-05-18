@@ -47,7 +47,7 @@ func makeFullDeps(kube *k8sfake.Clientset) tools.Deps {
 		Metrics: metricsfake.NewSimpleClientset(),
 		Target:  tools.Target{Cluster: "test", Namespace: "default"},
 		Limits:  tools.Limits{MaxToolBytes: 1024 * 1024, MaxLogBytes: 256 * 1024, MaxItems: 100},
-		Clock:   tools.RealClock{},
+		Clock:   tools.RealClocker{},
 		State:   &tools.ToolState{},
 	}
 }
@@ -349,7 +349,7 @@ func TestTopNodes_MetricsUnavailable(t *testing.T) {
 		Kube:   kube,
 		Target: tools.Target{Cluster: "x", Namespace: "default"},
 		Limits: tools.Limits{MaxToolBytes: 1024 * 1024},
-		Clock:  tools.RealClock{},
+		Clock:  tools.RealClocker{},
 		State:  &tools.ToolState{},
 		// No Metrics client → unavailable
 	}
@@ -380,7 +380,7 @@ func TestTopNodes_CachedMetricsAvailableFalse(t *testing.T) {
 		Metrics: metricsfake.NewSimpleClientset(),
 		Target:  tools.Target{Cluster: "x", Namespace: "default"},
 		Limits:  tools.Limits{MaxToolBytes: 1024 * 1024},
-		Clock:   tools.RealClock{},
+		Clock:   tools.RealClocker{},
 		State:   &tools.ToolState{MetricsAvailable: &avail},
 	}
 	tool := k8stools.TopNodesTool{}
@@ -405,7 +405,7 @@ func TestTopPods_MetricsUnavailable(t *testing.T) {
 		Kube:   kube,
 		Target: tools.Target{Cluster: "x", Namespace: "default"},
 		Limits: tools.Limits{MaxToolBytes: 1024 * 1024},
-		Clock:  tools.RealClock{},
+		Clock:  tools.RealClocker{},
 		State:  &tools.ToolState{},
 	}
 	tool := k8stools.TopPodsTool{}

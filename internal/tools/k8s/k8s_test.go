@@ -35,7 +35,7 @@ func makeDeps(kube *fake.Clientset) tools.Deps {
 	return tools.Deps{
 		Kube:   kube,
 		Limits: tools.Limits{MaxToolBytes: 1024 * 1024, MaxLogBytes: 256 * 1024, MaxItems: 100},
-		Clock:  tools.RealClock{},
+		Clock:  tools.RealClocker{},
 	}
 }
 

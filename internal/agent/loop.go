@@ -507,7 +507,7 @@ func runeHead(s string, n int) string {
 
 func safeFormat(r any) (s string) {
 	defer func() {
-		if rec := recover(); rec != nil {
+		if recover() != nil {
 			s = fmt.Sprintf("<%T>", r)
 		}
 	}()

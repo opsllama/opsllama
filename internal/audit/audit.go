@@ -61,7 +61,7 @@ type Writer struct {
 func NewWriter(fileOut string) (*Writer, error) {
 	w := &Writer{stderr: os.Stderr}
 	if fileOut != "" {
-		f, err := os.OpenFile(filepath.Clean(fileOut), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+		f, err := os.OpenFile(filepath.Clean(fileOut), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600) //nolint:gosec // G304: path cleaned; user-configured audit file
 		if err != nil {
 			return nil, fmt.Errorf("audit: open file %q: %w", fileOut, err)
 		}
