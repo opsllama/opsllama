@@ -81,18 +81,30 @@ func makeDepsTiny(kube *fake.Clientset) tools.Deps {
 	return d
 }
 
+func parseFieldSelector(sel string) map[string]string {
+	m := make(map[string]string)
+	for _, part := range strings.Split(sel, ",") {
+		if k, v, ok := strings.Cut(part, "="); ok {
+			m[k] = v
+		}
+	}
+	return m
+}
+
 // filterEventsByFieldSelector simulates server-side field filtering for the
 // core/v1 Events list, which the fake client does not enforce.
 func filterEventsByFieldSelector(action k8stesting.Action, all []*corev1.Event) (bool, runtime.Object, error) {
 	la := action.(k8stesting.ListAction)
-	sel := la.GetListRestrictions().Fields.String()
+	fields := parseFieldSelector(la.GetListRestrictions().Fields.String())
 	var items []corev1.Event
 	for _, ev := range all {
-		nameMatch := strings.Contains(sel, "involvedObject.name="+ev.InvolvedObject.Name)
-		typeMatch := !strings.Contains(sel, "type=") || strings.Contains(sel, "type="+ev.Type)
-		if nameMatch && typeMatch {
-			items = append(items, *ev)
+		if wantName, ok := fields["involvedObject.name"]; ok && ev.InvolvedObject.Name != wantName {
+			continue
 		}
+		if wantType, ok := fields["type"]; ok && ev.Type != wantType {
+			continue
+		}
+		items = append(items, *ev)
 	}
 	return true, &corev1.EventList{Items: items}, nil
 }

@@ -343,6 +343,9 @@ All tools below are registered at startup. Recovery tools are **off by default**
 | `k8s_get_workload_status` | Replica and rollout status for a Deployment, DaemonSet, or StatefulSet |
 | `k8s_top_nodes` | CPU and memory usage for all nodes (requires `metrics-server`) |
 | `k8s_top_pods` | CPU and memory usage for pods in a namespace (requires `metrics-server`) |
+| `k8s_list_nodes` | List all cluster nodes with conditions (Ready, MemoryPressure, DiskPressure, PIDPressure, NetworkUnavailable), allocatable vs capacity, taints, and kubelet version |
+| `k8s_describe_node` | Get full detail for a single node: all conditions, capacity, allocatable resources, taints, OS image, architecture, kernel version, and kubelet version |
+| `k8s_get_node_events` | Get Warning-type Kubernetes events for a specific node |
 
 ### Kubernetes — recovery (opt-in via `--enable-rollout-restart`)
 
