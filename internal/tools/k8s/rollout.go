@@ -101,36 +101,7 @@ func (RolloutRestartTool) Execute(ctx context.Context, args any, deps tools.Deps
 		}
 	}
 
-	if deps.Audit != nil {
-		errStr := ""
-		if patchErr != nil {
-			errStr = patchErr.Error()
-		}
-		ph := ""
-		if deps.RunID != "" {
-			sum := sha256.Sum256([]byte(deps.RunID))
-			ph = fmt.Sprintf("%x", sum[:8])
-		}
-		sc := trace.SpanFromContext(ctx).SpanContext()
-		traceID, spanID := "", ""
-		if sc.IsValid() {
-			traceID = sc.TraceID().String()
-			spanID = sc.SpanID().String()
-		}
-		deps.Audit.Emit(audit.Event{
-			Action:     "k8s_rollout_restart",
-			Cluster:    deps.Target.Cluster,
-			Namespace:  a.Namespace,
-			Kind:       a.Kind,
-			Name:       a.Name,
-			Outcome:    string(env.Outcome),
-			Error:      errStr,
-			PromptHash: ph,
-			RunID:      deps.RunID,
-			TraceID:    traceID,
-			SpanID:     spanID,
-		})
-	}
+	emitRolloutAudit(ctx, deps, "k8s_rollout_restart", a.Namespace, a.Kind, a.Name, env.Outcome, patchErr)
 	return env, nil
 }
 
@@ -226,4 +197,41 @@ func rolloutReady(ctx context.Context, deps tools.Deps, kind, ns, name string) (
 		return false, 0, 0, err
 	}
 	return isWorkloadRolloutReady(rep, kind), rep.Desired, rep.Ready, nil
+}
+
+// emitRolloutAudit emits an audit event for a rollout action.
+// Shared by RolloutRestartTool and RolloutUndoTool to avoid repeating the
+// sha256/OTel/Emit boilerplate.
+func emitRolloutAudit(ctx context.Context, deps tools.Deps, action, ns, kind, name string, outcome tools.Outcome, actionErr error) {
+	if deps.Audit == nil {
+		return
+	}
+	errStr := ""
+	if actionErr != nil {
+		errStr = actionErr.Error()
+	}
+	ph := ""
+	if deps.RunID != "" {
+		sum := sha256.Sum256([]byte(deps.RunID))
+		ph = fmt.Sprintf("%x", sum[:8])
+	}
+	sc := trace.SpanFromContext(ctx).SpanContext()
+	traceID, spanID := "", ""
+	if sc.IsValid() {
+		traceID = sc.TraceID().String()
+		spanID = sc.SpanID().String()
+	}
+	deps.Audit.Emit(audit.Event{
+		Action:     action,
+		Cluster:    deps.Target.Cluster,
+		Namespace:  ns,
+		Kind:       kind,
+		Name:       name,
+		Outcome:    string(outcome),
+		Error:      errStr,
+		PromptHash: ph,
+		RunID:      deps.RunID,
+		TraceID:    traceID,
+		SpanID:     spanID,
+	})
 }

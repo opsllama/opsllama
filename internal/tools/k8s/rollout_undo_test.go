@@ -67,6 +67,18 @@ func crData(t *testing.T, template corev1.PodTemplateSpec) []byte {
 	return data
 }
 
+func makeCR(uid k8stypes.UID, name string, revision int64, data []byte) *appsv1.ControllerRevision {
+	return &appsv1.ControllerRevision{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:            name,
+			Namespace:       "default",
+			OwnerReferences: []metav1.OwnerReference{{UID: uid}},
+		},
+		Revision: revision,
+		Data:     runtime.RawExtension{Raw: data},
+	}
+}
+
 // --- Validate tests ---
 
 func TestRolloutUndo_Validate_InvalidJSON(t *testing.T) {
@@ -357,24 +369,8 @@ func TestRolloutUndo_ControllerRevision_Success(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			cr1 := &appsv1.ControllerRevision{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:            "wl-cr1",
-					Namespace:       "default",
-					OwnerReferences: []metav1.OwnerReference{{UID: uid}},
-				},
-				Revision: 1,
-				Data:     runtime.RawExtension{Raw: crData(t, prevTemplate)},
-			}
-			cr2 := &appsv1.ControllerRevision{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:            "wl-cr2",
-					Namespace:       "default",
-					OwnerReferences: []metav1.OwnerReference{{UID: uid}},
-				},
-				Revision: 2,
-				Data:     runtime.RawExtension{Raw: crData(t, corev1.PodTemplateSpec{})},
-			}
+			cr1 := makeCR(uid, "wl-cr1", 1, crData(t, prevTemplate))
+			cr2 := makeCR(uid, "wl-cr2", 2, crData(t, corev1.PodTemplateSpec{}))
 
 			kube := k8sfake.NewSimpleClientset(tc.workload, cr1, cr2)
 			tool := k8stools.RolloutUndoTool{}
@@ -440,24 +436,8 @@ func TestRolloutUndo_ControllerRevision_SpecificRevision(t *testing.T) {
 	prevTemplate := corev1.PodTemplateSpec{
 		Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "db", Image: "postgres:13"}}},
 	}
-	cr1 := &appsv1.ControllerRevision{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:            "db-cr1",
-			Namespace:       "default",
-			OwnerReferences: []metav1.OwnerReference{{UID: uid}},
-		},
-		Revision: 1,
-		Data:     runtime.RawExtension{Raw: crData(t, prevTemplate)},
-	}
-	cr3 := &appsv1.ControllerRevision{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:            "db-cr3",
-			Namespace:       "default",
-			OwnerReferences: []metav1.OwnerReference{{UID: uid}},
-		},
-		Revision: 3,
-		Data:     runtime.RawExtension{Raw: crData(t, corev1.PodTemplateSpec{})},
-	}
+	cr1 := makeCR(uid, "db-cr1", 1, crData(t, prevTemplate))
+	cr3 := makeCR(uid, "db-cr3", 3, crData(t, corev1.PodTemplateSpec{}))
 
 	kube := k8sfake.NewSimpleClientset(sts, cr1, cr3)
 	tool := k8stools.RolloutUndoTool{}
@@ -470,123 +450,69 @@ func TestRolloutUndo_ControllerRevision_SpecificRevision(t *testing.T) {
 	assert.Contains(t, env.Summary, "revision 1")
 }
 
-func TestRolloutUndo_ControllerRevision_NoHistory(t *testing.T) {
-	uid := k8stypes.UID("ds-uid-nohist")
-	ds := &appsv1.DaemonSet{
-		ObjectMeta: metav1.ObjectMeta{Name: "agent", Namespace: "default", UID: uid},
-	}
-	cr1 := &appsv1.ControllerRevision{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:            "agent-cr1",
-			Namespace:       "default",
-			OwnerReferences: []metav1.OwnerReference{{UID: uid}},
+func TestRolloutUndo_ControllerRevision_ErrorCases(t *testing.T) {
+	validData := crData(t, corev1.PodTemplateSpec{})
+	emptySpecData, _ := json.Marshal(map[string]any{"spec": map[string]any{}})
+
+	tests := []struct {
+		name        string
+		workload    runtime.Object
+		crs         []*appsv1.ControllerRevision
+		validateArg string
+		wantSummary string
+	}{
+		{
+			name:        "no_history",
+			workload:    &appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Name: "agent", Namespace: "default", UID: "ds-uid-nohist"}},
+			crs:         []*appsv1.ControllerRevision{makeCR("ds-uid-nohist", "agent-cr1", 1, validData)},
+			validateArg: `{"namespace":"default","kind":"DaemonSet","name":"agent"}`,
+			wantSummary: "no previous revision",
 		},
-		Revision: 1,
-		Data:     runtime.RawExtension{Raw: crData(t, corev1.PodTemplateSpec{})},
-	}
-
-	kube := k8sfake.NewSimpleClientset(ds, cr1)
-	tool := k8stools.RolloutUndoTool{}
-	args, _ := tool.Validate(json.RawMessage(`{"namespace":"default","kind":"DaemonSet","name":"agent"}`))
-
-	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "no previous revision")
-}
-
-func TestRolloutUndo_ControllerRevision_SpecificRevisionNotFound(t *testing.T) {
-	uid := k8stypes.UID("ds-uid-revmiss")
-	ds := &appsv1.DaemonSet{
-		ObjectMeta: metav1.ObjectMeta{Name: "agent", Namespace: "default", UID: uid},
-	}
-	cr1 := &appsv1.ControllerRevision{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:            "agent-cr1",
-			Namespace:       "default",
-			OwnerReferences: []metav1.OwnerReference{{UID: uid}},
+		{
+			name:        "revision_not_found",
+			workload:    &appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Name: "agent", Namespace: "default", UID: "ds-uid-revmiss"}},
+			crs:         []*appsv1.ControllerRevision{makeCR("ds-uid-revmiss", "agent-cr1", 1, validData)},
+			validateArg: `{"namespace":"default","kind":"DaemonSet","name":"agent","revision":5}`,
+			wantSummary: "revision 5 not found",
 		},
-		Revision: 1,
-		Data:     runtime.RawExtension{Raw: crData(t, corev1.PodTemplateSpec{})},
-	}
-
-	kube := k8sfake.NewSimpleClientset(ds, cr1)
-	tool := k8stools.RolloutUndoTool{}
-	args, _ := tool.Validate(json.RawMessage(`{"namespace":"default","kind":"DaemonSet","name":"agent","revision":5}`))
-
-	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "revision 5 not found")
-}
-
-func TestRolloutUndo_ControllerRevision_BadCRData(t *testing.T) {
-	uid := k8stypes.UID("sts-uid-baddata")
-	sts := &appsv1.StatefulSet{
-		ObjectMeta: metav1.ObjectMeta{Name: "db", Namespace: "default", UID: uid},
-	}
-	cr1 := &appsv1.ControllerRevision{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:            "db-cr1",
-			Namespace:       "default",
-			OwnerReferences: []metav1.OwnerReference{{UID: uid}},
+		{
+			name:     "bad_cr_data",
+			workload: &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: "db", Namespace: "default", UID: "sts-uid-baddata"}},
+			crs: []*appsv1.ControllerRevision{
+				makeCR("sts-uid-baddata", "db-cr1", 1, []byte(`not json`)),
+				makeCR("sts-uid-baddata", "db-cr2", 2, validData),
+			},
+			validateArg: `{"namespace":"default","kind":"StatefulSet","name":"db"}`,
+			wantSummary: "failed to decode",
 		},
-		Revision: 1,
-		Data:     runtime.RawExtension{Raw: []byte(`not json`)},
-	}
-	cr2 := &appsv1.ControllerRevision{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:            "db-cr2",
-			Namespace:       "default",
-			OwnerReferences: []metav1.OwnerReference{{UID: uid}},
+		{
+			name:     "empty_template",
+			workload: &appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Name: "agent", Namespace: "default", UID: "ds-uid-emptytpl"}},
+			crs: []*appsv1.ControllerRevision{
+				makeCR("ds-uid-emptytpl", "agent-cr1", 1, emptySpecData),
+				makeCR("ds-uid-emptytpl", "agent-cr2", 2, validData),
+			},
+			validateArg: `{"namespace":"default","kind":"DaemonSet","name":"agent"}`,
+			wantSummary: "does not contain spec.template",
 		},
-		Revision: 2,
-		Data:     runtime.RawExtension{Raw: crData(t, corev1.PodTemplateSpec{})},
 	}
 
-	kube := k8sfake.NewSimpleClientset(sts, cr1, cr2)
-	tool := k8stools.RolloutUndoTool{}
-	args, _ := tool.Validate(json.RawMessage(`{"namespace":"default","kind":"StatefulSet","name":"db"}`))
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			objs := []runtime.Object{tc.workload}
+			for _, cr := range tc.crs {
+				objs = append(objs, cr)
+			}
+			kube := k8sfake.NewSimpleClientset(objs...)
+			tool := k8stools.RolloutUndoTool{}
+			args, _ := tool.Validate(json.RawMessage(tc.validateArg))
 
-	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "failed to decode")
-}
-
-func TestRolloutUndo_ControllerRevision_EmptyTemplate(t *testing.T) {
-	uid := k8stypes.UID("ds-uid-emptytpl")
-	ds := &appsv1.DaemonSet{
-		ObjectMeta: metav1.ObjectMeta{Name: "agent", Namespace: "default", UID: uid},
+			env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
+			require.NoError(t, err)
+			assert.Equal(t, tools.OutcomeError, env.Outcome)
+			assert.Contains(t, env.Summary, tc.wantSummary)
+		})
 	}
-	emptyData, _ := json.Marshal(map[string]any{"spec": map[string]any{}})
-	cr1 := &appsv1.ControllerRevision{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:            "agent-cr1",
-			Namespace:       "default",
-			OwnerReferences: []metav1.OwnerReference{{UID: uid}},
-		},
-		Revision: 1,
-		Data:     runtime.RawExtension{Raw: emptyData},
-	}
-	cr2 := &appsv1.ControllerRevision{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:            "agent-cr2",
-			Namespace:       "default",
-			OwnerReferences: []metav1.OwnerReference{{UID: uid}},
-		},
-		Revision: 2,
-		Data:     runtime.RawExtension{Raw: crData(t, corev1.PodTemplateSpec{})},
-	}
-
-	kube := k8sfake.NewSimpleClientset(ds, cr1, cr2)
-	tool := k8stools.RolloutUndoTool{}
-	args, _ := tool.Validate(json.RawMessage(`{"namespace":"default","kind":"DaemonSet","name":"agent"}`))
-
-	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "does not contain spec.template")
 }
 
 func TestRolloutUndo_StatefulSet_NotFound(t *testing.T) {

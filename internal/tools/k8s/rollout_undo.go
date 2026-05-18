@@ -16,20 +16,17 @@ package k8s
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
 	"strconv"
 
-	"go.opentelemetry.io/otel/trace"
 	appsv1 "k8s.io/api/apps/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
-	"github.com/devops-thiago/opsllama/internal/audit"
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
@@ -129,36 +126,7 @@ func (RolloutUndoTool) Execute(ctx context.Context, args any, deps tools.Deps) (
 		}
 	}
 
-	if deps.Audit != nil {
-		errStr := ""
-		if undoErr != nil {
-			errStr = undoErr.Error()
-		}
-		ph := ""
-		if deps.RunID != "" {
-			sum := sha256.Sum256([]byte(deps.RunID))
-			ph = fmt.Sprintf("%x", sum[:8])
-		}
-		sc := trace.SpanFromContext(ctx).SpanContext()
-		traceID, spanID := "", ""
-		if sc.IsValid() {
-			traceID = sc.TraceID().String()
-			spanID = sc.SpanID().String()
-		}
-		deps.Audit.Emit(audit.Event{
-			Action:     "k8s_rollout_undo",
-			Cluster:    deps.Target.Cluster,
-			Namespace:  a.Namespace,
-			Kind:       a.Kind,
-			Name:       a.Name,
-			Outcome:    string(env.Outcome),
-			Error:      errStr,
-			PromptHash: ph,
-			RunID:      deps.RunID,
-			TraceID:    traceID,
-			SpanID:     spanID,
-		})
-	}
+	emitRolloutAudit(ctx, deps, "k8s_rollout_undo", a.Namespace, a.Kind, a.Name, env.Outcome, undoErr)
 	return env, nil
 }
 
