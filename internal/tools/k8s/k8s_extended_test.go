@@ -459,8 +459,7 @@ func TestGetWorkloadStatus_DaemonSet_ReplicaFailure(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeOK, env.Outcome)
 	assert.Contains(t, env.Summary, "conditions=1")
-	// ReplicaFailure=True counts as healthy (status=True); only False/Unknown are unhealthy
-	assert.Contains(t, env.Summary, "unhealthy=0")
+	assert.Contains(t, env.Summary, "unhealthy=1")
 
 	var data map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &data))
@@ -468,6 +467,56 @@ func TestGetWorkloadStatus_DaemonSet_ReplicaFailure(t *testing.T) {
 	first := conds[0].(map[string]any)
 	assert.Equal(t, "ReplicaFailure", first["type"])
 	assert.Equal(t, "True", first["status"])
+}
+
+func TestGetWorkloadStatus_Deployment_LastTransitionTime_Formatted(t *testing.T) {
+	desired := int32(1)
+	ts := time.Date(2026, 1, 15, 10, 30, 0, 0, time.UTC)
+	kube := k8sfake.NewSimpleClientset(&appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default"},
+		Spec:       appsv1.DeploymentSpec{Replicas: &desired},
+		Status: appsv1.DeploymentStatus{
+			ReadyReplicas: 1,
+			Conditions: []appsv1.DeploymentCondition{
+				{
+					Type:               appsv1.DeploymentAvailable,
+					Status:             "True",
+					LastTransitionTime: metav1.NewTime(ts),
+				},
+			},
+		},
+	})
+	tool := k8stools.GetWorkloadStatusTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default","kind":"Deployment","name":"web"}`))
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+
+	var data map[string]any
+	require.NoError(t, json.Unmarshal(env.Data, &data))
+	conds := data["conditions"].([]any)
+	first := conds[0].(map[string]any)
+	assert.Equal(t, "2026-01-15T10:30:00Z", first["last_transition_time"])
+}
+
+func TestGetWorkloadStatus_UnknownConditionStatus(t *testing.T) {
+	desired := int32(2)
+	kube := k8sfake.NewSimpleClientset(&appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default"},
+		Spec:       appsv1.DeploymentSpec{Replicas: &desired},
+		Status: appsv1.DeploymentStatus{
+			ReadyReplicas: 1,
+			Conditions: []appsv1.DeploymentCondition{
+				{Type: appsv1.DeploymentProgressing, Status: "Unknown", Reason: "Progressing"},
+			},
+		},
+	})
+	tool := k8stools.GetWorkloadStatusTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default","kind":"Deployment","name":"web"}`))
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.Contains(t, env.Summary, "unhealthy=1")
 }
 
 func TestGetWorkloadStatus_NoConditions(t *testing.T) {

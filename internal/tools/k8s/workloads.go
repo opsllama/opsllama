@@ -113,13 +113,7 @@ func (GetWorkloadStatusTool) Execute(ctx context.Context, args any, deps tools.D
 		s.DesiredReplicas = derefInt32(d.Spec.Replicas)
 		s.ReadyReplicas, s.UpdatedReplicas, s.AvailableReplicas = d.Status.ReadyReplicas, d.Status.UpdatedReplicas, d.Status.AvailableReplicas
 		for _, c := range d.Status.Conditions {
-			s.Conditions = append(s.Conditions, workloadCondition{
-				Type:               string(c.Type),
-				Status:             string(c.Status),
-				Reason:             c.Reason,
-				Message:            c.Message,
-				LastTransitionTime: formatOptionalTime(c.LastTransitionTime.Time),
-			})
+			s.Conditions = append(s.Conditions, mapCondition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime.Time))
 		}
 	case "DaemonSet":
 		d, err := deps.Kube.AppsV1().DaemonSets(a.Namespace).Get(ctx, a.Name, metav1.GetOptions{})
@@ -131,13 +125,7 @@ func (GetWorkloadStatusTool) Execute(ctx context.Context, args any, deps tools.D
 		s.AvailableReplicas = d.Status.NumberAvailable
 		s.UpdatedReplicas = d.Status.UpdatedNumberScheduled
 		for _, c := range d.Status.Conditions {
-			s.Conditions = append(s.Conditions, workloadCondition{
-				Type:               string(c.Type),
-				Status:             string(c.Status),
-				Reason:             c.Reason,
-				Message:            c.Message,
-				LastTransitionTime: formatOptionalTime(c.LastTransitionTime.Time),
-			})
+			s.Conditions = append(s.Conditions, mapCondition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime.Time))
 		}
 	case "StatefulSet":
 		d, err := deps.Kube.AppsV1().StatefulSets(a.Namespace).Get(ctx, a.Name, metav1.GetOptions{})
@@ -149,13 +137,7 @@ func (GetWorkloadStatusTool) Execute(ctx context.Context, args any, deps tools.D
 		s.UpdatedReplicas = d.Status.UpdatedReplicas
 		s.AvailableReplicas = d.Status.AvailableReplicas
 		for _, c := range d.Status.Conditions {
-			s.Conditions = append(s.Conditions, workloadCondition{
-				Type:               string(c.Type),
-				Status:             string(c.Status),
-				Reason:             c.Reason,
-				Message:            c.Message,
-				LastTransitionTime: formatOptionalTime(c.LastTransitionTime.Time),
-			})
+			s.Conditions = append(s.Conditions, mapCondition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime.Time))
 		}
 	}
 	data, _ := json.Marshal(s)
@@ -165,10 +147,29 @@ func (GetWorkloadStatusTool) Execute(ctx context.Context, args any, deps tools.D
 	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: json.RawMessage(data)}, nil
 }
 
+// negativePolarity holds condition types where Status=True indicates a problem.
+var negativePolarity = map[string]bool{
+	"ReplicaFailure": true,
+}
+
+func mapCondition(typ, status, reason, message string, t time.Time) workloadCondition {
+	return workloadCondition{
+		Type:               typ,
+		Status:             status,
+		Reason:             reason,
+		Message:            message,
+		LastTransitionTime: formatOptionalTime(t),
+	}
+}
+
 func countUnhealthyConditions(conds []workloadCondition) int {
 	n := 0
 	for _, c := range conds {
-		if c.Status == "False" || c.Status == "Unknown" {
+		if negativePolarity[c.Type] {
+			if c.Status == "True" {
+				n++
+			}
+		} else if c.Status == "False" || c.Status == "Unknown" {
 			n++
 		}
 	}
@@ -179,7 +180,7 @@ func formatOptionalTime(t time.Time) string {
 	if t.IsZero() {
 		return ""
 	}
-	return t.UTC().Format("2006-01-02T15:04:05Z")
+	return t.UTC().Format(time.RFC3339)
 }
 
 func derefInt32(p *int32) int32 {
