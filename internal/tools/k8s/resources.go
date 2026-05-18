@@ -22,6 +22,7 @@ import (
 	"slices"
 
 	corev1 "k8s.io/api/core/v1"
+	discoveryv1 "k8s.io/api/discovery/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/devops-thiago/opsllama/internal/tools"
@@ -233,7 +234,7 @@ func (CheckEndpointsTool) Schema() json.RawMessage {
 		"additionalProperties":false,
 		"properties":{
 			"namespace":{"type":"string","maxLength":63,"pattern":"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$","description":"Namespace to inspect. Omit or leave empty for all namespaces."},
-			"service":{"type":"string","minLength":1,"maxLength":253,"description":"Service name. If provided, returns full endpoint detail for that service only."}
+			"service":{"type":"string","minLength":1,"maxLength":63,"pattern":"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$","description":"Service name. If provided, returns full endpoint detail for that service only."}
 		}
 	}`)
 }
@@ -254,24 +255,43 @@ func (CheckEndpointsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 }
 
 type endpointEntry struct {
-	Name             string   `json:"name"`
-	Namespace        string   `json:"namespace"`
-	ReadyAddresses   int      `json:"ready_addresses"`
-	NotReadyAddresses int     `json:"not_ready_addresses"`
-	Ports            []string `json:"ports,omitempty"`
+	Name              string   `json:"name"`
+	Namespace         string   `json:"namespace"`
+	ReadyAddresses    int      `json:"ready_addresses"`
+	NotReadyAddresses int      `json:"not_ready_addresses"`
+	Ports             []string `json:"ports,omitempty"`
 }
 
-func summariseEndpoints(ep corev1.Endpoints) endpointEntry {
-	e := endpointEntry{Name: ep.Name, Namespace: ep.Namespace}
+func groupByService(items []discoveryv1.EndpointSlice) map[string][]discoveryv1.EndpointSlice {
+	m := map[string][]discoveryv1.EndpointSlice{}
+	for _, sl := range items {
+		svc := sl.Labels[discoveryv1.LabelServiceName]
+		if svc == "" {
+			svc = sl.Name
+		}
+		m[svc] = append(m[svc], sl)
+	}
+	return m
+}
+
+func summariseEndpoints(serviceName, namespace string, group []discoveryv1.EndpointSlice) endpointEntry {
+	e := endpointEntry{Name: serviceName, Namespace: namespace}
 	portSet := map[string]struct{}{}
-	for _, sub := range ep.Subsets {
-		e.ReadyAddresses += len(sub.Addresses)
-		e.NotReadyAddresses += len(sub.NotReadyAddresses)
-		for _, p := range sub.Ports {
-			key := fmt.Sprintf("%s/%d", p.Protocol, p.Port)
-			if _, seen := portSet[key]; !seen {
-				portSet[key] = struct{}{}
-				e.Ports = append(e.Ports, key)
+	for _, sl := range group {
+		for _, ep := range sl.Endpoints {
+			if ep.Conditions.Ready == nil || *ep.Conditions.Ready {
+				e.ReadyAddresses += len(ep.Addresses)
+			} else {
+				e.NotReadyAddresses += len(ep.Addresses)
+			}
+		}
+		for _, p := range sl.Ports {
+			if p.Protocol != nil && p.Port != nil {
+				key := fmt.Sprintf("%s/%d", *p.Protocol, *p.Port)
+				if _, seen := portSet[key]; !seen {
+					portSet[key] = struct{}{}
+					e.Ports = append(e.Ports, key)
+				}
 			}
 		}
 	}
@@ -284,31 +304,46 @@ func (CheckEndpointsTool) Execute(ctx context.Context, args any, deps tools.Deps
 	a := args.(CheckEndpointsArgs)
 
 	if a.Service != "" {
-		ep, err := deps.Kube.CoreV1().Endpoints(a.Namespace).Get(ctx, a.Service, metav1.GetOptions{})
+		list, err := deps.Kube.DiscoveryV1().EndpointSlices(a.Namespace).List(ctx, metav1.ListOptions{
+			LabelSelector: discoveryv1.LabelServiceName + "=" + a.Service,
+		})
 		if err != nil {
 			return tools.TryMapKubeError(err)
 		}
-		e := summariseEndpoints(*ep)
+		var matching []discoveryv1.EndpointSlice
+		for _, sl := range list.Items {
+			if sl.Labels[discoveryv1.LabelServiceName] == a.Service {
+				matching = append(matching, sl)
+			}
+		}
+		if len(matching) == 0 {
+			return tools.Envelope{Outcome: tools.OutcomeNotFound, Summary: "no endpoints found for service " + a.Service, Error: "service not found"}, nil
+		}
+		e := summariseEndpoints(a.Service, a.Namespace, matching)
 		data, _ := json.Marshal(e)
-		sum := fmt.Sprintf("service %s/%s: %d ready, %d not-ready", ep.Namespace, ep.Name, e.ReadyAddresses, e.NotReadyAddresses)
+		sum := fmt.Sprintf("service %s/%s: %d ready, %d not-ready", a.Namespace, a.Service, e.ReadyAddresses, e.NotReadyAddresses)
 		return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: json.RawMessage(data)}, nil
 	}
 
-	list, err := deps.Kube.CoreV1().Endpoints(a.Namespace).List(ctx, metav1.ListOptions{})
+	list, err := deps.Kube.DiscoveryV1().EndpointSlices(a.Namespace).List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return tools.TryMapKubeError(err)
 	}
 
+	byService := groupByService(list.Items)
 	var unhealthy []endpointEntry
-	for _, ep := range list.Items {
-		e := summariseEndpoints(ep)
-		if e.ReadyAddresses == 0 {
+	for svcName, group := range byService {
+		ns := a.Namespace
+		if ns == "" && len(group) > 0 {
+			ns = group[0].Namespace
+		}
+		if e := summariseEndpoints(svcName, ns, group); e.ReadyAddresses == 0 {
 			unhealthy = append(unhealthy, e)
 		}
 	}
 
 	data, truncated := tools.TruncateForModel(unhealthy, deps.Limits.MaxToolBytes)
-	sum := fmt.Sprintf("%d service(s) with zero ready endpoints (out of %d total)", len(unhealthy), len(list.Items))
+	sum := fmt.Sprintf("%d service(s) with zero ready endpoints (out of %d total)", len(unhealthy), len(byService))
 	if truncated {
 		sum += truncatedSuffix
 	}

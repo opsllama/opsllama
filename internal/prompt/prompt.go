@@ -38,8 +38,8 @@ INVESTIGATION PROCESS:
 8. Only after gathering evidence for EVERY pod, call final_report.
 
 FINAL REPORT REQUIREMENTS — you MUST include:
-- evidence: a list with one entry PER POD. Each entry must name the tool and state the specific finding: pod name, phase, reason, exit code, and the actual error message from logs or events.
-- summary: name EVERY affected pod and its specific failure reason (e.g. "crashloop-app: CrashLoopBackOff, exit code 1, logs show database connection refused").
+- evidence: a list of findings from every tool used. For each pod include: pod name, phase, reason, exit code, and the actual error message from logs or events. For each resource constraint finding (quota, PVC, endpoint) include: the tool name, the resource name, and the specific constraint or failure surfaced.
+- summary: name EVERY affected pod and its specific failure reason (e.g. "crashloop-app: CrashLoopBackOff, exit code 1, logs show database connection refused"). Also name any resource constraint issues found (e.g. "namespace default: pod quota exhausted 10/10", "pvc data-vol: Pending, no storage class matched").
 - next_action: one concrete actionable step.
 
-Do not call final_report until you have investigated each pod individually. Do not use vague summaries — cite the pod name, the tool output, and the exact error.`
+Do not call final_report until you have investigated each pod individually and checked resource constraints. Do not use vague summaries — cite the resource name, the tool output, and the exact finding.`

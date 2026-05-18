@@ -24,6 +24,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	corev1 "k8s.io/api/core/v1"
+	discoveryv1 "k8s.io/api/discovery/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -205,6 +206,13 @@ func TestListPendingPVCs_AllNamespaces(t *testing.T) {
 	assert.Equal(t, tools.OutcomeOK, env.Outcome)
 }
 
+func TestListPendingPVCs_InvalidNamespace(t *testing.T) {
+	tool := k8stools.ListPendingPVCsTool{}
+	_, failEnv := tool.Validate([]byte(`{"namespace":"INVALID_NS"}`))
+	require.NotNil(t, failEnv)
+	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+}
+
 func TestListPendingPVCs_RBACDenied(t *testing.T) {
 	kube := fake.NewSimpleClientset()
 	kube.PrependReactor("list", "persistentvolumeclaims", func(_ k8stesting.Action) (bool, runtime.Object, error) {
@@ -219,33 +227,44 @@ func TestListPendingPVCs_RBACDenied(t *testing.T) {
 
 // ─── k8s_check_endpoints ─────────────────────────────────────────────────────
 
-func makeEndpoints(name, ns string, ready, notReady int) *corev1.Endpoints {
-	readyAddrs := make([]corev1.EndpointAddress, ready)
-	for i := range readyAddrs {
-		readyAddrs[i] = corev1.EndpointAddress{IP: "10.0.0.1"}
+func makeEndpointSlice(sliceName, svcName, ns string, ready, notReady int) *discoveryv1.EndpointSlice {
+	readyTrue := true
+	readyFalse := false
+	var endpoints []discoveryv1.Endpoint
+	for range ready {
+		endpoints = append(endpoints, discoveryv1.Endpoint{
+			Addresses:  []string{"10.0.0.1"},
+			Conditions: discoveryv1.EndpointConditions{Ready: &readyTrue},
+		})
 	}
-	notReadyAddrs := make([]corev1.EndpointAddress, notReady)
-	for i := range notReadyAddrs {
-		notReadyAddrs[i] = corev1.EndpointAddress{IP: "10.0.0.2"}
+	for range notReady {
+		endpoints = append(endpoints, discoveryv1.Endpoint{
+			Addresses:  []string{"10.0.0.2"},
+			Conditions: discoveryv1.EndpointConditions{Ready: &readyFalse},
+		})
 	}
-	ep := &corev1.Endpoints{
-		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns},
+	sl := &discoveryv1.EndpointSlice{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      sliceName,
+			Namespace: ns,
+			Labels:    map[string]string{discoveryv1.LabelServiceName: svcName},
+		},
+		AddressType: discoveryv1.AddressTypeIPv4,
+		Endpoints:   endpoints,
 	}
 	if ready > 0 || notReady > 0 {
-		ep.Subsets = []corev1.EndpointSubset{{
-			Addresses:         readyAddrs,
-			NotReadyAddresses: notReadyAddrs,
-			Ports:             []corev1.EndpointPort{{Protocol: corev1.ProtocolTCP, Port: 8080}},
-		}}
+		proto := corev1.ProtocolTCP
+		port := int32(8080)
+		sl.Ports = []discoveryv1.EndpointPort{{Protocol: &proto, Port: &port}}
 	}
-	return ep
+	return sl
 }
 
 func TestCheckEndpoints_ListFiltersHealthy(t *testing.T) {
 	kube := fake.NewSimpleClientset(
-		makeEndpoints("svc-ok", "default", 2, 0),
-		makeEndpoints("svc-bad", "default", 0, 1),
-		makeEndpoints("svc-empty", "default", 0, 0),
+		makeEndpointSlice("svc-ok-slice", "svc-ok", "default", 2, 0),
+		makeEndpointSlice("svc-bad-slice", "svc-bad", "default", 0, 1),
+		makeEndpointSlice("svc-empty-slice", "svc-empty", "default", 0, 0),
 	)
 	tool := k8stools.CheckEndpointsTool{}
 	args, failEnv := tool.Validate([]byte(`{"namespace":"default"}`))
@@ -253,7 +272,6 @@ func TestCheckEndpoints_ListFiltersHealthy(t *testing.T) {
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	// svc-ok has ready endpoints — excluded. svc-bad and svc-empty have zero ready — included.
 	assert.Contains(t, env.Summary, "2 service(s) with zero ready endpoints")
 	assert.Contains(t, env.Summary, "out of 3 total")
 
@@ -263,7 +281,7 @@ func TestCheckEndpoints_ListFiltersHealthy(t *testing.T) {
 }
 
 func TestCheckEndpoints_SpecificService(t *testing.T) {
-	kube := fake.NewSimpleClientset(makeEndpoints("my-svc", "default", 3, 1))
+	kube := fake.NewSimpleClientset(makeEndpointSlice("my-svc-slice", "my-svc", "default", 3, 1))
 	tool := k8stools.CheckEndpointsTool{}
 	args, failEnv := tool.Validate([]byte(`{"namespace":"default","service":"my-svc"}`))
 	require.Nil(t, failEnv)
@@ -290,8 +308,8 @@ func TestCheckEndpoints_ServiceNotFound(t *testing.T) {
 
 func TestCheckEndpoints_RBACDeniedList(t *testing.T) {
 	kube := fake.NewSimpleClientset()
-	kube.PrependReactor("list", "endpoints", func(_ k8stesting.Action) (bool, runtime.Object, error) {
-		return true, nil, k8serrors.NewForbidden(schema.GroupResource{Resource: "endpoints"}, "", errors.New("access denied"))
+	kube.PrependReactor("list", "endpointslices", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, k8serrors.NewForbidden(schema.GroupResource{Resource: "endpointslices"}, "", errors.New("access denied"))
 	})
 	tool := k8stools.CheckEndpointsTool{}
 	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
@@ -308,7 +326,7 @@ func TestCheckEndpoints_InvalidServiceName(t *testing.T) {
 }
 
 func TestCheckEndpoints_AllNamespaces(t *testing.T) {
-	kube := fake.NewSimpleClientset(makeEndpoints("svc-a", "ns-a", 0, 0))
+	kube := fake.NewSimpleClientset(makeEndpointSlice("svc-a-slice", "svc-a", "ns-a", 0, 0))
 	tool := k8stools.CheckEndpointsTool{}
 	args, failEnv := tool.Validate([]byte(`{}`))
 	require.Nil(t, failEnv)
