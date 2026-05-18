@@ -253,6 +253,31 @@ func TestGetPodLogs_Validate_MissingPod(t *testing.T) {
 	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 }
 
+// ─── k8s_get_workload_status helpers ─────────────────────────────────────────
+
+func runGetWorkloadStatus(t *testing.T, kube *k8sfake.Clientset, kind, namespace, name string) tools.Envelope {
+	t.Helper()
+	tool := k8stools.GetWorkloadStatusTool{}
+	b, _ := json.Marshal(map[string]string{"kind": kind, "namespace": namespace, "name": name})
+	args, failEnv := tool.Validate(b)
+	require.Nil(t, failEnv)
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	return env
+}
+
+func conditionsFromEnvelope(t *testing.T, env tools.Envelope) []map[string]any {
+	t.Helper()
+	var data map[string]any
+	require.NoError(t, json.Unmarshal(env.Data, &data))
+	raw, _ := data["conditions"].([]any)
+	out := make([]map[string]any, len(raw))
+	for i, c := range raw {
+		out[i] = c.(map[string]any)
+	}
+	return out
+}
+
 // ─── k8s_get_workload_status ─────────────────────────────────────────────────
 
 func TestGetWorkloadStatus_Deployment(t *testing.T) {
@@ -339,6 +364,151 @@ func TestGetWorkloadStatus_Validate_MissingName(t *testing.T) {
 	_, failEnv := tool.Validate([]byte(`{"namespace":"default","kind":"Deployment"}`))
 	require.NotNil(t, failEnv)
 	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+}
+
+func TestGetWorkloadStatus_Deployment_StuckRollout(t *testing.T) {
+	desired := int32(3)
+	kube := k8sfake.NewSimpleClientset(&appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default"},
+		Spec:       appsv1.DeploymentSpec{Replicas: &desired},
+		Status: appsv1.DeploymentStatus{
+			ReadyReplicas:     1,
+			UpdatedReplicas:   1,
+			AvailableReplicas: 1,
+			Conditions: []appsv1.DeploymentCondition{
+				{
+					Type:    appsv1.DeploymentProgressing,
+					Status:  "False",
+					Reason:  "ProgressDeadlineExceeded",
+					Message: "Deployment \"web\" has timed out progressing.",
+				},
+				{Type: appsv1.DeploymentAvailable, Status: "True", Reason: "MinimumReplicasAvailable"},
+			},
+		},
+	})
+	env := runGetWorkloadStatus(t, kube, "Deployment", "default", "web")
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.Contains(t, env.Summary, "conditions=2")
+	assert.Contains(t, env.Summary, "unhealthy=1")
+	conds := conditionsFromEnvelope(t, env)
+	require.Len(t, conds, 2)
+	assert.Equal(t, "Progressing", conds[0]["type"])
+	assert.Equal(t, "False", conds[0]["status"])
+	assert.Equal(t, "ProgressDeadlineExceeded", conds[0]["reason"])
+}
+
+func TestGetWorkloadStatus_Deployment_Healthy_NoUnhealthy(t *testing.T) {
+	desired := int32(2)
+	kube := k8sfake.NewSimpleClientset(&appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: "api", Namespace: "prod"},
+		Spec:       appsv1.DeploymentSpec{Replicas: &desired},
+		Status: appsv1.DeploymentStatus{
+			ReadyReplicas:     2,
+			UpdatedReplicas:   2,
+			AvailableReplicas: 2,
+			Conditions: []appsv1.DeploymentCondition{
+				{Type: appsv1.DeploymentAvailable, Status: "True", Reason: "MinimumReplicasAvailable"},
+				{Type: appsv1.DeploymentProgressing, Status: "True", Reason: "NewReplicaSetAvailable"},
+			},
+		},
+	})
+	env := runGetWorkloadStatus(t, kube, "Deployment", "prod", "api")
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.Contains(t, env.Summary, "conditions=2")
+	assert.Contains(t, env.Summary, "unhealthy=0")
+}
+
+func TestGetWorkloadStatus_StatefulSet_WithConditions(t *testing.T) {
+	desired := int32(3)
+	kube := k8sfake.NewSimpleClientset(&appsv1.StatefulSet{
+		ObjectMeta: metav1.ObjectMeta{Name: "db", Namespace: "data"},
+		Spec:       appsv1.StatefulSetSpec{Replicas: &desired},
+		Status: appsv1.StatefulSetStatus{
+			ReadyReplicas:   2,
+			UpdatedReplicas: 2,
+			Conditions: []appsv1.StatefulSetCondition{
+				{Type: "Available", Status: "False", Reason: "NotEnoughReplicas", Message: "2/3 replicas ready"},
+			},
+		},
+	})
+	env := runGetWorkloadStatus(t, kube, "StatefulSet", "data", "db")
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.Contains(t, env.Summary, "conditions=1")
+	assert.Contains(t, env.Summary, "unhealthy=1")
+}
+
+func TestGetWorkloadStatus_DaemonSet_ReplicaFailure(t *testing.T) {
+	kube := k8sfake.NewSimpleClientset(&appsv1.DaemonSet{
+		ObjectMeta: metav1.ObjectMeta{Name: "agent", Namespace: "monitoring"},
+		Status: appsv1.DaemonSetStatus{
+			DesiredNumberScheduled: 3,
+			NumberReady:            2,
+			NumberAvailable:        2,
+			UpdatedNumberScheduled: 2,
+			Conditions: []appsv1.DaemonSetCondition{
+				{Type: "ReplicaFailure", Status: "True", Reason: "FailedCreate", Message: "pod quota exceeded"},
+			},
+		},
+	})
+	env := runGetWorkloadStatus(t, kube, "DaemonSet", "monitoring", "agent")
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.Contains(t, env.Summary, "conditions=1")
+	assert.Contains(t, env.Summary, "unhealthy=1")
+	conds := conditionsFromEnvelope(t, env)
+	assert.Equal(t, "ReplicaFailure", conds[0]["type"])
+	assert.Equal(t, "True", conds[0]["status"])
+}
+
+func TestGetWorkloadStatus_Deployment_LastTransitionTime_Formatted(t *testing.T) {
+	desired := int32(1)
+	ts := time.Date(2026, 1, 15, 10, 30, 0, 0, time.UTC)
+	kube := k8sfake.NewSimpleClientset(&appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default"},
+		Spec:       appsv1.DeploymentSpec{Replicas: &desired},
+		Status: appsv1.DeploymentStatus{
+			ReadyReplicas: 1,
+			Conditions: []appsv1.DeploymentCondition{
+				{Type: appsv1.DeploymentAvailable, Status: "True", LastTransitionTime: metav1.NewTime(ts)},
+			},
+		},
+	})
+	env := runGetWorkloadStatus(t, kube, "Deployment", "default", "web")
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	conds := conditionsFromEnvelope(t, env)
+	assert.Equal(t, "2026-01-15T10:30:00Z", conds[0]["last_transition_time"])
+}
+
+func TestGetWorkloadStatus_UnknownConditionStatus(t *testing.T) {
+	desired := int32(2)
+	kube := k8sfake.NewSimpleClientset(&appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default"},
+		Spec:       appsv1.DeploymentSpec{Replicas: &desired},
+		Status: appsv1.DeploymentStatus{
+			ReadyReplicas: 1,
+			Conditions: []appsv1.DeploymentCondition{
+				{Type: appsv1.DeploymentProgressing, Status: "Unknown", Reason: "Progressing"},
+			},
+		},
+	})
+	env := runGetWorkloadStatus(t, kube, "Deployment", "default", "web")
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.Contains(t, env.Summary, "unhealthy=1")
+}
+
+func TestGetWorkloadStatus_NoConditions(t *testing.T) {
+	desired := int32(1)
+	kube := k8sfake.NewSimpleClientset(&appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: "minimal", Namespace: "default"},
+		Spec:       appsv1.DeploymentSpec{Replicas: &desired},
+		Status:     appsv1.DeploymentStatus{ReadyReplicas: 1},
+	})
+	env := runGetWorkloadStatus(t, kube, "Deployment", "default", "minimal")
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.Contains(t, env.Summary, "conditions=0")
+	var data map[string]any
+	require.NoError(t, json.Unmarshal(env.Data, &data))
+	_, hasConditions := data["conditions"]
+	assert.False(t, hasConditions, "conditions key should be omitted when empty")
 }
 
 // ─── k8s_top_nodes ────────────────────────────────────────────────────────────
