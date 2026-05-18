@@ -77,7 +77,7 @@ func nodeConditions(n *corev1.Node) ([]nodeCondition, bool) {
 			Type:    string(c.Type),
 			Status:  string(c.Status),
 			Reason:  c.Reason,
-			Message: c.Message,
+			Message: tools.ScrubRedact(c.Message),
 		})
 		if c.Type == corev1.NodeReady && c.Status == corev1.ConditionTrue {
 			ready = true
@@ -301,6 +301,9 @@ func (GetNodeEventsTool) Execute(ctx context.Context, args any, deps tools.Deps)
 		return tools.TryMapKubeError(err)
 	}
 	entries := coreEventsToEntries(coreList.Items, a.Limit)
+	for i := range entries {
+		entries[i].Note = tools.ScrubRedact(entries[i].Note)
+	}
 	data, truncated := tools.TruncateForModel(entries, deps.Limits.MaxToolBytes)
 	sum := fmt.Sprintf("%d warning event(s) for node %s", len(entries), a.Name)
 	if truncated {

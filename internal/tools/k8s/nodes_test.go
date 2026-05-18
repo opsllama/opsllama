@@ -17,6 +17,8 @@ package k8s_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -25,7 +27,9 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/devops-thiago/opsllama/internal/tools"
 	k8stools "github.com/devops-thiago/opsllama/internal/tools/k8s"
@@ -69,6 +73,28 @@ func makePressureNode(name string) *corev1.Node {
 			NodeInfo: corev1.NodeSystemInfo{KubeletVersion: "v1.29.0"},
 		},
 	}
+}
+
+func makeDepsTiny(kube *fake.Clientset) tools.Deps {
+	d := makeDeps(kube)
+	d.Limits.MaxToolBytes = 10
+	return d
+}
+
+// filterEventsByFieldSelector simulates server-side field filtering for the
+// core/v1 Events list, which the fake client does not enforce.
+func filterEventsByFieldSelector(action k8stesting.Action, all []*corev1.Event) (bool, runtime.Object, error) {
+	la := action.(k8stesting.ListAction)
+	sel := la.GetListRestrictions().Fields.String()
+	var items []corev1.Event
+	for _, ev := range all {
+		nameMatch := strings.Contains(sel, "involvedObject.name="+ev.InvolvedObject.Name)
+		typeMatch := !strings.Contains(sel, "type=") || strings.Contains(sel, "type="+ev.Type)
+		if nameMatch && typeMatch {
+			items = append(items, *ev)
+		}
+	}
+	return true, &corev1.EventList{Items: items}, nil
 }
 
 // ─── k8s_list_nodes ──────────────────────────────────────────────────────────
@@ -126,10 +152,62 @@ func TestListNodes_PressureNode(t *testing.T) {
 	assert.Equal(t, "True", memPressure["status"])
 }
 
+func TestListNodes_NodeWithTaints(t *testing.T) {
+	node := makeReadyNode("node-1")
+	node.Spec.Taints = []corev1.Taint{
+		{Key: "node-role.kubernetes.io/control-plane", Effect: corev1.TaintEffectNoSchedule},
+	}
+	kube := fake.NewSimpleClientset(node)
+	tool := k8stools.ListNodesTool{}
+	args, _ := tool.Validate([]byte(`{}`))
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+
+	var entries []map[string]any
+	require.NoError(t, json.Unmarshal(env.Data, &entries))
+	require.Len(t, entries, 1)
+	taints := entries[0]["taints"].([]any)
+	require.Len(t, taints, 1)
+	taint := taints[0].(map[string]any)
+	assert.Equal(t, "node-role.kubernetes.io/control-plane", taint["key"])
+	assert.Equal(t, "NoSchedule", taint["effect"])
+}
+
 func TestListNodes_Validate_NoArgs(t *testing.T) {
 	tool := k8stools.ListNodesTool{}
 	_, failEnv := tool.Validate([]byte(`{}`))
 	assert.Nil(t, failEnv)
+}
+
+func TestListNodes_Validate_InvalidJSON(t *testing.T) {
+	tool := k8stools.ListNodesTool{}
+	_, failEnv := tool.Validate([]byte(`not json`))
+	require.NotNil(t, failEnv)
+	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+}
+
+func TestListNodes_Execute_KubeError(t *testing.T) {
+	kube := fake.NewSimpleClientset()
+	kube.PrependReactor("list", "nodes", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("server error")
+	})
+	tool := k8stools.ListNodesTool{}
+	args, _ := tool.Validate([]byte(`{}`))
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+}
+
+func TestListNodes_Execute_Truncated(t *testing.T) {
+	kube := fake.NewSimpleClientset(makeReadyNode("node-1"), makeReadyNode("node-2"))
+	tool := k8stools.ListNodesTool{}
+	args, _ := tool.Validate([]byte(`{}`))
+	env, err := tool.Execute(context.Background(), args, makeDepsTiny(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.True(t, env.Truncated)
+	assert.Contains(t, env.Summary, "(truncated)")
 }
 
 // ─── k8s_describe_node ───────────────────────────────────────────────────────
@@ -164,6 +242,17 @@ func TestDescribeNode_NotFound(t *testing.T) {
 	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
 }
 
+func TestDescribeNode_Execute_Truncated(t *testing.T) {
+	kube := fake.NewSimpleClientset(makeReadyNode("node-1"))
+	tool := k8stools.DescribeNodeTool{}
+	args, _ := tool.Validate([]byte(`{"name":"node-1"}`))
+	env, err := tool.Execute(context.Background(), args, makeDepsTiny(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.True(t, env.Truncated)
+	assert.Contains(t, env.Summary, "(truncated)")
+}
+
 func TestDescribeNode_Validate_MissingName(t *testing.T) {
 	tool := k8stools.DescribeNodeTool{}
 	_, failEnv := tool.Validate([]byte(`{}`))
@@ -174,6 +263,13 @@ func TestDescribeNode_Validate_MissingName(t *testing.T) {
 func TestDescribeNode_Validate_InvalidName(t *testing.T) {
 	tool := k8stools.DescribeNodeTool{}
 	_, failEnv := tool.Validate([]byte(`{"name":"INVALID_NODE!"}`))
+	require.NotNil(t, failEnv)
+	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+}
+
+func TestDescribeNode_Validate_InvalidJSON(t *testing.T) {
+	tool := k8stools.DescribeNodeTool{}
+	_, failEnv := tool.Validate([]byte(`not json`))
 	require.NotNil(t, failEnv)
 	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 }
@@ -192,26 +288,79 @@ func TestGetNodeEvents_Empty(t *testing.T) {
 	assert.Contains(t, env.Summary, "node-1")
 }
 
-func TestGetNodeEvents_HasWarning(t *testing.T) {
-	ev := &corev1.Event{
-		ObjectMeta:     metav1.ObjectMeta{Name: "ev1", Namespace: ""},
+func TestGetNodeEvents_FiltersToMatchingNode(t *testing.T) {
+	matchingWarning := &corev1.Event{
+		ObjectMeta:     metav1.ObjectMeta{Name: "ev-warn-node1"},
 		InvolvedObject: corev1.ObjectReference{Kind: "Node", Name: "node-1"},
 		Reason:         "NodeNotReady",
 		Message:        "node is not ready",
 		Type:           "Warning",
 		Count:          3,
 	}
-	kube := fake.NewSimpleClientset(ev)
+	normalEvent := &corev1.Event{
+		ObjectMeta:     metav1.ObjectMeta{Name: "ev-normal-node1"},
+		InvolvedObject: corev1.ObjectReference{Kind: "Node", Name: "node-1"},
+		Reason:         "Starting",
+		Message:        "kubelet started",
+		Type:           "Normal",
+		Count:          1,
+	}
+	otherNodeWarning := &corev1.Event{
+		ObjectMeta:     metav1.ObjectMeta{Name: "ev-warn-node2"},
+		InvolvedObject: corev1.ObjectReference{Kind: "Node", Name: "node-2"},
+		Reason:         "NodeNotReady",
+		Message:        "other node not ready",
+		Type:           "Warning",
+		Count:          1,
+	}
+	all := []*corev1.Event{matchingWarning, normalEvent, otherNodeWarning}
+	kube := fake.NewSimpleClientset(matchingWarning, normalEvent, otherNodeWarning)
+	kube.PrependReactor("list", "events", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		return filterEventsByFieldSelector(action, all)
+	})
+
 	tool := k8stools.GetNodeEventsTool{}
 	args, _ := tool.Validate([]byte(`{"name":"node-1"}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.Contains(t, env.Summary, "1 warning event(s)")
 
 	var entries []map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &entries))
 	require.Len(t, entries, 1)
 	assert.Equal(t, "NodeNotReady", entries[0]["reason"])
+}
+
+func TestGetNodeEvents_Execute_KubeError(t *testing.T) {
+	kube := fake.NewSimpleClientset()
+	kube.PrependReactor("list", "events", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("server error")
+	})
+	tool := k8stools.GetNodeEventsTool{}
+	args, _ := tool.Validate([]byte(`{"name":"node-1"}`))
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+}
+
+func TestGetNodeEvents_Execute_Truncated(t *testing.T) {
+	ev := &corev1.Event{
+		ObjectMeta:     metav1.ObjectMeta{Name: "ev1"},
+		InvolvedObject: corev1.ObjectReference{Kind: "Node", Name: "node-1"},
+		Reason:         "NodeNotReady",
+		Message:        "node is not ready",
+		Type:           "Warning",
+		Count:          1,
+	}
+	kube := fake.NewSimpleClientset(ev)
+	tool := k8stools.GetNodeEventsTool{}
+	args, _ := tool.Validate([]byte(`{"name":"node-1"}`))
+	env, err := tool.Execute(context.Background(), args, makeDepsTiny(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.True(t, env.Truncated)
+	assert.Contains(t, env.Summary, "(truncated)")
 }
 
 func TestGetNodeEvents_Validate_MissingName(t *testing.T) {
@@ -221,10 +370,30 @@ func TestGetNodeEvents_Validate_MissingName(t *testing.T) {
 	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 }
 
+func TestGetNodeEvents_Validate_InvalidName(t *testing.T) {
+	tool := k8stools.GetNodeEventsTool{}
+	_, failEnv := tool.Validate([]byte(`{"name":"INVALID!"}`))
+	require.NotNil(t, failEnv)
+	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+}
+
+func TestGetNodeEvents_Validate_InvalidJSON(t *testing.T) {
+	tool := k8stools.GetNodeEventsTool{}
+	_, failEnv := tool.Validate([]byte(`not json`))
+	require.NotNil(t, failEnv)
+	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+}
+
 func TestGetNodeEvents_Validate_DefaultLimit(t *testing.T) {
 	tool := k8stools.GetNodeEventsTool{}
 	args, failEnv := tool.Validate([]byte(`{"name":"node-1"}`))
 	require.Nil(t, failEnv)
-	// Validate that it succeeds — the default limit is applied internally
-	assert.NotNil(t, args)
+	assert.Equal(t, 30, args.(k8stools.GetNodeEventsArgs).Limit)
+}
+
+func TestGetNodeEvents_Validate_OverLimitClamped(t *testing.T) {
+	tool := k8stools.GetNodeEventsTool{}
+	args, failEnv := tool.Validate([]byte(`{"name":"node-1","limit":999}`))
+	require.Nil(t, failEnv)
+	assert.Equal(t, 200, args.(k8stools.GetNodeEventsArgs).Limit)
 }
