@@ -114,17 +114,6 @@ func TestRolloutUndo_Deployment_SpecificRevision(t *testing.T) {
 	dep := &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{Name: "api", Namespace: "default", UID: "dep-uid-2"},
 	}
-	for i, rev := range []string{"1", "2", "3"} {
-		rs := &appsv1.ReplicaSet{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      fmt.Sprintf("api-rs%d", i),
-				Namespace: "default",
-				Annotations: map[string]string{"deployment.kubernetes.io/revision": rev},
-				OwnerReferences: []metav1.OwnerReference{{UID: "dep-uid-2"}},
-			},
-		}
-		_ = rs
-	}
 	rs1 := &appsv1.ReplicaSet{
 		ObjectMeta: metav1.ObjectMeta{
 			Name: "api-rs1", Namespace: "default",
