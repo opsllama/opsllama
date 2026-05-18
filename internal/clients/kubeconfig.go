@@ -20,7 +20,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"strings"
 
@@ -174,7 +173,7 @@ func normalizeKubePath(path string) string {
 		return path
 	}
 	if len(segs) <= prefix {
-		return path
+		return "/" + strings.Join(segs, "/")
 	}
 	rest := segs[prefix:]
 	// Skip known non-resource verb prefixes (e.g. "watch" in /api/v1/watch/...).
@@ -182,7 +181,7 @@ func normalizeKubePath(path string) string {
 		rest = rest[1:]
 	}
 	if len(rest) == 0 {
-		return path
+		return "/" + strings.Join(segs, "/")
 	}
 	if rest[0] == "namespaces" && len(rest) > 1 {
 		rest[1] = "{namespace}"
@@ -206,11 +205,7 @@ type kubeTracingTransport struct {
 
 func (t *kubeTracingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	safePath := normalizeKubePath(req.URL.Path)
-	host := req.URL.Hostname()
-	if p := req.URL.Port(); p != "" {
-		host = net.JoinHostPort(host, p)
-	}
-	safeURL := req.URL.Scheme + "://" + host + safePath
+	safeURL := req.URL.Scheme + "://" + req.URL.Host + safePath
 	ctx, span := otel.Tracer("opsllama/clients").Start(req.Context(), req.Method+" "+safePath,
 		trace.WithSpanKind(trace.SpanKindClient),
 		trace.WithAttributes(

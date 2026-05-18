@@ -21,6 +21,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -103,7 +104,10 @@ func TestNormalizeKubePath(t *testing.T) {
 		// watch-prefixed paths
 		{"/api/v1/watch/namespaces/prod/pods/my-pod", "/api/v1/watch/namespaces/{namespace}/pods/{name}"},
 		{"/apis/apps/v1/watch/namespaces/prod/deployments/frontend", "/apis/apps/v1/watch/namespaces/{namespace}/deployments/{name}"},
-		// trailing slash is trimmed before processing — must not produce a spurious {name} segment
+		// prefix-only paths with trailing slash — trailing slash must be stripped
+		{"/api/v1/", "/api/v1"},
+		{"/apis/apps/v1/", "/apis/apps/v1"},
+		// trailing slash on list URL — must not produce a spurious {name} segment
 		{"/api/v1/namespaces/default/pods/", "/api/v1/namespaces/{namespace}/pods"},
 		// non-API paths
 		{"/healthz", "/healthz"},
@@ -197,6 +201,26 @@ func TestKubeTracingTransport_SetsErrorStatusOnTransportFailure(t *testing.T) {
 	spans := exp.GetSpans()
 	require.Len(t, spans, 1)
 	assert.Equal(t, codes.Error, spans[0].Status.Code)
+}
+
+func TestKubeTracingTransport_IPv6HostInUrlFull(t *testing.T) {
+	exp, tr := newTracingTransport(t)
+	// url.full is set from req.URL.Host before the actual transport call, so we
+	// can use a stub transport to avoid needing a real IPv6 listener.
+	tr.inner = responseTransport{body: io.NopCloser(strings.NewReader(""))}
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet,
+		"https://[::1]:6443/api/v1/pods", nil)
+	require.NoError(t, err)
+
+	resp, err := tr.RoundTrip(req)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+
+	spans := exp.GetSpans()
+	require.Len(t, spans, 1)
+	urlFull := spanAttrs(spans[0])["url.full"]
+	assert.Contains(t, urlFull, "[::1]:6443", "url.full must preserve bracketed IPv6 host and port")
 }
 
 func TestKubeTracingTransport_InjectsTraceparentHeader(t *testing.T) {
