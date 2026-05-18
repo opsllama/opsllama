@@ -331,6 +331,13 @@ func TestCheckEndpoints_InvalidServiceName(t *testing.T) {
 	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 }
 
+func TestCheckEndpoints_InvalidNamespace(t *testing.T) {
+	tool := k8stools.CheckEndpointsTool{}
+	_, failEnv := tool.Validate([]byte(`{"namespace":"INVALID_NS"}`))
+	require.NotNil(t, failEnv)
+	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+}
+
 func TestCheckEndpoints_AllNamespaces(t *testing.T) {
 	kube := fake.NewSimpleClientset(makeEndpointSlice("svc-a-slice", "svc-a", "ns-a", 0, 0))
 	tool := k8stools.CheckEndpointsTool{}
