@@ -295,6 +295,12 @@ func TestCheckEndpoints_SpecificService(t *testing.T) {
 	require.NoError(t, json.Unmarshal(env.Data, &entry))
 	assert.Equal(t, float64(3), entry["ready_addresses"])
 	assert.Equal(t, float64(1), entry["not_ready_addresses"])
+	readyIPs, ok := entry["ready_ips"].([]any)
+	require.True(t, ok, "ready_ips must be present in specific-service response")
+	assert.Len(t, readyIPs, 3)
+	notReadyIPs, ok := entry["not_ready_ips"].([]any)
+	require.True(t, ok, "not_ready_ips must be present in specific-service response")
+	assert.Len(t, notReadyIPs, 1)
 }
 
 func TestCheckEndpoints_ServiceNotFound(t *testing.T) {
@@ -334,4 +340,134 @@ func TestCheckEndpoints_AllNamespaces(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeOK, env.Outcome)
 	assert.Contains(t, env.Summary, "1 service(s) with zero ready endpoints")
+}
+
+// ─── metadata ────────────────────────────────────────────────────────────────
+
+func TestGetResourceQuotasTool_Metadata(t *testing.T) {
+	tool := k8stools.GetResourceQuotasTool{}
+	assert.Equal(t, "k8s_get_resource_quotas", tool.Name())
+	assert.NotEmpty(t, tool.Description())
+	assert.True(t, json.Valid(tool.Schema()))
+}
+
+func TestListPendingPVCsTool_Metadata(t *testing.T) {
+	tool := k8stools.ListPendingPVCsTool{}
+	assert.Equal(t, "k8s_list_pending_pvcs", tool.Name())
+	assert.NotEmpty(t, tool.Description())
+	assert.True(t, json.Valid(tool.Schema()))
+}
+
+func TestCheckEndpointsTool_Metadata(t *testing.T) {
+	tool := k8stools.CheckEndpointsTool{}
+	assert.Equal(t, "k8s_check_endpoints", tool.Name())
+	assert.NotEmpty(t, tool.Description())
+	assert.True(t, json.Valid(tool.Schema()))
+}
+
+// ─── invalid JSON ─────────────────────────────────────────────────────────────
+
+func TestGetResourceQuotas_InvalidJSON(t *testing.T) {
+	tool := k8stools.GetResourceQuotasTool{}
+	_, failEnv := tool.Validate([]byte(`{not-json`))
+	require.NotNil(t, failEnv)
+	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+}
+
+func TestListPendingPVCs_InvalidJSON(t *testing.T) {
+	tool := k8stools.ListPendingPVCsTool{}
+	_, failEnv := tool.Validate([]byte(`{not-json`))
+	require.NotNil(t, failEnv)
+	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+}
+
+func TestCheckEndpoints_InvalidJSON(t *testing.T) {
+	tool := k8stools.CheckEndpointsTool{}
+	_, failEnv := tool.Validate([]byte(`{not-json`))
+	require.NotNil(t, failEnv)
+	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+}
+
+// ─── truncation ───────────────────────────────────────────────────────────────
+
+func makeDepsWithLimit(kube *fake.Clientset, maxBytes int) tools.Deps {
+	return tools.Deps{
+		Kube:   kube,
+		Limits: tools.Limits{MaxToolBytes: maxBytes, MaxLogBytes: 256 * 1024, MaxItems: 100},
+		Clock:  tools.RealClocker{},
+	}
+}
+
+func TestGetResourceQuotas_Truncated(t *testing.T) {
+	quota := &corev1.ResourceQuota{
+		ObjectMeta: metav1.ObjectMeta{Name: "compute-quota", Namespace: "default"},
+		Status: corev1.ResourceQuotaStatus{
+			Hard: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("4")},
+			Used: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1")},
+		},
+	}
+	kube := fake.NewSimpleClientset(quota)
+	tool := k8stools.GetResourceQuotasTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
+	env, err := tool.Execute(context.Background(), args, makeDepsWithLimit(kube, 1))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.True(t, env.Truncated)
+	assert.Contains(t, env.Summary, "truncated")
+}
+
+func TestListPendingPVCs_Truncated(t *testing.T) {
+	pvc := &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{Name: "pvc-pending", Namespace: "default"},
+		Status:     corev1.PersistentVolumeClaimStatus{Phase: corev1.ClaimPending},
+	}
+	kube := fake.NewSimpleClientset(pvc)
+	tool := k8stools.ListPendingPVCsTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
+	env, err := tool.Execute(context.Background(), args, makeDepsWithLimit(kube, 1))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.True(t, env.Truncated)
+	assert.Contains(t, env.Summary, "truncated")
+}
+
+func TestCheckEndpoints_TruncatedList(t *testing.T) {
+	kube := fake.NewSimpleClientset(makeEndpointSlice("svc-bad-slice", "svc-bad", "default", 0, 1))
+	tool := k8stools.CheckEndpointsTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
+	env, err := tool.Execute(context.Background(), args, makeDepsWithLimit(kube, 1))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.True(t, env.Truncated)
+	assert.Contains(t, env.Summary, "truncated")
+}
+
+// ─── groupByService fallback ─────────────────────────────────────────────────
+
+func TestCheckEndpoints_NoLabelFallback(t *testing.T) {
+	sl := &discoveryv1.EndpointSlice{
+		ObjectMeta:  metav1.ObjectMeta{Name: "orphan-slice", Namespace: "default"},
+		AddressType: discoveryv1.AddressTypeIPv4,
+	}
+	kube := fake.NewSimpleClientset(sl)
+	tool := k8stools.CheckEndpointsTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.Contains(t, env.Summary, "1 service(s) with zero ready endpoints")
+}
+
+// ─── RBAC denied specific service ────────────────────────────────────────────
+
+func TestCheckEndpoints_RBACDeniedSpecificService(t *testing.T) {
+	kube := fake.NewSimpleClientset()
+	kube.PrependReactor("list", "endpointslices", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, k8serrors.NewForbidden(schema.GroupResource{Resource: "endpointslices"}, "", errors.New("access denied"))
+	})
+	tool := k8stools.CheckEndpointsTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default","service":"my-svc"}`))
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeBlocked, env.Outcome)
 }

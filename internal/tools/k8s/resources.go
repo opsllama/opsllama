@@ -52,7 +52,7 @@ func (GetResourceQuotasTool) Schema() json.RawMessage {
 		"type":"object",
 		"additionalProperties":false,
 		"properties":{
-			"namespace":{"type":"string","maxLength":63,"pattern":"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$","description":"Namespace to inspect. Omit or leave empty for all namespaces."}
+			"namespace":{"type":"string","maxLength":63,"pattern":"^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$","description":"Namespace to inspect. Omit or leave empty for all namespaces."}
 		}
 	}`)
 }
@@ -144,7 +144,7 @@ func (ListPendingPVCsTool) Schema() json.RawMessage {
 		"type":"object",
 		"additionalProperties":false,
 		"properties":{
-			"namespace":{"type":"string","maxLength":63,"pattern":"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$","description":"Namespace to inspect. Omit or leave empty for all namespaces."}
+			"namespace":{"type":"string","maxLength":63,"pattern":"^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$","description":"Namespace to inspect. Omit or leave empty for all namespaces."}
 		}
 	}`)
 }
@@ -233,7 +233,7 @@ func (CheckEndpointsTool) Schema() json.RawMessage {
 		"type":"object",
 		"additionalProperties":false,
 		"properties":{
-			"namespace":{"type":"string","maxLength":63,"pattern":"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$","description":"Namespace to inspect. Omit or leave empty for all namespaces."},
+			"namespace":{"type":"string","maxLength":63,"pattern":"^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$","description":"Namespace to inspect. Omit or leave empty for all namespaces."},
 			"service":{"type":"string","minLength":1,"maxLength":63,"pattern":"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$","description":"Service name. If provided, returns full endpoint detail for that service only."}
 		}
 	}`)
@@ -259,6 +259,8 @@ type endpointEntry struct {
 	Namespace         string   `json:"namespace"`
 	ReadyAddresses    int      `json:"ready_addresses"`
 	NotReadyAddresses int      `json:"not_ready_addresses"`
+	ReadyIPs          []string `json:"ready_ips,omitempty"`
+	NotReadyIPs       []string `json:"not_ready_ips,omitempty"`
 	Ports             []string `json:"ports,omitempty"`
 }
 
@@ -281,8 +283,10 @@ func summariseEndpoints(serviceName, namespace string, group []discoveryv1.Endpo
 		for _, ep := range sl.Endpoints {
 			if ep.Conditions.Ready == nil || *ep.Conditions.Ready {
 				e.ReadyAddresses += len(ep.Addresses)
+				e.ReadyIPs = append(e.ReadyIPs, ep.Addresses...)
 			} else {
 				e.NotReadyAddresses += len(ep.Addresses)
+				e.NotReadyIPs = append(e.NotReadyIPs, ep.Addresses...)
 			}
 		}
 		for _, p := range sl.Ports {
