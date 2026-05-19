@@ -226,6 +226,7 @@ func buildToolRegistry(cfg *config.Config, logger *slog.Logger) *tools.Registry 
 	reg := tools.NewRegistry()
 	registry.RegisterStandard(reg, registry.StandardOptions{
 		EnableRolloutRestart: cfg.EnableRolloutRestart,
+		EnableRolloutUndo:    cfg.EnableRolloutUndo,
 		EnableArgoCD:         cfg.EnableArgoCD,
 		EnableFlux:           cfg.EnableFlux,
 	})
@@ -233,7 +234,6 @@ func buildToolRegistry(cfg *config.Config, logger *slog.Logger) *tools.Registry 
 		logger.Info("rollout-restart capability enabled")
 	}
 	if cfg.EnableRolloutUndo {
-		reg.Register(k8stools.RolloutUndoTool{})
 		logger.Info("rollout-undo capability enabled")
 	}
 	if cfg.EnableArgoCD {

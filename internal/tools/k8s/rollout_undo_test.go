@@ -143,11 +143,13 @@ func TestRolloutUndo_Execute_ContextCanceled(t *testing.T) {
 func TestRolloutUndo_Deployment_Success(t *testing.T) {
 	dep := &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default", UID: "dep-uid-1"},
+		Spec:       appsv1.DeploymentSpec{Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "web"}}},
 	}
 	rs1 := &appsv1.ReplicaSet{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:            "web-old",
 			Namespace:       "default",
+			Labels:          map[string]string{"app": "web"},
 			Annotations:     map[string]string{"deployment.kubernetes.io/revision": "1"},
 			OwnerReferences: []metav1.OwnerReference{{UID: "dep-uid-1"}},
 		},
@@ -159,6 +161,7 @@ func TestRolloutUndo_Deployment_Success(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{
 			Name:            "web-new",
 			Namespace:       "default",
+			Labels:          map[string]string{"app": "web"},
 			Annotations:     map[string]string{"deployment.kubernetes.io/revision": "2"},
 			OwnerReferences: []metav1.OwnerReference{{UID: "dep-uid-1"}},
 		},
@@ -218,11 +221,13 @@ func TestRolloutUndo_Deployment_WithSelector(t *testing.T) {
 func TestRolloutUndo_Deployment_SpecificRevision(t *testing.T) {
 	dep := &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{Name: "api", Namespace: "default", UID: "dep-uid-2"},
+		Spec:       appsv1.DeploymentSpec{Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "api"}}},
 	}
 	rs1 := &appsv1.ReplicaSet{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:            "api-rs1",
 			Namespace:       "default",
+			Labels:          map[string]string{"app": "api"},
 			Annotations:     map[string]string{"deployment.kubernetes.io/revision": "1"},
 			OwnerReferences: []metav1.OwnerReference{{UID: "dep-uid-2"}},
 		},
@@ -231,6 +236,7 @@ func TestRolloutUndo_Deployment_SpecificRevision(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{
 			Name:            "api-rs3",
 			Namespace:       "default",
+			Labels:          map[string]string{"app": "api"},
 			Annotations:     map[string]string{"deployment.kubernetes.io/revision": "3"},
 			OwnerReferences: []metav1.OwnerReference{{UID: "dep-uid-2"}},
 		},
@@ -250,11 +256,13 @@ func TestRolloutUndo_Deployment_SpecificRevision(t *testing.T) {
 func TestRolloutUndo_Deployment_SpecificRevisionNotFound(t *testing.T) {
 	dep := &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{Name: "api", Namespace: "default", UID: "dep-uid-rev-miss"},
+		Spec:       appsv1.DeploymentSpec{Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "api"}}},
 	}
 	rs1 := &appsv1.ReplicaSet{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:            "api-rs1",
 			Namespace:       "default",
+			Labels:          map[string]string{"app": "api"},
 			Annotations:     map[string]string{"deployment.kubernetes.io/revision": "1"},
 			OwnerReferences: []metav1.OwnerReference{{UID: "dep-uid-rev-miss"}},
 		},
@@ -283,11 +291,13 @@ func TestRolloutUndo_Deployment_NotFound(t *testing.T) {
 func TestRolloutUndo_Deployment_NoHistory(t *testing.T) {
 	dep := &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default", UID: "dep-uid-3"},
+		Spec:       appsv1.DeploymentSpec{Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "web"}}},
 	}
 	rs := &appsv1.ReplicaSet{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:            "web-only",
 			Namespace:       "default",
+			Labels:          map[string]string{"app": "web"},
 			Annotations:     map[string]string{"deployment.kubernetes.io/revision": "1"},
 			OwnerReferences: []metav1.OwnerReference{{UID: "dep-uid-3"}},
 		},
@@ -306,11 +316,13 @@ func TestRolloutUndo_Deployment_NoHistory(t *testing.T) {
 func TestRolloutUndo_Deployment_RBACDenied(t *testing.T) {
 	dep := &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default", UID: "dep-uid-4"},
+		Spec:       appsv1.DeploymentSpec{Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "web"}}},
 	}
 	rs1 := &appsv1.ReplicaSet{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:            "web-rs1",
 			Namespace:       "default",
+			Labels:          map[string]string{"app": "web"},
 			Annotations:     map[string]string{"deployment.kubernetes.io/revision": "1"},
 			OwnerReferences: []metav1.OwnerReference{{UID: "dep-uid-4"}},
 		},
@@ -319,6 +331,7 @@ func TestRolloutUndo_Deployment_RBACDenied(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{
 			Name:            "web-rs2",
 			Namespace:       "default",
+			Labels:          map[string]string{"app": "web"},
 			Annotations:     map[string]string{"deployment.kubernetes.io/revision": "2"},
 			OwnerReferences: []metav1.OwnerReference{{UID: "dep-uid-4"}},
 		},
@@ -349,19 +362,24 @@ func TestRolloutUndo_ControllerRevision_Success(t *testing.T) {
 	tests := []struct {
 		name        string
 		workload    runtime.Object
+		label       string
 		validateArg string
 	}{
 		{
-			name: "StatefulSet",
+			name:  "StatefulSet",
+			label: "db",
 			workload: &appsv1.StatefulSet{
 				ObjectMeta: metav1.ObjectMeta{Name: "db", Namespace: "default", UID: uid},
+				Spec:       appsv1.StatefulSetSpec{Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "db"}}},
 			},
 			validateArg: `{"namespace":"default","kind":"StatefulSet","name":"db"}`,
 		},
 		{
-			name: "DaemonSet",
+			name:  "DaemonSet",
+			label: "agent",
 			workload: &appsv1.DaemonSet{
 				ObjectMeta: metav1.ObjectMeta{Name: "agent", Namespace: "default", UID: uid},
+				Spec:       appsv1.DaemonSetSpec{Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "agent"}}},
 			},
 			validateArg: `{"namespace":"default","kind":"DaemonSet","name":"agent"}`,
 		},
@@ -370,7 +388,9 @@ func TestRolloutUndo_ControllerRevision_Success(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			cr1 := makeCR(uid, "wl-cr1", 1, crData(t, prevTemplate))
+			cr1.Labels = map[string]string{"app": tc.label}
 			cr2 := makeCR(uid, "wl-cr2", 2, crData(t, corev1.PodTemplateSpec{}))
+			cr2.Labels = map[string]string{"app": tc.label}
 
 			kube := k8sfake.NewSimpleClientset(tc.workload, cr1, cr2)
 			tool := k8stools.RolloutUndoTool{}
@@ -432,12 +452,15 @@ func TestRolloutUndo_ControllerRevision_SpecificRevision(t *testing.T) {
 	uid := k8stypes.UID("sts-uid-specrev")
 	sts := &appsv1.StatefulSet{
 		ObjectMeta: metav1.ObjectMeta{Name: "db", Namespace: "default", UID: uid},
+		Spec:       appsv1.StatefulSetSpec{Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "db"}}},
 	}
 	prevTemplate := corev1.PodTemplateSpec{
 		Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "db", Image: "postgres:13"}}},
 	}
 	cr1 := makeCR(uid, "db-cr1", 1, crData(t, prevTemplate))
+	cr1.Labels = map[string]string{"app": "db"}
 	cr3 := makeCR(uid, "db-cr3", 3, crData(t, corev1.PodTemplateSpec{}))
+	cr3.Labels = map[string]string{"app": "db"}
 
 	kube := k8sfake.NewSimpleClientset(sts, cr1, cr3)
 	tool := k8stools.RolloutUndoTool{}
@@ -457,27 +480,40 @@ func TestRolloutUndo_ControllerRevision_ErrorCases(t *testing.T) {
 	tests := []struct {
 		name        string
 		workload    runtime.Object
+		label       string
 		crs         []*appsv1.ControllerRevision
 		validateArg string
 		wantSummary string
 	}{
 		{
-			name:        "no_history",
-			workload:    &appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Name: "agent", Namespace: "default", UID: "ds-uid-nohist"}},
+			name:  "no_history",
+			label: "agent",
+			workload: &appsv1.DaemonSet{
+				ObjectMeta: metav1.ObjectMeta{Name: "agent", Namespace: "default", UID: "ds-uid-nohist"},
+				Spec:       appsv1.DaemonSetSpec{Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "agent"}}},
+			},
 			crs:         []*appsv1.ControllerRevision{makeCR("ds-uid-nohist", "agent-cr1", 1, validData)},
 			validateArg: `{"namespace":"default","kind":"DaemonSet","name":"agent"}`,
 			wantSummary: "no previous revision",
 		},
 		{
-			name:        "revision_not_found",
-			workload:    &appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Name: "agent", Namespace: "default", UID: "ds-uid-revmiss"}},
+			name:  "revision_not_found",
+			label: "agent",
+			workload: &appsv1.DaemonSet{
+				ObjectMeta: metav1.ObjectMeta{Name: "agent", Namespace: "default", UID: "ds-uid-revmiss"},
+				Spec:       appsv1.DaemonSetSpec{Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "agent"}}},
+			},
 			crs:         []*appsv1.ControllerRevision{makeCR("ds-uid-revmiss", "agent-cr1", 1, validData)},
 			validateArg: `{"namespace":"default","kind":"DaemonSet","name":"agent","revision":5}`,
 			wantSummary: "revision 5 not found",
 		},
 		{
-			name:     "bad_cr_data",
-			workload: &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: "db", Namespace: "default", UID: "sts-uid-baddata"}},
+			name:  "bad_cr_data",
+			label: "db",
+			workload: &appsv1.StatefulSet{
+				ObjectMeta: metav1.ObjectMeta{Name: "db", Namespace: "default", UID: "sts-uid-baddata"},
+				Spec:       appsv1.StatefulSetSpec{Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "db"}}},
+			},
 			crs: []*appsv1.ControllerRevision{
 				makeCR("sts-uid-baddata", "db-cr1", 1, []byte(`not json`)),
 				makeCR("sts-uid-baddata", "db-cr2", 2, validData),
@@ -486,8 +522,12 @@ func TestRolloutUndo_ControllerRevision_ErrorCases(t *testing.T) {
 			wantSummary: "failed to decode",
 		},
 		{
-			name:     "empty_template",
-			workload: &appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Name: "agent", Namespace: "default", UID: "ds-uid-emptytpl"}},
+			name:  "empty_template",
+			label: "agent",
+			workload: &appsv1.DaemonSet{
+				ObjectMeta: metav1.ObjectMeta{Name: "agent", Namespace: "default", UID: "ds-uid-emptytpl"},
+				Spec:       appsv1.DaemonSetSpec{Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "agent"}}},
+			},
 			crs: []*appsv1.ControllerRevision{
 				makeCR("ds-uid-emptytpl", "agent-cr1", 1, emptySpecData),
 				makeCR("ds-uid-emptytpl", "agent-cr2", 2, validData),
@@ -501,6 +541,7 @@ func TestRolloutUndo_ControllerRevision_ErrorCases(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			objs := []runtime.Object{tc.workload}
 			for _, cr := range tc.crs {
+				cr.Labels = map[string]string{"app": tc.label}
 				objs = append(objs, cr)
 			}
 			kube := k8sfake.NewSimpleClientset(objs...)
