@@ -28,9 +28,23 @@ import (
 	"github.com/devops-thiago/opsllama/internal/clients"
 )
 
+// isolateAWSConfig points the SDK at a minimal temp config and clears region
+// env-vars that would bleed in from the test runner's environment.
+func isolateAWSConfig(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "config")
+	require.NoError(t, os.WriteFile(cfg, []byte("[default]\n"), 0o600))
+	creds := filepath.Join(dir, "credentials")
+	require.NoError(t, os.WriteFile(creds, []byte("[default]\n"), 0o600))
+	t.Setenv("AWS_CONFIG_FILE", cfg)
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", creds)
+}
+
 // ─── NewAWSClients ────────────────────────────────────────────────────────────
 
 func TestNewAWSClients_WithRegion_Succeeds(t *testing.T) {
+	isolateAWSConfig(t)
 	// With an explicit region the config loads successfully (credentials not required for client construction).
 	c, err := clients.NewAWSClients(context.Background(), "", "us-east-1")
 	require.NoError(t, err)
@@ -38,6 +52,7 @@ func TestNewAWSClients_WithRegion_Succeeds(t *testing.T) {
 }
 
 func TestNewAWSClients_OtelMiddleware_Attached(t *testing.T) {
+	isolateAWSConfig(t)
 	// Compare against the baseline APIOptions count from a plain LoadDefaultConfig
 	// so the test is robust to otelaws adding more or fewer hooks in future versions.
 	baseCfg, err := config.LoadDefaultConfig(context.Background(), config.WithRegion("us-east-1"))
@@ -221,6 +236,7 @@ func TestNewKubeClientsFromEKS_InvalidBase64CA_ReturnsError(t *testing.T) {
 // ─── ListClusters / DescribeCluster ──────────────────────────────────────────
 
 func TestAWSClients_CanceledContext_ReturnsError(t *testing.T) {
+	isolateAWSConfig(t)
 	c, err := clients.NewAWSClients(context.Background(), "", "us-east-1")
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
