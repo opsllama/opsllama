@@ -93,8 +93,8 @@ func nodeTaints(n *corev1.Node) []nodeTaint {
 	taints := make([]nodeTaint, 0, len(n.Spec.Taints))
 	for _, t := range n.Spec.Taints {
 		taints = append(taints, nodeTaint{
-			Key:    t.Key,
-			Value:  t.Value,
+			Key:    tools.ScrubRedact(t.Key),
+			Value:  tools.ScrubRedact(t.Value),
 			Effect: string(t.Effect),
 		})
 	}
