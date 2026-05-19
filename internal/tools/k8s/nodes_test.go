@@ -428,6 +428,45 @@ func TestGetNodeEvents_SortedNewestFirst(t *testing.T) {
 	assert.Equal(t, "NewerReason", entries[0]["reason"])
 }
 
+func TestGetNodeEvents_SortsByFallbackTimestamp(t *testing.T) {
+	now := time.Now()
+	// LastTimestamp set — should sort by it.
+	withLast := &corev1.Event{
+		ObjectMeta:     metav1.ObjectMeta{Name: "ev-last", CreationTimestamp: metav1.NewTime(now.Add(-5 * time.Hour))},
+		InvolvedObject: corev1.ObjectReference{Kind: "Node", Name: "node-1"},
+		Reason:         "HasLast",
+		Type:           "Warning",
+		LastTimestamp:  metav1.NewTime(now.Add(-1 * time.Hour)),
+	}
+	// LastTimestamp zero, FirstTimestamp set — falls back to FirstTimestamp.
+	withFirst := &corev1.Event{
+		ObjectMeta:     metav1.ObjectMeta{Name: "ev-first", CreationTimestamp: metav1.NewTime(now.Add(-6 * time.Hour))},
+		InvolvedObject: corev1.ObjectReference{Kind: "Node", Name: "node-1"},
+		Reason:         "HasFirst",
+		Type:           "Warning",
+		FirstTimestamp: metav1.NewTime(now.Add(-2 * time.Hour)),
+	}
+	// Both zero — falls back to CreationTimestamp.
+	withCreation := &corev1.Event{
+		ObjectMeta:     metav1.ObjectMeta{Name: "ev-creation", CreationTimestamp: metav1.NewTime(now.Add(-3 * time.Hour))},
+		InvolvedObject: corev1.ObjectReference{Kind: "Node", Name: "node-1"},
+		Reason:         "HasCreation",
+		Type:           "Warning",
+	}
+	kube := fake.NewSimpleClientset(withCreation, withFirst, withLast)
+	tool := k8stools.GetNodeEventsTool{}
+	args, _ := tool.Validate([]byte(`{"name":"node-1","limit":3}`))
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	var entries []map[string]any
+	require.NoError(t, json.Unmarshal(env.Data, &entries))
+	require.Len(t, entries, 3)
+	assert.Equal(t, "HasLast", entries[0]["reason"])
+	assert.Equal(t, "HasFirst", entries[1]["reason"])
+	assert.Equal(t, "HasCreation", entries[2]["reason"])
+}
+
 func TestGetNodeEvents_Validate_MissingName(t *testing.T) {
 	tool := k8stools.GetNodeEventsTool{}
 	_, failEnv := tool.Validate([]byte(`{}`))
