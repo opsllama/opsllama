@@ -226,19 +226,17 @@ func TestListNodes_Execute_Truncated(t *testing.T) {
 	assert.Contains(t, env.Summary, "(truncated)")
 }
 
-func TestListNodes_Execute_MaxItemsCap(t *testing.T) {
+func TestListNodes_Execute_AllNodesCollected(t *testing.T) {
 	kube := fake.NewSimpleClientset(makeReadyNode("node-1"), makeReadyNode("node-2"), makeReadyNode("node-3"))
-	d := makeDeps(kube)
-	d.Limits.MaxItems = 2
 	tool := k8stools.ListNodesTool{}
 	args, _ := tool.Validate([]byte(`{}`))
-	env, err := tool.Execute(context.Background(), args, d)
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "2 node(s)")
+	assert.Contains(t, env.Summary, "3 node(s)")
 	var entries []map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &entries))
-	assert.Len(t, entries, 2)
+	assert.Len(t, entries, 3)
 }
 
 // ─── k8s_describe_node ───────────────────────────────────────────────────────

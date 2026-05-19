@@ -28,6 +28,10 @@ import (
 
 const nodePageSize = 500
 
+// nodeEventFetchCap caps the server-side fetch before sort+slice so that a
+// noisy node cannot cause unbounded memory use or slow API calls.
+const nodeEventFetchCap = 500
+
 type nodeCondition struct {
 	Type    string `json:"type"`
 	Status  string `json:"status"`
@@ -143,7 +147,6 @@ func (ListNodesTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 func (ListNodesTool) Execute(ctx context.Context, _ any, deps tools.Deps) (tools.Envelope, error) {
 	opts := metav1.ListOptions{Limit: nodePageSize}
 	var entries []nodeListEntry
-outer:
 	for {
 		page, err := deps.Kube.CoreV1().Nodes().List(ctx, opts)
 		if err != nil {
@@ -161,9 +164,6 @@ outer:
 				Taints:         nodeTaints(n),
 				KubeletVersion: n.Status.NodeInfo.KubeletVersion,
 			})
-			if len(entries) >= deps.Limits.MaxItems {
-				break outer
-			}
 		}
 		if page.Continue == "" {
 			break
@@ -310,6 +310,7 @@ func (GetNodeEventsTool) Execute(ctx context.Context, args any, deps tools.Deps)
 	fieldSel := "involvedObject.kind=Node,involvedObject.name=" + a.Name + ",type=Warning"
 	coreList, err := deps.Kube.CoreV1().Events("").List(ctx, metav1.ListOptions{
 		FieldSelector: fieldSel,
+		Limit:         nodeEventFetchCap,
 	})
 	if err != nil {
 		return tools.TryMapKubeError(err)
