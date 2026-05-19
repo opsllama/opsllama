@@ -76,10 +76,6 @@ func (GetResourceQuotasTool) Validate(raw json.RawMessage) (any, *tools.Envelope
 // Execute runs the tool and returns an envelope.
 func (GetResourceQuotasTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(GetResourceQuotasArgs)
-	list, err := deps.Kube.CoreV1().ResourceQuotas(a.Namespace).List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return tools.TryMapKubeError(err)
-	}
 
 	type quotaResource struct {
 		Name    string `json:"name"`
@@ -93,30 +89,41 @@ func (GetResourceQuotasTool) Execute(ctx context.Context, args any, deps tools.D
 		Resources []quotaResource `json:"resources"`
 	}
 
-	entries := make([]quotaEntry, 0, len(list.Items))
-	for _, q := range list.Items {
-		resources := make([]quotaResource, 0, len(q.Status.Hard))
-		for resName, hardQty := range q.Status.Hard {
-			usedQty := q.Status.Used[resName]
-			r := quotaResource{
-				Name: string(resName),
-				Hard: hardQty.String(),
-				Used: usedQty.String(),
-			}
-			if hardMillis := hardQty.MilliValue(); hardMillis > 0 {
-				r.PctUsed = fmt.Sprintf("%d%%", usedQty.MilliValue()*100/hardMillis)
-			}
-			resources = append(resources, r)
+	var entries []quotaEntry
+	opts := metav1.ListOptions{Limit: resourcePageSize}
+	for {
+		page, err := deps.Kube.CoreV1().ResourceQuotas(a.Namespace).List(ctx, opts)
+		if err != nil {
+			return tools.TryMapKubeError(err)
 		}
-		slices.SortFunc(resources, func(a, b quotaResource) int { return cmp.Compare(a.Name, b.Name) })
-		entries = append(entries, quotaEntry{
-			Name:      q.Name,
-			Namespace: q.Namespace,
-			Resources: resources,
-		})
+		for _, q := range page.Items {
+			resources := make([]quotaResource, 0, len(q.Status.Hard))
+			for resName, hardQty := range q.Status.Hard {
+				usedQty := q.Status.Used[resName]
+				r := quotaResource{
+					Name: string(resName),
+					Hard: hardQty.String(),
+					Used: usedQty.String(),
+				}
+				if hardMillis := hardQty.MilliValue(); hardMillis > 0 {
+					r.PctUsed = fmt.Sprintf("%d%%", usedQty.MilliValue()*100/hardMillis)
+				}
+				resources = append(resources, r)
+			}
+			slices.SortFunc(resources, func(a, b quotaResource) int { return cmp.Compare(a.Name, b.Name) })
+			entries = append(entries, quotaEntry{
+				Name:      q.Name,
+				Namespace: q.Namespace,
+				Resources: resources,
+			})
+		}
+		if page.Continue == "" {
+			break
+		}
+		opts.Continue = page.Continue
 	}
 
-	return okEnvelope(entries, fmt.Sprintf("%d quota(s) found", len(list.Items)), deps.Limits.MaxToolBytes)
+	return okEnvelope(entries, fmt.Sprintf("%d quota(s) found", len(entries)), deps.Limits.MaxToolBytes)
 }
 
 // ─── k8s_list_pending_pvcs ───────────────────────────────────────────────────
@@ -283,6 +290,18 @@ func groupByService(items []discoveryv1.EndpointSlice) map[svcKey][]discoveryv1.
 	return m
 }
 
+func countReadyAddresses(group []discoveryv1.EndpointSlice) int {
+	n := 0
+	for _, sl := range group {
+		for _, ep := range sl.Endpoints {
+			if ep.Conditions.Ready == nil || *ep.Conditions.Ready {
+				n += len(ep.Addresses)
+			}
+		}
+	}
+	return n
+}
+
 func summariseEndpoints(serviceName, namespace string, group []discoveryv1.EndpointSlice) endpointEntry {
 	e := endpointEntry{Name: serviceName, Namespace: namespace}
 	portSet := map[string]struct{}{}
@@ -315,27 +334,36 @@ func (CheckEndpointsTool) Execute(ctx context.Context, args any, deps tools.Deps
 	a := args.(CheckEndpointsArgs)
 
 	if a.Service != "" {
-		list, err := deps.Kube.DiscoveryV1().EndpointSlices(a.Namespace).List(ctx, metav1.ListOptions{
-			LabelSelector: discoveryv1.LabelServiceName + "=" + a.Service,
-		})
-		if err != nil {
-			return tools.TryMapKubeError(err)
-		}
 		var matching []discoveryv1.EndpointSlice
-		for _, sl := range list.Items {
-			if sl.Labels[discoveryv1.LabelServiceName] == a.Service {
-				matching = append(matching, sl)
-			}
+		sliceOpts := metav1.ListOptions{
+			LabelSelector: discoveryv1.LabelServiceName + "=" + a.Service,
+			Limit:         resourcePageSize,
 		}
-		if a.Namespace != "" {
-			if len(matching) == 0 {
-				_, svcErr := deps.Kube.CoreV1().Services(a.Namespace).Get(ctx, a.Service, metav1.GetOptions{})
-				if svcErr != nil {
-					if k8serrors.IsNotFound(svcErr) {
-						return tools.Envelope{Outcome: tools.OutcomeNotFound, Summary: "service " + a.Service + " not found in namespace " + a.Namespace, Error: "service not found"}, nil
-					}
-					return tools.TryMapKubeError(svcErr)
+		for {
+			page, err := deps.Kube.DiscoveryV1().EndpointSlices(a.Namespace).List(ctx, sliceOpts)
+			if err != nil {
+				return tools.TryMapKubeError(err)
+			}
+			for _, sl := range page.Items {
+				if sl.Labels[discoveryv1.LabelServiceName] == a.Service {
+					matching = append(matching, sl)
 				}
+			}
+			if page.Continue == "" {
+				break
+			}
+			sliceOpts.Continue = page.Continue
+		}
+
+		if a.Namespace != "" {
+			_, svcErr := deps.Kube.CoreV1().Services(a.Namespace).Get(ctx, a.Service, metav1.GetOptions{})
+			if svcErr != nil {
+				if k8serrors.IsNotFound(svcErr) {
+					return tools.Envelope{Outcome: tools.OutcomeNotFound, Summary: "service " + a.Service + " not found in namespace " + a.Namespace, Error: "service not found"}, nil
+				}
+				return tools.TryMapKubeError(svcErr)
+			}
+			if len(matching) == 0 {
 				return okEnvelope(
 					endpointEntry{Name: a.Service, Namespace: a.Namespace},
 					fmt.Sprintf("service %s/%s: 0 ready (no endpoint slices)", a.Namespace, a.Service),
@@ -349,31 +377,37 @@ func (CheckEndpointsTool) Execute(ctx context.Context, args any, deps tools.Deps
 				deps.Limits.MaxToolBytes,
 			)
 		}
-		// All-namespaces: scan Services to include namespaces where the service
-		// exists but has no EndpointSlices yet.
-		allSvcs, svcsErr := deps.Kube.CoreV1().Services("").List(ctx, metav1.ListOptions{})
-		if svcsErr != nil {
-			return tools.TryMapKubeError(svcsErr)
+
+		// All-namespaces: use Services as the authoritative source for which
+		// namespaces have this service; slices without a corresponding Service
+		// are stale/orphaned and must not appear in results.
+		var matchingSvcs []corev1.Service
+		allSvcsOpts := metav1.ListOptions{Limit: resourcePageSize}
+		for {
+			page, svcsErr := deps.Kube.CoreV1().Services("").List(ctx, allSvcsOpts)
+			if svcsErr != nil {
+				return tools.TryMapKubeError(svcsErr)
+			}
+			for _, svc := range page.Items {
+				if svc.Name == a.Service {
+					matchingSvcs = append(matchingSvcs, svc)
+				}
+			}
+			if page.Continue == "" {
+				break
+			}
+			allSvcsOpts.Continue = page.Continue
+		}
+		if len(matchingSvcs) == 0 {
+			return tools.Envelope{Outcome: tools.OutcomeNotFound, Summary: "service " + a.Service + " not found", Error: "service not found"}, nil
 		}
 		byNS := map[string][]discoveryv1.EndpointSlice{}
 		for _, sl := range matching {
 			byNS[sl.Namespace] = append(byNS[sl.Namespace], sl)
 		}
-		nsSet := map[string]bool{}
-		for ns := range byNS {
-			nsSet[ns] = true
-		}
-		for _, svc := range allSvcs.Items {
-			if svc.Name == a.Service {
-				nsSet[svc.Namespace] = true
-			}
-		}
-		if len(nsSet) == 0 {
-			return tools.Envelope{Outcome: tools.OutcomeNotFound, Summary: "service " + a.Service + " not found", Error: "service not found"}, nil
-		}
-		entries := make([]endpointEntry, 0, len(nsSet))
-		for ns := range nsSet {
-			entries = append(entries, summariseEndpoints(a.Service, ns, byNS[ns]))
+		entries := make([]endpointEntry, 0, len(matchingSvcs))
+		for _, svc := range matchingSvcs {
+			entries = append(entries, summariseEndpoints(a.Service, svc.Namespace, byNS[svc.Namespace]))
 		}
 		return okEnvelope(entries, fmt.Sprintf("service %s found in %d namespace(s)", a.Service, len(entries)), deps.Limits.MaxToolBytes)
 	}
@@ -395,9 +429,9 @@ func (CheckEndpointsTool) Execute(ctx context.Context, args any, deps tools.Deps
 	}
 
 	var endpointSlices []discoveryv1.EndpointSlice
-	sliceOpts := metav1.ListOptions{Limit: resourcePageSize}
+	epOpts := metav1.ListOptions{Limit: resourcePageSize}
 	for {
-		page, err := deps.Kube.DiscoveryV1().EndpointSlices(a.Namespace).List(ctx, sliceOpts)
+		page, err := deps.Kube.DiscoveryV1().EndpointSlices(a.Namespace).List(ctx, epOpts)
 		if err != nil {
 			return tools.TryMapKubeError(err)
 		}
@@ -405,7 +439,7 @@ func (CheckEndpointsTool) Execute(ctx context.Context, args any, deps tools.Deps
 		if page.Continue == "" {
 			break
 		}
-		sliceOpts.Continue = page.Continue
+		epOpts.Continue = page.Continue
 	}
 
 	byService := groupByService(endpointSlices)
@@ -417,8 +451,8 @@ func (CheckEndpointsTool) Execute(ctx context.Context, args any, deps tools.Deps
 		}
 		total++
 		k := svcKey{ns: svc.Namespace, name: svc.Name}
-		if e := summariseEndpoints(svc.Name, svc.Namespace, byService[k]); e.ReadyAddresses == 0 {
-			unhealthy = append(unhealthy, e)
+		if countReadyAddresses(byService[k]) == 0 {
+			unhealthy = append(unhealthy, endpointEntry{Name: svc.Name, Namespace: svc.Namespace})
 		}
 	}
 

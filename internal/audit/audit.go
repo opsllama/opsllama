@@ -60,14 +60,21 @@ type Writer struct {
 func NewWriter(fileOut string) (*Writer, error) {
 	w := &Writer{stderr: os.Stderr}
 	if fileOut != "" {
+		if fi, err := os.Lstat(fileOut); err == nil && !fi.Mode().IsRegular() {
+			return nil, fmt.Errorf("audit: %q is not a regular file", fileOut)
+		}
 		f, err := os.OpenFile(fileOut, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600) //nolint:gosec // G304: user-configured path validated above
 		if err != nil {
 			return nil, fmt.Errorf("audit: open file %q: %w", fileOut, err)
 		}
 		fi, statErr := f.Stat()
-		if statErr != nil || !fi.Mode().IsRegular() {
+		if statErr != nil {
 			_ = f.Close()
-			return nil, fmt.Errorf("audit: file path is not a regular file")
+			return nil, fmt.Errorf("audit: stat %q: %w", fileOut, statErr)
+		}
+		if !fi.Mode().IsRegular() {
+			_ = f.Close()
+			return nil, fmt.Errorf("audit: %q is not a regular file", fileOut)
 		}
 		w.file = f
 	}

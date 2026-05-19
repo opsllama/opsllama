@@ -284,7 +284,10 @@ func TestCheckEndpoints_ListFiltersHealthy(t *testing.T) {
 }
 
 func TestCheckEndpoints_SpecificService(t *testing.T) {
-	kube := fake.NewSimpleClientset(makeEndpointSlice("my-svc-slice", "my-svc", "default", 3, 1))
+	kube := fake.NewSimpleClientset(
+		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "my-svc", Namespace: "default"}},
+		makeEndpointSlice("my-svc-slice", "my-svc", "default", 3, 1),
+	)
 	tool := k8stools.CheckEndpointsTool{}
 	args, failEnv := tool.Validate([]byte(`{"namespace":"default","service":"my-svc"}`))
 	require.Nil(t, failEnv)
@@ -308,6 +311,8 @@ func TestCheckEndpoints_SpecificService(t *testing.T) {
 
 func TestCheckEndpoints_SpecificServiceAllNamespaces(t *testing.T) {
 	kube := fake.NewSimpleClientset(
+		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "my-svc", Namespace: "ns1"}},
+		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "my-svc", Namespace: "ns2"}},
 		makeEndpointSlice("svc-ns1-slice", "my-svc", "ns1", 2, 0),
 		makeEndpointSlice("svc-ns2-slice", "my-svc", "ns2", 0, 1),
 	)
@@ -332,7 +337,10 @@ func TestCheckEndpoints_SpecificServiceAllNamespaces(t *testing.T) {
 }
 
 func TestCheckEndpoints_SpecificServiceTruncated(t *testing.T) {
-	kube := fake.NewSimpleClientset(makeEndpointSlice("my-svc-slice", "my-svc", "default", 3, 1))
+	kube := fake.NewSimpleClientset(
+		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "my-svc", Namespace: "default"}},
+		makeEndpointSlice("my-svc-slice", "my-svc", "default", 3, 1),
+	)
 	tool := k8stools.CheckEndpointsTool{}
 	args, _ := tool.Validate([]byte(`{"namespace":"default","service":"my-svc"}`))
 	env, err := tool.Execute(context.Background(), args, makeDepsWithLimit(kube, 1))
@@ -654,7 +662,10 @@ func TestCheckEndpoints_ServiceExistsNoSlicesAllNamespacesTruncated(t *testing.T
 }
 
 func TestCheckEndpoints_SpecificServiceAllNamespacesTruncated(t *testing.T) {
-	kube := fake.NewSimpleClientset(makeEndpointSlice("svc-ns1-slice", "my-svc", "ns1", 1, 0))
+	kube := fake.NewSimpleClientset(
+		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "my-svc", Namespace: "ns1"}},
+		makeEndpointSlice("svc-ns1-slice", "my-svc", "ns1", 1, 0),
+	)
 	tool := k8stools.CheckEndpointsTool{}
 	args, _ := tool.Validate([]byte(`{"service":"my-svc"}`))
 	env, err := tool.Execute(context.Background(), args, makeDepsWithLimit(kube, 1))
@@ -684,6 +695,35 @@ func TestCheckEndpoints_ExternalNameExcluded(t *testing.T) {
 	for _, e := range entries {
 		assert.NotEqual(t, "svc-external", e["name"], "ExternalName service must not appear in results")
 	}
+}
+
+func TestCheckEndpoints_OrphanedSliceIgnored(t *testing.T) {
+	kube := fake.NewSimpleClientset(
+		makeEndpointSlice("my-svc-slice", "my-svc", "default", 3, 0),
+	)
+	tool := k8stools.CheckEndpointsTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default","service":"my-svc"}`))
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
+}
+
+func TestCheckEndpoints_OrphanedSliceIgnoredAllNamespaces(t *testing.T) {
+	kube := fake.NewSimpleClientset(
+		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "my-svc", Namespace: "ns2"}},
+		makeEndpointSlice("my-svc-slice", "my-svc", "ns1", 3, 0),
+	)
+	tool := k8stools.CheckEndpointsTool{}
+	args, _ := tool.Validate([]byte(`{"service":"my-svc"}`))
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.Contains(t, env.Summary, "1 namespace(s)")
+
+	var entries []map[string]any
+	require.NoError(t, json.Unmarshal(env.Data, &entries))
+	require.Len(t, entries, 1)
+	assert.Equal(t, "ns2", entries[0]["namespace"])
 }
 
 func TestCheckEndpoints_AllNamespacesServiceWithAndWithoutSlices(t *testing.T) {
