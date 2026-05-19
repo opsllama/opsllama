@@ -79,6 +79,25 @@ func makeCR(uid k8stypes.UID, name string, revision int64, data []byte) *appsv1.
 	}
 }
 
+func makeDeployment(uid k8stypes.UID, name, label string) *appsv1.Deployment {
+	return &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default", UID: uid},
+		Spec:       appsv1.DeploymentSpec{Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": label}}},
+	}
+}
+
+func makeRS(depUID k8stypes.UID, name, label, revNum string) *appsv1.ReplicaSet {
+	return &appsv1.ReplicaSet{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:            name,
+			Namespace:       "default",
+			Labels:          map[string]string{"app": label},
+			Annotations:     map[string]string{"deployment.kubernetes.io/revision": revNum},
+			OwnerReferences: []metav1.OwnerReference{{UID: depUID}},
+		},
+	}
+}
+
 // --- Validate tests ---
 
 func TestRolloutUndo_Validate_InvalidJSON(t *testing.T) {
@@ -141,70 +160,14 @@ func TestRolloutUndo_Execute_ContextCanceled(t *testing.T) {
 // --- Deployment tests ---
 
 func TestRolloutUndo_Deployment_Success(t *testing.T) {
-	dep := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default", UID: "dep-uid-1"},
-		Spec:       appsv1.DeploymentSpec{Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "web"}}},
+	dep := makeDeployment("dep-uid-1", "web", "web")
+	rs1 := makeRS("dep-uid-1", "web-old", "web", "1")
+	rs1.Spec.Template = corev1.PodTemplateSpec{
+		Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "web", Image: "nginx:1.20"}}},
 	}
-	rs1 := &appsv1.ReplicaSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:            "web-old",
-			Namespace:       "default",
-			Labels:          map[string]string{"app": "web"},
-			Annotations:     map[string]string{"deployment.kubernetes.io/revision": "1"},
-			OwnerReferences: []metav1.OwnerReference{{UID: "dep-uid-1"}},
-		},
-		Spec: appsv1.ReplicaSetSpec{Template: corev1.PodTemplateSpec{
-			Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "web", Image: "nginx:1.20"}}},
-		}},
-	}
-	rs2 := &appsv1.ReplicaSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:            "web-new",
-			Namespace:       "default",
-			Labels:          map[string]string{"app": "web"},
-			Annotations:     map[string]string{"deployment.kubernetes.io/revision": "2"},
-			OwnerReferences: []metav1.OwnerReference{{UID: "dep-uid-1"}},
-		},
-		Spec: appsv1.ReplicaSetSpec{Template: corev1.PodTemplateSpec{
-			Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "web", Image: "nginx:1.21"}}},
-		}},
-	}
-
-	kube := k8sfake.NewSimpleClientset(dep, rs1, rs2)
-	tool := k8stools.RolloutUndoTool{}
-	args, failEnv := tool.Validate(json.RawMessage(`{"namespace":"default","kind":"Deployment","name":"web"}`))
-	require.Nil(t, failEnv)
-
-	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "revision 1")
-}
-
-func TestRolloutUndo_Deployment_WithSelector(t *testing.T) {
-	dep := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default", UID: "dep-uid-sel"},
-		Spec: appsv1.DeploymentSpec{
-			Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "web"}},
-		},
-	}
-	rs1 := &appsv1.ReplicaSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:            "web-rs1",
-			Namespace:       "default",
-			Labels:          map[string]string{"app": "web"},
-			Annotations:     map[string]string{"deployment.kubernetes.io/revision": "1"},
-			OwnerReferences: []metav1.OwnerReference{{UID: "dep-uid-sel"}},
-		},
-	}
-	rs2 := &appsv1.ReplicaSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:            "web-rs2",
-			Namespace:       "default",
-			Labels:          map[string]string{"app": "web"},
-			Annotations:     map[string]string{"deployment.kubernetes.io/revision": "2"},
-			OwnerReferences: []metav1.OwnerReference{{UID: "dep-uid-sel"}},
-		},
+	rs2 := makeRS("dep-uid-1", "web-new", "web", "2")
+	rs2.Spec.Template = corev1.PodTemplateSpec{
+		Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "web", Image: "nginx:1.21"}}},
 	}
 
 	kube := k8sfake.NewSimpleClientset(dep, rs1, rs2)
@@ -219,28 +182,9 @@ func TestRolloutUndo_Deployment_WithSelector(t *testing.T) {
 }
 
 func TestRolloutUndo_Deployment_SpecificRevision(t *testing.T) {
-	dep := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{Name: "api", Namespace: "default", UID: "dep-uid-2"},
-		Spec:       appsv1.DeploymentSpec{Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "api"}}},
-	}
-	rs1 := &appsv1.ReplicaSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:            "api-rs1",
-			Namespace:       "default",
-			Labels:          map[string]string{"app": "api"},
-			Annotations:     map[string]string{"deployment.kubernetes.io/revision": "1"},
-			OwnerReferences: []metav1.OwnerReference{{UID: "dep-uid-2"}},
-		},
-	}
-	rs3 := &appsv1.ReplicaSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:            "api-rs3",
-			Namespace:       "default",
-			Labels:          map[string]string{"app": "api"},
-			Annotations:     map[string]string{"deployment.kubernetes.io/revision": "3"},
-			OwnerReferences: []metav1.OwnerReference{{UID: "dep-uid-2"}},
-		},
-	}
+	dep := makeDeployment("dep-uid-2", "api", "api")
+	rs1 := makeRS("dep-uid-2", "api-rs1", "api", "1")
+	rs3 := makeRS("dep-uid-2", "api-rs3", "api", "3")
 
 	kube := k8sfake.NewSimpleClientset(dep, rs1, rs3)
 	tool := k8stools.RolloutUndoTool{}
@@ -254,19 +198,8 @@ func TestRolloutUndo_Deployment_SpecificRevision(t *testing.T) {
 }
 
 func TestRolloutUndo_Deployment_SpecificRevisionNotFound(t *testing.T) {
-	dep := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{Name: "api", Namespace: "default", UID: "dep-uid-rev-miss"},
-		Spec:       appsv1.DeploymentSpec{Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "api"}}},
-	}
-	rs1 := &appsv1.ReplicaSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:            "api-rs1",
-			Namespace:       "default",
-			Labels:          map[string]string{"app": "api"},
-			Annotations:     map[string]string{"deployment.kubernetes.io/revision": "1"},
-			OwnerReferences: []metav1.OwnerReference{{UID: "dep-uid-rev-miss"}},
-		},
-	}
+	dep := makeDeployment("dep-uid-rev-miss", "api", "api")
+	rs1 := makeRS("dep-uid-rev-miss", "api-rs1", "api", "1")
 
 	kube := k8sfake.NewSimpleClientset(dep, rs1)
 	tool := k8stools.RolloutUndoTool{}
@@ -289,19 +222,8 @@ func TestRolloutUndo_Deployment_NotFound(t *testing.T) {
 }
 
 func TestRolloutUndo_Deployment_NoHistory(t *testing.T) {
-	dep := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default", UID: "dep-uid-3"},
-		Spec:       appsv1.DeploymentSpec{Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "web"}}},
-	}
-	rs := &appsv1.ReplicaSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:            "web-only",
-			Namespace:       "default",
-			Labels:          map[string]string{"app": "web"},
-			Annotations:     map[string]string{"deployment.kubernetes.io/revision": "1"},
-			OwnerReferences: []metav1.OwnerReference{{UID: "dep-uid-3"}},
-		},
-	}
+	dep := makeDeployment("dep-uid-3", "web", "web")
+	rs := makeRS("dep-uid-3", "web-only", "web", "1")
 
 	kube := k8sfake.NewSimpleClientset(dep, rs)
 	tool := k8stools.RolloutUndoTool{}
@@ -314,28 +236,9 @@ func TestRolloutUndo_Deployment_NoHistory(t *testing.T) {
 }
 
 func TestRolloutUndo_Deployment_RBACDenied(t *testing.T) {
-	dep := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default", UID: "dep-uid-4"},
-		Spec:       appsv1.DeploymentSpec{Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "web"}}},
-	}
-	rs1 := &appsv1.ReplicaSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:            "web-rs1",
-			Namespace:       "default",
-			Labels:          map[string]string{"app": "web"},
-			Annotations:     map[string]string{"deployment.kubernetes.io/revision": "1"},
-			OwnerReferences: []metav1.OwnerReference{{UID: "dep-uid-4"}},
-		},
-	}
-	rs2 := &appsv1.ReplicaSet{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:            "web-rs2",
-			Namespace:       "default",
-			Labels:          map[string]string{"app": "web"},
-			Annotations:     map[string]string{"deployment.kubernetes.io/revision": "2"},
-			OwnerReferences: []metav1.OwnerReference{{UID: "dep-uid-4"}},
-		},
-	}
+	dep := makeDeployment("dep-uid-4", "web", "web")
+	rs1 := makeRS("dep-uid-4", "web-rs1", "web", "1")
+	rs2 := makeRS("dep-uid-4", "web-rs2", "web", "2")
 
 	kube := k8sfake.NewSimpleClientset(dep, rs1, rs2)
 	kube.PrependReactor("patch", "deployments", func(_ k8stesting.Action) (bool, runtime.Object, error) {
@@ -403,49 +306,6 @@ func TestRolloutUndo_ControllerRevision_Success(t *testing.T) {
 			assert.Contains(t, env.Summary, "revision 1")
 		})
 	}
-}
-
-func TestRolloutUndo_ControllerRevision_WithSelector(t *testing.T) {
-	uid := k8stypes.UID("ds-uid-selector")
-	ds := &appsv1.DaemonSet{
-		ObjectMeta: metav1.ObjectMeta{Name: "agent", Namespace: "default", UID: uid},
-		Spec: appsv1.DaemonSetSpec{
-			Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "agent"}},
-		},
-	}
-	prevTemplate := corev1.PodTemplateSpec{
-		Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "agent", Image: "agent:v1"}}},
-	}
-	cr1 := &appsv1.ControllerRevision{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:            "agent-cr1",
-			Namespace:       "default",
-			Labels:          map[string]string{"app": "agent"},
-			OwnerReferences: []metav1.OwnerReference{{UID: uid}},
-		},
-		Revision: 1,
-		Data:     runtime.RawExtension{Raw: crData(t, prevTemplate)},
-	}
-	cr2 := &appsv1.ControllerRevision{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:            "agent-cr2",
-			Namespace:       "default",
-			Labels:          map[string]string{"app": "agent"},
-			OwnerReferences: []metav1.OwnerReference{{UID: uid}},
-		},
-		Revision: 2,
-		Data:     runtime.RawExtension{Raw: crData(t, corev1.PodTemplateSpec{})},
-	}
-
-	kube := k8sfake.NewSimpleClientset(ds, cr1, cr2)
-	tool := k8stools.RolloutUndoTool{}
-	args, failEnv := tool.Validate(json.RawMessage(`{"namespace":"default","kind":"DaemonSet","name":"agent"}`))
-	require.Nil(t, failEnv)
-
-	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "revision 1")
 }
 
 func TestRolloutUndo_ControllerRevision_SpecificRevision(t *testing.T) {
@@ -601,4 +461,165 @@ func TestRolloutUndo_NoAuditWithNilEmitter(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"namespace":"default","kind":"Deployment","name":"x"}`))
 	_, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err) // must not panic
+}
+
+// --- Edge-case coverage tests ---
+
+func TestRolloutUndo_Deployment_NilSelector(t *testing.T) {
+	dep := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default", UID: "dep-nilsel"},
+	}
+	kube := k8sfake.NewSimpleClientset(dep)
+	tool := k8stools.RolloutUndoTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"namespace":"default","kind":"Deployment","name":"web"}`))
+	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	assert.Contains(t, env.Summary, "has no selector")
+}
+
+func TestRolloutUndo_Deployment_InvalidSelector(t *testing.T) {
+	dep := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default", UID: "dep-badsel"},
+		Spec: appsv1.DeploymentSpec{
+			Selector: &metav1.LabelSelector{
+				MatchExpressions: []metav1.LabelSelectorRequirement{
+					{Key: "app", Operator: metav1.LabelSelectorOpIn, Values: []string{}},
+				},
+			},
+		},
+	}
+	kube := k8sfake.NewSimpleClientset(dep)
+	tool := k8stools.RolloutUndoTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"namespace":"default","kind":"Deployment","name":"web"}`))
+	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+}
+
+func TestRolloutUndo_Deployment_RSListError(t *testing.T) {
+	dep := makeDeployment("dep-rslist", "web", "web")
+	kube := k8sfake.NewSimpleClientset(dep)
+	kube.PrependReactor("list", "replicasets", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, fmt.Errorf("etcd unavailable")
+	})
+	tool := k8stools.RolloutUndoTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"namespace":"default","kind":"Deployment","name":"web"}`))
+	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+}
+
+func TestRolloutUndo_Deployment_SkipsWrongOwnerAndBadAnnotation(t *testing.T) {
+	dep := makeDeployment("dep-uid-filt", "web", "web")
+	rsWrong := makeRS("other-uid", "web-wrong", "web", "3")  // wrong owner → hits continue
+	rsBad := makeRS("dep-uid-filt", "web-bad", "web", "bad") // bad annotation → hits break
+	rs1 := makeRS("dep-uid-filt", "web-rs1", "web", "1")
+	rs2 := makeRS("dep-uid-filt", "web-rs2", "web", "2")
+	kube := k8sfake.NewSimpleClientset(dep, rsWrong, rsBad, rs1, rs2)
+	tool := k8stools.RolloutUndoTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"namespace":"default","kind":"Deployment","name":"web"}`))
+	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.Contains(t, env.Summary, "revision 1")
+}
+
+func TestRolloutUndo_DaemonSet_NotFound(t *testing.T) {
+	kube := k8sfake.NewSimpleClientset()
+	tool := k8stools.RolloutUndoTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"namespace":"default","kind":"DaemonSet","name":"missing"}`))
+	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
+}
+
+func TestRolloutUndo_NilSelector(t *testing.T) {
+	tests := []struct {
+		name     string
+		workload runtime.Object
+		args     string
+	}{
+		{
+			name: "DaemonSet",
+			workload: &appsv1.DaemonSet{
+				ObjectMeta: metav1.ObjectMeta{Name: "agent", Namespace: "default", UID: "ds-nilsel"},
+			},
+			args: `{"namespace":"default","kind":"DaemonSet","name":"agent"}`,
+		},
+		{
+			name: "StatefulSet",
+			workload: &appsv1.StatefulSet{
+				ObjectMeta: metav1.ObjectMeta{Name: "db", Namespace: "default", UID: "sts-nilsel"},
+			},
+			args: `{"namespace":"default","kind":"StatefulSet","name":"db"}`,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			kube := k8sfake.NewSimpleClientset(tc.workload)
+			tool := k8stools.RolloutUndoTool{}
+			a, _ := tool.Validate(json.RawMessage(tc.args))
+			env, err := tool.Execute(context.Background(), a, makeUndoDeps(kube))
+			require.NoError(t, err)
+			assert.Equal(t, tools.OutcomeError, env.Outcome)
+			assert.Contains(t, env.Summary, "has no selector")
+		})
+	}
+}
+
+func TestRolloutUndo_InvalidSelector(t *testing.T) {
+	badSel := &metav1.LabelSelector{
+		MatchExpressions: []metav1.LabelSelectorRequirement{
+			{Key: "app", Operator: metav1.LabelSelectorOpIn, Values: []string{}},
+		},
+	}
+	tests := []struct {
+		name     string
+		workload runtime.Object
+		args     string
+	}{
+		{
+			name: "DaemonSet",
+			workload: &appsv1.DaemonSet{
+				ObjectMeta: metav1.ObjectMeta{Name: "agent", Namespace: "default", UID: "ds-badsel"},
+				Spec:       appsv1.DaemonSetSpec{Selector: badSel},
+			},
+			args: `{"namespace":"default","kind":"DaemonSet","name":"agent"}`,
+		},
+		{
+			name: "StatefulSet",
+			workload: &appsv1.StatefulSet{
+				ObjectMeta: metav1.ObjectMeta{Name: "db", Namespace: "default", UID: "sts-badsel"},
+				Spec:       appsv1.StatefulSetSpec{Selector: badSel},
+			},
+			args: `{"namespace":"default","kind":"StatefulSet","name":"db"}`,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			kube := k8sfake.NewSimpleClientset(tc.workload)
+			tool := k8stools.RolloutUndoTool{}
+			a, _ := tool.Validate(json.RawMessage(tc.args))
+			env, err := tool.Execute(context.Background(), a, makeUndoDeps(kube))
+			require.NoError(t, err)
+			assert.Equal(t, tools.OutcomeError, env.Outcome)
+		})
+	}
+}
+
+func TestRolloutUndo_DaemonSet_CRListError(t *testing.T) {
+	ds := &appsv1.DaemonSet{
+		ObjectMeta: metav1.ObjectMeta{Name: "agent", Namespace: "default", UID: "ds-crlist"},
+		Spec:       appsv1.DaemonSetSpec{Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "agent"}}},
+	}
+	kube := k8sfake.NewSimpleClientset(ds)
+	kube.PrependReactor("list", "controllerrevisions", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, fmt.Errorf("etcd unavailable")
+	})
+	tool := k8stools.RolloutUndoTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"namespace":"default","kind":"DaemonSet","name":"agent"}`))
+	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
 }

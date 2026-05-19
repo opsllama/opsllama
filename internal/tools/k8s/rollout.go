@@ -29,6 +29,25 @@ import (
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
+// validateRolloutKindArgs validates the common namespace/name/kind fields shared by all rollout tools.
+func validateRolloutKindArgs(ns, name, kind string) *tools.Envelope {
+	if ns == "" || name == "" {
+		return &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "namespace and name are required"}
+	}
+	if env := validateNamespaceLabel(ns); env != nil {
+		return env
+	}
+	if env := validateDNS1123Subdomain("name", name); env != nil {
+		return env
+	}
+	switch kind {
+	case "Deployment", "DaemonSet", "StatefulSet":
+	default:
+		return &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "kind must be Deployment, DaemonSet, or StatefulSet"}
+	}
+	return nil
+}
+
 // RolloutRestartArgs holds the arguments for the k8s_rollout_restart tool.
 type RolloutRestartArgs struct {
 	Namespace string `json:"namespace"`

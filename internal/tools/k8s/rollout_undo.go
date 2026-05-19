@@ -48,7 +48,7 @@ func (RolloutUndoTool) Name() string { return "k8s_rollout_undo" }
 
 // Description returns a short summary for the model.
 func (RolloutUndoTool) Description() string {
-	return "Roll back a Deployment, DaemonSet, or StatefulSet to a previous or specific revision. Only invoke after k8s_watch_rollout_status reports a degraded post-restart result."
+	return "Roll back a Deployment, DaemonSet, or StatefulSet to a previous or specific revision. Use only after confirming the current rollout is degraded."
 }
 
 // Schema returns the JSON Schema for the tool's arguments.
@@ -72,19 +72,8 @@ func (RolloutUndoTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	if err := json.Unmarshal(raw, &a); err != nil {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: invalidJSONSummary, Error: err.Error()}
 	}
-	if a.Namespace == "" || a.Name == "" {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "namespace and name are required"}
-	}
-	if env := validateNamespaceLabel(a.Namespace); env != nil {
+	if env := validateRolloutKindArgs(a.Namespace, a.Name, a.Kind); env != nil {
 		return nil, env
-	}
-	if env := validateDNS1123Subdomain("name", a.Name); env != nil {
-		return nil, env
-	}
-	switch a.Kind {
-	case "Deployment", "DaemonSet", "StatefulSet":
-	default:
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "kind must be Deployment, DaemonSet, or StatefulSet"}
 	}
 	if a.Revision < 0 {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "revision must be >= 0"}
@@ -115,6 +104,7 @@ func (RolloutUndoTool) Execute(ctx context.Context, args any, deps tools.Deps) (
 
 	if undoErr != nil {
 		if errors.Is(undoErr, context.Canceled) || errors.Is(undoErr, context.DeadlineExceeded) {
+			env = tools.Envelope{Outcome: tools.OutcomeError}
 			return tools.Envelope{}, undoErr
 		}
 		var statusErr *k8serrors.StatusError
@@ -147,7 +137,7 @@ func undoDeployment(ctx context.Context, deps tools.Deps, ns, name string, revis
 	}
 
 	if dep.Spec.Selector == nil {
-		return 0, fmt.Errorf("Deployment %s/%s has no selector", ns, name)
+		return 0, fmt.Errorf("deployment %s/%s has no selector", ns, name)
 	}
 	sel, selErr := metav1.LabelSelectorAsSelector(dep.Spec.Selector)
 	if selErr != nil {
