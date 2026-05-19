@@ -31,12 +31,17 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	eventsv1 "k8s.io/api/events/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	k8s "k8s.io/client-go/kubernetes"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/rest"
+	k8stesting "k8s.io/client-go/testing"
+	metricsv1beta1 "k8s.io/metrics/pkg/apis/metrics/v1beta1"
 	metricsfake "k8s.io/metrics/pkg/client/clientset/versioned/fake"
 
+	"github.com/devops-thiago/opsllama/internal/audit"
 	"github.com/devops-thiago/opsllama/internal/tools"
 	k8stools "github.com/devops-thiago/opsllama/internal/tools/k8s"
 )
@@ -827,6 +832,40 @@ func TestGetPod_Terminated(t *testing.T) {
 	assert.Equal(t, tools.OutcomeOK, env.Outcome)
 }
 
+// ─── RolloutRestart audit path ────────────────────────────────────────────────
+
+func TestRolloutRestart_WithAudit_Success(t *testing.T) {
+	kube := k8sfake.NewSimpleClientset(&appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default"},
+	})
+	deps := makeDeps(kube)
+	deps.RunID = "run-abc123"
+	deps.Audit = auditNop{}
+
+	tool := k8stools.RolloutRestartTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default","kind":"Deployment","name":"web"}`))
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+}
+
+func TestRolloutRestart_WithAudit_NotFound(t *testing.T) {
+	kube := k8sfake.NewSimpleClientset()
+	deps := makeDeps(kube)
+	deps.Audit = auditNop{}
+
+	tool := k8stools.RolloutRestartTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default","kind":"DaemonSet","name":"missing"}`))
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
+}
+
+// auditNop is a no-op audit.Emitter for tests that just need the audit path exercised.
+type auditNop struct{}
+
+func (auditNop) Emit(_ audit.Event) {}
+
 // (rollout_audit_test.go covers the audit path for RolloutRestart)
 
 // ─── Tool metadata (Name / Description / Schema) ─────────────────────────────
@@ -993,4 +1032,607 @@ type alwaysErrorReader struct{ io.ReadCloser }
 
 func (alwaysErrorReader) Read(_ []byte) (int, error) {
 	return 0, errors.New("simulated transport error")
+}
+
+// ─── events.go branch coverage ───────────────────────────────────────────────
+
+func TestGetPodEvents_ZeroEventTime(t *testing.T) {
+	// Event with no EventTime → eventsV1ToEntries FirstTime stays nil.
+	ev := &eventsv1.Event{
+		ObjectMeta: metav1.ObjectMeta{Name: "ev1", Namespace: "default"},
+		Regarding:  corev1.ObjectReference{Kind: "Pod", Name: "mypod"},
+		Reason:     "Killing",
+		Type:       "Normal",
+		// EventTime intentionally zero
+	}
+	kube := k8sfake.NewSimpleClientset(ev)
+	tool := k8stools.GetPodEventsTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default","pod":"mypod"}`))
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.Contains(t, env.Summary, "1 event(s)")
+}
+
+func TestListWarningEvents_ZeroTimestamps(t *testing.T) {
+	// Core event with both FirstTimestamp and LastTimestamp zero → neither time field set.
+	kube := k8sfake.NewSimpleClientset(&corev1.Event{
+		ObjectMeta:     metav1.ObjectMeta{Name: "warn1", Namespace: "default"},
+		InvolvedObject: corev1.ObjectReference{Kind: "Pod", Name: "pod1"},
+		Type:           "Warning",
+		Reason:         "BackOff",
+		// FirstTimestamp and LastTimestamp intentionally zero
+	})
+	tool := k8stools.ListWarningEventsTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.Contains(t, env.Summary, "1 warning event(s)")
+}
+
+func TestListWarningEvents_Validate_InvalidNamespace(t *testing.T) {
+	tool := k8stools.ListWarningEventsTool{}
+	_, failEnv := tool.Validate([]byte(`{"namespace":"-bad"}`))
+	require.NotNil(t, failEnv)
+	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+}
+
+// ─── metrics.go branch coverage ──────────────────────────────────────────────
+
+func TestTopNodes_MetricsAvailable_NilState(t *testing.T) {
+	// metricsAvailable with State==nil: result not cached, no panic.
+	kube := k8sfake.NewSimpleClientset()
+	deps := tools.Deps{
+		Kube:    kube,
+		Metrics: metricsfake.NewSimpleClientset(),
+		Target:  tools.Target{Cluster: "x", Namespace: "default"},
+		Limits:  tools.Limits{MaxToolBytes: 1024 * 1024},
+		Clock:   tools.RealClocker{},
+		State:   nil, // no state → can't cache
+	}
+	tool := k8stools.TopNodesTool{}
+	args, _ := tool.Validate(nil)
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+}
+
+func TestTopPods_Validate_InvalidNamespace(t *testing.T) {
+	tool := k8stools.TopPodsTool{}
+	_, failEnv := tool.Validate([]byte(`{"namespace":"-bad"}`))
+	require.NotNil(t, failEnv)
+	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+}
+
+func TestTopPods_Execute_NoNamespaceAtAll(t *testing.T) {
+	// Neither args.Namespace nor deps.Target.Namespace set → returns invalid args.
+	kube := k8sfake.NewSimpleClientset()
+	deps := tools.Deps{
+		Kube:    kube,
+		Metrics: metricsfake.NewSimpleClientset(),
+		Limits:  tools.Limits{MaxToolBytes: 1024 * 1024},
+		Clock:   tools.RealClocker{},
+		State:   &tools.ToolState{},
+		// Target.Namespace intentionally empty
+	}
+	tool := k8stools.TopPodsTool{}
+	args, _ := tool.Validate([]byte(`{}`))
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+}
+
+// ─── workload_status.go NotFound for DaemonSet/StatefulSet ───────────────────
+
+func TestGetWorkloadStatus_DaemonSetNotFound(t *testing.T) {
+	kube := k8sfake.NewSimpleClientset()
+	tool := k8stools.GetWorkloadStatusTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default","kind":"DaemonSet","name":"missing"}`))
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
+}
+
+func TestGetWorkloadStatus_StatefulSetNotFound(t *testing.T) {
+	kube := k8sfake.NewSimpleClientset()
+	tool := k8stools.GetWorkloadStatusTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default","kind":"StatefulSet","name":"missing"}`))
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
+}
+
+// ─── pods.go branch coverage ─────────────────────────────────────────────────
+
+func TestListUnhealthyPods_HealthyRunningPod(t *testing.T) {
+	// A Running pod with no container issues → podHealthSummary returns nil → not counted.
+	kube := k8sfake.NewSimpleClientset(&corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "healthy", Namespace: "default"},
+		Status: corev1.PodStatus{
+			Phase: corev1.PodRunning,
+			ContainerStatuses: []corev1.ContainerStatus{{
+				Name:  "app",
+				Ready: true,
+				State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}},
+			}},
+		},
+	})
+	tool := k8stools.ListUnhealthyPodsTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.Contains(t, env.Summary, "0 unhealthy")
+}
+
+func TestListUnhealthyPods_Validate_InvalidNamespace(t *testing.T) {
+	tool := k8stools.ListUnhealthyPodsTool{}
+	_, failEnv := tool.Validate([]byte(`{"namespace":"-bad"}`))
+	require.NotNil(t, failEnv)
+	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+}
+
+func TestListRestartedPods_Validate_InvalidNamespace(t *testing.T) {
+	tool := k8stools.ListRestartedPodsTool{}
+	_, failEnv := tool.Validate([]byte(`{"namespace":"-bad"}`))
+	require.NotNil(t, failEnv)
+	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+}
+
+func TestListRestartedPods_SinceMinutes_FiltersOldRestarts(t *testing.T) {
+	// Pod whose last restart finished 2 hours ago; since_minutes=30 should exclude it.
+	twoHoursAgo := time.Now().Add(-2 * time.Hour)
+	kube := k8sfake.NewSimpleClientset(&corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "old-restart", Namespace: "default"},
+		Status: corev1.PodStatus{
+			ContainerStatuses: []corev1.ContainerStatus{{
+				Name:         "app",
+				RestartCount: 5,
+				LastTerminationState: corev1.ContainerState{
+					Terminated: &corev1.ContainerStateTerminated{
+						Reason:     "OOMKilled",
+						ExitCode:   137,
+						FinishedAt: metav1.NewTime(twoHoursAgo),
+					},
+				},
+			}},
+		},
+	})
+	tool := k8stools.ListRestartedPodsTool{}
+	args, failEnv := tool.Validate([]byte(`{"namespace":"default","min_restarts":1,"since_minutes":30}`))
+	require.Nil(t, failEnv)
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.Contains(t, env.Summary, "0 container(s)")
+}
+
+func TestGetPod_Validate_InvalidNamespace(t *testing.T) {
+	tool := k8stools.GetPodTool{}
+	_, failEnv := tool.Validate([]byte(`{"namespace":"-bad","name":"pod"}`))
+	require.NotNil(t, failEnv)
+	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+}
+
+func TestListUnhealthyPods_ImagePullBackOff(t *testing.T) {
+	kube := k8sfake.NewSimpleClientset(&corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "img-err", Namespace: "default"},
+		Status: corev1.PodStatus{
+			Phase: corev1.PodPending,
+			ContainerStatuses: []corev1.ContainerStatus{{
+				Name: "app",
+				State: corev1.ContainerState{
+					Waiting: &corev1.ContainerStateWaiting{Reason: "ImagePullBackOff"},
+				},
+			}},
+		},
+	})
+	tool := k8stools.ListUnhealthyPodsTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Contains(t, env.Summary, "1 unhealthy")
+}
+
+// ─── WatchRolloutStatus validate edge cases ───────────────────────────────────
+
+func TestWatchRolloutStatus_Validate_PollIntervalExceedsTimeout(t *testing.T) {
+	// poll_interval_seconds > timeout_seconds → poll_interval clamped to timeout.
+	tool := k8stools.WatchRolloutStatusTool{}
+	args, failEnv := tool.Validate([]byte(`{"namespace":"default","kind":"Deployment","name":"web","timeout_seconds":10,"poll_interval_seconds":60}`))
+	require.Nil(t, failEnv)
+	a := args.(k8stools.WatchRolloutStatusArgs)
+	assert.Equal(t, 10, a.PollIntervalSecs)
+}
+
+func TestWatchRolloutStatus_Validate_MaxTimeoutClamped(t *testing.T) {
+	tool := k8stools.WatchRolloutStatusTool{}
+	args, failEnv := tool.Validate([]byte(`{"namespace":"default","kind":"Deployment","name":"web","timeout_seconds":9999}`))
+	require.Nil(t, failEnv)
+	a := args.(k8stools.WatchRolloutStatusArgs)
+	assert.Equal(t, 300, a.TimeoutSecs)
+}
+
+func TestWatchRolloutStatus_Validate_MaxPollIntervalClamped(t *testing.T) {
+	tool := k8stools.WatchRolloutStatusTool{}
+	args, failEnv := tool.Validate([]byte(`{"namespace":"default","kind":"Deployment","name":"web","timeout_seconds":300,"poll_interval_seconds":999}`))
+	require.Nil(t, failEnv)
+	a := args.(k8stools.WatchRolloutStatusArgs)
+	assert.Equal(t, 60, a.PollIntervalSecs)
+}
+
+// ─── WatchRolloutStatus Execute: deadline and ctx.Done paths ─────────────────
+
+// fixedClock always returns the same time. Used where we need a static clock.
+type fixedClock struct{ t time.Time }
+
+func (c fixedClock) Now() time.Time { return c.t }
+
+// advancingClock returns the first time on the first call, and the second on all subsequent calls.
+type advancingClock struct {
+	first, after time.Time
+	n            int
+}
+
+func (c *advancingClock) Now() time.Time {
+	if c.n == 0 {
+		c.n++
+		return c.first
+	}
+	return c.after
+}
+
+func TestWatchRolloutStatus_TimeoutExceeded(t *testing.T) {
+	// Deployment exists but is not ready (desired=1, ready=0).
+	desired := int32(1)
+	kube := k8sfake.NewSimpleClientset(&appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default"},
+		Spec:       appsv1.DeploymentSpec{Replicas: &desired},
+		Status:     appsv1.DeploymentStatus{ReadyReplicas: 0, UpdatedReplicas: 0},
+	})
+	// First Now() computes deadline = t0 + 10s.
+	// Second Now() returns t0 + 3600s (well past deadline) → After() is true.
+	t0 := time.Now()
+	deps := makeDeps(kube)
+	deps.Clock = &advancingClock{first: t0, after: t0.Add(3600 * time.Second)}
+
+	tool := k8stools.WatchRolloutStatusTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default","kind":"Deployment","name":"web","timeout_seconds":10,"poll_interval_seconds":1}`))
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	assert.Contains(t, env.Summary, "not complete after")
+}
+
+func TestWatchRolloutStatus_ContextCanceled(t *testing.T) {
+	// Deployment exists but is not ready; context is pre-canceled.
+	desired := int32(1)
+	kube := k8sfake.NewSimpleClientset(&appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default"},
+		Spec:       appsv1.DeploymentSpec{Replicas: &desired},
+		Status:     appsv1.DeploymentStatus{ReadyReplicas: 0},
+	})
+	deps := makeDeps(kube)
+	// Clock is far in the future so deadline is never crossed via After().
+	deps.Clock = fixedClock{t: time.Now()}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	tool := k8stools.WatchRolloutStatusTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default","kind":"Deployment","name":"web","timeout_seconds":120,"poll_interval_seconds":1}`))
+	_, err := tool.Execute(ctx, args, deps)
+	require.ErrorIs(t, err, context.Canceled)
+}
+
+// ─── getPodEvents: EventsV1 fallback to CoreV1 ───────────────────────────────
+
+func TestGetPodEvents_EventsV1Fails_FallsBackToCoreV1(t *testing.T) {
+	// Seed a core/v1 event for the pod.
+	kube := k8sfake.NewSimpleClientset(&corev1.Event{
+		ObjectMeta:     metav1.ObjectMeta{Name: "ev1", Namespace: "default"},
+		InvolvedObject: corev1.ObjectReference{Kind: "Pod", Name: "mypod"},
+		Type:           "Warning",
+		Reason:         "BackOff",
+		Message:        "restarting",
+		Count:          1,
+	})
+	// Make events.k8s.io/v1 list fail; let core/v1 list fall through.
+	kube.PrependReactor("list", "events", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		if action.GetResource().Group == "events.k8s.io" {
+			return true, nil, errors.New("events API unavailable")
+		}
+		return false, nil, nil
+	})
+
+	tool := k8stools.GetPodEventsTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default","pod":"mypod"}`))
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.Contains(t, env.Summary, "1 event(s)")
+	assert.Contains(t, env.Summary, "core/v1")
+}
+
+// ─── buildRestartEvidence: evErr != nil path ─────────────────────────────────
+
+func TestGetPodRestartEvidence_EventsAPIFails_PopulatesEventsNote(t *testing.T) {
+	// Pod exists; both events APIs fail → evErr is non-nil → EventsNote is set.
+	kube := k8sfake.NewSimpleClientset(&corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "mypod", Namespace: "default"},
+		Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "app"}}},
+		Status:     corev1.PodStatus{Phase: corev1.PodRunning},
+	})
+	kube.PrependReactor("list", "events", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("events backend unavailable")
+	})
+
+	tool := k8stools.GetPodRestartEvidenceTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default","pod":"mypod"}`))
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	// EventsNote should be present in the JSON data.
+	assert.Contains(t, string(env.Data), "events unavailable")
+}
+
+// ─── ownerKind / ownerName: truthy branch ────────────────────────────────────
+
+func TestListRestartedPods_WithOwnerReference(t *testing.T) {
+	kube := k8sfake.NewSimpleClientset(&corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "owned-pod",
+			Namespace: "default",
+			OwnerReferences: []metav1.OwnerReference{
+				{Kind: "ReplicaSet", Name: "web-abc123"},
+			},
+		},
+		Status: corev1.PodStatus{
+			ContainerStatuses: []corev1.ContainerStatus{{
+				Name:         "app",
+				RestartCount: 2,
+				LastTerminationState: corev1.ContainerState{
+					Terminated: &corev1.ContainerStateTerminated{Reason: "Error", ExitCode: 1},
+				},
+			}},
+		},
+	})
+	tool := k8stools.ListRestartedPodsTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default","min_restarts":1}`))
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.Contains(t, string(env.Data), "ReplicaSet")
+	assert.Contains(t, string(env.Data), "web-abc123")
+}
+
+// ─── TopPods: namespace fallback from deps.Target ────────────────────────────
+
+func TestTopPods_NamespaceFromTarget(t *testing.T) {
+	// Namespace not in args but set on Target → falls back to Target.Namespace.
+	kube := k8sfake.NewSimpleClientset()
+	deps := makeFullDeps(kube) // Target.Namespace = "default"
+	tool := k8stools.TopPodsTool{}
+	// Validate with empty namespace → default limit applied but namespace stays "".
+	args, failEnv := tool.Validate([]byte(`{}`))
+	require.Nil(t, failEnv)
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	// Should succeed (uses "default" from Target) and report 0 pod metrics.
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.Contains(t, env.Summary, "0 pod metric(s)")
+}
+
+// ─── getWorkloadConditions: DaemonSet/StatefulSet error paths ────────────────
+
+func TestGetWorkloadStatus_DaemonSet_ConditionsFetchFails(t *testing.T) {
+	kube := k8sfake.NewSimpleClientset(&appsv1.DaemonSet{
+		ObjectMeta: metav1.ObjectMeta{Name: "agent", Namespace: "default"},
+		Status: appsv1.DaemonSetStatus{
+			DesiredNumberScheduled: 1,
+			NumberReady:            1,
+			UpdatedNumberScheduled: 1,
+		},
+	})
+	// The first Get (from getWorkloadReplicas) succeeds; the second Get
+	// (from getWorkloadConditions) returns an error.
+	call := 0
+	kube.PrependReactor("get", "daemonsets", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		call++
+		if call >= 2 {
+			return true, nil, errors.New("transient failure")
+		}
+		return false, nil, nil
+	})
+	tool := k8stools.GetWorkloadStatusTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default","kind":"DaemonSet","name":"agent"}`))
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.NotEqual(t, tools.OutcomeOK, env.Outcome)
+}
+
+func TestGetWorkloadStatus_StatefulSet_ConditionsFetchFails(t *testing.T) {
+	desired := int32(1)
+	kube := k8sfake.NewSimpleClientset(&appsv1.StatefulSet{
+		ObjectMeta: metav1.ObjectMeta{Name: "db", Namespace: "default"},
+		Spec:       appsv1.StatefulSetSpec{Replicas: &desired},
+		Status:     appsv1.StatefulSetStatus{ReadyReplicas: 1, UpdatedReplicas: 1},
+	})
+	call := 0
+	kube.PrependReactor("get", "statefulsets", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		call++
+		if call >= 2 {
+			return true, nil, errors.New("transient failure")
+		}
+		return false, nil, nil
+	})
+	tool := k8stools.GetWorkloadStatusTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default","kind":"StatefulSet","name":"db"}`))
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.NotEqual(t, tools.OutcomeOK, env.Outcome)
+}
+
+// ─── TopNodes / TopPods error and loop-body paths ────────────────────────────
+
+func TestTopNodes_MetricsAvailable_ContextCanceled(t *testing.T) {
+	// metricsAvailable returns (false, context.Canceled) → Execute propagates error.
+	kube := k8sfake.NewSimpleClientset()
+	mfake := metricsfake.NewSimpleClientset()
+	mfake.PrependReactor("list", "nodes", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, context.Canceled
+	})
+	deps := tools.Deps{
+		Kube:    kube,
+		Metrics: mfake,
+		Limits:  tools.Limits{MaxToolBytes: 1024 * 1024},
+		Clock:   tools.RealClocker{},
+		State:   &tools.ToolState{}, // no cached value → hits the API
+	}
+	tool := k8stools.TopNodesTool{}
+	args, _ := tool.Validate(nil)
+	_, err := tool.Execute(context.Background(), args, deps)
+	require.ErrorIs(t, err, context.Canceled)
+}
+
+func TestTopNodes_ListFails(t *testing.T) {
+	// metricsAvailable is pre-cached as true; the actual List in Execute fails.
+	kube := k8sfake.NewSimpleClientset()
+	mfake := metricsfake.NewSimpleClientset()
+	avail := true
+	mfake.PrependReactor("list", "nodes", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("metrics backend error")
+	})
+	deps := tools.Deps{
+		Kube:    kube,
+		Metrics: mfake,
+		Limits:  tools.Limits{MaxToolBytes: 1024 * 1024},
+		Clock:   tools.RealClocker{},
+		State:   &tools.ToolState{MetricsAvailable: &avail},
+	}
+	tool := k8stools.TopNodesTool{}
+	args, _ := tool.Validate(nil)
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.NotEqual(t, tools.OutcomeOK, env.Outcome)
+}
+
+func TestTopPods_InvalidTargetNamespace(t *testing.T) {
+	// args.Namespace == "" → falls back to Target.Namespace which is invalid.
+	kube := k8sfake.NewSimpleClientset()
+	deps := makeFullDeps(kube)
+	deps.Target.Namespace = "-bad-ns"
+	tool := k8stools.TopPodsTool{}
+	args, _ := tool.Validate([]byte(`{}`))
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+}
+
+func TestTopNodes_WithNodeMetrics(t *testing.T) {
+	cpu := resource.MustParse("500m")
+	mem := resource.MustParse("512Mi")
+	nm := metricsv1beta1.NodeMetrics{
+		ObjectMeta: metav1.ObjectMeta{Name: "node1"},
+		Usage: corev1.ResourceList{
+			corev1.ResourceCPU:    cpu,
+			corev1.ResourceMemory: mem,
+		},
+	}
+	kube := k8sfake.NewSimpleClientset()
+	mfake := metricsfake.NewSimpleClientset()
+	avail := true
+	mfake.PrependReactor("list", "nodes", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		return true, &metricsv1beta1.NodeMetricsList{Items: []metricsv1beta1.NodeMetrics{nm}}, nil
+	})
+	deps := tools.Deps{
+		Kube:    kube,
+		Metrics: mfake,
+		Limits:  tools.Limits{MaxToolBytes: 1024 * 1024},
+		Clock:   tools.RealClocker{},
+		State:   &tools.ToolState{MetricsAvailable: &avail},
+	}
+	tool := k8stools.TopNodesTool{}
+	args, _ := tool.Validate(nil)
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.Contains(t, env.Summary, "1 node metric(s)")
+	assert.Contains(t, string(env.Data), "node1")
+}
+
+func TestTopPods_MetricsAvailable_ContextCanceled(t *testing.T) {
+	kube := k8sfake.NewSimpleClientset()
+	mfake := metricsfake.NewSimpleClientset()
+	mfake.PrependReactor("list", "nodes", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, context.Canceled
+	})
+	deps := tools.Deps{
+		Kube:    kube,
+		Metrics: mfake,
+		Limits:  tools.Limits{MaxToolBytes: 1024 * 1024},
+		Clock:   tools.RealClocker{},
+		State:   &tools.ToolState{},
+	}
+	tool := k8stools.TopPodsTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
+	_, err := tool.Execute(context.Background(), args, deps)
+	require.ErrorIs(t, err, context.Canceled)
+}
+
+func TestTopPods_ListFails(t *testing.T) {
+	kube := k8sfake.NewSimpleClientset()
+	mfake := metricsfake.NewSimpleClientset()
+	avail := true
+	mfake.PrependReactor("list", "pods", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("pod metrics backend error")
+	})
+	deps := tools.Deps{
+		Kube:    kube,
+		Metrics: mfake,
+		Limits:  tools.Limits{MaxToolBytes: 1024 * 1024},
+		Clock:   tools.RealClocker{},
+		State:   &tools.ToolState{MetricsAvailable: &avail},
+	}
+	tool := k8stools.TopPodsTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.NotEqual(t, tools.OutcomeOK, env.Outcome)
+}
+
+func TestTopPods_WithContainerMetrics(t *testing.T) {
+	cpu := resource.MustParse("250m")
+	mem := resource.MustParse("128Mi")
+	pm := metricsv1beta1.PodMetrics{
+		ObjectMeta: metav1.ObjectMeta{Name: "mypod", Namespace: "default"},
+		Containers: []metricsv1beta1.ContainerMetrics{
+			{Name: "app", Usage: corev1.ResourceList{
+				corev1.ResourceCPU:    cpu,
+				corev1.ResourceMemory: mem,
+			}},
+		},
+	}
+	kube := k8sfake.NewSimpleClientset()
+	mfake := metricsfake.NewSimpleClientset()
+	avail := true
+	mfake.PrependReactor("list", "pods", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		return true, &metricsv1beta1.PodMetricsList{Items: []metricsv1beta1.PodMetrics{pm}}, nil
+	})
+	deps := tools.Deps{
+		Kube:    kube,
+		Metrics: mfake,
+		Target:  tools.Target{Namespace: "default"},
+		Limits:  tools.Limits{MaxToolBytes: 1024 * 1024},
+		Clock:   tools.RealClocker{},
+		State:   &tools.ToolState{MetricsAvailable: &avail},
+	}
+	tool := k8stools.TopPodsTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.Contains(t, env.Summary, "1 pod metric(s)")
+	assert.Contains(t, string(env.Data), "app")
 }

@@ -35,12 +35,9 @@ import (
 	"github.com/devops-thiago/opsllama/internal/guard"
 	"github.com/devops-thiago/opsllama/internal/ollama"
 	"github.com/devops-thiago/opsllama/internal/prompt"
+	"github.com/devops-thiago/opsllama/internal/registry"
 	"github.com/devops-thiago/opsllama/internal/telemetry"
 	"github.com/devops-thiago/opsllama/internal/tools"
-	ekstools "github.com/devops-thiago/opsllama/internal/tools/eks"
-	gitopstools "github.com/devops-thiago/opsllama/internal/tools/gitops"
-	k8stools "github.com/devops-thiago/opsllama/internal/tools/k8s"
-	"github.com/devops-thiago/opsllama/internal/tools/preflight"
 
 	"github.com/google/uuid"
 )
@@ -226,36 +223,20 @@ func newOllamaClient(ctx context.Context, cfg *config.Config, logger *slog.Logge
 
 func buildToolRegistry(cfg *config.Config, logger *slog.Logger) *tools.Registry {
 	reg := tools.NewRegistry()
-	reg.Register(preflight.Tool{})
-	reg.Register(k8stools.ListUnhealthyPodsTool{})
-	reg.Register(k8stools.ListRestartedPodsTool{})
-	reg.Register(k8stools.GetWorkloadStatusTool{})
-	reg.Register(k8stools.GetPodTool{})
-	reg.Register(k8stools.GetPodEventsTool{})
-	reg.Register(k8stools.GetPodRestartEvidenceTool{})
-	reg.Register(k8stools.GetPodLogsTool{})
-	reg.Register(k8stools.TopNodesTool{})
-	reg.Register(k8stools.TopPodsTool{})
-	reg.Register(k8stools.ListWarningEventsTool{})
-	reg.Register(ekstools.ListClustersTool{})
-	reg.Register(ekstools.DescribeClusterTool{})
-
+	registry.RegisterStandard(reg, registry.StandardOptions{
+		EnableRolloutRestart: cfg.EnableRolloutRestart,
+		EnableArgoCD:         cfg.EnableArgoCD,
+		EnableFlux:           cfg.EnableFlux,
+	})
 	if cfg.EnableRolloutRestart {
-		reg.Register(k8stools.RolloutRestartTool{})
-		reg.Register(k8stools.WatchRolloutStatusTool{})
 		logger.Info("rollout-restart capability enabled")
 	}
 	if cfg.EnableArgoCD {
-		reg.Register(gitopstools.ArgoListAppsTool{})
-		reg.Register(gitopstools.ArgoGetAppTool{})
 		logger.Info("argocd capability enabled")
 	}
 	if cfg.EnableFlux {
-		reg.Register(gitopstools.FluxListKustomizationsTool{})
-		reg.Register(gitopstools.FluxListHelmReleasesTool{})
 		logger.Info("flux capability enabled")
 	}
-	reg.Register(agentpkg.FinalReportTool{})
 	return reg
 }
 

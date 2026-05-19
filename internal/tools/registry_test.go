@@ -20,45 +20,17 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	agentpkg "github.com/devops-thiago/opsllama/internal/agent"
-	ekstools "github.com/devops-thiago/opsllama/internal/tools/eks"
-	gitopstools "github.com/devops-thiago/opsllama/internal/tools/gitops"
-	k8stools "github.com/devops-thiago/opsllama/internal/tools/k8s"
-	"github.com/devops-thiago/opsllama/internal/tools/preflight"
-
+	"github.com/devops-thiago/opsllama/internal/registry"
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
-// buildStandardRegistry mirrors the registration in internal/cli/root.go
-// without capability-gated tools.
 func buildStandardRegistry(enableRollout, enableArgoCD, enableFlux bool) *tools.Registry {
 	reg := tools.NewRegistry()
-	reg.Register(preflight.Tool{})
-	reg.Register(k8stools.ListUnhealthyPodsTool{})
-	reg.Register(k8stools.ListRestartedPodsTool{})
-	reg.Register(k8stools.GetWorkloadStatusTool{})
-	reg.Register(k8stools.GetPodTool{})
-	reg.Register(k8stools.GetPodEventsTool{})
-	reg.Register(k8stools.GetPodRestartEvidenceTool{})
-	reg.Register(k8stools.GetPodLogsTool{})
-	reg.Register(k8stools.TopNodesTool{})
-	reg.Register(k8stools.TopPodsTool{})
-	reg.Register(k8stools.ListWarningEventsTool{})
-	reg.Register(ekstools.ListClustersTool{})
-	reg.Register(ekstools.DescribeClusterTool{})
-	if enableRollout {
-		reg.Register(k8stools.RolloutRestartTool{})
-		reg.Register(k8stools.WatchRolloutStatusTool{})
-	}
-	if enableArgoCD {
-		reg.Register(gitopstools.ArgoListAppsTool{})
-		reg.Register(gitopstools.ArgoGetAppTool{})
-	}
-	if enableFlux {
-		reg.Register(gitopstools.FluxListKustomizationsTool{})
-		reg.Register(gitopstools.FluxListHelmReleasesTool{})
-	}
-	reg.Register(agentpkg.FinalReportTool{})
+	registry.RegisterStandard(reg, registry.StandardOptions{
+		EnableRolloutRestart: enableRollout,
+		EnableArgoCD:         enableArgoCD,
+		EnableFlux:           enableFlux,
+	})
 	return reg
 }
 

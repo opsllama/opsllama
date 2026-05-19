@@ -49,37 +49,17 @@ func (RolloutRestartTool) Description() string {
 
 // Schema returns the JSON Schema for the tool's arguments.
 func (RolloutRestartTool) Schema() json.RawMessage {
-	return json.RawMessage(`{
-		"type":"object",
-		"additionalProperties":false,
-		"properties":{
-			"namespace":{"type":"string","minLength":1,"maxLength":63,"pattern":"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"},
-			"kind":{"type":"string","enum":["Deployment","DaemonSet","StatefulSet"]},
-			"name":{"type":"string","minLength":1,"maxLength":253}
-		},
-		"required":["namespace","kind","name"]
-	}`)
+	return json.RawMessage(schemaWorkloadRefRequired)
 }
 
 // Validate parses and validates raw JSON arguments.
 func (RolloutRestartTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
-	var a RolloutRestartArgs
-	if err := json.Unmarshal(raw, &a); err != nil {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: invalidJSONSummary, Error: err.Error()}
-	}
-	if a.Namespace == "" || a.Name == "" {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "namespace and name are required"}
-	}
-	if env := validateNamespaceLabel(a.Namespace); env != nil {
+	a, env := unmarshalArgs[RolloutRestartArgs](raw)
+	if env != nil {
 		return nil, env
 	}
-	if env := validateDNS1123Subdomain("name", a.Name); env != nil {
+	if env := validateWorkloadRef(a.Namespace, a.Kind, a.Name); env != nil {
 		return nil, env
-	}
-	switch a.Kind {
-	case "Deployment", "DaemonSet", "StatefulSet":
-	default:
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "kind must be Deployment, DaemonSet, or StatefulSet"}
 	}
 	return a, nil
 }
@@ -176,37 +156,17 @@ func (WatchRolloutStatusTool) Description() string {
 
 // Schema returns the JSON Schema for the tool's arguments.
 func (WatchRolloutStatusTool) Schema() json.RawMessage {
-	return json.RawMessage(`{
-		"type":"object",
-		"additionalProperties":false,
-		"properties":{
-			"namespace":{"type":"string","minLength":1,"maxLength":63,"pattern":"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"},
-			"kind":{"type":"string","enum":["Deployment","DaemonSet","StatefulSet"]},
-			"name":{"type":"string","minLength":1,"maxLength":253},
-			"timeout_seconds":{"type":"integer","description":"Max seconds to wait (default 120, max 300)","minimum":1,"maximum":300},
-			"poll_interval_seconds":{"type":"integer","description":"Poll interval in seconds (default 5)","minimum":1,"maximum":60}
-		},
-		"required":["namespace","kind","name"]
-	}`)
+	return json.RawMessage(schemaWatchRolloutStatus)
 }
 
 // Validate parses and validates raw JSON arguments.
 func (WatchRolloutStatusTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
-	var a WatchRolloutStatusArgs
-	if err := json.Unmarshal(raw, &a); err != nil {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: invalidJSONSummary, Error: err.Error()}
-	}
-	if a.Namespace == "" || a.Name == "" {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "namespace and name are required"}
-	}
-	if env := validateNamespaceLabel(a.Namespace); env != nil {
+	a, env := unmarshalArgs[WatchRolloutStatusArgs](raw)
+	if env != nil {
 		return nil, env
 	}
-	if env := validateDNS1123Subdomain("name", a.Name); env != nil {
+	if env := validateWorkloadRef(a.Namespace, a.Kind, a.Name); env != nil {
 		return nil, env
-	}
-	if a.Kind != "Deployment" && a.Kind != "DaemonSet" && a.Kind != "StatefulSet" {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "kind must be Deployment, DaemonSet, or StatefulSet"}
 	}
 	if a.TimeoutSecs <= 0 {
 		a.TimeoutSecs = 120
@@ -261,31 +221,9 @@ func (WatchRolloutStatusTool) Execute(ctx context.Context, args any, deps tools.
 }
 
 func rolloutReady(ctx context.Context, deps tools.Deps, kind, ns, name string) (ready bool, desired, current int32, err error) {
-	switch kind {
-	case "Deployment":
-		d, e := deps.Kube.AppsV1().Deployments(ns).Get(ctx, name, metav1.GetOptions{})
-		if e != nil {
-			return false, 0, 0, e
-		}
-		desired = derefInt32(d.Spec.Replicas)
-		current = d.Status.ReadyReplicas
-		return d.Status.UpdatedReplicas == desired && d.Status.ReadyReplicas == desired, desired, current, nil
-	case "DaemonSet":
-		d, e := deps.Kube.AppsV1().DaemonSets(ns).Get(ctx, name, metav1.GetOptions{})
-		if e != nil {
-			return false, 0, 0, e
-		}
-		desired = d.Status.DesiredNumberScheduled
-		current = d.Status.NumberReady
-		return d.Status.NumberReady == desired && d.Status.UpdatedNumberScheduled == desired, desired, current, nil
-	case "StatefulSet":
-		d, e := deps.Kube.AppsV1().StatefulSets(ns).Get(ctx, name, metav1.GetOptions{})
-		if e != nil {
-			return false, 0, 0, e
-		}
-		desired = derefInt32(d.Spec.Replicas)
-		current = d.Status.ReadyReplicas
-		return d.Status.ReadyReplicas == desired && d.Status.UpdatedReplicas == desired, desired, current, nil
+	rep, err := getWorkloadReplicas(ctx, deps, kind, ns, name)
+	if err != nil {
+		return false, 0, 0, err
 	}
-	return false, 0, 0, fmt.Errorf("unsupported kind: %q", kind)
+	return isWorkloadRolloutReady(rep, kind), rep.Desired, rep.Ready, nil
 }

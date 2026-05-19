@@ -20,6 +20,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -148,6 +150,13 @@ func TestListClusters_Execute_OpenBreaker_NonNilAWS(t *testing.T) {
 
 func newTestAWSClients(t *testing.T, srv *httptest.Server) *clients.AWSClients {
 	t.Helper()
+	// Isolate from the test runner's ~/.aws/config to prevent SSO session errors.
+	dir := t.TempDir()
+	blankCfg := filepath.Join(dir, "config")
+	require.NoError(t, os.WriteFile(blankCfg, []byte("[default]\n"), 0o600))
+	t.Setenv("AWS_CONFIG_FILE", blankCfg)
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(dir, "credentials"))
+
 	ctx := context.Background()
 	cfg, err := config.LoadDefaultConfig(ctx,
 		config.WithRegion("us-west-2"),

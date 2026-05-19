@@ -1,0 +1,100 @@
+package registry_test
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+
+	"github.com/devops-thiago/opsllama/internal/registry"
+	"github.com/devops-thiago/opsllama/internal/tools"
+)
+
+func TestRegisterStandard_BaselineTools(t *testing.T) {
+	reg := tools.NewRegistry()
+	registry.RegisterStandard(reg, registry.StandardOptions{})
+
+	alwaysPresent := []string{
+		"target_preflight",
+		"k8s_list_unhealthy_pods",
+		"k8s_list_restarted_pods",
+		"k8s_get_workload_status",
+		"k8s_get_pod",
+		"k8s_get_pod_events",
+		"k8s_get_pod_restart_evidence",
+		"k8s_get_pod_logs",
+		"k8s_top_nodes",
+		"k8s_top_pods",
+		"k8s_list_warning_events",
+		"eks_list_clusters",
+		"eks_describe_cluster",
+		"final_report",
+	}
+	for _, name := range alwaysPresent {
+		_, ok := reg.Lookup(name)
+		assert.True(t, ok, "tool %q should always be registered", name)
+	}
+}
+
+func TestRegisterStandard_RolloutToolsGated(t *testing.T) {
+	reg := tools.NewRegistry()
+	registry.RegisterStandard(reg, registry.StandardOptions{EnableRolloutRestart: false})
+
+	_, ok := reg.Lookup("k8s_rollout_restart")
+	assert.False(t, ok, "k8s_rollout_restart must be absent without EnableRolloutRestart")
+}
+
+func TestRegisterStandard_RolloutToolsEnabled(t *testing.T) {
+	reg := tools.NewRegistry()
+	registry.RegisterStandard(reg, registry.StandardOptions{EnableRolloutRestart: true})
+
+	_, ok := reg.Lookup("k8s_rollout_restart")
+	assert.True(t, ok)
+	_, ok = reg.Lookup("k8s_watch_rollout_status")
+	assert.True(t, ok)
+}
+
+func TestRegisterStandard_ArgoCDToolsGated(t *testing.T) {
+	reg := tools.NewRegistry()
+	registry.RegisterStandard(reg, registry.StandardOptions{EnableArgoCD: false})
+
+	_, ok := reg.Lookup("argo_list_apps")
+	assert.False(t, ok, "argo_list_apps must be absent without EnableArgoCD")
+}
+
+func TestRegisterStandard_ArgoCDToolsEnabled(t *testing.T) {
+	reg := tools.NewRegistry()
+	registry.RegisterStandard(reg, registry.StandardOptions{EnableArgoCD: true})
+
+	_, ok := reg.Lookup("argo_list_apps")
+	assert.True(t, ok)
+	_, ok = reg.Lookup("argo_get_app")
+	assert.True(t, ok)
+}
+
+func TestRegisterStandard_FluxToolsGated(t *testing.T) {
+	reg := tools.NewRegistry()
+	registry.RegisterStandard(reg, registry.StandardOptions{EnableFlux: false})
+
+	_, ok := reg.Lookup("flux_list_kustomizations")
+	assert.False(t, ok, "flux_list_kustomizations must be absent without EnableFlux")
+}
+
+func TestRegisterStandard_FluxToolsEnabled(t *testing.T) {
+	reg := tools.NewRegistry()
+	registry.RegisterStandard(reg, registry.StandardOptions{EnableFlux: true})
+
+	_, ok := reg.Lookup("flux_list_kustomizations")
+	assert.True(t, ok)
+	_, ok = reg.Lookup("flux_list_helmreleases")
+	assert.True(t, ok)
+}
+
+func TestRegisterStandard_AllGatesEnabled(t *testing.T) {
+	reg := tools.NewRegistry()
+	registry.RegisterStandard(reg, registry.StandardOptions{
+		EnableRolloutRestart: true,
+		EnableArgoCD:         true,
+		EnableFlux:           true,
+	})
+	assert.Greater(t, reg.Len(), 14)
+}
