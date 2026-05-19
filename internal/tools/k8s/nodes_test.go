@@ -20,6 +20,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -225,6 +226,21 @@ func TestListNodes_Execute_Truncated(t *testing.T) {
 	assert.Contains(t, env.Summary, "(truncated)")
 }
 
+func TestListNodes_Execute_MaxItemsCap(t *testing.T) {
+	kube := fake.NewSimpleClientset(makeReadyNode("node-1"), makeReadyNode("node-2"), makeReadyNode("node-3"))
+	d := makeDeps(kube)
+	d.Limits.MaxItems = 2
+	tool := k8stools.ListNodesTool{}
+	args, _ := tool.Validate([]byte(`{}`))
+	env, err := tool.Execute(context.Background(), args, d)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.Contains(t, env.Summary, "2 node(s)")
+	var entries []map[string]any
+	require.NoError(t, json.Unmarshal(env.Data, &entries))
+	assert.Len(t, entries, 2)
+}
+
 // ─── k8s_describe_node ───────────────────────────────────────────────────────
 
 func TestDescribeNode_Found(t *testing.T) {
@@ -384,6 +400,34 @@ func TestGetNodeEvents_Execute_Truncated(t *testing.T) {
 	assert.Equal(t, tools.OutcomeOK, env.Outcome)
 	assert.True(t, env.Truncated)
 	assert.Contains(t, env.Summary, "(truncated)")
+}
+
+func TestGetNodeEvents_SortedNewestFirst(t *testing.T) {
+	now := time.Now()
+	older := &corev1.Event{
+		ObjectMeta:     metav1.ObjectMeta{Name: "ev-old"},
+		InvolvedObject: corev1.ObjectReference{Kind: "Node", Name: "node-1"},
+		Reason:         "OlderReason",
+		Type:           "Warning",
+		LastTimestamp:  metav1.NewTime(now.Add(-2 * time.Hour)),
+	}
+	newer := &corev1.Event{
+		ObjectMeta:     metav1.ObjectMeta{Name: "ev-new"},
+		InvolvedObject: corev1.ObjectReference{Kind: "Node", Name: "node-1"},
+		Reason:         "NewerReason",
+		Type:           "Warning",
+		LastTimestamp:  metav1.NewTime(now.Add(-1 * time.Hour)),
+	}
+	kube := fake.NewSimpleClientset(older, newer)
+	tool := k8stools.GetNodeEventsTool{}
+	args, _ := tool.Validate([]byte(`{"name":"node-1","limit":1}`))
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	var entries []map[string]any
+	require.NoError(t, json.Unmarshal(env.Data, &entries))
+	require.Len(t, entries, 1)
+	assert.Equal(t, "NewerReason", entries[0]["reason"])
 }
 
 func TestGetNodeEvents_Validate_MissingName(t *testing.T) {
