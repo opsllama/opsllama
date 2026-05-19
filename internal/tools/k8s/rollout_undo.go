@@ -248,6 +248,9 @@ func undoWithControllerRevision(ctx context.Context, deps tools.Deps, kind, ns, 
 // extracts spec.template from its stored data, and returns a merge patch and revision number.
 // labelSelector narrows the List call to avoid a full-namespace scan.
 func undoViaControllerRevision(ctx context.Context, deps tools.Deps, kind, ns, name, labelSelector string, ownerUID types.UID, revision int64) (int64, []byte, error) {
+	if labelSelector == "" {
+		return 0, nil, fmt.Errorf("empty selector for %s %s/%s would list all ControllerRevisions", kind, ns, name)
+	}
 	crList, err := deps.Kube.AppsV1().ControllerRevisions(ns).List(ctx, metav1.ListOptions{
 		LabelSelector: labelSelector,
 	})

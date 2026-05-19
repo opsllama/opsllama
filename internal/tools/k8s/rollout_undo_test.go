@@ -608,6 +608,20 @@ func TestRolloutUndo_InvalidSelector(t *testing.T) {
 	}
 }
 
+func TestRolloutUndo_DaemonSet_EmptySelector(t *testing.T) {
+	ds := &appsv1.DaemonSet{
+		ObjectMeta: metav1.ObjectMeta{Name: "agent", Namespace: "default", UID: "ds-emptysel"},
+		Spec:       appsv1.DaemonSetSpec{Selector: &metav1.LabelSelector{}},
+	}
+	kube := k8sfake.NewSimpleClientset(ds)
+	tool := k8stools.RolloutUndoTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"namespace":"default","kind":"DaemonSet","name":"agent"}`))
+	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	assert.Contains(t, env.Summary, "empty selector")
+}
+
 func TestRolloutUndo_DaemonSet_CRListError(t *testing.T) {
 	ds := &appsv1.DaemonSet{
 		ObjectMeta: metav1.ObjectMeta{Name: "agent", Namespace: "default", UID: "ds-crlist"},
