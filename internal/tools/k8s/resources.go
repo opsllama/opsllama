@@ -29,6 +29,8 @@ import (
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
+const resourcePageSize = 500
+
 // ─── k8s_get_resource_quotas ─────────────────────────────────────────────────
 
 // GetResourceQuotasArgs holds the arguments for the k8s_get_resource_quotas tool.
@@ -162,10 +164,6 @@ func (ListPendingPVCsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) 
 // Execute runs the tool and returns an envelope.
 func (ListPendingPVCsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(ListPendingPVCsArgs)
-	list, err := deps.Kube.CoreV1().PersistentVolumeClaims(a.Namespace).List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return tools.TryMapKubeError(err)
-	}
 
 	type pvcEntry struct {
 		Name             string   `json:"name"`
@@ -177,25 +175,36 @@ func (ListPendingPVCsTool) Execute(ctx context.Context, args any, deps tools.Dep
 	}
 
 	var entries []pvcEntry
-	for _, pvc := range list.Items {
-		if pvc.Status.Phase == corev1.ClaimBound {
-			continue
+	opts := metav1.ListOptions{Limit: resourcePageSize}
+	for {
+		page, err := deps.Kube.CoreV1().PersistentVolumeClaims(a.Namespace).List(ctx, opts)
+		if err != nil {
+			return tools.TryMapKubeError(err)
 		}
-		e := pvcEntry{
-			Name:      pvc.Name,
-			Namespace: pvc.Namespace,
-			Phase:     string(pvc.Status.Phase),
+		for _, pvc := range page.Items {
+			if pvc.Status.Phase == corev1.ClaimBound {
+				continue
+			}
+			e := pvcEntry{
+				Name:      pvc.Name,
+				Namespace: pvc.Namespace,
+				Phase:     string(pvc.Status.Phase),
+			}
+			if pvc.Spec.StorageClassName != nil {
+				e.StorageClass = *pvc.Spec.StorageClassName
+			}
+			for _, am := range pvc.Spec.AccessModes {
+				e.AccessModes = append(e.AccessModes, string(am))
+			}
+			if storage, ok := pvc.Spec.Resources.Requests[corev1.ResourceStorage]; ok {
+				e.RequestedStorage = storage.String()
+			}
+			entries = append(entries, e)
 		}
-		if pvc.Spec.StorageClassName != nil {
-			e.StorageClass = *pvc.Spec.StorageClassName
+		if page.Continue == "" {
+			break
 		}
-		for _, am := range pvc.Spec.AccessModes {
-			e.AccessModes = append(e.AccessModes, string(am))
-		}
-		if storage, ok := pvc.Spec.Resources.Requests[corev1.ResourceStorage]; ok {
-			e.RequestedStorage = storage.String()
-		}
-		entries = append(entries, e)
+		opts.Continue = page.Continue
 	}
 
 	return okEnvelope(entries, fmt.Sprintf("%d non-Bound PVC(s)", len(entries)), deps.Limits.MaxToolBytes)
@@ -266,7 +275,7 @@ func groupByService(items []discoveryv1.EndpointSlice) map[svcKey][]discoveryv1.
 	for _, sl := range items {
 		svc := sl.Labels[discoveryv1.LabelServiceName]
 		if svc == "" {
-			svc = sl.Name
+			continue
 		}
 		k := svcKey{ns: sl.Namespace, name: svc}
 		m[k] = append(m[k], sl)
@@ -318,8 +327,8 @@ func (CheckEndpointsTool) Execute(ctx context.Context, args any, deps tools.Deps
 				matching = append(matching, sl)
 			}
 		}
-		if len(matching) == 0 {
-			if a.Namespace != "" {
+		if a.Namespace != "" {
+			if len(matching) == 0 {
 				_, svcErr := deps.Kube.CoreV1().Services(a.Namespace).Get(ctx, a.Service, metav1.GetOptions{})
 				if svcErr != nil {
 					if k8serrors.IsNotFound(svcErr) {
@@ -333,32 +342,6 @@ func (CheckEndpointsTool) Execute(ctx context.Context, args any, deps tools.Deps
 					deps.Limits.MaxToolBytes,
 				)
 			}
-			// All-namespaces: scan Services across all namespaces to distinguish
-			// "service does not exist" from "service exists but has no slices".
-			allSvcs, svcsErr := deps.Kube.CoreV1().Services("").List(ctx, metav1.ListOptions{})
-			if svcsErr != nil {
-				return tools.TryMapKubeError(svcsErr)
-			}
-			var matchingSvcs []corev1.Service
-			for _, svc := range allSvcs.Items {
-				if svc.Name == a.Service {
-					matchingSvcs = append(matchingSvcs, svc)
-				}
-			}
-			if len(matchingSvcs) == 0 {
-				return tools.Envelope{Outcome: tools.OutcomeNotFound, Summary: "service " + a.Service + " not found", Error: "service not found"}, nil
-			}
-			entries := make([]endpointEntry, 0, len(matchingSvcs))
-			for _, svc := range matchingSvcs {
-				entries = append(entries, endpointEntry{Name: svc.Name, Namespace: svc.Namespace})
-			}
-			return okEnvelope(
-				entries,
-				fmt.Sprintf("service %s: 0 ready (no endpoint slices) in %d namespace(s)", a.Service, len(entries)),
-				deps.Limits.MaxToolBytes,
-			)
-		}
-		if a.Namespace != "" {
 			e := summariseEndpoints(a.Service, a.Namespace, matching)
 			return okEnvelope(
 				e,
@@ -366,33 +349,73 @@ func (CheckEndpointsTool) Execute(ctx context.Context, args any, deps tools.Deps
 				deps.Limits.MaxToolBytes,
 			)
 		}
-		// All-namespaces: return one entry per namespace that has the service.
+		// All-namespaces: scan Services to include namespaces where the service
+		// exists but has no EndpointSlices yet.
+		allSvcs, svcsErr := deps.Kube.CoreV1().Services("").List(ctx, metav1.ListOptions{})
+		if svcsErr != nil {
+			return tools.TryMapKubeError(svcsErr)
+		}
 		byNS := map[string][]discoveryv1.EndpointSlice{}
 		for _, sl := range matching {
 			byNS[sl.Namespace] = append(byNS[sl.Namespace], sl)
 		}
-		entries := make([]endpointEntry, 0, len(byNS))
-		for ns, group := range byNS {
-			entries = append(entries, summariseEndpoints(a.Service, ns, group))
+		nsSet := map[string]bool{}
+		for ns := range byNS {
+			nsSet[ns] = true
+		}
+		for _, svc := range allSvcs.Items {
+			if svc.Name == a.Service {
+				nsSet[svc.Namespace] = true
+			}
+		}
+		if len(nsSet) == 0 {
+			return tools.Envelope{Outcome: tools.OutcomeNotFound, Summary: "service " + a.Service + " not found", Error: "service not found"}, nil
+		}
+		entries := make([]endpointEntry, 0, len(nsSet))
+		for ns := range nsSet {
+			entries = append(entries, summariseEndpoints(a.Service, ns, byNS[ns]))
 		}
 		return okEnvelope(entries, fmt.Sprintf("service %s found in %d namespace(s)", a.Service, len(entries)), deps.Limits.MaxToolBytes)
 	}
 
 	// Join the Service list with EndpointSlices so that Services with no slices
 	// are included as zero-ready entries (they are traffic blackholes too).
-	svcList, err := deps.Kube.CoreV1().Services(a.Namespace).List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return tools.TryMapKubeError(err)
+	var svcs []corev1.Service
+	svcOpts := metav1.ListOptions{Limit: resourcePageSize}
+	for {
+		page, err := deps.Kube.CoreV1().Services(a.Namespace).List(ctx, svcOpts)
+		if err != nil {
+			return tools.TryMapKubeError(err)
+		}
+		svcs = append(svcs, page.Items...)
+		if page.Continue == "" {
+			break
+		}
+		svcOpts.Continue = page.Continue
 	}
 
-	sliceList, err := deps.Kube.DiscoveryV1().EndpointSlices(a.Namespace).List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return tools.TryMapKubeError(err)
+	var endpointSlices []discoveryv1.EndpointSlice
+	sliceOpts := metav1.ListOptions{Limit: resourcePageSize}
+	for {
+		page, err := deps.Kube.DiscoveryV1().EndpointSlices(a.Namespace).List(ctx, sliceOpts)
+		if err != nil {
+			return tools.TryMapKubeError(err)
+		}
+		endpointSlices = append(endpointSlices, page.Items...)
+		if page.Continue == "" {
+			break
+		}
+		sliceOpts.Continue = page.Continue
 	}
 
-	byService := groupByService(sliceList.Items)
+	byService := groupByService(endpointSlices)
 	var unhealthy []endpointEntry
-	for _, svc := range svcList.Items {
+	var total int
+	for _, svc := range svcs {
+		if svc.Spec.Type == corev1.ServiceTypeExternalName {
+			continue
+		}
+		total++
 		k := svcKey{ns: svc.Namespace, name: svc.Name}
 		if e := summariseEndpoints(svc.Name, svc.Namespace, byService[k]); e.ReadyAddresses == 0 {
 			unhealthy = append(unhealthy, e)
@@ -401,7 +424,7 @@ func (CheckEndpointsTool) Execute(ctx context.Context, args any, deps tools.Deps
 
 	return okEnvelope(
 		unhealthy,
-		fmt.Sprintf("%d service(s) with zero ready endpoints (out of %d total)", len(unhealthy), len(svcList.Items)),
+		fmt.Sprintf("%d service(s) with zero ready endpoints (out of %d total)", len(unhealthy), total),
 		deps.Limits.MaxToolBytes,
 	)
 }

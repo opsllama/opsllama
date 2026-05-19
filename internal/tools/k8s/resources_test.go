@@ -497,8 +497,8 @@ func TestCheckEndpoints_TruncatedList(t *testing.T) {
 // ─── groupByService fallback ─────────────────────────────────────────────────
 
 func TestCheckEndpoints_NoLabelFallback(t *testing.T) {
-	// EndpointSlice has no LabelServiceName; groupByService falls back to the
-	// slice name. The Service exists under the same name, so the join picks it up.
+	// EndpointSlice has no LabelServiceName; groupByService drops it. The
+	// service still appears as zero-ready because byService has no entry for it.
 	sl := &discoveryv1.EndpointSlice{
 		ObjectMeta:  metav1.ObjectMeta{Name: "orphan-slice", Namespace: "default"},
 		AddressType: discoveryv1.AddressTypeIPv4,
@@ -661,4 +661,52 @@ func TestCheckEndpoints_SpecificServiceAllNamespacesTruncated(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeOK, env.Outcome)
 	assert.True(t, env.Truncated)
+}
+
+func TestCheckEndpoints_ExternalNameExcluded(t *testing.T) {
+	kube := fake.NewSimpleClientset(
+		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "svc-normal", Namespace: "default"}},
+		&corev1.Service{
+			ObjectMeta: metav1.ObjectMeta{Name: "svc-external", Namespace: "default"},
+			Spec:       corev1.ServiceSpec{Type: corev1.ServiceTypeExternalName, ExternalName: "example.com"},
+		},
+		makeEndpointSlice("svc-normal-slice", "svc-normal", "default", 0, 1),
+	)
+	tool := k8stools.CheckEndpointsTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.Contains(t, env.Summary, "out of 1 total")
+
+	var entries []map[string]any
+	require.NoError(t, json.Unmarshal(env.Data, &entries))
+	for _, e := range entries {
+		assert.NotEqual(t, "svc-external", e["name"], "ExternalName service must not appear in results")
+	}
+}
+
+func TestCheckEndpoints_AllNamespacesServiceWithAndWithoutSlices(t *testing.T) {
+	kube := fake.NewSimpleClientset(
+		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "my-svc", Namespace: "ns1"}},
+		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "my-svc", Namespace: "ns2"}},
+		makeEndpointSlice("svc-ns1-slice", "my-svc", "ns1", 2, 0),
+		// ns2 has the service but no EndpointSlices
+	)
+	tool := k8stools.CheckEndpointsTool{}
+	args, _ := tool.Validate([]byte(`{"service":"my-svc"}`))
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.Contains(t, env.Summary, "2 namespace(s)")
+
+	var entries []map[string]any
+	require.NoError(t, json.Unmarshal(env.Data, &entries))
+	assert.Len(t, entries, 2)
+	nsSeen := map[string]bool{}
+	for _, e := range entries {
+		nsSeen[e["namespace"].(string)] = true
+	}
+	assert.True(t, nsSeen["ns1"], "ns1 should be present")
+	assert.True(t, nsSeen["ns2"], "ns2 should be present")
 }
