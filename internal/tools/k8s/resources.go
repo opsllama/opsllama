@@ -114,12 +114,7 @@ func (GetResourceQuotasTool) Execute(ctx context.Context, args any, deps tools.D
 		})
 	}
 
-	data, truncated := tools.TruncateForModel(entries, deps.Limits.MaxToolBytes)
-	sum := fmt.Sprintf("%d quota(s) found", len(list.Items))
-	if truncated {
-		sum += truncatedSuffix
-	}
-	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
+	return okEnvelope(entries, fmt.Sprintf("%d quota(s) found", len(list.Items)), deps.Limits.MaxToolBytes)
 }
 
 // ─── k8s_list_pending_pvcs ───────────────────────────────────────────────────
@@ -203,12 +198,7 @@ func (ListPendingPVCsTool) Execute(ctx context.Context, args any, deps tools.Dep
 		entries = append(entries, e)
 	}
 
-	data, truncated := tools.TruncateForModel(entries, deps.Limits.MaxToolBytes)
-	sum := fmt.Sprintf("%d non-Bound PVC(s)", len(entries))
-	if truncated {
-		sum += truncatedSuffix
-	}
-	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
+	return okEnvelope(entries, fmt.Sprintf("%d non-Bound PVC(s)", len(entries)), deps.Limits.MaxToolBytes)
 }
 
 // ─── k8s_check_endpoints ─────────────────────────────────────────────────────
@@ -330,8 +320,6 @@ func (CheckEndpointsTool) Execute(ctx context.Context, args any, deps tools.Deps
 		}
 		if len(matching) == 0 {
 			if a.Namespace != "" {
-				// Verify the Service object exists before reporting not-found: a Service
-				// with no EndpointSlices is a traffic blackhole, not a missing resource.
 				_, svcErr := deps.Kube.CoreV1().Services(a.Namespace).Get(ctx, a.Service, metav1.GetOptions{})
 				if svcErr != nil {
 					if k8serrors.IsNotFound(svcErr) {
@@ -339,24 +327,44 @@ func (CheckEndpointsTool) Execute(ctx context.Context, args any, deps tools.Deps
 					}
 					return tools.TryMapKubeError(svcErr)
 				}
-				e := endpointEntry{Name: a.Service, Namespace: a.Namespace}
-				data, truncated := tools.TruncateForModel(e, deps.Limits.MaxToolBytes)
-				sum := fmt.Sprintf("service %s/%s: 0 ready (no endpoint slices)", a.Namespace, a.Service)
-				if truncated {
-					sum += truncatedSuffix
-				}
-				return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
+				return okEnvelope(
+					endpointEntry{Name: a.Service, Namespace: a.Namespace},
+					fmt.Sprintf("service %s/%s: 0 ready (no endpoint slices)", a.Namespace, a.Service),
+					deps.Limits.MaxToolBytes,
+				)
 			}
-			return tools.Envelope{Outcome: tools.OutcomeNotFound, Summary: "no endpoints found for service " + a.Service, Error: "service not found"}, nil
+			// All-namespaces: scan Services across all namespaces to distinguish
+			// "service does not exist" from "service exists but has no slices".
+			allSvcs, svcsErr := deps.Kube.CoreV1().Services("").List(ctx, metav1.ListOptions{})
+			if svcsErr != nil {
+				return tools.TryMapKubeError(svcsErr)
+			}
+			var matchingSvcs []corev1.Service
+			for _, svc := range allSvcs.Items {
+				if svc.Name == a.Service {
+					matchingSvcs = append(matchingSvcs, svc)
+				}
+			}
+			if len(matchingSvcs) == 0 {
+				return tools.Envelope{Outcome: tools.OutcomeNotFound, Summary: "service " + a.Service + " not found", Error: "service not found"}, nil
+			}
+			entries := make([]endpointEntry, 0, len(matchingSvcs))
+			for _, svc := range matchingSvcs {
+				entries = append(entries, endpointEntry{Name: svc.Name, Namespace: svc.Namespace})
+			}
+			return okEnvelope(
+				entries,
+				fmt.Sprintf("service %s: 0 ready (no endpoint slices) in %d namespace(s)", a.Service, len(entries)),
+				deps.Limits.MaxToolBytes,
+			)
 		}
 		if a.Namespace != "" {
 			e := summariseEndpoints(a.Service, a.Namespace, matching)
-			data, truncated := tools.TruncateForModel(e, deps.Limits.MaxToolBytes)
-			sum := fmt.Sprintf("service %s/%s: %d ready, %d not-ready", a.Namespace, a.Service, e.ReadyAddresses, e.NotReadyAddresses)
-			if truncated {
-				sum += truncatedSuffix
-			}
-			return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
+			return okEnvelope(
+				e,
+				fmt.Sprintf("service %s/%s: %d ready, %d not-ready", a.Namespace, a.Service, e.ReadyAddresses, e.NotReadyAddresses),
+				deps.Limits.MaxToolBytes,
+			)
 		}
 		// All-namespaces: return one entry per namespace that has the service.
 		byNS := map[string][]discoveryv1.EndpointSlice{}
@@ -367,12 +375,7 @@ func (CheckEndpointsTool) Execute(ctx context.Context, args any, deps tools.Deps
 		for ns, group := range byNS {
 			entries = append(entries, summariseEndpoints(a.Service, ns, group))
 		}
-		data, truncated := tools.TruncateForModel(entries, deps.Limits.MaxToolBytes)
-		sum := fmt.Sprintf("service %s found in %d namespace(s)", a.Service, len(entries))
-		if truncated {
-			sum += truncatedSuffix
-		}
-		return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
+		return okEnvelope(entries, fmt.Sprintf("service %s found in %d namespace(s)", a.Service, len(entries)), deps.Limits.MaxToolBytes)
 	}
 
 	// Join the Service list with EndpointSlices so that Services with no slices
@@ -396,10 +399,9 @@ func (CheckEndpointsTool) Execute(ctx context.Context, args any, deps tools.Deps
 		}
 	}
 
-	data, truncated := tools.TruncateForModel(unhealthy, deps.Limits.MaxToolBytes)
-	sum := fmt.Sprintf("%d service(s) with zero ready endpoints (out of %d total)", len(unhealthy), len(svcList.Items))
-	if truncated {
-		sum += truncatedSuffix
-	}
-	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
+	return okEnvelope(
+		unhealthy,
+		fmt.Sprintf("%d service(s) with zero ready endpoints (out of %d total)", len(unhealthy), len(svcList.Items)),
+		deps.Limits.MaxToolBytes,
+	)
 }

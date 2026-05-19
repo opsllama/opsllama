@@ -577,3 +577,88 @@ func TestCheckEndpoints_RBACDeniedServiceList(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeBlocked, env.Outcome)
 }
+
+func TestCheckEndpoints_ServiceExistsNoSlicesAllNamespaces(t *testing.T) {
+	kube := fake.NewSimpleClientset(
+		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "ghost-svc", Namespace: "ns1"}},
+		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "ghost-svc", Namespace: "ns2"}},
+	)
+	tool := k8stools.CheckEndpointsTool{}
+	args, _ := tool.Validate([]byte(`{"service":"ghost-svc"}`))
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.Contains(t, env.Summary, "ghost-svc")
+	assert.Contains(t, env.Summary, "2 namespace(s)")
+
+	var entries []map[string]any
+	require.NoError(t, json.Unmarshal(env.Data, &entries))
+	assert.Len(t, entries, 2)
+}
+
+func TestCheckEndpoints_ServiceNotFoundAllNamespaces(t *testing.T) {
+	kube := fake.NewSimpleClientset()
+	tool := k8stools.CheckEndpointsTool{}
+	args, _ := tool.Validate([]byte(`{"service":"missing-svc"}`))
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
+}
+
+func TestCheckEndpoints_AllNamespacesServiceListRBACDenied(t *testing.T) {
+	kube := fake.NewSimpleClientset()
+	kube.PrependReactor("list", "services", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, k8serrors.NewForbidden(schema.GroupResource{Resource: "services"}, "", errors.New("access denied"))
+	})
+	tool := k8stools.CheckEndpointsTool{}
+	args, _ := tool.Validate([]byte(`{"service":"my-svc"}`))
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeBlocked, env.Outcome)
+}
+
+func TestCheckEndpoints_SpecificServiceSvcGetDenied(t *testing.T) {
+	kube := fake.NewSimpleClientset()
+	kube.PrependReactor("get", "services", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, k8serrors.NewForbidden(schema.GroupResource{Resource: "services"}, "", errors.New("access denied"))
+	})
+	tool := k8stools.CheckEndpointsTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default","service":"my-svc"}`))
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeBlocked, env.Outcome)
+}
+
+func TestCheckEndpoints_ServiceExistsNoSlicesTruncated(t *testing.T) {
+	kube := fake.NewSimpleClientset(
+		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "ghost-svc", Namespace: "default"}},
+	)
+	tool := k8stools.CheckEndpointsTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default","service":"ghost-svc"}`))
+	env, err := tool.Execute(context.Background(), args, makeDepsWithLimit(kube, 1))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.True(t, env.Truncated)
+}
+
+func TestCheckEndpoints_ServiceExistsNoSlicesAllNamespacesTruncated(t *testing.T) {
+	kube := fake.NewSimpleClientset(
+		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "ghost-svc", Namespace: "ns1"}},
+	)
+	tool := k8stools.CheckEndpointsTool{}
+	args, _ := tool.Validate([]byte(`{"service":"ghost-svc"}`))
+	env, err := tool.Execute(context.Background(), args, makeDepsWithLimit(kube, 1))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.True(t, env.Truncated)
+}
+
+func TestCheckEndpoints_SpecificServiceAllNamespacesTruncated(t *testing.T) {
+	kube := fake.NewSimpleClientset(makeEndpointSlice("svc-ns1-slice", "my-svc", "ns1", 1, 0))
+	tool := k8stools.CheckEndpointsTool{}
+	args, _ := tool.Validate([]byte(`{"service":"my-svc"}`))
+	env, err := tool.Execute(context.Background(), args, makeDepsWithLimit(kube, 1))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.True(t, env.Truncated)
+}
