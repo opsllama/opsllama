@@ -23,6 +23,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
+	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/devops-thiago/opsllama/internal/tools"
@@ -53,7 +54,8 @@ func (GetResourceQuotasTool) Schema() json.RawMessage {
 		"additionalProperties":false,
 		"properties":{
 			"namespace":{"type":"string","maxLength":63,"pattern":"^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$","description":"Namespace to inspect. Omit or leave empty for all namespaces."}
-		}
+		},
+		"required":[]
 	}`)
 }
 
@@ -145,7 +147,8 @@ func (ListPendingPVCsTool) Schema() json.RawMessage {
 		"additionalProperties":false,
 		"properties":{
 			"namespace":{"type":"string","maxLength":63,"pattern":"^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$","description":"Namespace to inspect. Omit or leave empty for all namespaces."}
-		}
+		},
+		"required":[]
 	}`)
 }
 
@@ -235,7 +238,8 @@ func (CheckEndpointsTool) Schema() json.RawMessage {
 		"properties":{
 			"namespace":{"type":"string","maxLength":63,"pattern":"^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$","description":"Namespace to inspect. Omit or leave empty for all namespaces."},
 			"service":{"type":"string","maxLength":63,"pattern":"^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$","description":"Service name. If provided, returns full endpoint detail for that service only. Omit or leave empty to list all services with zero ready endpoints."}
-		}
+		},
+		"required":[]
 	}`)
 }
 
@@ -325,6 +329,24 @@ func (CheckEndpointsTool) Execute(ctx context.Context, args any, deps tools.Deps
 			}
 		}
 		if len(matching) == 0 {
+			if a.Namespace != "" {
+				// Verify the Service object exists before reporting not-found: a Service
+				// with no EndpointSlices is a traffic blackhole, not a missing resource.
+				_, svcErr := deps.Kube.CoreV1().Services(a.Namespace).Get(ctx, a.Service, metav1.GetOptions{})
+				if svcErr != nil {
+					if k8serrors.IsNotFound(svcErr) {
+						return tools.Envelope{Outcome: tools.OutcomeNotFound, Summary: "service " + a.Service + " not found in namespace " + a.Namespace, Error: "service not found"}, nil
+					}
+					return tools.TryMapKubeError(svcErr)
+				}
+				e := endpointEntry{Name: a.Service, Namespace: a.Namespace}
+				data, truncated := tools.TruncateForModel(e, deps.Limits.MaxToolBytes)
+				sum := fmt.Sprintf("service %s/%s: 0 ready (no endpoint slices)", a.Namespace, a.Service)
+				if truncated {
+					sum += truncatedSuffix
+				}
+				return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
+			}
 			return tools.Envelope{Outcome: tools.OutcomeNotFound, Summary: "no endpoints found for service " + a.Service, Error: "service not found"}, nil
 		}
 		if a.Namespace != "" {
@@ -353,21 +375,29 @@ func (CheckEndpointsTool) Execute(ctx context.Context, args any, deps tools.Deps
 		return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
 	}
 
-	list, err := deps.Kube.DiscoveryV1().EndpointSlices(a.Namespace).List(ctx, metav1.ListOptions{})
+	// Join the Service list with EndpointSlices so that Services with no slices
+	// are included as zero-ready entries (they are traffic blackholes too).
+	svcList, err := deps.Kube.CoreV1().Services(a.Namespace).List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return tools.TryMapKubeError(err)
 	}
 
-	byService := groupByService(list.Items)
+	sliceList, err := deps.Kube.DiscoveryV1().EndpointSlices(a.Namespace).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return tools.TryMapKubeError(err)
+	}
+
+	byService := groupByService(sliceList.Items)
 	var unhealthy []endpointEntry
-	for k, group := range byService {
-		if e := summariseEndpoints(k.name, k.ns, group); e.ReadyAddresses == 0 {
+	for _, svc := range svcList.Items {
+		k := svcKey{ns: svc.Namespace, name: svc.Name}
+		if e := summariseEndpoints(svc.Name, svc.Namespace, byService[k]); e.ReadyAddresses == 0 {
 			unhealthy = append(unhealthy, e)
 		}
 	}
 
 	data, truncated := tools.TruncateForModel(unhealthy, deps.Limits.MaxToolBytes)
-	sum := fmt.Sprintf("%d service(s) with zero ready endpoints (out of %d total)", len(unhealthy), len(byService))
+	sum := fmt.Sprintf("%d service(s) with zero ready endpoints (out of %d total)", len(unhealthy), len(svcList.Items))
 	if truncated {
 		sum += truncatedSuffix
 	}

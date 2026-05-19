@@ -19,7 +19,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"sync"
 	"time"
 )
@@ -61,7 +60,14 @@ type Writer struct {
 func NewWriter(fileOut string) (*Writer, error) {
 	w := &Writer{stderr: os.Stderr}
 	if fileOut != "" {
-		f, err := os.OpenFile(filepath.Clean(fileOut), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600) //nolint:gosec // G304: path cleaned; user-configured audit file
+		if fi, err := os.Lstat(fileOut); err == nil {
+			if fi.Mode()&os.ModeSymlink != 0 {
+				return nil, fmt.Errorf("audit: file path is a symlink; use a regular file path")
+			} else if !fi.Mode().IsRegular() {
+				return nil, fmt.Errorf("audit: file path is not a regular file")
+			}
+		}
+		f, err := os.OpenFile(fileOut, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600) //nolint:gosec // G304: user-configured path validated above
 		if err != nil {
 			return nil, fmt.Errorf("audit: open file %q: %w", fileOut, err)
 		}

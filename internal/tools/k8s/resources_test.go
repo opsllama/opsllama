@@ -262,6 +262,9 @@ func makeEndpointSlice(sliceName, svcName, ns string, ready, notReady int) *disc
 
 func TestCheckEndpoints_ListFiltersHealthy(t *testing.T) {
 	kube := fake.NewSimpleClientset(
+		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "svc-ok", Namespace: "default"}},
+		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "svc-bad", Namespace: "default"}},
+		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "svc-empty", Namespace: "default"}},
 		makeEndpointSlice("svc-ok-slice", "svc-ok", "default", 2, 0),
 		makeEndpointSlice("svc-bad-slice", "svc-bad", "default", 0, 1),
 		makeEndpointSlice("svc-empty-slice", "svc-empty", "default", 0, 0),
@@ -375,7 +378,10 @@ func TestCheckEndpoints_InvalidNamespace(t *testing.T) {
 }
 
 func TestCheckEndpoints_AllNamespaces(t *testing.T) {
-	kube := fake.NewSimpleClientset(makeEndpointSlice("svc-a-slice", "svc-a", "ns-a", 0, 0))
+	kube := fake.NewSimpleClientset(
+		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "svc-a", Namespace: "ns-a"}},
+		makeEndpointSlice("svc-a-slice", "svc-a", "ns-a", 0, 0),
+	)
 	tool := k8stools.CheckEndpointsTool{}
 	args, failEnv := tool.Validate([]byte(`{}`))
 	require.Nil(t, failEnv)
@@ -475,7 +481,10 @@ func TestListPendingPVCs_Truncated(t *testing.T) {
 }
 
 func TestCheckEndpoints_TruncatedList(t *testing.T) {
-	kube := fake.NewSimpleClientset(makeEndpointSlice("svc-bad-slice", "svc-bad", "default", 0, 1))
+	kube := fake.NewSimpleClientset(
+		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "svc-bad", Namespace: "default"}},
+		makeEndpointSlice("svc-bad-slice", "svc-bad", "default", 0, 1),
+	)
 	tool := k8stools.CheckEndpointsTool{}
 	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
 	env, err := tool.Execute(context.Background(), args, makeDepsWithLimit(kube, 1))
@@ -488,11 +497,16 @@ func TestCheckEndpoints_TruncatedList(t *testing.T) {
 // ─── groupByService fallback ─────────────────────────────────────────────────
 
 func TestCheckEndpoints_NoLabelFallback(t *testing.T) {
+	// EndpointSlice has no LabelServiceName; groupByService falls back to the
+	// slice name. The Service exists under the same name, so the join picks it up.
 	sl := &discoveryv1.EndpointSlice{
 		ObjectMeta:  metav1.ObjectMeta{Name: "orphan-slice", Namespace: "default"},
 		AddressType: discoveryv1.AddressTypeIPv4,
 	}
-	kube := fake.NewSimpleClientset(sl)
+	kube := fake.NewSimpleClientset(
+		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "orphan-slice", Namespace: "default"}},
+		sl,
+	)
 	tool := k8stools.CheckEndpointsTool{}
 	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
@@ -510,6 +524,55 @@ func TestCheckEndpoints_RBACDeniedSpecificService(t *testing.T) {
 	})
 	tool := k8stools.CheckEndpointsTool{}
 	args, _ := tool.Validate([]byte(`{"namespace":"default","service":"my-svc"}`))
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeBlocked, env.Outcome)
+}
+
+func TestCheckEndpoints_ServiceExistsNoSlices(t *testing.T) {
+	kube := fake.NewSimpleClientset(
+		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "ghost-svc", Namespace: "default"}},
+	)
+	tool := k8stools.CheckEndpointsTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default","service":"ghost-svc"}`))
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.Contains(t, env.Summary, "ghost-svc")
+	assert.Contains(t, env.Summary, "0 ready")
+
+	var entry map[string]any
+	require.NoError(t, json.Unmarshal(env.Data, &entry))
+	assert.Equal(t, float64(0), entry["ready_addresses"])
+}
+
+func TestCheckEndpoints_ListIncludesServiceWithNoSlices(t *testing.T) {
+	kube := fake.NewSimpleClientset(
+		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "svc-no-slices", Namespace: "default"}},
+		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "svc-ok", Namespace: "default"}},
+		makeEndpointSlice("svc-ok-slice", "svc-ok", "default", 1, 0),
+	)
+	tool := k8stools.CheckEndpointsTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.Contains(t, env.Summary, "1 service(s) with zero ready endpoints")
+	assert.Contains(t, env.Summary, "out of 2 total")
+
+	var entries []map[string]any
+	require.NoError(t, json.Unmarshal(env.Data, &entries))
+	require.Len(t, entries, 1)
+	assert.Equal(t, "svc-no-slices", entries[0]["name"])
+}
+
+func TestCheckEndpoints_RBACDeniedServiceList(t *testing.T) {
+	kube := fake.NewSimpleClientset()
+	kube.PrependReactor("list", "services", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, k8serrors.NewForbidden(schema.GroupResource{Resource: "services"}, "", errors.New("access denied"))
+	})
+	tool := k8stools.CheckEndpointsTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeBlocked, env.Outcome)
