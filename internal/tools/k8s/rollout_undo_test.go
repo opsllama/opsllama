@@ -208,7 +208,7 @@ func TestRolloutUndo_Deployment_SpecificRevisionNotFound(t *testing.T) {
 	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "revision 5 not found")
+	assert.Contains(t, env.Error, "revision 5 not found")
 }
 
 func TestRolloutUndo_Deployment_NotFound(t *testing.T) {
@@ -232,7 +232,7 @@ func TestRolloutUndo_Deployment_NoHistory(t *testing.T) {
 	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "no previous revision")
+	assert.Contains(t, env.Error, "no previous revision")
 }
 
 func TestRolloutUndo_Deployment_RBACDenied(t *testing.T) {
@@ -343,7 +343,7 @@ func TestRolloutUndo_ControllerRevision_ErrorCases(t *testing.T) {
 		label       string
 		crs         []*appsv1.ControllerRevision
 		validateArg string
-		wantSummary string
+		wantError   string
 	}{
 		{
 			name:  "no_history",
@@ -354,7 +354,7 @@ func TestRolloutUndo_ControllerRevision_ErrorCases(t *testing.T) {
 			},
 			crs:         []*appsv1.ControllerRevision{makeCR("ds-uid-nohist", "agent-cr1", 1, validData)},
 			validateArg: `{"namespace":"default","kind":"DaemonSet","name":"agent"}`,
-			wantSummary: "no previous revision",
+			wantError:   "no previous revision",
 		},
 		{
 			name:  "revision_not_found",
@@ -365,7 +365,7 @@ func TestRolloutUndo_ControllerRevision_ErrorCases(t *testing.T) {
 			},
 			crs:         []*appsv1.ControllerRevision{makeCR("ds-uid-revmiss", "agent-cr1", 1, validData)},
 			validateArg: `{"namespace":"default","kind":"DaemonSet","name":"agent","revision":5}`,
-			wantSummary: "revision 5 not found",
+			wantError:   "revision 5 not found",
 		},
 		{
 			name:  "bad_cr_data",
@@ -379,7 +379,7 @@ func TestRolloutUndo_ControllerRevision_ErrorCases(t *testing.T) {
 				makeCR("sts-uid-baddata", "db-cr2", 2, validData),
 			},
 			validateArg: `{"namespace":"default","kind":"StatefulSet","name":"db"}`,
-			wantSummary: "failed to decode",
+			wantError:   "failed to decode",
 		},
 		{
 			name:  "empty_template",
@@ -393,7 +393,7 @@ func TestRolloutUndo_ControllerRevision_ErrorCases(t *testing.T) {
 				makeCR("ds-uid-emptytpl", "agent-cr2", 2, validData),
 			},
 			validateArg: `{"namespace":"default","kind":"DaemonSet","name":"agent"}`,
-			wantSummary: "does not contain spec.template",
+			wantError:   "does not contain spec.template",
 		},
 	}
 
@@ -411,7 +411,7 @@ func TestRolloutUndo_ControllerRevision_ErrorCases(t *testing.T) {
 			env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
 			require.NoError(t, err)
 			assert.Equal(t, tools.OutcomeError, env.Outcome)
-			assert.Contains(t, env.Summary, tc.wantSummary)
+			assert.Contains(t, env.Error, tc.wantError)
 		})
 	}
 }
@@ -475,7 +475,7 @@ func TestRolloutUndo_Deployment_NilSelector(t *testing.T) {
 	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "has no selector")
+	assert.Contains(t, env.Error, "has no selector")
 }
 
 func TestRolloutUndo_Deployment_InvalidSelector(t *testing.T) {
@@ -563,7 +563,7 @@ func TestRolloutUndo_NilSelector(t *testing.T) {
 			env, err := tool.Execute(context.Background(), a, makeUndoDeps(kube))
 			require.NoError(t, err)
 			assert.Equal(t, tools.OutcomeError, env.Outcome)
-			assert.Contains(t, env.Summary, "has no selector")
+			assert.Contains(t, env.Error, "has no selector")
 		})
 	}
 }
@@ -619,7 +619,7 @@ func TestRolloutUndo_DaemonSet_EmptySelector(t *testing.T) {
 	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "empty selector")
+	assert.Contains(t, env.Error, "empty selector")
 }
 
 func TestRolloutUndo_DaemonSet_CRListError(t *testing.T) {

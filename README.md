@@ -118,7 +118,7 @@ subjects:
     apiGroup: rbac.authorization.k8s.io
 ```
 
-**Recovery (rollout restart) — optional, namespace-scoped:**
+**Recovery (rollout restart / rollout undo) — optional, namespace-scoped:**
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -130,6 +130,12 @@ rules:
   - apiGroups: ["apps"]
     resources: ["deployments", "daemonsets", "statefulsets"]
     verbs: ["patch"]
+  - apiGroups: ["apps"]
+    resources: ["replicasets"]
+    verbs: ["get", "list"]
+  - apiGroups: ["apps"]
+    resources: ["controllerrevisions"]
+    verbs: ["list"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -259,12 +265,20 @@ Precedence: **CLI flag → env var → config file → compiled default**.
 | Flag | Env | Default |
 |------|-----|---------|
 | `--enable-rollout-restart` | `OPSLLAMA_ENABLE_ROLLOUT_RESTART` | `false` |
+| `--enable-rollout-undo` | `OPSLLAMA_ENABLE_ROLLOUT_UNDO` | `false` |
 
 `--enable-rollout-restart` — off by default. Opt in to register the
 `k8s_rollout_restart` and `k8s_watch_rollout_status` tools and allow the
 agent to trigger rolling restarts. Requires the recovery RBAC role described
 above and should only be enabled when you have reviewed the RBAC and are
 comfortable with the agent autonomously restarting workloads.
+
+`--enable-rollout-undo` — off by default. Opt in to register the
+`k8s_rollout_undo` tool and allow the agent to roll back a Deployment,
+DaemonSet, or StatefulSet to a previous revision. Requires the recovery
+RBAC role described above (including `get`/`list` on `replicasets` and
+`list` on `controllerrevisions`). Only enable after confirming the current
+rollout is degraded.
 
 ### Output
 
@@ -353,6 +367,12 @@ All tools below are registered at startup. Recovery tools are **off by default**
 |------|-------------|
 | `k8s_rollout_restart` | Trigger a rolling restart by patching the `restartedAt` annotation. Non-destructive. |
 | `k8s_watch_rollout_status` | Poll rollout progress until complete or timed out |
+
+### Kubernetes — rollback (opt-in via `--enable-rollout-undo`)
+
+| Tool | Description |
+|------|-------------|
+| `k8s_rollout_undo` | Roll back a Deployment, DaemonSet, or StatefulSet to a previous or specific revision. |
 
 ### Internal
 
