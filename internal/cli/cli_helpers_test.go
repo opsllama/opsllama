@@ -48,6 +48,12 @@ func TestBuildToolRegistry_WithRollout(t *testing.T) {
 	assert.NotNil(t, reg)
 }
 
+func TestBuildToolRegistry_WithRolloutUndo(t *testing.T) {
+	cfg := &config.Config{EnableRolloutUndo: true}
+	reg := buildToolRegistry(cfg, slog.Default())
+	assert.NotNil(t, reg)
+}
+
 // ─── connectKubernetes ────────────────────────────────────────────────────────
 
 func TestConnectKubernetes_AmbiguousFlags_ReturnsError(t *testing.T) {

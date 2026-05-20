@@ -47,6 +47,7 @@ type Config struct {
 	KubeContext string
 
 	EnableRolloutRestart bool
+	EnableRolloutUndo    bool
 	EnableArgoCD         bool
 	EnableFlux           bool
 
@@ -80,6 +81,7 @@ func Load(v *viper.Viper) (*Config, error) {
 		KubeContext: v.GetString("context"),
 
 		EnableRolloutRestart: v.GetBool("enable-rollout-restart"),
+		EnableRolloutUndo:    v.GetBool("enable-rollout-undo"),
 		EnableArgoCD:         v.GetBool("enable-argocd"),
 		EnableFlux:           v.GetBool("enable-flux"),
 
@@ -171,6 +173,7 @@ func SetDefaults(v *viper.Viper) {
 	v.SetDefault("enable-thinking", false)
 	v.SetDefault("namespace", "")
 	v.SetDefault("enable-rollout-restart", false)
+	v.SetDefault("enable-rollout-undo", false)
 	v.SetDefault("enable-argocd", false)
 	v.SetDefault("enable-flux", false)
 	v.SetDefault("json", false)

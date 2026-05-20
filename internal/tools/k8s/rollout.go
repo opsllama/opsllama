@@ -101,36 +101,14 @@ func (RolloutRestartTool) Execute(ctx context.Context, args any, deps tools.Deps
 		}
 	}
 
-	if deps.Audit != nil {
-		errStr := ""
-		if patchErr != nil {
-			errStr = patchErr.Error()
-		}
-		ph := ""
-		if deps.RunID != "" {
-			sum := sha256.Sum256([]byte(deps.RunID))
-			ph = fmt.Sprintf("%x", sum[:8])
-		}
-		sc := trace.SpanFromContext(ctx).SpanContext()
-		traceID, spanID := "", ""
-		if sc.IsValid() {
-			traceID = sc.TraceID().String()
-			spanID = sc.SpanID().String()
-		}
-		deps.Audit.Emit(audit.Event{
-			Action:     "k8s_rollout_restart",
-			Cluster:    deps.Target.Cluster,
-			Namespace:  a.Namespace,
-			Kind:       a.Kind,
-			Name:       a.Name,
-			Outcome:    string(env.Outcome),
-			Error:      errStr,
-			PromptHash: ph,
-			RunID:      deps.RunID,
-			TraceID:    traceID,
-			SpanID:     spanID,
-		})
-	}
+	emitRolloutAudit(ctx, deps, auditParams{
+		action:    "k8s_rollout_restart",
+		namespace: a.Namespace,
+		kind:      a.Kind,
+		name:      a.Name,
+		outcome:   env.Outcome,
+		err:       patchErr,
+	})
 	return env, nil
 }
 
@@ -226,4 +204,51 @@ func rolloutReady(ctx context.Context, deps tools.Deps, kind, ns, name string) (
 		return false, 0, 0, err
 	}
 	return isWorkloadRolloutReady(rep, kind), rep.Desired, rep.Ready, nil
+}
+
+// auditParams groups parameters for emitRolloutAudit.
+type auditParams struct {
+	action    string
+	namespace string
+	kind      string
+	name      string
+	outcome   tools.Outcome
+	err       error
+}
+
+// emitRolloutAudit emits an audit event for a rollout action.
+// Shared by RolloutRestartTool and RolloutUndoTool to avoid repeating the
+// sha256/OTel/Emit boilerplate.
+func emitRolloutAudit(ctx context.Context, deps tools.Deps, p auditParams) {
+	if deps.Audit == nil {
+		return
+	}
+	errStr := ""
+	if p.err != nil {
+		errStr = p.err.Error()
+	}
+	ph := ""
+	if deps.RunID != "" {
+		sum := sha256.Sum256([]byte(deps.RunID))
+		ph = fmt.Sprintf("%x", sum[:8])
+	}
+	sc := trace.SpanFromContext(ctx).SpanContext()
+	traceID, spanID := "", ""
+	if sc.IsValid() {
+		traceID = sc.TraceID().String()
+		spanID = sc.SpanID().String()
+	}
+	deps.Audit.Emit(audit.Event{
+		Action:     p.action,
+		Cluster:    deps.Target.Cluster,
+		Namespace:  p.namespace,
+		Kind:       p.kind,
+		Name:       p.name,
+		Outcome:    string(p.outcome),
+		Error:      errStr,
+		PromptHash: ph,
+		RunID:      deps.RunID,
+		TraceID:    traceID,
+		SpanID:     spanID,
+	})
 }
