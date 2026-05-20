@@ -520,6 +520,32 @@ func TestRolloutUndo_NoAuditWithNilEmitter(t *testing.T) {
 	require.NoError(t, err) // must not panic
 }
 
+// TestRolloutUndo_AuditOutcomeOnContextCanceled verifies that the deferred audit event
+// carries a non-empty Outcome even when Execute returns early due to context cancellation.
+// This locks in the fix for review thread PRRT_kwDOSSc7As6DBQYn (comment #19):
+// the defer captures env by reference, so setting env.Outcome before the early return
+// ensures the audit event reflects the cancellation.
+func TestRolloutUndo_AuditOutcomeOnContextCanceled(t *testing.T) {
+	auditSink := &testutil.CaptureAudit{}
+	kube := k8sfake.NewSimpleClientset()
+	kube.PrependReactor("get", "deployments", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, context.Canceled
+	})
+	deps := makeUndoDepsWithAudit(kube, auditSink)
+
+	tool := k8stools.RolloutUndoTool{}
+	args, failEnv := tool.Validate(json.RawMessage(`{"namespace":"default","kind":"Deployment","name":"web"}`))
+	require.Nil(t, failEnv)
+
+	_, err := tool.Execute(context.Background(), args, deps)
+	assert.ErrorIs(t, err, context.Canceled)
+
+	// The deferred audit must have fired and must carry a non-empty Outcome,
+	// not the zero-value empty string.
+	require.Len(t, auditSink.Events, 1)
+	assert.NotEmpty(t, auditSink.Events[0].Outcome, "audit Outcome must not be empty on context cancellation")
+}
+
 // --- Edge-case coverage tests ---
 
 func TestRolloutUndo_Deployment_NilSelector(t *testing.T) {

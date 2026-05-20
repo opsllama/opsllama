@@ -486,7 +486,11 @@ func TestCheckEndpoints_NoLabelFallback(t *testing.T) {
 // ─── RBAC denied specific service ────────────────────────────────────────────
 
 func TestCheckEndpoints_RBACDeniedSpecificService(t *testing.T) {
-	kube := fake.NewSimpleClientset()
+	kube := fake.NewSimpleClientset(
+		// Service must exist so that GET succeeds before we attempt the EndpointSlice list.
+		// The RBAC denial on endpointslices is then the first failure encountered.
+		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "my-svc", Namespace: "default"}},
+	)
 	kube.PrependReactor("list", "endpointslices", func(_ k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, k8serrors.NewForbidden(schema.GroupResource{Resource: "endpointslices"}, "", errors.New("access denied"))
 	})

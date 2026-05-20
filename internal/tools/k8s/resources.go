@@ -200,6 +200,9 @@ func (ListPendingPVCsTool) Execute(ctx context.Context, args any, deps tools.Dep
 		func(l *corev1.PersistentVolumeClaimList) string { return l.Continue },
 		func(l *corev1.PersistentVolumeClaimList) {
 			for _, pvc := range l.Items {
+				// Only Pending and Lost are included. The corev1 package defines no "Unknown"
+				// PVC phase constant; an empty/unset phase is not a normal Kubernetes PVC state
+				// and is intentionally excluded.
 				if pvc.Status.Phase == corev1.ClaimPending || pvc.Status.Phase == corev1.ClaimLost {
 					entries = append(entries, buildPVCEntry(pvc))
 				}
@@ -342,7 +345,9 @@ func listMatchingSlices(ctx context.Context, deps tools.Deps, namespace, service
 	return matching, err
 }
 
-func executeSpecificServiceAllNamespaces(ctx context.Context, service string, matching []discoveryv1.EndpointSlice, deps tools.Deps) (tools.Envelope, error) {
+// executeSpecificServiceAllNamespaces handles the no-namespace case: lists all services matching
+// the given name across all namespaces, then lists EndpointSlices only for non-ExternalName services.
+func executeSpecificServiceAllNamespaces(ctx context.Context, service string, deps tools.Deps) (tools.Envelope, error) {
 	var matchingSvcs []corev1.Service
 	err := paginateList(
 		func(opts metav1.ListOptions) (*corev1.ServiceList, error) {
@@ -360,10 +365,28 @@ func executeSpecificServiceAllNamespaces(ctx context.Context, service string, ma
 	if len(matchingSvcs) == 0 {
 		return tools.Envelope{Outcome: tools.OutcomeNotFound, Summary: "service " + service + " not found", Error: "service not found"}, nil
 	}
-	byNS := map[string][]discoveryv1.EndpointSlice{}
-	for _, sl := range matching {
-		byNS[sl.Namespace] = append(byNS[sl.Namespace], sl)
+
+	// Only list EndpointSlices if at least one non-ExternalName service exists.
+	// This avoids RBAC failures on ExternalName services that have no endpoints.
+	needsSlices := false
+	for _, svc := range matchingSvcs {
+		if svc.Spec.Type != corev1.ServiceTypeExternalName {
+			needsSlices = true
+			break
+		}
 	}
+
+	byNS := map[string][]discoveryv1.EndpointSlice{}
+	if needsSlices {
+		matching, sliceErr := listMatchingSlices(ctx, deps, "", service)
+		if sliceErr != nil {
+			return tools.Envelope{}, sliceErr
+		}
+		for _, sl := range matching {
+			byNS[sl.Namespace] = append(byNS[sl.Namespace], sl)
+		}
+	}
+
 	entries := make([]endpointEntry, 0, len(matchingSvcs))
 	for _, svc := range matchingSvcs {
 		if svc.Spec.Type == corev1.ServiceTypeExternalName {
@@ -375,13 +398,13 @@ func executeSpecificServiceAllNamespaces(ctx context.Context, service string, ma
 	return okEnvelope(entries, fmt.Sprintf("service %s found in %d namespace(s)", service, len(entries)), deps.Limits.MaxToolBytes)
 }
 
+// executeSpecificService looks up a named service and its endpoint health.
+// The Service object is fetched first so that ExternalName services and NotFound
+// cases are resolved without an unnecessary (and RBAC-gated) EndpointSlice list.
 func executeSpecificService(ctx context.Context, a CheckEndpointsArgs, deps tools.Deps) (tools.Envelope, error) {
-	matching, err := listMatchingSlices(ctx, deps, a.Namespace, a.Service)
-	if err != nil {
-		return tools.TryMapKubeError(err)
-	}
-
 	if a.Namespace != "" {
+		// 1. GET Service first — allows early return for ExternalName / NotFound
+		//    before issuing the EndpointSlice list that may be RBAC-denied.
 		svc, svcErr := deps.Kube.CoreV1().Services(a.Namespace).Get(ctx, a.Service, metav1.GetOptions{})
 		if svcErr != nil {
 			if k8serrors.IsNotFound(svcErr) {
@@ -389,12 +412,18 @@ func executeSpecificService(ctx context.Context, a CheckEndpointsArgs, deps tool
 			}
 			return tools.TryMapKubeError(svcErr)
 		}
+		// 2. ExternalName services have no Kubernetes endpoints — return without listing slices.
 		if svc.Spec.Type == corev1.ServiceTypeExternalName {
 			return okEnvelope(
 				endpointEntry{Name: a.Service, Namespace: a.Namespace, ExternalName: svc.Spec.ExternalName},
 				fmt.Sprintf("service %s/%s is an ExternalName service pointing to %s (no Kubernetes endpoints)", a.Namespace, a.Service, svc.Spec.ExternalName),
 				deps.Limits.MaxToolBytes,
 			)
+		}
+		// 3. Non-ExternalName: list EndpointSlices scoped to this service.
+		matching, err := listMatchingSlices(ctx, deps, a.Namespace, a.Service)
+		if err != nil {
+			return tools.TryMapKubeError(err)
 		}
 		if len(matching) == 0 {
 			return okEnvelope(
@@ -411,7 +440,7 @@ func executeSpecificService(ctx context.Context, a CheckEndpointsArgs, deps tool
 		)
 	}
 
-	env, err := executeSpecificServiceAllNamespaces(ctx, a.Service, matching, deps)
+	env, err := executeSpecificServiceAllNamespaces(ctx, a.Service, deps)
 	if err != nil {
 		return tools.TryMapKubeError(err)
 	}
