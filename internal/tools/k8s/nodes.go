@@ -323,17 +323,26 @@ func (GetNodeEventsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 func (GetNodeEventsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(GetNodeEventsArgs)
 	fieldSel := "involvedObject.kind=Node,involvedObject.name=" + a.Name + ",type=Warning"
-	page, err := deps.Kube.CoreV1().Events("").List(ctx, metav1.ListOptions{
-		FieldSelector: fieldSel,
-		Limit:         nodeEventFetchCap,
-	})
-	if err != nil {
-		return tools.TryMapKubeError(err)
+	opts := metav1.ListOptions{FieldSelector: fieldSel, Limit: nodeEventFetchCap}
+	var allItems []corev1.Event
+	for {
+		page, err := deps.Kube.CoreV1().Events("").List(ctx, opts)
+		if err != nil {
+			return tools.TryMapKubeError(err)
+		}
+		allItems = append(allItems, page.Items...)
+		if len(allItems) > nodeEventFetchCap {
+			allItems = allItems[:nodeEventFetchCap]
+		}
+		if page.Continue == "" || len(allItems) >= nodeEventFetchCap {
+			break
+		}
+		opts.Continue = page.Continue
 	}
-	slices.SortFunc(page.Items, func(x, y corev1.Event) int {
+	slices.SortFunc(allItems, func(x, y corev1.Event) int {
 		return nodeEventEffectiveTime(y).Compare(nodeEventEffectiveTime(x))
 	})
-	entries := coreEventsToEntries(page.Items, a.Limit)
+	entries := coreEventsToEntries(allItems, a.Limit)
 	for i := range entries {
 		entries[i].Note = tools.ScrubRedact(entries[i].Note)
 	}
