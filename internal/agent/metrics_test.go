@@ -171,10 +171,10 @@ func TestMetrics_ToolCallsHaveToolAndOutcomeLabels(t *testing.T) {
 		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
 	}, reg, reader)
 
-	tools := attributeValues(rm, "opsllama.tool_calls", "tool")
+	toolNames := attributeValues(rm, "opsllama.tool_calls", "tool")
 	outcomes := attributeValues(rm, "opsllama.tool_calls", "outcome")
 
-	assert.Contains(t, tools, "my_tool")
+	assert.Contains(t, toolNames, "my_tool")
 	assert.NotEmpty(t, outcomes, "opsllama.tool_calls must carry an outcome label")
 }
 
@@ -192,6 +192,91 @@ func TestMetrics_LLMCallsHaveModelAndOutcomeLabels(t *testing.T) {
 
 	assert.NotEmpty(t, models, "opsllama.llm_calls must carry a model label")
 	assert.NotEmpty(t, outcomes, "opsllama.llm_calls must carry an outcome label")
+}
+
+// ─── breaker_trips counter ────────────────────────────────────────────────────
+
+func TestMetrics_BreakerTrip_RepeatedCall(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(newEchoTool("my_tool"))
+	reg.Register(agent.FinalReportTool{})
+
+	// MaxRepeatedKey=1 means the breaker opens on the 2nd identical call.
+	tinyBudget := guard.BudgetConfig{
+		MaxIterations:    20,
+		MaxToolCalls:     40,
+		MaxRepeatedKey:   1,
+		MaxContextTokens: 180_000,
+	}
+
+	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(testutil.NewInMemoryMeterReader()))
+	t.Cleanup(func() { _ = mp.Shutdown(context.Background()) })
+	reader := testutil.NewInMemoryMeterReader()
+	mp2 := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	t.Cleanup(func() { _ = mp2.Shutdown(context.Background()) })
+
+	srv := testutil.NewFakeOllamaServer(t, []testutil.OllamaTurn{
+		// Same tool twice in one turn → second call triggers repeated-call breaker.
+		{ToolCalls: []testutil.OllamaToolCall{
+			{Name: "my_tool", Arguments: map[string]any{}},
+			{Name: "my_tool", Arguments: map[string]any{}},
+		}},
+		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
+	})
+	t.Setenv("OLLAMA_HOST", srv.URL)
+
+	client, err := ollama.New("test-model", ollama.Options{})
+	require.NoError(t, err)
+
+	deps := buildDeps()
+	deps.Meter = mp2.Meter("opsllama")
+	logger, _ := testutil.NewCaptureLogger()
+	cfg := agent.RunConfig{
+		Task:         "test task",
+		SystemPrompt: prompt.SystemPrompt,
+		Budget:       tinyBudget,
+		Logger:       logger,
+	}
+
+	_, _ = agent.Run(context.Background(), cfg, client, reg, deps)
+
+	rm := testutil.CollectMetrics(t, reader)
+	breakers := attributeValues(rm, "opsllama.breaker_trips", "breaker")
+	assert.NotEmpty(t, breakers, "expected opsllama.breaker_trips to be emitted")
+	assert.Contains(t, breakers, "repeated-call",
+		"repeated identical tool calls should set breaker=repeated-call")
+	// Only low-cardinality values are allowed.
+	for _, v := range breakers {
+		assert.Contains(t, []string{"repeated-call", "dependency"}, v,
+			"breaker label must be one of the allowed low-cardinality values")
+	}
+}
+
+func TestMetrics_BreakerTrip_Dependency(t *testing.T) {
+	// A tool that always returns OutcomeBreakerOpen simulates a dependency circuit
+	// breaker (e.g., gobreaker opened inside the tool itself).
+	depBreakerTool := stubTool{
+		name: "dep_breaker_tool",
+		execute: func(_ context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
+			return tools.Envelope{
+				Outcome: tools.OutcomeBreakerOpen,
+				Summary: "dependency circuit breaker open",
+			}, nil
+		},
+	}
+	reg := tools.NewRegistry()
+	reg.Register(depBreakerTool)
+	reg.Register(agent.FinalReportTool{})
+
+	reader := testutil.NewInMemoryMeterReader()
+	_, rm := runLoopWithMeter(t, []testutil.OllamaTurn{
+		{ToolCalls: []testutil.OllamaToolCall{{Name: "dep_breaker_tool", Arguments: map[string]any{}}}},
+		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
+	}, reg, reader)
+
+	breakers := attributeValues(rm, "opsllama.breaker_trips", "breaker")
+	assert.Contains(t, breakers, "dependency",
+		"tools returning OutcomeBreakerOpen should set breaker=dependency")
 }
 
 // ─── budget_exhausted counter ─────────────────────────────────────────────────
@@ -240,4 +325,96 @@ func TestMetrics_BudgetExhausted_Iterations(t *testing.T) {
 	rm := testutil.CollectMetrics(t, reader)
 	budgets := attributeValues(rm, "opsllama.budget_exhausted", "budget")
 	assert.NotEmpty(t, budgets, "expected opsllama.budget_exhausted to be emitted")
+}
+
+func TestMetrics_BudgetExhausted_ToolCalls(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(newEchoTool("my_tool"))
+	reg.Register(agent.FinalReportTool{})
+
+	// MaxToolCalls=1: the second tool call in the same turn exceeds the limit.
+	tinyBudget := guard.BudgetConfig{
+		MaxIterations:    10,
+		MaxToolCalls:     1,
+		MaxContextTokens: 180_000,
+	}
+
+	reader := testutil.NewInMemoryMeterReader()
+	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	t.Cleanup(func() { _ = mp.Shutdown(context.Background()) })
+
+	srv := testutil.NewFakeOllamaServer(t, []testutil.OllamaTurn{
+		{ToolCalls: []testutil.OllamaToolCall{
+			{Name: "my_tool", Arguments: map[string]any{}},
+			{Name: "my_tool", Arguments: map[string]any{}}, // hits MaxToolCalls
+		}},
+		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
+	})
+	t.Setenv("OLLAMA_HOST", srv.URL)
+
+	client, err := ollama.New("test-model", ollama.Options{})
+	require.NoError(t, err)
+
+	deps := buildDeps()
+	deps.Meter = mp.Meter("opsllama")
+	logger, _ := testutil.NewCaptureLogger()
+	cfg := agent.RunConfig{
+		Task:         "test task",
+		SystemPrompt: prompt.SystemPrompt,
+		Budget:       tinyBudget,
+		Logger:       logger,
+	}
+
+	report, _ := agent.Run(context.Background(), cfg, client, reg, deps)
+	assert.Equal(t, agent.StatusBudgetExhausted, report.Status)
+
+	rm := testutil.CollectMetrics(t, reader)
+	budgets := attributeValues(rm, "opsllama.budget_exhausted", "budget")
+	assert.Contains(t, budgets, "tool_calls",
+		"opsllama.budget_exhausted should be emitted with budget=tool_calls")
+}
+
+func TestMetrics_BudgetExhausted_ToolBytes(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(newEchoTool("my_tool"))
+	reg.Register(agent.FinalReportTool{})
+
+	// MaxToolBytes=1: any tool result (>1 byte) exceeds the limit immediately.
+	tinyBudget := guard.BudgetConfig{
+		MaxIterations:    10,
+		MaxToolCalls:     100,
+		MaxToolBytes:     1,
+		MaxContextTokens: 180_000,
+	}
+
+	reader := testutil.NewInMemoryMeterReader()
+	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	t.Cleanup(func() { _ = mp.Shutdown(context.Background()) })
+
+	srv := testutil.NewFakeOllamaServer(t, []testutil.OllamaTurn{
+		{ToolCalls: []testutil.OllamaToolCall{{Name: "my_tool", Arguments: map[string]any{}}}},
+		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
+	})
+	t.Setenv("OLLAMA_HOST", srv.URL)
+
+	client, err := ollama.New("test-model", ollama.Options{})
+	require.NoError(t, err)
+
+	deps := buildDeps()
+	deps.Meter = mp.Meter("opsllama")
+	logger, _ := testutil.NewCaptureLogger()
+	cfg := agent.RunConfig{
+		Task:         "test task",
+		SystemPrompt: prompt.SystemPrompt,
+		Budget:       tinyBudget,
+		Logger:       logger,
+	}
+
+	report, _ := agent.Run(context.Background(), cfg, client, reg, deps)
+	assert.Equal(t, agent.StatusBudgetExhausted, report.Status)
+
+	rm := testutil.CollectMetrics(t, reader)
+	budgets := attributeValues(rm, "opsllama.budget_exhausted", "budget")
+	assert.Contains(t, budgets, "tool_bytes",
+		"opsllama.budget_exhausted should be emitted with budget=tool_bytes")
 }
