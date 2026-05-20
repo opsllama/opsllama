@@ -117,13 +117,6 @@ func TestGetResourceQuotas_RBACDenied(t *testing.T) {
 	assert.Equal(t, tools.OutcomeBlocked, env.Outcome)
 }
 
-func TestGetResourceQuotas_InvalidNamespace(t *testing.T) {
-	tool := k8stools.GetResourceQuotasTool{}
-	_, failEnv := tool.Validate([]byte(`{"namespace":"INVALID_NS"}`))
-	require.NotNil(t, failEnv)
-	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
-}
-
 // ─── k8s_list_pending_pvcs ───────────────────────────────────────────────────
 
 func TestListPendingPVCs_Empty(t *testing.T) {
@@ -204,13 +197,6 @@ func TestListPendingPVCs_AllNamespaces(t *testing.T) {
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-}
-
-func TestListPendingPVCs_InvalidNamespace(t *testing.T) {
-	tool := k8stools.ListPendingPVCsTool{}
-	_, failEnv := tool.Validate([]byte(`{"namespace":"INVALID_NS"}`))
-	require.NotNil(t, failEnv)
-	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 }
 
 func TestListPendingPVCs_RBACDenied(t *testing.T) {
@@ -378,13 +364,6 @@ func TestCheckEndpoints_InvalidServiceName(t *testing.T) {
 	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 }
 
-func TestCheckEndpoints_InvalidNamespace(t *testing.T) {
-	tool := k8stools.CheckEndpointsTool{}
-	_, failEnv := tool.Validate([]byte(`{"namespace":"INVALID_NS"}`))
-	require.NotNil(t, failEnv)
-	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
-}
-
 func TestCheckEndpoints_AllNamespaces(t *testing.T) {
 	kube := fake.NewSimpleClientset(
 		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "svc-a", Namespace: "ns-a"}},
@@ -399,50 +378,44 @@ func TestCheckEndpoints_AllNamespaces(t *testing.T) {
 	assert.Contains(t, env.Summary, "1 service(s) with zero ready endpoints")
 }
 
-// ─── metadata ────────────────────────────────────────────────────────────────
+// ─── metadata & validation errors ────────────────────────────────────────────
 
-func TestGetResourceQuotasTool_Metadata(t *testing.T) {
-	tool := k8stools.GetResourceQuotasTool{}
-	assert.Equal(t, "k8s_get_resource_quotas", tool.Name())
+func testToolMetadata(t *testing.T, tool tools.Tool, expectedName string) {
+	assert.Equal(t, expectedName, tool.Name())
 	assert.NotEmpty(t, tool.Description())
 	assert.True(t, json.Valid(tool.Schema()))
 }
 
-func TestListPendingPVCsTool_Metadata(t *testing.T) {
-	tool := k8stools.ListPendingPVCsTool{}
-	assert.Equal(t, "k8s_list_pending_pvcs", tool.Name())
-	assert.NotEmpty(t, tool.Description())
-	assert.True(t, json.Valid(tool.Schema()))
+func testToolValidationErrors(t *testing.T, tool tools.Tool) {
+	t.Run("InvalidJSON", func(t *testing.T) {
+		_, failEnv := tool.Validate([]byte(`{not-json`))
+		require.NotNil(t, failEnv)
+		assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+	})
+
+	t.Run("InvalidNamespace", func(t *testing.T) {
+		_, failEnv := tool.Validate([]byte(`{"namespace":"INVALID_NS"}`))
+		require.NotNil(t, failEnv)
+		assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+	})
 }
 
-func TestCheckEndpointsTool_Metadata(t *testing.T) {
-	tool := k8stools.CheckEndpointsTool{}
-	assert.Equal(t, "k8s_check_endpoints", tool.Name())
-	assert.NotEmpty(t, tool.Description())
-	assert.True(t, json.Valid(tool.Schema()))
-}
-
-// ─── invalid JSON ─────────────────────────────────────────────────────────────
-
-func TestGetResourceQuotas_InvalidJSON(t *testing.T) {
-	tool := k8stools.GetResourceQuotasTool{}
-	_, failEnv := tool.Validate([]byte(`{not-json`))
-	require.NotNil(t, failEnv)
-	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
-}
-
-func TestListPendingPVCs_InvalidJSON(t *testing.T) {
-	tool := k8stools.ListPendingPVCsTool{}
-	_, failEnv := tool.Validate([]byte(`{not-json`))
-	require.NotNil(t, failEnv)
-	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
-}
-
-func TestCheckEndpoints_InvalidJSON(t *testing.T) {
-	tool := k8stools.CheckEndpointsTool{}
-	_, failEnv := tool.Validate([]byte(`{not-json`))
-	require.NotNil(t, failEnv)
-	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+func TestToolMetadataAndValidation(t *testing.T) {
+	t.Run("GetResourceQuotas", func(t *testing.T) {
+		tool := k8stools.GetResourceQuotasTool{}
+		testToolMetadata(t, tool, "k8s_get_resource_quotas")
+		testToolValidationErrors(t, tool)
+	})
+	t.Run("ListPendingPVCs", func(t *testing.T) {
+		tool := k8stools.ListPendingPVCsTool{}
+		testToolMetadata(t, tool, "k8s_list_pending_pvcs")
+		testToolValidationErrors(t, tool)
+	})
+	t.Run("CheckEndpoints", func(t *testing.T) {
+		tool := k8stools.CheckEndpointsTool{}
+		testToolMetadata(t, tool, "k8s_check_endpoints")
+		testToolValidationErrors(t, tool)
+	})
 }
 
 // ─── truncation ───────────────────────────────────────────────────────────────
@@ -695,6 +668,21 @@ func TestCheckEndpoints_ExternalNameExcluded(t *testing.T) {
 	for _, e := range entries {
 		assert.NotEqual(t, "svc-external", e["name"], "ExternalName service must not appear in results")
 	}
+}
+
+func TestCheckEndpoints_SpecificServiceExternalName(t *testing.T) {
+	kube := fake.NewSimpleClientset(
+		&corev1.Service{
+			ObjectMeta: metav1.ObjectMeta{Name: "my-ext-svc", Namespace: "default"},
+			Spec:       corev1.ServiceSpec{Type: corev1.ServiceTypeExternalName, ExternalName: "google.com"},
+		},
+	)
+	tool := k8stools.CheckEndpointsTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default","service":"my-ext-svc"}`))
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.Contains(t, env.Summary, "ExternalName service pointing to google.com")
 }
 
 func TestCheckEndpoints_OrphanedSliceIgnored(t *testing.T) {

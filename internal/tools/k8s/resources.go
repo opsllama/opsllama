@@ -56,14 +56,7 @@ func (GetResourceQuotasTool) Schema() json.RawMessage {
 
 // Validate parses and validates raw JSON arguments.
 func (GetResourceQuotasTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
-	a, env := unmarshalArgs[GetResourceQuotasArgs](raw)
-	if env != nil {
-		return nil, env
-	}
-	if env := validateOptionalNamespaceLabel(a.Namespace); env != nil {
-		return nil, env
-	}
-	return a, nil
+	return validateNamespaceOnly(raw, func(a *GetResourceQuotasArgs) string { return a.Namespace })
 }
 
 // Execute runs the tool and returns an envelope.
@@ -171,14 +164,7 @@ func (ListPendingPVCsTool) Schema() json.RawMessage {
 
 // Validate parses and validates raw JSON arguments.
 func (ListPendingPVCsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
-	a, env := unmarshalArgs[ListPendingPVCsArgs](raw)
-	if env != nil {
-		return nil, env
-	}
-	if env := validateOptionalNamespaceLabel(a.Namespace); env != nil {
-		return nil, env
-	}
-	return a, nil
+	return validateNamespaceOnly(raw, func(a *ListPendingPVCsArgs) string { return a.Namespace })
 }
 
 // Execute runs the tool and returns an envelope.
@@ -349,6 +335,9 @@ func executeSpecificServiceAllNamespaces(ctx context.Context, service string, ma
 		}
 		for _, svc := range page.Items {
 			if svc.Name == service {
+				if svc.Spec.Type == corev1.ServiceTypeExternalName {
+					continue
+				}
 				matchingSvcs = append(matchingSvcs, svc)
 			}
 		}
@@ -378,12 +367,19 @@ func executeSpecificService(ctx context.Context, a CheckEndpointsArgs, deps tool
 	}
 
 	if a.Namespace != "" {
-		_, svcErr := deps.Kube.CoreV1().Services(a.Namespace).Get(ctx, a.Service, metav1.GetOptions{})
+		svc, svcErr := deps.Kube.CoreV1().Services(a.Namespace).Get(ctx, a.Service, metav1.GetOptions{})
 		if svcErr != nil {
 			if k8serrors.IsNotFound(svcErr) {
 				return tools.Envelope{Outcome: tools.OutcomeNotFound, Summary: "service " + a.Service + " not found in namespace " + a.Namespace, Error: "service not found"}, nil
 			}
 			return tools.TryMapKubeError(svcErr)
+		}
+		if svc.Spec.Type == corev1.ServiceTypeExternalName {
+			return okEnvelope(
+				endpointEntry{Name: a.Service, Namespace: a.Namespace},
+				fmt.Sprintf("service %s/%s is an ExternalName service pointing to %s (no Kubernetes endpoints)", a.Namespace, a.Service, svc.Spec.ExternalName),
+				deps.Limits.MaxToolBytes,
+			)
 		}
 		if len(matching) == 0 {
 			return okEnvelope(
