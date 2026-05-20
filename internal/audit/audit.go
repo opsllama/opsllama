@@ -61,11 +61,15 @@ type Writer struct {
 func NewWriter(fileOut string) (*Writer, error) {
 	w := &Writer{stderr: os.Stderr}
 	if fileOut != "" {
-		fd, err := syscall.Open(fileOut, syscall.O_WRONLY|syscall.O_CREAT|syscall.O_APPEND|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0o600) //nolint:gosec // G304: user-configured audit path; O_NOFOLLOW rejects symlinks atomically, O_NONBLOCK prevents FIFO hang
+		fd, err := syscall.Open(fileOut, syscall.O_WRONLY|syscall.O_CREAT|syscall.O_APPEND|syscall.O_NONBLOCK|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0o600) //nolint:gosec // G304: user-configured audit path; O_NOFOLLOW rejects symlinks atomically, O_NONBLOCK prevents FIFO hang
 		if err != nil {
 			return nil, fmt.Errorf("audit: open file %q: %w", fileOut, err)
 		}
 		f := os.NewFile(uintptr(fd), fileOut)
+		if f == nil {
+			_ = syscall.Close(fd)
+			return nil, fmt.Errorf("audit: open file %q: invalid file descriptor", fileOut)
+		}
 		fi, statErr := f.Stat()
 		if statErr != nil {
 			_ = f.Close()

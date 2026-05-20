@@ -327,20 +327,13 @@ func listMatchingSlices(ctx context.Context, deps tools.Deps, namespace, service
 
 func executeSpecificServiceAllNamespaces(ctx context.Context, service string, matching []discoveryv1.EndpointSlice, deps tools.Deps) (tools.Envelope, error) {
 	var matchingSvcs []corev1.Service
-	allSvcsOpts := metav1.ListOptions{Limit: resourcePageSize}
+	allSvcsOpts := metav1.ListOptions{FieldSelector: "metadata.name=" + service, Limit: resourcePageSize}
 	for {
 		page, svcsErr := deps.Kube.CoreV1().Services("").List(ctx, allSvcsOpts)
 		if svcsErr != nil {
 			return tools.Envelope{}, svcsErr
 		}
-		for _, svc := range page.Items {
-			if svc.Name == service {
-				if svc.Spec.Type == corev1.ServiceTypeExternalName {
-					continue
-				}
-				matchingSvcs = append(matchingSvcs, svc)
-			}
-		}
+		matchingSvcs = append(matchingSvcs, page.Items...)
 		if page.Continue == "" {
 			break
 		}

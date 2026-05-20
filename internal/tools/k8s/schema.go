@@ -105,22 +105,7 @@ const (
 
 	schemaTopPods = `{"type":"object","additionalProperties":false,"properties":{"namespace":` + schemaPropNamespaceOptional + `,"limit":{"type":"integer","minimum":1,"maximum":500}},"required":[]}`
 
-	schemaOptionalNamespaceOnly = `{
-		"type":"object",
-		"additionalProperties":false,
-		"properties":{
-			"namespace":{"type":"string","maxLength":63,"pattern":"^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$","description":"Namespace to inspect. Omit or leave empty for all namespaces."}
-		},
-		"required":[]
-	}`
+	schemaOptionalNamespaceOnly = `{"type":"object","additionalProperties":false,"properties":{"namespace":` + schemaPropNamespaceOptional + `},"required":[]}`
 
-	schemaCheckEndpoints = `{
-		"type":"object",
-		"additionalProperties":false,
-		"properties":{
-			"namespace":{"type":"string","maxLength":63,"pattern":"^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$","description":"Namespace to inspect. Omit or leave empty for all namespaces."},
-			"service":{"type":"string","maxLength":63,"pattern":"^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$","description":"Service name. If provided, returns full endpoint detail for that service only. Omit or leave empty to list all services with zero ready endpoints."}
-		},
-		"required":[]
-	}`
+	schemaCheckEndpoints = `{"type":"object","additionalProperties":false,"properties":{"namespace":` + schemaPropNamespaceOptional + `,"service":{"type":"string","maxLength":63,"pattern":"^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$","description":"Service name. If provided, returns full endpoint detail for that service only. Omit or leave empty to list all services with zero ready endpoints."}},"required":[]}`
 )

@@ -647,6 +647,21 @@ func TestCheckEndpoints_ExternalNameExcluded(t *testing.T) {
 	}
 }
 
+func TestCheckEndpoints_SpecificServiceAllNamespacesExternalName(t *testing.T) {
+	kube := fake.NewSimpleClientset(
+		&corev1.Service{
+			ObjectMeta: metav1.ObjectMeta{Name: "ext-svc", Namespace: "ns1"},
+			Spec:       corev1.ServiceSpec{Type: corev1.ServiceTypeExternalName, ExternalName: "example.com"},
+		},
+	)
+	tool := k8stools.CheckEndpointsTool{}
+	args, _ := tool.Validate([]byte(`{"service":"ext-svc"}`))
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome, "ExternalName service in all-namespaces mode must not return NotFound")
+	assert.Contains(t, env.Summary, "1 namespace(s)")
+}
+
 func TestCheckEndpoints_SpecificServiceExternalName(t *testing.T) {
 	kube := fake.NewSimpleClientset(
 		&corev1.Service{
