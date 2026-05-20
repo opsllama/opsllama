@@ -479,6 +479,20 @@ func TestRolloutUndo_Deployment_NilSelector(t *testing.T) {
 	assert.Contains(t, env.Error, "has no selector")
 }
 
+func TestRolloutUndo_Deployment_EmptySelector(t *testing.T) {
+	dep := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default", UID: "dep-emptysel"},
+		Spec:       appsv1.DeploymentSpec{Selector: &metav1.LabelSelector{}},
+	}
+	kube := k8sfake.NewSimpleClientset(dep)
+	tool := k8stools.RolloutUndoTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"namespace":"default","kind":"Deployment","name":"web"}`))
+	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	assert.Contains(t, env.Error, "empty selector")
+}
+
 func TestRolloutUndo_Deployment_InvalidSelector(t *testing.T) {
 	dep := &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default", UID: "dep-badsel"},

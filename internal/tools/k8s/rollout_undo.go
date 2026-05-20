@@ -145,6 +145,9 @@ func undoDeployment(ctx context.Context, deps tools.Deps, ns, name string, revis
 	if selErr != nil {
 		return 0, fmt.Errorf("invalid selector for Deployment %s/%s: %w", ns, name, selErr)
 	}
+	if sel.String() == "" {
+		return 0, fmt.Errorf("empty selector for Deployment %s/%s would list all ReplicaSets", ns, name)
+	}
 
 	listResult, err := withKubeBreaker(deps, func() (any, error) {
 		return deps.Kube.AppsV1().ReplicaSets(ns).List(ctx, metav1.ListOptions{LabelSelector: sel.String()})
