@@ -137,9 +137,9 @@ func (ListNodesTool) Schema() json.RawMessage {
 
 // Validate parses and validates raw JSON arguments.
 func (ListNodesTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
-	var a ListNodesArgs
-	if err := json.Unmarshal(raw, &a); err != nil {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: invalidJSONSummary, Error: err.Error()}
+	a, env := unmarshalArgs[ListNodesArgs](raw)
+	if env != nil {
+		return nil, env
 	}
 	return a, nil
 }
@@ -211,9 +211,9 @@ func (DescribeNodeTool) Schema() json.RawMessage {
 
 // Validate parses and validates raw JSON arguments.
 func (DescribeNodeTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
-	var a DescribeNodeArgs
-	if err := json.Unmarshal(raw, &a); err != nil {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: invalidJSONSummary, Error: err.Error()}
+	a, env := unmarshalArgs[DescribeNodeArgs](raw)
+	if env != nil {
+		return nil, env
 	}
 	if a.Name == "" {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "name is required"}
@@ -300,9 +300,9 @@ func (GetNodeEventsTool) Schema() json.RawMessage {
 
 // Validate parses and validates raw JSON arguments.
 func (GetNodeEventsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
-	var a GetNodeEventsArgs
-	if err := json.Unmarshal(raw, &a); err != nil {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: invalidJSONSummary, Error: err.Error()}
+	a, env := unmarshalArgs[GetNodeEventsArgs](raw)
+	if env != nil {
+		return nil, env
 	}
 	if a.Name == "" {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "name is required"}
@@ -323,23 +323,17 @@ func (GetNodeEventsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 func (GetNodeEventsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(GetNodeEventsArgs)
 	fieldSel := "involvedObject.kind=Node,involvedObject.name=" + a.Name + ",type=Warning"
-	opts := metav1.ListOptions{FieldSelector: fieldSel, Limit: nodeEventFetchCap}
-	var allItems []corev1.Event
-	for {
-		page, err := deps.Kube.CoreV1().Events("").List(ctx, opts)
-		if err != nil {
-			return tools.TryMapKubeError(err)
-		}
-		allItems = append(allItems, page.Items...)
-		if page.Continue == "" || len(allItems) >= nodeEventFetchCap {
-			break
-		}
-		opts.Continue = page.Continue
+	page, err := deps.Kube.CoreV1().Events("").List(ctx, metav1.ListOptions{
+		FieldSelector: fieldSel,
+		Limit:         nodeEventFetchCap,
+	})
+	if err != nil {
+		return tools.TryMapKubeError(err)
 	}
-	slices.SortFunc(allItems, func(x, y corev1.Event) int {
+	slices.SortFunc(page.Items, func(x, y corev1.Event) int {
 		return nodeEventEffectiveTime(y).Compare(nodeEventEffectiveTime(x))
 	})
-	entries := coreEventsToEntries(allItems, a.Limit)
+	entries := coreEventsToEntries(page.Items, a.Limit)
 	for i := range entries {
 		entries[i].Note = tools.ScrubRedact(entries[i].Note)
 	}
