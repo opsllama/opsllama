@@ -23,6 +23,7 @@ import (
 	"strconv"
 
 	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -108,6 +109,8 @@ func (RolloutUndoTool) Execute(ctx context.Context, args any, deps tools.Deps) (
 		targetRev, undoErr = undoDaemonSet(ctx, deps, a.Namespace, a.Name, a.Revision)
 	case "StatefulSet":
 		targetRev, undoErr = undoStatefulSet(ctx, deps, a.Namespace, a.Name, a.Revision)
+	default:
+		undoErr = fmt.Errorf("unsupported workload kind: %s", a.Kind)
 	}
 
 	if undoErr != nil {
@@ -153,6 +156,19 @@ type revRS struct {
 	rs  appsv1.ReplicaSet
 }
 
+func stripControllerLabels(labels map[string]string) map[string]string {
+	if labels == nil {
+		return nil
+	}
+	cleaned := make(map[string]string, len(labels))
+	for k, v := range labels {
+		if k != "pod-template-hash" && k != "controller-revision-hash" && k != "controller.kubernetes.io/hash" {
+			cleaned[k] = v
+		}
+	}
+	return cleaned
+}
+
 // undoDeployment finds the target ReplicaSet for a Deployment and patches its pod template back.
 // ReplicaSets are scoped using the Deployment's label selector to avoid a full-namespace scan.
 // RSes with missing or invalid revision annotations are skipped.
@@ -172,8 +188,11 @@ func undoDeployment(ctx context.Context, deps tools.Deps, ns, name string, revis
 		return 0, err
 	}
 
+	templateCopy := target.Spec.Template.DeepCopy()
+	templateCopy.Labels = stripControllerLabels(templateCopy.Labels)
+
 	patchBytes, marshalErr := json.Marshal([]map[string]any{
-		{"op": "replace", "path": "/spec/template", "value": target.Spec.Template},
+		{"op": "replace", "path": "/spec/template", "value": templateCopy},
 	})
 	if marshalErr != nil {
 		return 0, fmt.Errorf("failed to marshal pod template: %w", marshalErr)
@@ -351,7 +370,18 @@ func undoViaControllerRevision(ctx context.Context, deps tools.Deps, q rolloutUn
 		return 0, nil, fmt.Errorf("revision %d data does not contain spec.template for %s %s/%s", targetRev, q.kind, q.namespace, q.name)
 	}
 
-	patch := []byte(fmt.Sprintf(`[{"op":"replace","path":"/spec/template","value":%s}]`, string(snapshot.Spec.Template)))
+	var template corev1.PodTemplateSpec
+	if err := json.Unmarshal(snapshot.Spec.Template, &template); err != nil {
+		return 0, nil, fmt.Errorf("failed to decode revision %d template: %w", targetRev, err)
+	}
+	template.Labels = stripControllerLabels(template.Labels)
+
+	templateBytes, marshalErr := json.Marshal(template)
+	if marshalErr != nil {
+		return 0, nil, fmt.Errorf("failed to marshal cleaned template: %w", marshalErr)
+	}
+
+	patch := []byte(fmt.Sprintf(`[{"op":"replace","path":"/spec/template","value":%s}]`, string(templateBytes)))
 	return targetRev, patch, nil
 }
 

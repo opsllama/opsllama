@@ -695,3 +695,136 @@ func TestRolloutUndo_BreakerOpen(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeBreakerOpen, env.Outcome)
 }
+
+func TestRolloutUndo_UnsupportedKind(t *testing.T) {
+	kube := k8sfake.NewSimpleClientset()
+	tool := k8stools.RolloutUndoTool{}
+	args := k8stools.RolloutUndoArgs{
+		Namespace: "default",
+		Kind:      "Pod",
+		Name:      "web",
+	}
+	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	assert.Contains(t, env.Error, "unsupported workload kind")
+}
+
+func TestRolloutUndo_LabelStripping_Deployment(t *testing.T) {
+	dep := makeDeployment("dep-uid-labels", "web", "web")
+	rs1 := makeRS("dep-uid-labels", "web-old", "web", "1")
+	rs1.Spec.Template = corev1.PodTemplateSpec{
+		ObjectMeta: metav1.ObjectMeta{
+			Labels: map[string]string{
+				"app":                           "web",
+				"pod-template-hash":             "12345",
+				"controller.kubernetes.io/hash": "abc",
+			},
+		},
+		Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "web", Image: "nginx:1.20"}}},
+	}
+	rs2 := makeRS("dep-uid-labels", "web-new", "web", "2")
+	rs2.Spec.Template = corev1.PodTemplateSpec{
+		ObjectMeta: metav1.ObjectMeta{
+			Labels: map[string]string{
+				"app":                           "web",
+				"pod-template-hash":             "67890",
+				"controller.kubernetes.io/hash": "def",
+			},
+		},
+		Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "web", Image: "nginx:1.21"}}},
+	}
+
+	kube := k8sfake.NewSimpleClientset(dep, rs1, rs2)
+	tool := k8stools.RolloutUndoTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"namespace":"default","kind":"Deployment","name":"web"}`))
+
+	_, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
+	require.NoError(t, err)
+
+	// Retrieve the patch action and verify labels
+	var patchAction k8stesting.PatchAction
+	for _, action := range kube.Actions() {
+		if action.GetVerb() == "patch" && action.GetResource().Resource == "deployments" {
+			patchAction = action.(k8stesting.PatchAction)
+			break
+		}
+	}
+	require.NotNil(t, patchAction)
+
+	var patch []map[string]any
+	err = json.Unmarshal(patchAction.GetPatch(), &patch)
+	require.NoError(t, err)
+	require.Len(t, patch, 1)
+
+	valBytes, err := json.Marshal(patch[0]["value"])
+	require.NoError(t, err)
+
+	var template corev1.PodTemplateSpec
+	err = json.Unmarshal(valBytes, &template)
+	require.NoError(t, err)
+
+	assert.Equal(t, "nginx:1.20", template.Spec.Containers[0].Image)
+	assert.Equal(t, "web", template.Labels["app"])
+	assert.NotContains(t, template.Labels, "pod-template-hash")
+	assert.NotContains(t, template.Labels, "controller.kubernetes.io/hash")
+	assert.NotContains(t, template.Labels, "controller-revision-hash")
+}
+
+func TestRolloutUndo_LabelStripping_ControllerRevision(t *testing.T) {
+	uid := k8stypes.UID("sts-uid-labels")
+	sts := &appsv1.StatefulSet{
+		ObjectMeta: metav1.ObjectMeta{Name: "db", Namespace: "default", UID: uid},
+		Spec:       appsv1.StatefulSetSpec{Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "db"}}},
+	}
+
+	prevTemplate := corev1.PodTemplateSpec{
+		ObjectMeta: metav1.ObjectMeta{
+			Labels: map[string]string{
+				"app":                           "db",
+				"controller-revision-hash":      "cr-123",
+				"controller.kubernetes.io/hash": "cr-abc",
+			},
+		},
+		Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "db", Image: "postgres:13"}}},
+	}
+
+	cr1 := makeCR(uid, "db-cr1", 1, crData(t, prevTemplate))
+	cr1.Labels = map[string]string{"app": "db"}
+	cr2 := makeCR(uid, "db-cr2", 2, crData(t, corev1.PodTemplateSpec{}))
+	cr2.Labels = map[string]string{"app": "db"}
+
+	kube := k8sfake.NewSimpleClientset(sts, cr1, cr2)
+	tool := k8stools.RolloutUndoTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"namespace":"default","kind":"StatefulSet","name":"db"}`))
+
+	_, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
+	require.NoError(t, err)
+
+	var patchAction k8stesting.PatchAction
+	for _, action := range kube.Actions() {
+		if action.GetVerb() == "patch" && action.GetResource().Resource == "statefulsets" {
+			patchAction = action.(k8stesting.PatchAction)
+			break
+		}
+	}
+	require.NotNil(t, patchAction)
+
+	var patch []map[string]any
+	err = json.Unmarshal(patchAction.GetPatch(), &patch)
+	require.NoError(t, err)
+	require.Len(t, patch, 1)
+
+	valBytes, err := json.Marshal(patch[0]["value"])
+	require.NoError(t, err)
+
+	var template corev1.PodTemplateSpec
+	err = json.Unmarshal(valBytes, &template)
+	require.NoError(t, err)
+
+	assert.Equal(t, "postgres:13", template.Spec.Containers[0].Image)
+	assert.Equal(t, "db", template.Labels["app"])
+	assert.NotContains(t, template.Labels, "controller-revision-hash")
+	assert.NotContains(t, template.Labels, "controller.kubernetes.io/hash")
+	assert.NotContains(t, template.Labels, "pod-template-hash")
+}
