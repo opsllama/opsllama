@@ -17,6 +17,7 @@ package agent_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"strings"
 	"testing"
@@ -25,6 +26,8 @@ import (
 	"github.com/devops-thiago/opsllama/internal/prompt"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/metric/noop"
 
 	"github.com/devops-thiago/opsllama/internal/agent"
 	"github.com/devops-thiago/opsllama/internal/guard"
@@ -216,4 +219,34 @@ func TestLoop_ContextCancelled_ReturnsError(t *testing.T) {
 
 	_, runErr := runLoopWithCtx(ctx, t, nil, reg, buildDeps(), minBudget())
 	assert.Error(t, runErr)
+}
+
+// ─── Loop: newAgentMetrics error fallback ─────────────────────────────────────
+
+// failingMeter is a metric.Meter that returns an error on the first Int64Counter
+// call, exercising the newAgentMetrics error-fallback path inside Run.
+// It embeds noop.Meter so all other instrument methods are no-ops.
+type failingMeter struct{ noop.Meter }
+
+func (failingMeter) Int64Counter(_ string, _ ...metric.Int64CounterOption) (metric.Int64Counter, error) {
+	return noop.Int64Counter{}, errors.New("simulated meter failure")
+}
+
+// TestLoop_MetricsError_FallsBackToNoop verifies that when newAgentMetrics
+// returns an error (meter failure), Run logs a warning, falls back to a
+// noop meter, and still completes successfully.
+func TestLoop_MetricsError_FallsBackToNoop(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(agent.FinalReportTool{})
+
+	deps := buildDeps()
+	deps.Meter = failingMeter{}
+
+	report, err := runLoopWithCtx(context.Background(), t, []testutil.OllamaTurn{
+		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
+	}, reg, deps, minBudget())
+
+	require.NoError(t, err)
+	assert.Equal(t, agent.StatusNoFindings, report.Status,
+		"Run should complete normally even when meter initialisation fails")
 }
