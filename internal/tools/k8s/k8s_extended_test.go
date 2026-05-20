@@ -57,6 +57,21 @@ func makeFullDeps(kube *k8sfake.Clientset) tools.Deps {
 	}
 }
 
+func makeFailingMetricsDeps(kube *k8sfake.Clientset, resource string, err error) tools.Deps {
+	mfake := metricsfake.NewSimpleClientset()
+	mfake.PrependReactor("list", resource, func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, err
+	})
+	avail := true
+	return tools.Deps{
+		Kube:    kube,
+		Metrics: mfake,
+		Limits:  tools.Limits{MaxToolBytes: 1024 * 1024},
+		Clock:   tools.RealClocker{},
+		State:   &tools.ToolState{MetricsAvailable: &avail},
+	}
+}
+
 // ─── k8s_get_pod_events ───────────────────────────────────────────────────────
 
 func TestGetPodEvents_EmptyNamespace(t *testing.T) {
@@ -1503,18 +1518,7 @@ func TestTopNodes_MetricsAvailable_ContextCanceled(t *testing.T) {
 func TestTopNodes_ListFails(t *testing.T) {
 	// metricsAvailable is pre-cached as true; the actual List in Execute fails.
 	kube := k8sfake.NewSimpleClientset()
-	mfake := metricsfake.NewSimpleClientset()
-	avail := true
-	mfake.PrependReactor("list", "nodes", func(_ k8stesting.Action) (bool, runtime.Object, error) {
-		return true, nil, errors.New("metrics backend error")
-	})
-	deps := tools.Deps{
-		Kube:    kube,
-		Metrics: mfake,
-		Limits:  tools.Limits{MaxToolBytes: 1024 * 1024},
-		Clock:   tools.RealClocker{},
-		State:   &tools.ToolState{MetricsAvailable: &avail},
-	}
+	deps := makeFailingMetricsDeps(kube, "nodes", errors.New("metrics backend error"))
 	tool := k8stools.TopNodesTool{}
 	args, _ := tool.Validate(nil)
 	env, err := tool.Execute(context.Background(), args, deps)
@@ -1587,18 +1591,7 @@ func TestTopPods_MetricsAvailable_ContextCanceled(t *testing.T) {
 
 func TestTopPods_ListFails(t *testing.T) {
 	kube := k8sfake.NewSimpleClientset()
-	mfake := metricsfake.NewSimpleClientset()
-	avail := true
-	mfake.PrependReactor("list", "pods", func(_ k8stesting.Action) (bool, runtime.Object, error) {
-		return true, nil, errors.New("pod metrics backend error")
-	})
-	deps := tools.Deps{
-		Kube:    kube,
-		Metrics: mfake,
-		Limits:  tools.Limits{MaxToolBytes: 1024 * 1024},
-		Clock:   tools.RealClocker{},
-		State:   &tools.ToolState{MetricsAvailable: &avail},
-	}
+	deps := makeFailingMetricsDeps(kube, "pods", errors.New("pod metrics backend error"))
 	tool := k8stools.TopPodsTool{}
 	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
 	env, err := tool.Execute(context.Background(), args, deps)

@@ -25,6 +25,7 @@ import (
 	k8sfake "k8s.io/client-go/kubernetes/fake"
 	metricsfake "k8s.io/metrics/pkg/client/clientset/versioned/fake"
 
+	"github.com/devops-thiago/opsllama/internal/audit"
 	"github.com/devops-thiago/opsllama/internal/testutil"
 	"github.com/devops-thiago/opsllama/internal/tools"
 	k8stools "github.com/devops-thiago/opsllama/internal/tools/k8s"
@@ -46,7 +47,14 @@ func TestRolloutRestart_AuditEmitted(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeNotFound, env.Outcome, "expected not_found for missing deployment")
 
-	assertAuditEvent(t, auditSink, "k8s_rollout_restart", "test-cluster", "default", "Deployment", "api", "run-abc123")
+	assertAuditEvent(t, auditSink, audit.Event{
+		Action:    "k8s_rollout_restart",
+		Cluster:   "test-cluster",
+		Namespace: "default",
+		Kind:      "Deployment",
+		Name:      "api",
+		RunID:     "run-abc123",
+	})
 	ev := auditSink.Events[0]
 	assert.Empty(t, ev.TraceID)
 	assert.Empty(t, ev.SpanID)

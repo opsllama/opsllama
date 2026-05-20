@@ -62,17 +62,24 @@ func makeTestDeps(kube *k8sfake.Clientset, auditSink *testutil.CaptureAudit, run
 	}
 }
 
-func assertAuditEvent(t *testing.T, auditSink *testutil.CaptureAudit, action, cluster, namespace, kind, name, runID string) {
+func assertAuditEvent(t *testing.T, auditSink *testutil.CaptureAudit, expected audit.Event) {
 	t.Helper()
 	require.Len(t, auditSink.Events, 1)
 	ev := auditSink.Events[0]
-	assert.Equal(t, action, ev.Action)
-	assert.Equal(t, cluster, ev.Cluster)
-	assert.Equal(t, namespace, ev.Namespace)
-	assert.Equal(t, kind, ev.Kind)
-	assert.Equal(t, name, ev.Name)
+	assert.Equal(t, expected.Action, ev.Action)
+	assert.Equal(t, expected.Cluster, ev.Cluster)
+	assert.Equal(t, expected.Namespace, ev.Namespace)
+	assert.Equal(t, expected.Kind, ev.Kind)
+	assert.Equal(t, expected.Name, ev.Name)
 	assert.NotEmpty(t, ev.PromptHash)
-	assert.Equal(t, runID, ev.RunID)
+	assert.Equal(t, expected.RunID, ev.RunID)
+}
+
+func runRolloutUndoErr(workload runtime.Object, args string) (tools.Envelope, error) {
+	kube := k8sfake.NewSimpleClientset(workload)
+	tool := k8stools.RolloutUndoTool{}
+	a, _ := tool.Validate(json.RawMessage(args))
+	return tool.Execute(context.Background(), a, makeUndoDeps(kube))
 }
 
 func makeUndoDeps(kube *k8sfake.Clientset) tools.Deps {
@@ -466,7 +473,14 @@ func TestRolloutUndo_AuditEmitted(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
 
-	assertAuditEvent(t, auditSink, "k8s_rollout_undo", "test-cluster", "default", "Deployment", "api", "run-undo-xyz")
+	assertAuditEvent(t, auditSink, audit.Event{
+		Action:    "k8s_rollout_undo",
+		Cluster:   "test-cluster",
+		Namespace: "default",
+		Kind:      "Deployment",
+		Name:      "api",
+		RunID:     "run-undo-xyz",
+	})
 }
 
 func TestRolloutUndo_NoAuditWithNilEmitter(t *testing.T) {
@@ -588,10 +602,7 @@ func TestRolloutUndo_NilSelector(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			kube := k8sfake.NewSimpleClientset(tc.workload)
-			tool := k8stools.RolloutUndoTool{}
-			a, _ := tool.Validate(json.RawMessage(tc.args))
-			env, err := tool.Execute(context.Background(), a, makeUndoDeps(kube))
+			env, err := runRolloutUndoErr(tc.workload, tc.args)
 			require.NoError(t, err)
 			assert.Equal(t, tools.OutcomeError, env.Outcome)
 			assert.Contains(t, env.Error, "has no selector")
@@ -629,10 +640,7 @@ func TestRolloutUndo_InvalidSelector(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			kube := k8sfake.NewSimpleClientset(tc.workload)
-			tool := k8stools.RolloutUndoTool{}
-			a, _ := tool.Validate(json.RawMessage(tc.args))
-			env, err := tool.Execute(context.Background(), a, makeUndoDeps(kube))
+			env, err := runRolloutUndoErr(tc.workload, tc.args)
 			require.NoError(t, err)
 			assert.Equal(t, tools.OutcomeError, env.Outcome)
 		})
