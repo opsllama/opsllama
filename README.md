@@ -132,7 +132,7 @@ rules:
     verbs: ["patch"]
   - apiGroups: ["apps"]
     resources: ["replicasets"]
-    verbs: ["get", "list"]
+    verbs: ["list"]
   - apiGroups: ["apps"]
     resources: ["controllerrevisions"]
     verbs: ["list"]
@@ -276,7 +276,7 @@ comfortable with the agent autonomously restarting workloads.
 `--enable-rollout-undo` — off by default. Opt in to register the
 `k8s_rollout_undo` tool and allow the agent to roll back a Deployment,
 DaemonSet, or StatefulSet to a previous revision. Requires the recovery
-RBAC role described above (including `get`/`list` on `replicasets` and
+RBAC role described above (including `list` on `replicasets` and
 `list` on `controllerrevisions`). Only enable after confirming the current
 rollout is degraded.
 

@@ -56,6 +56,22 @@ func TestRegisterStandard_RolloutToolsEnabled(t *testing.T) {
 	assert.True(t, ok)
 }
 
+func TestRegisterStandard_RolloutUndoGated(t *testing.T) {
+	reg := tools.NewRegistry()
+	registry.RegisterStandard(reg, registry.StandardOptions{EnableRolloutUndo: false})
+
+	_, ok := reg.Lookup("k8s_rollout_undo")
+	assert.False(t, ok, "k8s_rollout_undo must be absent without EnableRolloutUndo")
+}
+
+func TestRegisterStandard_RolloutUndoEnabled(t *testing.T) {
+	reg := tools.NewRegistry()
+	registry.RegisterStandard(reg, registry.StandardOptions{EnableRolloutUndo: true})
+
+	_, ok := reg.Lookup("k8s_rollout_undo")
+	assert.True(t, ok)
+}
+
 func TestRegisterStandard_ArgoCDToolsGated(t *testing.T) {
 	reg := tools.NewRegistry()
 	registry.RegisterStandard(reg, registry.StandardOptions{EnableArgoCD: false})
@@ -96,6 +112,7 @@ func TestRegisterStandard_AllGatesEnabled(t *testing.T) {
 	reg := tools.NewRegistry()
 	registry.RegisterStandard(reg, registry.StandardOptions{
 		EnableRolloutRestart: true,
+		EnableRolloutUndo:    true,
 		EnableArgoCD:         true,
 		EnableFlux:           true,
 	})

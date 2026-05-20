@@ -3,6 +3,7 @@ package k8s
 import (
 	"encoding/json"
 
+	"github.com/devops-thiago/opsllama/internal/guard"
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
@@ -71,6 +72,13 @@ func normalizeLimit(limit, defaultVal, maxLimit int) int {
 		return maxLimit
 	}
 	return limit
+}
+
+func withKubeBreaker(deps tools.Deps, fn func() (any, error)) (any, error) {
+	if deps.Breakers != nil {
+		return guard.Execute(deps.Breakers.Kubernetes, fn)
+	}
+	return fn()
 }
 
 func validateOptionalNamespaceAndLimit(ns string, limit *int, defaultLimit, maxLimit int) *tools.Envelope {

@@ -26,6 +26,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
+	"github.com/devops-thiago/opsllama/internal/guard"
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
@@ -67,11 +68,11 @@ func (RolloutUndoTool) Schema() json.RawMessage {
 
 // Validate parses and validates raw JSON arguments.
 func (RolloutUndoTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
-	var a RolloutUndoArgs
-	if err := json.Unmarshal(raw, &a); err != nil {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: invalidJSONSummary, Error: err.Error()}
+	a, env := unmarshalArgs[RolloutUndoArgs](raw)
+	if env != nil {
+		return nil, env
 	}
-	if env := validateRolloutKindArgs(a.Namespace, a.Name, a.Kind); env != nil {
+	if env := validateWorkloadRef(a.Namespace, a.Kind, a.Name); env != nil {
 		return nil, env
 	}
 	if a.Revision < 0 {
@@ -106,6 +107,10 @@ func (RolloutUndoTool) Execute(ctx context.Context, args any, deps tools.Deps) (
 			env = tools.Envelope{Outcome: tools.OutcomeError}
 			return tools.Envelope{}, undoErr
 		}
+		if guard.IsOpenCircuit(undoErr) {
+			env = tools.Envelope{Outcome: tools.OutcomeBreakerOpen, Summary: undoErr.Error(), Retryable: false}
+			return env, nil
+		}
 		var execErr error
 		env, execErr = tools.TryMapKubeError(undoErr)
 		if execErr != nil {
@@ -125,10 +130,13 @@ func (RolloutUndoTool) Execute(ctx context.Context, args any, deps tools.Deps) (
 // ReplicaSets are scoped using the Deployment's label selector to avoid a full-namespace scan.
 // RSes with missing or invalid revision annotations are skipped.
 func undoDeployment(ctx context.Context, deps tools.Deps, ns, name string, revision int64) (int64, error) {
-	dep, err := deps.Kube.AppsV1().Deployments(ns).Get(ctx, name, metav1.GetOptions{})
+	result, err := withKubeBreaker(deps, func() (any, error) {
+		return deps.Kube.AppsV1().Deployments(ns).Get(ctx, name, metav1.GetOptions{})
+	})
 	if err != nil {
 		return 0, err
 	}
+	dep := result.(*appsv1.Deployment)
 
 	if dep.Spec.Selector == nil {
 		return 0, fmt.Errorf("deployment %s/%s has no selector", ns, name)
@@ -138,10 +146,13 @@ func undoDeployment(ctx context.Context, deps tools.Deps, ns, name string, revis
 		return 0, fmt.Errorf("invalid selector for Deployment %s/%s: %w", ns, name, selErr)
 	}
 
-	rsList, err := deps.Kube.AppsV1().ReplicaSets(ns).List(ctx, metav1.ListOptions{LabelSelector: sel.String()})
+	listResult, err := withKubeBreaker(deps, func() (any, error) {
+		return deps.Kube.AppsV1().ReplicaSets(ns).List(ctx, metav1.ListOptions{LabelSelector: sel.String()})
+	})
 	if err != nil {
 		return 0, err
 	}
+	rsList := listResult.(*appsv1.ReplicaSetList)
 
 	type revRS struct {
 		rev int64
@@ -184,45 +195,58 @@ func undoDeployment(ctx context.Context, deps tools.Deps, ns, name string, revis
 		}
 	}
 
-	templateBytes, err := json.Marshal(target.Spec.Template)
-	if err != nil {
-		return 0, fmt.Errorf("failed to marshal pod template: %w", err)
+	patchBytes, marshalErr := json.Marshal([]map[string]any{
+		{"op": "replace", "path": "/spec/template", "value": target.Spec.Template},
+	})
+	if marshalErr != nil {
+		return 0, fmt.Errorf("failed to marshal pod template: %w", marshalErr)
 	}
-	patch := []byte(fmt.Sprintf(`{"spec":{"template":%s}}`, string(templateBytes)))
 
-	_, err = deps.Kube.AppsV1().Deployments(ns).Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{})
+	_, err = withKubeBreaker(deps, func() (any, error) {
+		return deps.Kube.AppsV1().Deployments(ns).Patch(ctx, name, types.JSONPatchType, patchBytes, metav1.PatchOptions{})
+	})
 	return targetRev, err
 }
 
 // undoDaemonSet finds the target ControllerRevision for a DaemonSet and patches its pod template back.
 func undoDaemonSet(ctx context.Context, deps tools.Deps, ns, name string, revision int64) (int64, error) {
-	ds, err := deps.Kube.AppsV1().DaemonSets(ns).Get(ctx, name, metav1.GetOptions{})
+	result, err := withKubeBreaker(deps, func() (any, error) {
+		return deps.Kube.AppsV1().DaemonSets(ns).Get(ctx, name, metav1.GetOptions{})
+	})
 	if err != nil {
 		return 0, err
 	}
+	ds := result.(*appsv1.DaemonSet)
 	return undoWithControllerRevision(ctx, deps, "DaemonSet", ns, name, revision, ds.UID, ds.Spec.Selector,
 		func(patch []byte) error {
-			_, err := deps.Kube.AppsV1().DaemonSets(ns).Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{})
+			_, err := withKubeBreaker(deps, func() (any, error) {
+				return deps.Kube.AppsV1().DaemonSets(ns).Patch(ctx, name, types.JSONPatchType, patch, metav1.PatchOptions{})
+			})
 			return err
 		})
 }
 
 // undoStatefulSet finds the target ControllerRevision for a StatefulSet and patches its pod template back.
 func undoStatefulSet(ctx context.Context, deps tools.Deps, ns, name string, revision int64) (int64, error) {
-	sts, err := deps.Kube.AppsV1().StatefulSets(ns).Get(ctx, name, metav1.GetOptions{})
+	result, err := withKubeBreaker(deps, func() (any, error) {
+		return deps.Kube.AppsV1().StatefulSets(ns).Get(ctx, name, metav1.GetOptions{})
+	})
 	if err != nil {
 		return 0, err
 	}
+	sts := result.(*appsv1.StatefulSet)
 	return undoWithControllerRevision(ctx, deps, "StatefulSet", ns, name, revision, sts.UID, sts.Spec.Selector,
 		func(patch []byte) error {
-			_, err := deps.Kube.AppsV1().StatefulSets(ns).Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{})
+			_, err := withKubeBreaker(deps, func() (any, error) {
+				return deps.Kube.AppsV1().StatefulSets(ns).Patch(ctx, name, types.JSONPatchType, patch, metav1.PatchOptions{})
+			})
 			return err
 		})
 }
 
 // undoWithControllerRevision converts the selector to a label selector string,
 // locates the target ControllerRevision via undoViaControllerRevision, and applies the
-// resulting merge patch via applyPatch.
+// resulting patch via applyPatch.
 func undoWithControllerRevision(ctx context.Context, deps tools.Deps, kind, ns, name string, revision int64, uid types.UID, selector *metav1.LabelSelector, applyPatch func([]byte) error) (int64, error) {
 	if selector == nil {
 		return 0, fmt.Errorf("%s %s/%s has no selector", kind, ns, name)
@@ -239,18 +263,21 @@ func undoWithControllerRevision(ctx context.Context, deps tools.Deps, kind, ns, 
 }
 
 // undoViaControllerRevision finds the target ControllerRevision owned by ownerUID,
-// extracts spec.template from its stored data, and returns a merge patch and revision number.
+// extracts spec.template from its stored data, and returns a JSON patch and revision number.
 // labelSelector narrows the List call to avoid a full-namespace scan.
 func undoViaControllerRevision(ctx context.Context, deps tools.Deps, kind, ns, name, labelSelector string, ownerUID types.UID, revision int64) (int64, []byte, error) {
 	if labelSelector == "" {
 		return 0, nil, fmt.Errorf("empty selector for %s %s/%s would list all ControllerRevisions", kind, ns, name)
 	}
-	crList, err := deps.Kube.AppsV1().ControllerRevisions(ns).List(ctx, metav1.ListOptions{
-		LabelSelector: labelSelector,
+	listResult, err := withKubeBreaker(deps, func() (any, error) {
+		return deps.Kube.AppsV1().ControllerRevisions(ns).List(ctx, metav1.ListOptions{
+			LabelSelector: labelSelector,
+		})
 	})
 	if err != nil {
 		return 0, nil, err
 	}
+	crList := listResult.(*appsv1.ControllerRevisionList)
 
 	var owned []appsv1.ControllerRevision
 	for _, cr := range crList.Items {
@@ -285,7 +312,7 @@ func undoViaControllerRevision(ctx context.Context, deps tools.Deps, kind, ns, n
 	}
 
 	// ControllerRevision.Data contains the serialized workload snapshot.
-	// Extract spec.template to build a merge patch.
+	// Extract spec.template to build a JSON replace patch.
 	var snapshot struct {
 		Spec struct {
 			Template json.RawMessage `json:"template"`
@@ -298,6 +325,6 @@ func undoViaControllerRevision(ctx context.Context, deps tools.Deps, kind, ns, n
 		return 0, nil, fmt.Errorf("revision %d data does not contain spec.template for %s %s/%s", targetRev, kind, ns, name)
 	}
 
-	patch := []byte(fmt.Sprintf(`{"spec":{"template":%s}}`, string(snapshot.Spec.Template)))
+	patch := []byte(fmt.Sprintf(`[{"op":"replace","path":"/spec/template","value":%s}]`, string(snapshot.Spec.Template)))
 	return targetRev, patch, nil
 }

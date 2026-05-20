@@ -33,6 +33,7 @@ import (
 	k8stesting "k8s.io/client-go/testing"
 	metricsfake "k8s.io/metrics/pkg/client/clientset/versioned/fake"
 
+	"github.com/devops-thiago/opsllama/internal/guard"
 	"github.com/devops-thiago/opsllama/internal/testutil"
 	"github.com/devops-thiago/opsllama/internal/tools"
 	k8stools "github.com/devops-thiago/opsllama/internal/tools/k8s"
@@ -636,4 +637,23 @@ func TestRolloutUndo_DaemonSet_CRListError(t *testing.T) {
 	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeError, env.Outcome)
+}
+
+func TestRolloutUndo_BreakerOpen(t *testing.T) {
+	breakers := guard.NewBreakers()
+	for range 5 {
+		_, _ = guard.Execute(breakers.Kubernetes, func() (any, error) {
+			return nil, fmt.Errorf("injected failure")
+		})
+	}
+
+	kube := k8sfake.NewSimpleClientset()
+	deps := makeUndoDeps(kube)
+	deps.Breakers = breakers
+
+	tool := k8stools.RolloutUndoTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"namespace":"default","kind":"Deployment","name":"web"}`))
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeBreakerOpen, env.Outcome)
 }
