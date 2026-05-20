@@ -23,6 +23,7 @@ import (
 	"strconv"
 
 	appsv1 "k8s.io/api/apps/v1"
+	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
@@ -111,10 +112,15 @@ func (RolloutUndoTool) Execute(ctx context.Context, args any, deps tools.Deps) (
 			env = tools.Envelope{Outcome: tools.OutcomeBreakerOpen, Summary: undoErr.Error(), Retryable: false}
 			return env, nil
 		}
-		var execErr error
-		env, execErr = tools.TryMapKubeError(undoErr)
-		if execErr != nil {
-			return tools.Envelope{}, execErr
+		var statusErr *k8serrors.StatusError
+		if errors.As(undoErr, &statusErr) {
+			var execErr error
+			env, execErr = tools.TryMapKubeError(undoErr)
+			if execErr != nil {
+				return tools.Envelope{}, execErr
+			}
+		} else {
+			env = tools.Envelope{Outcome: tools.OutcomeError, Summary: undoErr.Error(), Error: undoErr.Error(), Retryable: false}
 		}
 		return env, nil
 	}
