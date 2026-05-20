@@ -29,9 +29,14 @@ import (
 
 const nodePageSize = 500
 
-// nodeEventFetchCap caps the server-side fetch before sort+slice so that a
-// noisy node cannot cause unbounded memory use or slow API calls.
+// nodeEventFetchCap is the maximum number of Warning events retained in memory
+// across all pages; after each page the list is sorted newest-first and
+// trimmed to this size so only the top-N events are kept.
 const nodeEventFetchCap = 500
+
+// nodeEventMaxPages caps the number of List API calls per invocation so that
+// clusters with very large event histories cannot cause unbounded API load.
+const nodeEventMaxPages = 10
 
 type nodeCondition struct {
 	Type    string `json:"type"`
@@ -325,23 +330,23 @@ func (GetNodeEventsTool) Execute(ctx context.Context, args any, deps tools.Deps)
 	fieldSel := "involvedObject.kind=Node,involvedObject.name=" + a.Name + ",type=Warning"
 	opts := metav1.ListOptions{FieldSelector: fieldSel, Limit: nodeEventFetchCap}
 	var allItems []corev1.Event
-	for {
+	for i := 0; i < nodeEventMaxPages; i++ {
 		page, err := deps.Kube.CoreV1().Events("").List(ctx, opts)
 		if err != nil {
 			return tools.TryMapKubeError(err)
 		}
 		allItems = append(allItems, page.Items...)
+		slices.SortFunc(allItems, func(x, y corev1.Event) int {
+			return nodeEventEffectiveTime(y).Compare(nodeEventEffectiveTime(x))
+		})
 		if len(allItems) > nodeEventFetchCap {
 			allItems = allItems[:nodeEventFetchCap]
 		}
-		if page.Continue == "" || len(allItems) >= nodeEventFetchCap {
+		if page.Continue == "" {
 			break
 		}
 		opts.Continue = page.Continue
 	}
-	slices.SortFunc(allItems, func(x, y corev1.Event) int {
-		return nodeEventEffectiveTime(y).Compare(nodeEventEffectiveTime(x))
-	})
 	entries := coreEventsToEntries(allItems, a.Limit)
 	for i := range entries {
 		entries[i].Note = tools.ScrubRedact(entries[i].Note)
