@@ -23,6 +23,7 @@ import (
 	"log/slog"
 	"os"
 	"runtime/debug"
+	"time"
 
 	ollamaapi "github.com/ollama/ollama/api"
 
@@ -51,6 +52,7 @@ type RunConfig struct {
 type runState struct {
 	msgs  []ollamaapi.Message
 	scope Scope
+	am    *agentMetrics
 
 	finalNotAloneRetried bool
 	finalSchemaRetried   bool
@@ -79,11 +81,20 @@ func Run(
 
 	budget := guard.NewBudget(cfg.Budget)
 
+	runStart := time.Now()
+	am, err := newAgentMetrics(deps.Meter)
+	if err != nil {
+		logger.WarnContext(ctx, "failed to initialise agent metrics; proceeding without instrumentation", "error", err)
+		am, _ = newAgentMetrics(nil)
+	}
+	defer am.recordRunDuration(ctx, runStart)
+
 	state := &runState{
 		msgs: []ollamaapi.Message{
 			{Role: "system", Content: cfg.SystemPrompt},
 			{Role: "user", Content: cfg.Task},
 		},
+		am: am,
 	}
 
 	for {
@@ -106,6 +117,7 @@ func (s *runState) iterate(
 	if r, exhausted := s.checkPreCallBudget(budget); exhausted {
 		return r, true, nil
 	}
+	s.am.addIteration(ctx)
 
 	turn, terminal, err := s.callModel(ctx, client, reg, budget, logger)
 	if err != nil {
@@ -157,6 +169,7 @@ func (s *runState) callModel(
 	isFinalTurn := s.needsFinalTurn
 	s.needsFinalTurn = false
 
+	llmStart := time.Now()
 	turn, err := client.Chat(ctx, s.msgs, reg, isFinalTurn)
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -167,10 +180,13 @@ func (s *runState) callModel(
 			fmt.Sprintf("Ollama returned an error: %v", err), s.scope)
 		return ollama.TurnResult{}, &r, nil
 	}
+	s.am.recordLLMCall(ctx, time.Since(llmStart), turn.Usage.PromptEvalCount, turn.Usage.EvalCount)
+
 	if err := budget.AddTokens(turn.Usage.PromptEvalCount, turn.Usage.EvalCount); err != nil {
 		r := forceReport(StatusBudgetExhausted, err.Error(), s.scope)
 		return ollama.TurnResult{}, &r, nil
 	}
+	s.am.setContextTokensRemaining(ctx, budget.ContextTokensRemaining())
 
 	logger.InfoContext(ctx, "agent turn",
 		"iteration", budget.Iterations,
@@ -330,6 +346,7 @@ func (s *runState) runOneToolCall(
 		r := forceReport(StatusBudgetExhausted, err.Error(), s.scope)
 		return tools.Envelope{}, &r, nil
 	}
+	s.am.addToolCall(ctx, tc.Function.Name)
 
 	rawArgs := rawArgsFor(tc)
 	if cfg.LogToolBodies && logger.Enabled(ctx, slog.LevelDebug) {
@@ -352,6 +369,9 @@ func (s *runState) runOneToolCall(
 	}
 
 	env = applyRepeatedCallBreaker(env, tc, rawArgs, cfg, deps, budget)
+	if env.Outcome == tools.OutcomeBreakerOpen {
+		s.am.addBreakerTrip(ctx)
+	}
 
 	envBytes, _ := json.Marshal(env)
 	if err := budget.AddToolBytes(len(envBytes)); err != nil {

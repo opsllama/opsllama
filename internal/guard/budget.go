@@ -133,3 +133,16 @@ func (b *Budget) RecordCallKey(key string) (open bool) {
 	}
 	return false
 }
+
+// ContextTokensRemaining returns the estimated remaining context token capacity.
+// Returns math.MaxInt when no token limit is configured.
+func (b *Budget) ContextTokensRemaining() int {
+	if b.cfg.MaxContextTokens <= 0 {
+		return math.MaxInt
+	}
+	remaining := b.cfg.MaxContextTokens - b.ContextToks
+	if remaining < 0 {
+		return 0
+	}
+	return remaining
+}
