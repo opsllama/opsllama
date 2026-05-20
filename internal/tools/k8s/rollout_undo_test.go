@@ -130,6 +130,32 @@ func makeRS(depUID k8stypes.UID, name, label, revNum string) *appsv1.ReplicaSet 
 	}
 }
 
+func parsePatchTemplate(t *testing.T, actions []k8stesting.Action, resource string) corev1.PodTemplateSpec {
+	t.Helper()
+	var patchAction k8stesting.PatchAction
+	for _, action := range actions {
+		if action.GetVerb() == "patch" && action.GetResource().Resource == resource {
+			patchAction = action.(k8stesting.PatchAction)
+			break
+		}
+	}
+	require.NotNil(t, patchAction, "patch action for %s not found", resource)
+
+	var patch []map[string]any
+	err := json.Unmarshal(patchAction.GetPatch(), &patch)
+	require.NoError(t, err)
+	require.Len(t, patch, 1)
+
+	valBytes, err := json.Marshal(patch[0]["value"])
+	require.NoError(t, err)
+
+	var template corev1.PodTemplateSpec
+	err = json.Unmarshal(valBytes, &template)
+	require.NoError(t, err)
+
+	return template
+}
+
 // --- Validate tests ---
 
 func TestRolloutUndo_Validate_InvalidJSON(t *testing.T) {
@@ -742,27 +768,7 @@ func TestRolloutUndo_LabelStripping_Deployment(t *testing.T) {
 	_, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
 	require.NoError(t, err)
 
-	// Retrieve the patch action and verify labels
-	var patchAction k8stesting.PatchAction
-	for _, action := range kube.Actions() {
-		if action.GetVerb() == "patch" && action.GetResource().Resource == "deployments" {
-			patchAction = action.(k8stesting.PatchAction)
-			break
-		}
-	}
-	require.NotNil(t, patchAction)
-
-	var patch []map[string]any
-	err = json.Unmarshal(patchAction.GetPatch(), &patch)
-	require.NoError(t, err)
-	require.Len(t, patch, 1)
-
-	valBytes, err := json.Marshal(patch[0]["value"])
-	require.NoError(t, err)
-
-	var template corev1.PodTemplateSpec
-	err = json.Unmarshal(valBytes, &template)
-	require.NoError(t, err)
+	template := parsePatchTemplate(t, kube.Actions(), "deployments")
 
 	assert.Equal(t, "nginx:1.20", template.Spec.Containers[0].Image)
 	assert.Equal(t, "web", template.Labels["app"])
@@ -801,26 +807,7 @@ func TestRolloutUndo_LabelStripping_ControllerRevision(t *testing.T) {
 	_, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
 	require.NoError(t, err)
 
-	var patchAction k8stesting.PatchAction
-	for _, action := range kube.Actions() {
-		if action.GetVerb() == "patch" && action.GetResource().Resource == "statefulsets" {
-			patchAction = action.(k8stesting.PatchAction)
-			break
-		}
-	}
-	require.NotNil(t, patchAction)
-
-	var patch []map[string]any
-	err = json.Unmarshal(patchAction.GetPatch(), &patch)
-	require.NoError(t, err)
-	require.Len(t, patch, 1)
-
-	valBytes, err := json.Marshal(patch[0]["value"])
-	require.NoError(t, err)
-
-	var template corev1.PodTemplateSpec
-	err = json.Unmarshal(valBytes, &template)
-	require.NoError(t, err)
+	template := parsePatchTemplate(t, kube.Actions(), "statefulsets")
 
 	assert.Equal(t, "postgres:13", template.Spec.Containers[0].Image)
 	assert.Equal(t, "db", template.Labels["app"])
