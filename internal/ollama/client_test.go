@@ -42,6 +42,7 @@ func newTestClient(t *testing.T, turns []testutil.OllamaTurn) *ollama.Client {
 func TestNew_CreatesClient(t *testing.T) {
 	client := newTestClient(t, nil)
 	assert.NotNil(t, client)
+	assert.Equal(t, "test-model", client.Model())
 }
 
 // ─── Ping ────────────────────────────────────────────────────────────────────
