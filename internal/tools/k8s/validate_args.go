@@ -90,3 +90,10 @@ func validateOptionalNamespaceAndLimit(ns string, limit *int, defaultLimit, maxL
 	}
 	return nil
 }
+
+func validateOptionalNamespaceAndService(ns, service string) *tools.Envelope {
+	if env := validateOptionalNamespaceLabel(ns); env != nil {
+		return env
+	}
+	return validateDNS1123LabelOptional("service", service)
+}
