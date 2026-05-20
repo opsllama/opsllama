@@ -40,24 +40,11 @@ import (
 // ─── k8s_get_resource_quotas ─────────────────────────────────────────────────
 
 func TestGetResourceQuotas_Empty(t *testing.T) {
-	kube := fake.NewSimpleClientset()
-	tool := k8stools.GetResourceQuotasTool{}
-	args, failEnv := tool.Validate([]byte(`{"namespace":"default"}`))
-	require.Nil(t, failEnv)
-	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "0 quota(s)")
+	testToolEmpty(t, k8stools.GetResourceQuotasTool{}, "0 quota(s)")
 }
 
 func TestGetResourceQuotas_AllNamespaces(t *testing.T) {
-	kube := fake.NewSimpleClientset()
-	tool := k8stools.GetResourceQuotasTool{}
-	args, failEnv := tool.Validate([]byte(`{}`))
-	require.Nil(t, failEnv)
-	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	testToolAllNamespaces(t, k8stools.GetResourceQuotasTool{})
 }
 
 func TestGetResourceQuotas_ShowsUsage(t *testing.T) {
@@ -106,28 +93,13 @@ func TestGetResourceQuotas_ShowsUsage(t *testing.T) {
 }
 
 func TestGetResourceQuotas_RBACDenied(t *testing.T) {
-	kube := fake.NewSimpleClientset()
-	kube.PrependReactor("list", "resourcequotas", func(_ k8stesting.Action) (bool, runtime.Object, error) {
-		return true, nil, k8serrors.NewForbidden(schema.GroupResource{Resource: "resourcequotas"}, "", errors.New("access denied"))
-	})
-	tool := k8stools.GetResourceQuotasTool{}
-	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
-	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeBlocked, env.Outcome)
+	testToolRBACDenied(t, k8stools.GetResourceQuotasTool{}, "resourcequotas")
 }
 
 // ─── k8s_list_pending_pvcs ───────────────────────────────────────────────────
 
 func TestListPendingPVCs_Empty(t *testing.T) {
-	kube := fake.NewSimpleClientset()
-	tool := k8stools.ListPendingPVCsTool{}
-	args, failEnv := tool.Validate([]byte(`{"namespace":"default"}`))
-	require.Nil(t, failEnv)
-	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "0 non-Bound")
+	testToolEmpty(t, k8stools.ListPendingPVCsTool{}, "0 non-Bound")
 }
 
 func TestListPendingPVCs_SkipsBoundPVCs(t *testing.T) {
@@ -190,25 +162,11 @@ func TestListPendingPVCs_LostPhase(t *testing.T) {
 }
 
 func TestListPendingPVCs_AllNamespaces(t *testing.T) {
-	kube := fake.NewSimpleClientset()
-	tool := k8stools.ListPendingPVCsTool{}
-	args, failEnv := tool.Validate([]byte(`{}`))
-	require.Nil(t, failEnv)
-	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	testToolAllNamespaces(t, k8stools.ListPendingPVCsTool{})
 }
 
 func TestListPendingPVCs_RBACDenied(t *testing.T) {
-	kube := fake.NewSimpleClientset()
-	kube.PrependReactor("list", "persistentvolumeclaims", func(_ k8stesting.Action) (bool, runtime.Object, error) {
-		return true, nil, k8serrors.NewForbidden(schema.GroupResource{Resource: "persistentvolumeclaims"}, "", errors.New("access denied"))
-	})
-	tool := k8stools.ListPendingPVCsTool{}
-	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
-	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeBlocked, env.Outcome)
+	testToolRBACDenied(t, k8stools.ListPendingPVCsTool{}, "persistentvolumeclaims")
 }
 
 // ─── k8s_check_endpoints ─────────────────────────────────────────────────────
@@ -400,6 +358,46 @@ func testToolValidationErrors(t *testing.T, tool tools.Tool) {
 	})
 }
 
+func testToolEmpty(t *testing.T, tool tools.Tool, expectedSummary string) {
+	kube := fake.NewSimpleClientset()
+	args, failEnv := tool.Validate([]byte(`{"namespace":"default"}`))
+	require.Nil(t, failEnv)
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.Contains(t, env.Summary, expectedSummary)
+}
+
+func testToolAllNamespaces(t *testing.T, tool tools.Tool) {
+	kube := fake.NewSimpleClientset()
+	args, failEnv := tool.Validate([]byte(`{}`))
+	require.Nil(t, failEnv)
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+}
+
+func testToolRBACDenied(t *testing.T, tool tools.Tool, resource string) {
+	kube := fake.NewSimpleClientset()
+	kube.PrependReactor("list", resource, func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, k8serrors.NewForbidden(schema.GroupResource{Resource: resource}, "", errors.New("access denied"))
+	})
+	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeBlocked, env.Outcome)
+}
+
+func testToolTruncated(t *testing.T, tool tools.Tool, seed ...runtime.Object) {
+	kube := fake.NewSimpleClientset(seed...)
+	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
+	env, err := tool.Execute(context.Background(), args, makeDepsWithLimit(kube, 1))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.True(t, env.Truncated)
+	assert.Contains(t, env.Summary, "truncated")
+}
+
 func TestToolMetadataAndValidation(t *testing.T) {
 	t.Run("GetResourceQuotas", func(t *testing.T) {
 		tool := k8stools.GetResourceQuotasTool{}
@@ -436,14 +434,7 @@ func TestGetResourceQuotas_Truncated(t *testing.T) {
 			Used: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1")},
 		},
 	}
-	kube := fake.NewSimpleClientset(quota)
-	tool := k8stools.GetResourceQuotasTool{}
-	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
-	env, err := tool.Execute(context.Background(), args, makeDepsWithLimit(kube, 1))
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.True(t, env.Truncated)
-	assert.Contains(t, env.Summary, "truncated")
+	testToolTruncated(t, k8stools.GetResourceQuotasTool{}, quota)
 }
 
 func TestListPendingPVCs_Truncated(t *testing.T) {
@@ -451,28 +442,14 @@ func TestListPendingPVCs_Truncated(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "pvc-pending", Namespace: "default"},
 		Status:     corev1.PersistentVolumeClaimStatus{Phase: corev1.ClaimPending},
 	}
-	kube := fake.NewSimpleClientset(pvc)
-	tool := k8stools.ListPendingPVCsTool{}
-	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
-	env, err := tool.Execute(context.Background(), args, makeDepsWithLimit(kube, 1))
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.True(t, env.Truncated)
-	assert.Contains(t, env.Summary, "truncated")
+	testToolTruncated(t, k8stools.ListPendingPVCsTool{}, pvc)
 }
 
 func TestCheckEndpoints_TruncatedList(t *testing.T) {
-	kube := fake.NewSimpleClientset(
+	testToolTruncated(t, k8stools.CheckEndpointsTool{},
 		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "svc-bad", Namespace: "default"}},
 		makeEndpointSlice("svc-bad-slice", "svc-bad", "default", 0, 1),
 	)
-	tool := k8stools.CheckEndpointsTool{}
-	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
-	env, err := tool.Execute(context.Background(), args, makeDepsWithLimit(kube, 1))
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.True(t, env.Truncated)
-	assert.Contains(t, env.Summary, "truncated")
 }
 
 // ─── groupByService fallback ─────────────────────────────────────────────────
