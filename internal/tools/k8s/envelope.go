@@ -29,7 +29,7 @@ const (
 )
 
 // okEnvelope marshals data via TruncateForModel and returns an OutcomeOK
-// envelope. "(truncated)" is appended to sum when the payload is clipped.
+// envelope. "(truncated)" is appended to the summary when the payload is clipped.
 func okEnvelope(data any, sum string, maxBytes int) (tools.Envelope, error) {
 	raw, truncated := tools.TruncateForModel(data, maxBytes)
 	if truncated {

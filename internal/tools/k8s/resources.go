@@ -92,7 +92,7 @@ func (GetResourceQuotasTool) Execute(ctx context.Context, args any, deps tools.D
 					Used: usedQty.String(),
 				}
 				if hardMillis := hardQty.MilliValue(); hardMillis > 0 {
-					r.PctUsed = fmt.Sprintf("%d%%", usedQty.MilliValue()*100/hardMillis)
+					r.PctUsed = fmt.Sprintf("%.0f%%", float64(usedQty.MilliValue())*100/float64(hardMillis))
 				}
 				resources = append(resources, r)
 			}
@@ -127,7 +127,7 @@ func (ListPendingPVCsTool) Name() string { return "k8s_list_pending_pvcs" }
 
 // Description returns a short summary for the model.
 func (ListPendingPVCsTool) Description() string {
-	return "List PersistentVolumeClaims that are not Bound (Pending, Lost, or Unknown). Helps diagnose pods stuck waiting for storage to be provisioned or attached."
+	return "List PersistentVolumeClaims in Pending or Lost phase. Helps diagnose pods stuck waiting for storage to be provisioned or attached."
 }
 
 type pvcEntry struct {
@@ -179,7 +179,7 @@ func (ListPendingPVCsTool) Execute(ctx context.Context, args any, deps tools.Dep
 			return tools.TryMapKubeError(err)
 		}
 		for _, pvc := range page.Items {
-			if pvc.Status.Phase != corev1.ClaimBound {
+			if pvc.Status.Phase == corev1.ClaimPending || pvc.Status.Phase == corev1.ClaimLost {
 				entries = append(entries, buildPVCEntry(pvc))
 			}
 		}
@@ -189,7 +189,7 @@ func (ListPendingPVCsTool) Execute(ctx context.Context, args any, deps tools.Dep
 		opts.Continue = page.Continue
 	}
 
-	return okEnvelope(entries, fmt.Sprintf("%d non-Bound PVC(s)", len(entries)), deps.Limits.MaxToolBytes)
+	return okEnvelope(entries, fmt.Sprintf("%d Pending/Lost PVC(s)", len(entries)), deps.Limits.MaxToolBytes)
 }
 
 // ─── k8s_check_endpoints ─────────────────────────────────────────────────────
@@ -258,7 +258,7 @@ func countReadyAddresses(group []discoveryv1.EndpointSlice) int {
 	n := 0
 	for _, sl := range group {
 		for _, ep := range sl.Endpoints {
-			if ep.Conditions.Ready == nil || *ep.Conditions.Ready {
+			if ep.Conditions.Ready != nil && *ep.Conditions.Ready {
 				n += len(ep.Addresses)
 			}
 		}
@@ -267,7 +267,7 @@ func countReadyAddresses(group []discoveryv1.EndpointSlice) int {
 }
 
 func processEndpoint(ep discoveryv1.Endpoint, e *endpointEntry) {
-	if ep.Conditions.Ready == nil || *ep.Conditions.Ready {
+	if ep.Conditions.Ready != nil && *ep.Conditions.Ready {
 		e.ReadyAddresses += len(ep.Addresses)
 		e.ReadyIPs = append(e.ReadyIPs, ep.Addresses...)
 	} else {

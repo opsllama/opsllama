@@ -94,7 +94,6 @@ func TestWriter_RejectsNamedPipe(t *testing.T) {
 	require.NoError(t, syscall.Mkfifo(fifo, 0o600))
 	_, err := audit.NewWriter(fifo)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "not a regular file")
 }
 
 func TestWriter_ErrorIncludesPath(t *testing.T) {

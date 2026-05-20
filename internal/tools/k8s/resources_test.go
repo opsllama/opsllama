@@ -99,7 +99,7 @@ func TestGetResourceQuotas_RBACDenied(t *testing.T) {
 // ─── k8s_list_pending_pvcs ───────────────────────────────────────────────────
 
 func TestListPendingPVCs_Empty(t *testing.T) {
-	testToolEmpty(t, k8stools.ListPendingPVCsTool{}, "0 non-Bound")
+	testToolEmpty(t, k8stools.ListPendingPVCsTool{}, "0 Pending/Lost")
 }
 
 func TestListPendingPVCs_SkipsBoundPVCs(t *testing.T) {
@@ -132,7 +132,7 @@ func TestListPendingPVCs_SkipsBoundPVCs(t *testing.T) {
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "1 non-Bound")
+	assert.Contains(t, env.Summary, "1 Pending/Lost")
 
 	var entries []map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &entries))
@@ -153,7 +153,7 @@ func TestListPendingPVCs_LostPhase(t *testing.T) {
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "1 non-Bound")
+	assert.Contains(t, env.Summary, "1 Pending/Lost")
 
 	var entries []map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &entries))
@@ -689,6 +689,57 @@ func TestCheckEndpoints_OrphanedSliceIgnoredAllNamespaces(t *testing.T) {
 	require.NoError(t, json.Unmarshal(env.Data, &entries))
 	require.Len(t, entries, 1)
 	assert.Equal(t, "ns2", entries[0]["namespace"])
+}
+
+func TestListPendingPVCs_EmptyPhaseExcluded(t *testing.T) {
+	pvcEmptyPhase := &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{Name: "pvc-no-phase", Namespace: "default"},
+		Status:     corev1.PersistentVolumeClaimStatus{},
+	}
+	pvcPending := &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{Name: "pvc-pending", Namespace: "default"},
+		Status:     corev1.PersistentVolumeClaimStatus{Phase: corev1.ClaimPending},
+	}
+	kube := fake.NewSimpleClientset(pvcEmptyPhase, pvcPending)
+	tool := k8stools.ListPendingPVCsTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.Contains(t, env.Summary, "1 Pending/Lost")
+
+	var entries []map[string]any
+	require.NoError(t, json.Unmarshal(env.Data, &entries))
+	require.Len(t, entries, 1)
+	assert.Equal(t, "pvc-pending", entries[0]["name"])
+}
+
+func TestCheckEndpoints_NilReadyTreatedAsNotReady(t *testing.T) {
+	nilReadySlice := &discoveryv1.EndpointSlice{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "nil-ready-slice",
+			Namespace: "default",
+			Labels:    map[string]string{discoveryv1.LabelServiceName: "nil-svc"},
+		},
+		AddressType: discoveryv1.AddressTypeIPv4,
+		Endpoints: []discoveryv1.Endpoint{
+			{Addresses: []string{"10.0.0.1"}, Conditions: discoveryv1.EndpointConditions{Ready: nil}},
+		},
+	}
+	kube := fake.NewSimpleClientset(
+		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "nil-svc", Namespace: "default"}},
+		nilReadySlice,
+	)
+	tool := k8stools.CheckEndpointsTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default","service":"nil-svc"}`))
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+
+	var entry map[string]any
+	require.NoError(t, json.Unmarshal(env.Data, &entry))
+	assert.Equal(t, float64(0), entry["ready_addresses"], "nil Ready must not be counted as ready")
+	assert.Equal(t, float64(1), entry["not_ready_addresses"], "nil Ready must be counted as not-ready")
 }
 
 func TestCheckEndpoints_AllNamespacesServiceWithAndWithoutSlices(t *testing.T) {
