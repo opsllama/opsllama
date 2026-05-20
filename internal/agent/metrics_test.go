@@ -17,6 +17,7 @@ package agent_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -283,4 +284,30 @@ func TestMetrics_BudgetExhausted_ToolBytes(t *testing.T) {
 
 	assert.Equal(t, agent.StatusBudgetExhausted, report.Status)
 	assert.Contains(t, attributeValues(rm, "opsllama.budget_exhausted", "budget"), "tool_bytes")
+}
+
+func TestMetrics_BudgetExhausted_WallClock(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(agent.FinalReportTool{})
+
+	// 1 nanosecond is always exceeded by the time OTel instrument setup completes inside Run.
+	budget := guard.BudgetConfig{MaxIterations: 10, MaxToolCalls: 100, MaxContextTokens: 180_000, MaxWallClock: time.Duration(1)}
+	report, rm := runLoopWithMeter(t, nil, reg, testutil.NewInMemoryMeterReader(), budget)
+
+	assert.Equal(t, agent.StatusBudgetExhausted, report.Status)
+	assert.Contains(t, attributeValues(rm, "opsllama.budget_exhausted", "budget"), "wall_clock")
+}
+
+func TestMetrics_BudgetExhausted_ContextTokens(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(agent.FinalReportTool{})
+
+	// MaxContextTokens=1: any non-zero token response exceeds the limit.
+	budget := guard.BudgetConfig{MaxIterations: 10, MaxToolCalls: 100, MaxContextTokens: 1}
+	report, rm := runLoopWithMeter(t, []testutil.OllamaTurn{
+		{Content: "", PromptTokens: 1, EvalTokens: 1}, // 2 total > MaxContextTokens=1
+	}, reg, testutil.NewInMemoryMeterReader(), budget)
+
+	assert.Equal(t, agent.StatusBudgetExhausted, report.Status)
+	assert.Contains(t, attributeValues(rm, "opsllama.budget_exhausted", "budget"), "context_tokens")
 }
