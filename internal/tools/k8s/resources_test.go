@@ -37,6 +37,53 @@ import (
 	k8stools "github.com/devops-thiago/opsllama/internal/tools/k8s"
 )
 
+// ─── helpers ─────────────────────────────────────────────────────────────────
+
+func runListPendingPVCs(t *testing.T, kube *fake.Clientset) []map[string]any {
+	t.Helper()
+	tool := k8stools.ListPendingPVCsTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.Contains(t, env.Summary, "1 Pending/Lost")
+
+	var entries []map[string]any
+	require.NoError(t, json.Unmarshal(env.Data, &entries))
+	return entries
+}
+
+func verifyCheckEndpointsAllNamespaces(t *testing.T, kube *fake.Clientset) {
+	t.Helper()
+	tool := k8stools.CheckEndpointsTool{}
+	args, failEnv := tool.Validate([]byte(`{"service":"my-svc"}`))
+	require.Nil(t, failEnv)
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.Contains(t, env.Summary, "my-svc")
+	assert.Contains(t, env.Summary, "2 namespace(s)")
+
+	var entries []map[string]any
+	require.NoError(t, json.Unmarshal(env.Data, &entries))
+	assert.Len(t, entries, 2)
+	nsSeen := map[string]bool{}
+	for _, e := range entries {
+		nsSeen[e["namespace"].(string)] = true
+	}
+	assert.True(t, nsSeen["ns1"], "ns1 should be present")
+	assert.True(t, nsSeen["ns2"], "ns2 should be present")
+}
+
+func assertCheckEndpointsBlocked(t *testing.T, kube *fake.Clientset, inputJSON string) {
+	t.Helper()
+	tool := k8stools.CheckEndpointsTool{}
+	args, _ := tool.Validate([]byte(inputJSON))
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeBlocked, env.Outcome)
+}
+
 // ─── k8s_get_resource_quotas ─────────────────────────────────────────────────
 
 func TestGetResourceQuotas_Empty(t *testing.T) {
@@ -127,15 +174,7 @@ func TestListPendingPVCs_SkipsBoundPVCs(t *testing.T) {
 		Status: corev1.PersistentVolumeClaimStatus{Phase: corev1.ClaimPending},
 	}
 	kube := fake.NewSimpleClientset(pvcBound, pvcPending)
-	tool := k8stools.ListPendingPVCsTool{}
-	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
-	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "1 Pending/Lost")
-
-	var entries []map[string]any
-	require.NoError(t, json.Unmarshal(env.Data, &entries))
+	entries := runListPendingPVCs(t, kube)
 	require.Len(t, entries, 1)
 	assert.Equal(t, "pvc-pending", entries[0]["name"])
 	assert.Equal(t, "Pending", entries[0]["phase"])
@@ -148,15 +187,7 @@ func TestListPendingPVCs_LostPhase(t *testing.T) {
 		Status:     corev1.PersistentVolumeClaimStatus{Phase: corev1.ClaimLost},
 	}
 	kube := fake.NewSimpleClientset(pvcLost)
-	tool := k8stools.ListPendingPVCsTool{}
-	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
-	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "1 Pending/Lost")
-
-	var entries []map[string]any
-	require.NoError(t, json.Unmarshal(env.Data, &entries))
+	entries := runListPendingPVCs(t, kube)
 	require.Len(t, entries, 1)
 	assert.Equal(t, "Lost", entries[0]["phase"])
 }
@@ -260,24 +291,7 @@ func TestCheckEndpoints_SpecificServiceAllNamespaces(t *testing.T) {
 		makeEndpointSlice("svc-ns1-slice", "my-svc", "ns1", 2, 0),
 		makeEndpointSlice("svc-ns2-slice", "my-svc", "ns2", 0, 1),
 	)
-	tool := k8stools.CheckEndpointsTool{}
-	args, failEnv := tool.Validate([]byte(`{"service":"my-svc"}`))
-	require.Nil(t, failEnv)
-	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "my-svc")
-	assert.Contains(t, env.Summary, "2 namespace(s)")
-
-	var entries []map[string]any
-	require.NoError(t, json.Unmarshal(env.Data, &entries))
-	assert.Len(t, entries, 2)
-	nsSeen := map[string]bool{}
-	for _, e := range entries {
-		nsSeen[e["namespace"].(string)] = true
-	}
-	assert.True(t, nsSeen["ns1"], "ns1 should be present")
-	assert.True(t, nsSeen["ns2"], "ns2 should be present")
+	verifyCheckEndpointsAllNamespaces(t, kube)
 }
 
 func TestCheckEndpoints_SpecificServiceTruncated(t *testing.T) {
@@ -308,11 +322,7 @@ func TestCheckEndpoints_RBACDeniedList(t *testing.T) {
 	kube.PrependReactor("list", "endpointslices", func(_ k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, k8serrors.NewForbidden(schema.GroupResource{Resource: "endpointslices"}, "", errors.New("access denied"))
 	})
-	tool := k8stools.CheckEndpointsTool{}
-	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
-	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeBlocked, env.Outcome)
+	assertCheckEndpointsBlocked(t, kube, `{"namespace":"default"}`)
 }
 
 func TestCheckEndpoints_InvalidServiceName(t *testing.T) {
@@ -480,11 +490,7 @@ func TestCheckEndpoints_RBACDeniedSpecificService(t *testing.T) {
 	kube.PrependReactor("list", "endpointslices", func(_ k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, k8serrors.NewForbidden(schema.GroupResource{Resource: "endpointslices"}, "", errors.New("access denied"))
 	})
-	tool := k8stools.CheckEndpointsTool{}
-	args, _ := tool.Validate([]byte(`{"namespace":"default","service":"my-svc"}`))
-	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeBlocked, env.Outcome)
+	assertCheckEndpointsBlocked(t, kube, `{"namespace":"default","service":"my-svc"}`)
 }
 
 func TestCheckEndpoints_ServiceExistsNoSlices(t *testing.T) {
@@ -529,11 +535,7 @@ func TestCheckEndpoints_RBACDeniedServiceList(t *testing.T) {
 	kube.PrependReactor("list", "services", func(_ k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, k8serrors.NewForbidden(schema.GroupResource{Resource: "services"}, "", errors.New("access denied"))
 	})
-	tool := k8stools.CheckEndpointsTool{}
-	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
-	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeBlocked, env.Outcome)
+	assertCheckEndpointsBlocked(t, kube, `{"namespace":"default"}`)
 }
 
 func TestCheckEndpoints_ServiceExistsNoSlicesAllNamespaces(t *testing.T) {
@@ -568,11 +570,7 @@ func TestCheckEndpoints_AllNamespacesServiceListRBACDenied(t *testing.T) {
 	kube.PrependReactor("list", "services", func(_ k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, k8serrors.NewForbidden(schema.GroupResource{Resource: "services"}, "", errors.New("access denied"))
 	})
-	tool := k8stools.CheckEndpointsTool{}
-	args, _ := tool.Validate([]byte(`{"service":"my-svc"}`))
-	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeBlocked, env.Outcome)
+	assertCheckEndpointsBlocked(t, kube, `{"service":"my-svc"}`)
 }
 
 func TestCheckEndpoints_SpecificServiceSvcGetDenied(t *testing.T) {
@@ -580,11 +578,7 @@ func TestCheckEndpoints_SpecificServiceSvcGetDenied(t *testing.T) {
 	kube.PrependReactor("get", "services", func(_ k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, k8serrors.NewForbidden(schema.GroupResource{Resource: "services"}, "", errors.New("access denied"))
 	})
-	tool := k8stools.CheckEndpointsTool{}
-	args, _ := tool.Validate([]byte(`{"namespace":"default","service":"my-svc"}`))
-	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeBlocked, env.Outcome)
+	assertCheckEndpointsBlocked(t, kube, `{"namespace":"default","service":"my-svc"}`)
 }
 
 func TestCheckEndpoints_ServiceExistsNoSlicesTruncated(t *testing.T) {
@@ -716,15 +710,7 @@ func TestListPendingPVCs_EmptyPhaseExcluded(t *testing.T) {
 		Status:     corev1.PersistentVolumeClaimStatus{Phase: corev1.ClaimPending},
 	}
 	kube := fake.NewSimpleClientset(pvcEmptyPhase, pvcPending)
-	tool := k8stools.ListPendingPVCsTool{}
-	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
-	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "1 Pending/Lost")
-
-	var entries []map[string]any
-	require.NoError(t, json.Unmarshal(env.Data, &entries))
+	entries := runListPendingPVCs(t, kube)
 	require.Len(t, entries, 1)
 	assert.Equal(t, "pvc-pending", entries[0]["name"])
 }
@@ -764,20 +750,5 @@ func TestCheckEndpoints_AllNamespacesServiceWithAndWithoutSlices(t *testing.T) {
 		makeEndpointSlice("svc-ns1-slice", "my-svc", "ns1", 2, 0),
 		// ns2 has the service but no EndpointSlices
 	)
-	tool := k8stools.CheckEndpointsTool{}
-	args, _ := tool.Validate([]byte(`{"service":"my-svc"}`))
-	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "2 namespace(s)")
-
-	var entries []map[string]any
-	require.NoError(t, json.Unmarshal(env.Data, &entries))
-	assert.Len(t, entries, 2)
-	nsSeen := map[string]bool{}
-	for _, e := range entries {
-		nsSeen[e["namespace"].(string)] = true
-	}
-	assert.True(t, nsSeen["ns1"], "ns1 should be present")
-	assert.True(t, nsSeen["ns2"], "ns2 should be present")
+	verifyCheckEndpointsAllNamespaces(t, kube)
 }
