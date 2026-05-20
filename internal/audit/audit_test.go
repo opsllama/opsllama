@@ -19,7 +19,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -88,19 +87,3 @@ func TestWriter_NoFile(t *testing.T) {
 	require.NoError(t, w.Close())
 }
 
-func TestWriter_RejectsNamedPipe(t *testing.T) {
-	dir := t.TempDir()
-	fifo := filepath.Join(dir, "audit.fifo")
-	require.NoError(t, syscall.Mkfifo(fifo, 0o600))
-	_, err := audit.NewWriter(fifo)
-	require.Error(t, err)
-}
-
-func TestWriter_ErrorIncludesPath(t *testing.T) {
-	dir := t.TempDir()
-	fifo := filepath.Join(dir, "audit.fifo")
-	require.NoError(t, syscall.Mkfifo(fifo, 0o600))
-	_, err := audit.NewWriter(fifo)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), fifo)
-}

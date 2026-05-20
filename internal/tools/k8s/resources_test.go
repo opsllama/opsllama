@@ -654,6 +654,7 @@ func TestCheckEndpoints_SpecificServiceAllNamespacesExternalName(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeOK, env.Outcome, "ExternalName service in all-namespaces mode must not return NotFound")
 	assert.Contains(t, env.Summary, "1 namespace(s)")
+	assert.Contains(t, string(env.Data), "example.com", "ExternalName entry must carry external_name marker")
 }
 
 func TestCheckEndpoints_SpecificServiceExternalName(t *testing.T) {
@@ -669,6 +670,7 @@ func TestCheckEndpoints_SpecificServiceExternalName(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeOK, env.Outcome)
 	assert.Contains(t, env.Summary, "ExternalName service pointing to google.com")
+	assert.Contains(t, string(env.Data), "google.com", "ExternalName entry must carry external_name marker")
 }
 
 func TestCheckEndpoints_OrphanedSliceIgnored(t *testing.T) {

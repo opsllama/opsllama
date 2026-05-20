@@ -257,6 +257,7 @@ type endpointEntry struct {
 	ReadyIPs          []string `json:"ready_ips,omitempty"`
 	NotReadyIPs       []string `json:"not_ready_ips,omitempty"`
 	Ports             []string `json:"ports,omitempty"`
+	ExternalName      string   `json:"external_name,omitempty"`
 }
 
 // svcKey uniquely identifies a service by namespace and name.
@@ -365,7 +366,11 @@ func executeSpecificServiceAllNamespaces(ctx context.Context, service string, ma
 	}
 	entries := make([]endpointEntry, 0, len(matchingSvcs))
 	for _, svc := range matchingSvcs {
-		entries = append(entries, summariseEndpoints(service, svc.Namespace, byNS[svc.Namespace]))
+		if svc.Spec.Type == corev1.ServiceTypeExternalName {
+			entries = append(entries, endpointEntry{Name: service, Namespace: svc.Namespace, ExternalName: svc.Spec.ExternalName})
+		} else {
+			entries = append(entries, summariseEndpoints(service, svc.Namespace, byNS[svc.Namespace]))
+		}
 	}
 	return okEnvelope(entries, fmt.Sprintf("service %s found in %d namespace(s)", service, len(entries)), deps.Limits.MaxToolBytes)
 }
@@ -386,7 +391,7 @@ func executeSpecificService(ctx context.Context, a CheckEndpointsArgs, deps tool
 		}
 		if svc.Spec.Type == corev1.ServiceTypeExternalName {
 			return okEnvelope(
-				endpointEntry{Name: a.Service, Namespace: a.Namespace},
+				endpointEntry{Name: a.Service, Namespace: a.Namespace, ExternalName: svc.Spec.ExternalName},
 				fmt.Sprintf("service %s/%s is an ExternalName service pointing to %s (no Kubernetes endpoints)", a.Namespace, a.Service, svc.Spec.ExternalName),
 				deps.Limits.MaxToolBytes,
 			)
