@@ -18,6 +18,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -237,6 +238,43 @@ func TestListNodes_Execute_AllNodesCollected(t *testing.T) {
 	var entries []map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &entries))
 	assert.Len(t, entries, 3)
+}
+
+func TestListNodes_Execute_Paginated(t *testing.T) {
+	kube := fake.NewSimpleClientset()
+	calls := 0
+	kube.PrependReactor("list", "nodes", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		la := action.(k8stesting.ListActionImpl)
+		calls++
+		if calls == 1 {
+			assert.Empty(t, la.ListOptions.Continue)
+			assert.Equal(t, int64(500), la.ListOptions.Limit)
+			return true, &corev1.NodeList{
+				ListMeta: metav1.ListMeta{Continue: "token-page-2"},
+				Items:    []corev1.Node{*makeReadyNode("node-1"), *makeReadyNode("node-2")},
+			}, nil
+		}
+		assert.Equal(t, "token-page-2", la.ListOptions.Continue)
+		assert.Equal(t, int64(500), la.ListOptions.Limit)
+		return true, &corev1.NodeList{
+			Items: []corev1.Node{*makeReadyNode("node-3")},
+		}, nil
+	})
+
+	tool := k8stools.ListNodesTool{}
+	args, _ := tool.Validate([]byte(`{}`))
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.Contains(t, env.Summary, "3 node(s)")
+	assert.Equal(t, 2, calls)
+
+	var entries []map[string]any
+	require.NoError(t, json.Unmarshal(env.Data, &entries))
+	require.Len(t, entries, 3)
+	assert.Equal(t, "node-1", entries[0]["name"])
+	assert.Equal(t, "node-2", entries[1]["name"])
+	assert.Equal(t, "node-3", entries[2]["name"])
 }
 
 // ─── k8s_describe_node ───────────────────────────────────────────────────────
@@ -500,4 +538,104 @@ func TestGetNodeEvents_Validate_OverLimitClamped(t *testing.T) {
 	args, failEnv := tool.Validate([]byte(`{"name":"node-1","limit":999}`))
 	require.Nil(t, failEnv)
 	assert.Equal(t, 200, args.(k8stools.GetNodeEventsArgs).Limit)
+}
+
+func TestGetNodeEvents_Execute_Paginated(t *testing.T) {
+	kube := fake.NewSimpleClientset()
+	now := time.Now()
+
+	// Create mixed-timestamp events to verify cross-page sorting.
+	// Page 1:
+	//   Event A: 1 hour ago (newest)
+	//   Event C: 3 hours ago
+	// Page 2:
+	//   Event B: 2 hours ago
+	//   Event D: 4 hours ago (oldest)
+	evA := corev1.Event{
+		ObjectMeta:     metav1.ObjectMeta{Name: "ev-a"},
+		InvolvedObject: corev1.ObjectReference{Kind: "Node", Name: "node-1"},
+		Reason:         "ReasonA",
+		Type:           "Warning",
+		LastTimestamp:  metav1.NewTime(now.Add(-1 * time.Hour)),
+	}
+	evC := corev1.Event{
+		ObjectMeta:     metav1.ObjectMeta{Name: "ev-c"},
+		InvolvedObject: corev1.ObjectReference{Kind: "Node", Name: "node-1"},
+		Reason:         "ReasonC",
+		Type:           "Warning",
+		LastTimestamp:  metav1.NewTime(now.Add(-3 * time.Hour)),
+	}
+	evB := corev1.Event{
+		ObjectMeta:     metav1.ObjectMeta{Name: "ev-b"},
+		InvolvedObject: corev1.ObjectReference{Kind: "Node", Name: "node-1"},
+		Reason:         "ReasonB",
+		Type:           "Warning",
+		LastTimestamp:  metav1.NewTime(now.Add(-2 * time.Hour)),
+	}
+	evD := corev1.Event{
+		ObjectMeta:     metav1.ObjectMeta{Name: "ev-d"},
+		InvolvedObject: corev1.ObjectReference{Kind: "Node", Name: "node-1"},
+		Reason:         "ReasonD",
+		Type:           "Warning",
+		LastTimestamp:  metav1.NewTime(now.Add(-4 * time.Hour)),
+	}
+
+	calls := 0
+	kube.PrependReactor("list", "events", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		la := action.(k8stesting.ListActionImpl)
+		calls++
+
+		// Verify Limit is passed as nodeEventFetchCap (500)
+		assert.Equal(t, int64(500), la.ListOptions.Limit)
+
+		if calls == 1 {
+			assert.Empty(t, la.ListOptions.Continue)
+			return true, &corev1.EventList{
+				ListMeta: metav1.ListMeta{Continue: "token-page-2"},
+				Items:    []corev1.Event{evA, evC},
+			}, nil
+		} else if calls < 10 {
+			// Intermediate pages return empty to keep test fast but simulate continue loop
+			assert.Equal(t, fmt.Sprintf("token-page-%d", calls), la.ListOptions.Continue)
+			return true, &corev1.EventList{
+				ListMeta: metav1.ListMeta{Continue: fmt.Sprintf("token-page-%d", calls+1)},
+				Items:    []corev1.Event{},
+			}, nil
+		} else if calls == 10 {
+			// 10th call: return evB and evD, and still return a Continue token to hit pageCapped limit
+			assert.Equal(t, "token-page-10", la.ListOptions.Continue)
+			return true, &corev1.EventList{
+				ListMeta: metav1.ListMeta{Continue: "token-page-11"},
+				Items:    []corev1.Event{evB, evD},
+			}, nil
+		}
+
+		t.Fatalf("Reactor called more than 10 times: %d", calls)
+		return true, nil, nil
+	})
+
+	tool := k8stools.GetNodeEventsTool{}
+	// Ask for limit of 4 so we get A, B, C, D in order
+	args, _ := tool.Validate([]byte(`{"name":"node-1","limit":4}`))
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+
+	// Assert pageCapped causes summary to contain "fetch limit reached"
+	assert.Contains(t, env.Summary, "4 warning event(s) for node node-1")
+	assert.Contains(t, env.Summary, "(fetch limit reached)")
+
+	// Assert Truncated is true due to pageCapped
+	assert.True(t, env.Truncated)
+	assert.Equal(t, 10, calls)
+
+	var entries []map[string]any
+	require.NoError(t, json.Unmarshal(env.Data, &entries))
+	require.Len(t, entries, 4)
+
+	// Verify chronological sorting across pages worked: evA (1h), evB (2h), evC (3h), evD (4h)
+	assert.Equal(t, "ReasonA", entries[0]["reason"])
+	assert.Equal(t, "ReasonB", entries[1]["reason"])
+	assert.Equal(t, "ReasonC", entries[2]["reason"])
+	assert.Equal(t, "ReasonD", entries[3]["reason"])
 }
