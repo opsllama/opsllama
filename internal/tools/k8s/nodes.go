@@ -315,12 +315,7 @@ func (GetNodeEventsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	if env := validateDNS1123Subdomain("name", a.Name); env != nil {
 		return nil, env
 	}
-	if a.Limit <= 0 {
-		a.Limit = 30
-	}
-	if a.Limit > 200 {
-		a.Limit = 200
-	}
+	a.Limit = normalizeLimit(a.Limit, 30, 200)
 	return a, nil
 }
 
@@ -330,6 +325,7 @@ func (GetNodeEventsTool) Execute(ctx context.Context, args any, deps tools.Deps)
 	fieldSel := "involvedObject.kind=Node,involvedObject.name=" + a.Name + ",type=Warning"
 	opts := metav1.ListOptions{FieldSelector: fieldSel, Limit: nodeEventFetchCap}
 	var allItems []corev1.Event
+	var lastContinue string
 	for i := 0; i < nodeEventMaxPages; i++ {
 		page, err := deps.Kube.CoreV1().Events("").List(ctx, opts)
 		if err != nil {
@@ -342,19 +338,24 @@ func (GetNodeEventsTool) Execute(ctx context.Context, args any, deps tools.Deps)
 		if len(allItems) > nodeEventFetchCap {
 			allItems = allItems[:nodeEventFetchCap]
 		}
+		lastContinue = page.Continue
 		if page.Continue == "" {
 			break
 		}
 		opts.Continue = page.Continue
 	}
+	pageCapped := lastContinue != ""
 	entries := coreEventsToEntries(allItems, a.Limit)
 	for i := range entries {
 		entries[i].Note = tools.ScrubRedact(entries[i].Note)
 	}
-	data, truncated := tools.TruncateForModel(entries, deps.Limits.MaxToolBytes)
+	data, byteTruncated := tools.TruncateForModel(entries, deps.Limits.MaxToolBytes)
 	sum := fmt.Sprintf("%d warning event(s) for node %s", len(entries), a.Name)
-	if truncated {
+	if pageCapped {
+		sum += " (fetch limit reached)"
+	}
+	if byteTruncated {
 		sum += truncatedSuffix
 	}
-	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
+	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: byteTruncated || pageCapped}, nil
 }
