@@ -31,6 +31,27 @@ import (
 
 const resourcePageSize = 500
 
+func paginateList[List any](
+	listFn func(metav1.ListOptions) (List, error),
+	getContinue func(List) string,
+	process func(List),
+) error {
+	opts := metav1.ListOptions{Limit: resourcePageSize}
+	for {
+		page, err := listFn(opts)
+		if err != nil {
+			return err
+		}
+		process(page)
+		cont := getContinue(page)
+		if cont == "" {
+			break
+		}
+		opts.Continue = cont
+	}
+	return nil
+}
+
 // ─── k8s_get_resource_quotas ─────────────────────────────────────────────────
 
 // GetResourceQuotasArgs holds the arguments for the k8s_get_resource_quotas tool.
@@ -76,37 +97,37 @@ func (GetResourceQuotasTool) Execute(ctx context.Context, args any, deps tools.D
 	}
 
 	var entries []quotaEntry
-	opts := metav1.ListOptions{Limit: resourcePageSize}
-	for {
-		page, err := deps.Kube.CoreV1().ResourceQuotas(a.Namespace).List(ctx, opts)
-		if err != nil {
-			return tools.TryMapKubeError(err)
-		}
-		for _, q := range page.Items {
-			resources := make([]quotaResource, 0, len(q.Status.Hard))
-			for resName, hardQty := range q.Status.Hard {
-				usedQty := q.Status.Used[resName]
-				r := quotaResource{
-					Name: string(resName),
-					Hard: hardQty.String(),
-					Used: usedQty.String(),
+	err := paginateList(
+		func(opts metav1.ListOptions) (*corev1.ResourceQuotaList, error) {
+			return deps.Kube.CoreV1().ResourceQuotas(a.Namespace).List(ctx, opts)
+		},
+		func(l *corev1.ResourceQuotaList) string { return l.Continue },
+		func(l *corev1.ResourceQuotaList) {
+			for _, q := range l.Items {
+				resources := make([]quotaResource, 0, len(q.Status.Hard))
+				for resName, hardQty := range q.Status.Hard {
+					usedQty := q.Status.Used[resName]
+					r := quotaResource{
+						Name: string(resName),
+						Hard: hardQty.String(),
+						Used: usedQty.String(),
+					}
+					if hardMillis := hardQty.MilliValue(); hardMillis > 0 {
+						r.PctUsed = fmt.Sprintf("%.0f%%", float64(usedQty.MilliValue())*100/float64(hardMillis))
+					}
+					resources = append(resources, r)
 				}
-				if hardMillis := hardQty.MilliValue(); hardMillis > 0 {
-					r.PctUsed = fmt.Sprintf("%.0f%%", float64(usedQty.MilliValue())*100/float64(hardMillis))
-				}
-				resources = append(resources, r)
+				slices.SortFunc(resources, func(a, b quotaResource) int { return cmp.Compare(a.Name, b.Name) })
+				entries = append(entries, quotaEntry{
+					Name:      q.Name,
+					Namespace: q.Namespace,
+					Resources: resources,
+				})
 			}
-			slices.SortFunc(resources, func(a, b quotaResource) int { return cmp.Compare(a.Name, b.Name) })
-			entries = append(entries, quotaEntry{
-				Name:      q.Name,
-				Namespace: q.Namespace,
-				Resources: resources,
-			})
-		}
-		if page.Continue == "" {
-			break
-		}
-		opts.Continue = page.Continue
+		},
+	)
+	if err != nil {
+		return tools.TryMapKubeError(err)
 	}
 
 	return okEnvelope(entries, fmt.Sprintf("%d quota(s) found", len(entries)), deps.Limits.MaxToolBytes)
@@ -172,21 +193,21 @@ func (ListPendingPVCsTool) Execute(ctx context.Context, args any, deps tools.Dep
 	a := args.(ListPendingPVCsArgs)
 
 	var entries []pvcEntry
-	opts := metav1.ListOptions{Limit: resourcePageSize}
-	for {
-		page, err := deps.Kube.CoreV1().PersistentVolumeClaims(a.Namespace).List(ctx, opts)
-		if err != nil {
-			return tools.TryMapKubeError(err)
-		}
-		for _, pvc := range page.Items {
-			if pvc.Status.Phase == corev1.ClaimPending || pvc.Status.Phase == corev1.ClaimLost {
-				entries = append(entries, buildPVCEntry(pvc))
+	err := paginateList(
+		func(opts metav1.ListOptions) (*corev1.PersistentVolumeClaimList, error) {
+			return deps.Kube.CoreV1().PersistentVolumeClaims(a.Namespace).List(ctx, opts)
+		},
+		func(l *corev1.PersistentVolumeClaimList) string { return l.Continue },
+		func(l *corev1.PersistentVolumeClaimList) {
+			for _, pvc := range l.Items {
+				if pvc.Status.Phase == corev1.ClaimPending || pvc.Status.Phase == corev1.ClaimLost {
+					entries = append(entries, buildPVCEntry(pvc))
+				}
 			}
-		}
-		if page.Continue == "" {
-			break
-		}
-		opts.Continue = page.Continue
+		},
+	)
+	if err != nil {
+		return tools.TryMapKubeError(err)
 	}
 
 	return okEnvelope(entries, fmt.Sprintf("%d Pending/Lost PVC(s)", len(entries)), deps.Limits.MaxToolBytes)
@@ -303,41 +324,37 @@ func summariseEndpoints(serviceName, namespace string, group []discoveryv1.Endpo
 
 func listMatchingSlices(ctx context.Context, deps tools.Deps, namespace, service string) ([]discoveryv1.EndpointSlice, error) {
 	var matching []discoveryv1.EndpointSlice
-	sliceOpts := metav1.ListOptions{
-		LabelSelector: discoveryv1.LabelServiceName + "=" + service,
-		Limit:         resourcePageSize,
-	}
-	for {
-		page, err := deps.Kube.DiscoveryV1().EndpointSlices(namespace).List(ctx, sliceOpts)
-		if err != nil {
-			return nil, err
-		}
-		for _, sl := range page.Items {
-			if sl.Labels[discoveryv1.LabelServiceName] == service {
-				matching = append(matching, sl)
+	err := paginateList(
+		func(opts metav1.ListOptions) (*discoveryv1.EndpointSliceList, error) {
+			opts.LabelSelector = discoveryv1.LabelServiceName + "=" + service
+			return deps.Kube.DiscoveryV1().EndpointSlices(namespace).List(ctx, opts)
+		},
+		func(l *discoveryv1.EndpointSliceList) string { return l.Continue },
+		func(l *discoveryv1.EndpointSliceList) {
+			for _, sl := range l.Items {
+				if sl.Labels[discoveryv1.LabelServiceName] == service {
+					matching = append(matching, sl)
+				}
 			}
-		}
-		if page.Continue == "" {
-			break
-		}
-		sliceOpts.Continue = page.Continue
-	}
-	return matching, nil
+		},
+	)
+	return matching, err
 }
 
 func executeSpecificServiceAllNamespaces(ctx context.Context, service string, matching []discoveryv1.EndpointSlice, deps tools.Deps) (tools.Envelope, error) {
 	var matchingSvcs []corev1.Service
-	allSvcsOpts := metav1.ListOptions{FieldSelector: "metadata.name=" + service, Limit: resourcePageSize}
-	for {
-		page, svcsErr := deps.Kube.CoreV1().Services("").List(ctx, allSvcsOpts)
-		if svcsErr != nil {
-			return tools.Envelope{}, svcsErr
-		}
-		matchingSvcs = append(matchingSvcs, page.Items...)
-		if page.Continue == "" {
-			break
-		}
-		allSvcsOpts.Continue = page.Continue
+	err := paginateList(
+		func(opts metav1.ListOptions) (*corev1.ServiceList, error) {
+			opts.FieldSelector = "metadata.name=" + service
+			return deps.Kube.CoreV1().Services("").List(ctx, opts)
+		},
+		func(l *corev1.ServiceList) string { return l.Continue },
+		func(l *corev1.ServiceList) {
+			matchingSvcs = append(matchingSvcs, l.Items...)
+		},
+	)
+	if err != nil {
+		return tools.Envelope{}, err
 	}
 	if len(matchingSvcs) == 0 {
 		return tools.Envelope{Outcome: tools.OutcomeNotFound, Summary: "service " + service + " not found", Error: "service not found"}, nil
@@ -398,36 +415,30 @@ func executeSpecificService(ctx context.Context, a CheckEndpointsArgs, deps tool
 
 func listServices(ctx context.Context, deps tools.Deps, namespace string) ([]corev1.Service, error) {
 	var svcs []corev1.Service
-	svcOpts := metav1.ListOptions{Limit: resourcePageSize}
-	for {
-		page, err := deps.Kube.CoreV1().Services(namespace).List(ctx, svcOpts)
-		if err != nil {
-			return nil, err
-		}
-		svcs = append(svcs, page.Items...)
-		if page.Continue == "" {
-			break
-		}
-		svcOpts.Continue = page.Continue
-	}
-	return svcs, nil
+	err := paginateList(
+		func(opts metav1.ListOptions) (*corev1.ServiceList, error) {
+			return deps.Kube.CoreV1().Services(namespace).List(ctx, opts)
+		},
+		func(l *corev1.ServiceList) string { return l.Continue },
+		func(l *corev1.ServiceList) {
+			svcs = append(svcs, l.Items...)
+		},
+	)
+	return svcs, err
 }
 
 func listEndpointSlices(ctx context.Context, deps tools.Deps, namespace string) ([]discoveryv1.EndpointSlice, error) {
 	var slices []discoveryv1.EndpointSlice
-	epOpts := metav1.ListOptions{Limit: resourcePageSize}
-	for {
-		page, err := deps.Kube.DiscoveryV1().EndpointSlices(namespace).List(ctx, epOpts)
-		if err != nil {
-			return nil, err
-		}
-		slices = append(slices, page.Items...)
-		if page.Continue == "" {
-			break
-		}
-		epOpts.Continue = page.Continue
-	}
-	return slices, nil
+	err := paginateList(
+		func(opts metav1.ListOptions) (*discoveryv1.EndpointSliceList, error) {
+			return deps.Kube.DiscoveryV1().EndpointSlices(namespace).List(ctx, opts)
+		},
+		func(l *discoveryv1.EndpointSliceList) string { return l.Continue },
+		func(l *discoveryv1.EndpointSliceList) {
+			slices = append(slices, l.Items...)
+		},
+	)
+	return slices, err
 }
 
 func executeListUnhealthyServices(ctx context.Context, a CheckEndpointsArgs, deps tools.Deps) (tools.Envelope, error) {
