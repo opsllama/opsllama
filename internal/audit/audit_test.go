@@ -86,4 +86,3 @@ func TestWriter_NoFile(t *testing.T) {
 	w.Emit(audit.Event{Action: "test", Outcome: "ok"})
 	require.NoError(t, w.Close())
 }
-
