@@ -91,7 +91,14 @@ func (RolloutUndoTool) Execute(ctx context.Context, args any, deps tools.Deps) (
 	var env tools.Envelope
 
 	defer func() {
-		emitRolloutAudit(ctx, deps, "k8s_rollout_undo", a.Namespace, a.Kind, a.Name, env.Outcome, undoErr)
+		emitRolloutAudit(ctx, deps, auditParams{
+			action:    "k8s_rollout_undo",
+			namespace: a.Namespace,
+			kind:      a.Kind,
+			name:      a.Name,
+			outcome:   env.Outcome,
+			err:       undoErr,
+		})
 	}()
 
 	switch a.Kind {
@@ -132,76 +139,37 @@ func (RolloutUndoTool) Execute(ctx context.Context, args any, deps tools.Deps) (
 	return env, nil
 }
 
+type rolloutUndoQuery struct {
+	kind          string
+	namespace     string
+	name          string
+	revision      int64
+	uid           types.UID
+	labelSelector string
+}
+
+type revRS struct {
+	rev int64
+	rs  appsv1.ReplicaSet
+}
+
 // undoDeployment finds the target ReplicaSet for a Deployment and patches its pod template back.
 // ReplicaSets are scoped using the Deployment's label selector to avoid a full-namespace scan.
 // RSes with missing or invalid revision annotations are skipped.
 func undoDeployment(ctx context.Context, deps tools.Deps, ns, name string, revision int64) (int64, error) {
-	result, err := withKubeBreaker(deps, func() (any, error) {
-		return deps.Kube.AppsV1().Deployments(ns).Get(ctx, name, metav1.GetOptions{})
-	})
+	dep, selStr, err := getDeploymentAndSelector(ctx, deps, ns, name)
 	if err != nil {
 		return 0, err
 	}
-	dep := result.(*appsv1.Deployment)
 
-	if dep.Spec.Selector == nil {
-		return 0, fmt.Errorf("deployment %s/%s has no selector", ns, name)
-	}
-	sel, selErr := metav1.LabelSelectorAsSelector(dep.Spec.Selector)
-	if selErr != nil {
-		return 0, fmt.Errorf("invalid selector for Deployment %s/%s: %w", ns, name, selErr)
-	}
-	if sel.String() == "" {
-		return 0, fmt.Errorf("empty selector for Deployment %s/%s would list all ReplicaSets", ns, name)
-	}
-
-	listResult, err := withKubeBreaker(deps, func() (any, error) {
-		return deps.Kube.AppsV1().ReplicaSets(ns).List(ctx, metav1.ListOptions{LabelSelector: sel.String()})
-	})
+	owned, err := getSortedOwnedReplicaSets(ctx, deps, ns, selStr, dep.UID)
 	if err != nil {
 		return 0, err
 	}
-	rsList := listResult.(*appsv1.ReplicaSetList)
 
-	type revRS struct {
-		rev int64
-		rs  appsv1.ReplicaSet
-	}
-	var owned []revRS
-	for _, rs := range rsList.Items {
-		for _, ref := range rs.OwnerReferences {
-			if ref.UID != dep.UID {
-				continue
-			}
-			rev, parseErr := strconv.ParseInt(rs.Annotations[deploymentRevisionAnnotation], 10, 64)
-			if parseErr != nil || rev <= 0 {
-				break // skip RSes with missing or invalid revision annotations
-			}
-			owned = append(owned, revRS{rev, rs})
-			break
-		}
-	}
-	sort.Slice(owned, func(i, j int) bool { return owned[i].rev < owned[j].rev })
-
-	var target *appsv1.ReplicaSet
-	var targetRev int64
-	if revision == 0 {
-		if len(owned) < 2 {
-			return 0, fmt.Errorf("no previous revision available for Deployment %s/%s", ns, name)
-		}
-		target = &owned[len(owned)-2].rs
-		targetRev = owned[len(owned)-2].rev
-	} else {
-		for i := range owned {
-			if owned[i].rev == revision {
-				target = &owned[i].rs
-				targetRev = owned[i].rev
-				break
-			}
-		}
-		if target == nil {
-			return 0, fmt.Errorf("revision %d not found for Deployment %s/%s", revision, ns, name)
-		}
+	target, targetRev, err := findTargetReplicaSet(owned, revision, ns, name)
+	if err != nil {
+		return 0, err
 	}
 
 	patchBytes, marshalErr := json.Marshal([]map[string]any{
@@ -217,6 +185,71 @@ func undoDeployment(ctx context.Context, deps tools.Deps, ns, name string, revis
 	return targetRev, err
 }
 
+func getDeploymentAndSelector(ctx context.Context, deps tools.Deps, ns, name string) (*appsv1.Deployment, string, error) {
+	result, err := withKubeBreaker(deps, func() (any, error) {
+		return deps.Kube.AppsV1().Deployments(ns).Get(ctx, name, metav1.GetOptions{})
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	dep := result.(*appsv1.Deployment)
+
+	if dep.Spec.Selector == nil {
+		return nil, "", fmt.Errorf("deployment %s/%s has no selector", ns, name)
+	}
+	sel, selErr := metav1.LabelSelectorAsSelector(dep.Spec.Selector)
+	if selErr != nil {
+		return nil, "", fmt.Errorf("invalid selector for Deployment %s/%s: %w", ns, name, selErr)
+	}
+	selStr := sel.String()
+	if selStr == "" {
+		return nil, "", fmt.Errorf("empty selector for Deployment %s/%s would list all ReplicaSets", ns, name)
+	}
+	return dep, selStr, nil
+}
+
+func getSortedOwnedReplicaSets(ctx context.Context, deps tools.Deps, ns, selStr string, depUID types.UID) ([]revRS, error) {
+	listResult, err := withKubeBreaker(deps, func() (any, error) {
+		return deps.Kube.AppsV1().ReplicaSets(ns).List(ctx, metav1.ListOptions{LabelSelector: selStr})
+	})
+	if err != nil {
+		return nil, err
+	}
+	rsList := listResult.(*appsv1.ReplicaSetList)
+
+	var owned []revRS
+	for _, rs := range rsList.Items {
+		for _, ref := range rs.OwnerReferences {
+			if ref.UID != depUID {
+				continue
+			}
+			rev, parseErr := strconv.ParseInt(rs.Annotations[deploymentRevisionAnnotation], 10, 64)
+			if parseErr != nil || rev <= 0 {
+				break // skip RSes with missing or invalid revision annotations
+			}
+			owned = append(owned, revRS{rev, rs})
+			break
+		}
+	}
+	sort.Slice(owned, func(i, j int) bool { return owned[i].rev < owned[j].rev })
+	return owned, nil
+}
+
+func findTargetReplicaSet(owned []revRS, revision int64, ns, name string) (*appsv1.ReplicaSet, int64, error) {
+	if revision == 0 {
+		if len(owned) < 2 {
+			return nil, 0, fmt.Errorf("no previous revision available for Deployment %s/%s", ns, name)
+		}
+		return &owned[len(owned)-2].rs, owned[len(owned)-2].rev, nil
+	}
+	for i := range owned {
+		if owned[i].rev == revision {
+			return &owned[i].rs, owned[i].rev, nil
+		}
+	}
+	return nil, 0, fmt.Errorf("revision %d not found for Deployment %s/%s", revision, ns, name)
+}
+
 // undoDaemonSet finds the target ControllerRevision for a DaemonSet and patches its pod template back.
 func undoDaemonSet(ctx context.Context, deps tools.Deps, ns, name string, revision int64) (int64, error) {
 	result, err := withKubeBreaker(deps, func() (any, error) {
@@ -226,7 +259,14 @@ func undoDaemonSet(ctx context.Context, deps tools.Deps, ns, name string, revisi
 		return 0, err
 	}
 	ds := result.(*appsv1.DaemonSet)
-	return undoWithControllerRevision(ctx, deps, "DaemonSet", ns, name, revision, ds.UID, ds.Spec.Selector,
+	q := rolloutUndoQuery{
+		kind:      "DaemonSet",
+		namespace: ns,
+		name:      name,
+		revision:  revision,
+		uid:       ds.UID,
+	}
+	return undoWithControllerRevision(ctx, deps, q, ds.Spec.Selector,
 		func(patch []byte) error {
 			_, err := withKubeBreaker(deps, func() (any, error) {
 				return deps.Kube.AppsV1().DaemonSets(ns).Patch(ctx, name, types.JSONPatchType, patch, metav1.PatchOptions{})
@@ -244,7 +284,14 @@ func undoStatefulSet(ctx context.Context, deps tools.Deps, ns, name string, revi
 		return 0, err
 	}
 	sts := result.(*appsv1.StatefulSet)
-	return undoWithControllerRevision(ctx, deps, "StatefulSet", ns, name, revision, sts.UID, sts.Spec.Selector,
+	q := rolloutUndoQuery{
+		kind:      "StatefulSet",
+		namespace: ns,
+		name:      name,
+		revision:  revision,
+		uid:       sts.UID,
+	}
+	return undoWithControllerRevision(ctx, deps, q, sts.Spec.Selector,
 		func(patch []byte) error {
 			_, err := withKubeBreaker(deps, func() (any, error) {
 				return deps.Kube.AppsV1().StatefulSets(ns).Patch(ctx, name, types.JSONPatchType, patch, metav1.PatchOptions{})
@@ -256,15 +303,16 @@ func undoStatefulSet(ctx context.Context, deps tools.Deps, ns, name string, revi
 // undoWithControllerRevision converts the selector to a label selector string,
 // locates the target ControllerRevision via undoViaControllerRevision, and applies the
 // resulting patch via applyPatch.
-func undoWithControllerRevision(ctx context.Context, deps tools.Deps, kind, ns, name string, revision int64, uid types.UID, selector *metav1.LabelSelector, applyPatch func([]byte) error) (int64, error) {
+func undoWithControllerRevision(ctx context.Context, deps tools.Deps, q rolloutUndoQuery, selector *metav1.LabelSelector, applyPatch func([]byte) error) (int64, error) {
 	if selector == nil {
-		return 0, fmt.Errorf("%s %s/%s has no selector", kind, ns, name)
+		return 0, fmt.Errorf("%s %s/%s has no selector", q.kind, q.namespace, q.name)
 	}
 	sel, selErr := metav1.LabelSelectorAsSelector(selector)
 	if selErr != nil {
-		return 0, fmt.Errorf("invalid selector for %s %s/%s: %w", kind, ns, name, selErr)
+		return 0, fmt.Errorf("invalid selector for %s %s/%s: %w", q.kind, q.namespace, q.name, selErr)
 	}
-	targetRev, patch, err := undoViaControllerRevision(ctx, deps, kind, ns, name, sel.String(), uid, revision)
+	q.labelSelector = sel.String()
+	targetRev, patch, err := undoViaControllerRevision(ctx, deps, q)
 	if err != nil {
 		return 0, err
 	}
@@ -274,50 +322,19 @@ func undoWithControllerRevision(ctx context.Context, deps tools.Deps, kind, ns, 
 // undoViaControllerRevision finds the target ControllerRevision owned by ownerUID,
 // extracts spec.template from its stored data, and returns a JSON patch and revision number.
 // labelSelector narrows the List call to avoid a full-namespace scan.
-func undoViaControllerRevision(ctx context.Context, deps tools.Deps, kind, ns, name, labelSelector string, ownerUID types.UID, revision int64) (int64, []byte, error) {
-	if labelSelector == "" {
-		return 0, nil, fmt.Errorf("empty selector for %s %s/%s would list all ControllerRevisions", kind, ns, name)
+func undoViaControllerRevision(ctx context.Context, deps tools.Deps, q rolloutUndoQuery) (int64, []byte, error) {
+	if q.labelSelector == "" {
+		return 0, nil, fmt.Errorf("empty selector for %s %s/%s would list all ControllerRevisions", q.kind, q.namespace, q.name)
 	}
-	listResult, err := withKubeBreaker(deps, func() (any, error) {
-		return deps.Kube.AppsV1().ControllerRevisions(ns).List(ctx, metav1.ListOptions{
-			LabelSelector: labelSelector,
-		})
-	})
+
+	owned, err := getSortedOwnedControllerRevisions(ctx, deps, q)
 	if err != nil {
 		return 0, nil, err
 	}
-	crList := listResult.(*appsv1.ControllerRevisionList)
 
-	var owned []appsv1.ControllerRevision
-	for _, cr := range crList.Items {
-		for _, ref := range cr.OwnerReferences {
-			if ref.UID == ownerUID {
-				owned = append(owned, cr)
-				break
-			}
-		}
-	}
-	sort.Slice(owned, func(i, j int) bool { return owned[i].Revision < owned[j].Revision })
-
-	var target *appsv1.ControllerRevision
-	var targetRev int64
-	if revision == 0 {
-		if len(owned) < 2 {
-			return 0, nil, fmt.Errorf("no previous revision available for %s %s/%s", kind, ns, name)
-		}
-		target = &owned[len(owned)-2]
-		targetRev = target.Revision
-	} else {
-		for i := range owned {
-			if owned[i].Revision == revision {
-				target = &owned[i]
-				targetRev = owned[i].Revision
-				break
-			}
-		}
-		if target == nil {
-			return 0, nil, fmt.Errorf("revision %d not found for %s %s/%s", revision, kind, ns, name)
-		}
+	target, targetRev, err := findTargetControllerRevision(owned, q)
+	if err != nil {
+		return 0, nil, err
 	}
 
 	// ControllerRevision.Data contains the serialized workload snapshot.
@@ -328,12 +345,52 @@ func undoViaControllerRevision(ctx context.Context, deps tools.Deps, kind, ns, n
 		} `json:"spec"`
 	}
 	if err := json.Unmarshal(target.Data.Raw, &snapshot); err != nil {
-		return 0, nil, fmt.Errorf("failed to decode revision %d data for %s %s/%s: %w", targetRev, kind, ns, name, err)
+		return 0, nil, fmt.Errorf("failed to decode revision %d data for %s %s/%s: %w", targetRev, q.kind, q.namespace, q.name, err)
 	}
 	if len(snapshot.Spec.Template) == 0 {
-		return 0, nil, fmt.Errorf("revision %d data does not contain spec.template for %s %s/%s", targetRev, kind, ns, name)
+		return 0, nil, fmt.Errorf("revision %d data does not contain spec.template for %s %s/%s", targetRev, q.kind, q.namespace, q.name)
 	}
 
 	patch := []byte(fmt.Sprintf(`[{"op":"replace","path":"/spec/template","value":%s}]`, string(snapshot.Spec.Template)))
 	return targetRev, patch, nil
+}
+
+func getSortedOwnedControllerRevisions(ctx context.Context, deps tools.Deps, q rolloutUndoQuery) ([]appsv1.ControllerRevision, error) {
+	listResult, err := withKubeBreaker(deps, func() (any, error) {
+		return deps.Kube.AppsV1().ControllerRevisions(q.namespace).List(ctx, metav1.ListOptions{
+			LabelSelector: q.labelSelector,
+		})
+	})
+	if err != nil {
+		return nil, err
+	}
+	crList := listResult.(*appsv1.ControllerRevisionList)
+
+	var owned []appsv1.ControllerRevision
+	for _, cr := range crList.Items {
+		for _, ref := range cr.OwnerReferences {
+			if ref.UID == q.uid {
+				owned = append(owned, cr)
+				break
+			}
+		}
+	}
+	sort.Slice(owned, func(i, j int) bool { return owned[i].Revision < owned[j].Revision })
+	return owned, nil
+}
+
+func findTargetControllerRevision(owned []appsv1.ControllerRevision, q rolloutUndoQuery) (*appsv1.ControllerRevision, int64, error) {
+	if q.revision == 0 {
+		if len(owned) < 2 {
+			return nil, 0, fmt.Errorf("no previous revision available for %s %s/%s", q.kind, q.namespace, q.name)
+		}
+		target := &owned[len(owned)-2]
+		return target, target.Revision, nil
+	}
+	for i := range owned {
+		if owned[i].Revision == q.revision {
+			return &owned[i], owned[i].Revision, nil
+		}
+	}
+	return nil, 0, fmt.Errorf("revision %d not found for %s %s/%s", q.revision, q.kind, q.namespace, q.name)
 }

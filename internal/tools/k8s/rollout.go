@@ -101,7 +101,14 @@ func (RolloutRestartTool) Execute(ctx context.Context, args any, deps tools.Deps
 		}
 	}
 
-	emitRolloutAudit(ctx, deps, "k8s_rollout_restart", a.Namespace, a.Kind, a.Name, env.Outcome, patchErr)
+	emitRolloutAudit(ctx, deps, auditParams{
+		action:    "k8s_rollout_restart",
+		namespace: a.Namespace,
+		kind:      a.Kind,
+		name:      a.Name,
+		outcome:   env.Outcome,
+		err:       patchErr,
+	})
 	return env, nil
 }
 
@@ -199,16 +206,26 @@ func rolloutReady(ctx context.Context, deps tools.Deps, kind, ns, name string) (
 	return isWorkloadRolloutReady(rep, kind), rep.Desired, rep.Ready, nil
 }
 
+// auditParams groups parameters for emitRolloutAudit.
+type auditParams struct {
+	action    string
+	namespace string
+	kind      string
+	name      string
+	outcome   tools.Outcome
+	err       error
+}
+
 // emitRolloutAudit emits an audit event for a rollout action.
 // Shared by RolloutRestartTool and RolloutUndoTool to avoid repeating the
 // sha256/OTel/Emit boilerplate.
-func emitRolloutAudit(ctx context.Context, deps tools.Deps, action, ns, kind, name string, outcome tools.Outcome, actionErr error) {
+func emitRolloutAudit(ctx context.Context, deps tools.Deps, p auditParams) {
 	if deps.Audit == nil {
 		return
 	}
 	errStr := ""
-	if actionErr != nil {
-		errStr = actionErr.Error()
+	if p.err != nil {
+		errStr = p.err.Error()
 	}
 	ph := ""
 	if deps.RunID != "" {
@@ -222,12 +239,12 @@ func emitRolloutAudit(ctx context.Context, deps tools.Deps, action, ns, kind, na
 		spanID = sc.SpanID().String()
 	}
 	deps.Audit.Emit(audit.Event{
-		Action:     action,
+		Action:     p.action,
 		Cluster:    deps.Target.Cluster,
-		Namespace:  ns,
-		Kind:       kind,
-		Name:       name,
-		Outcome:    string(outcome),
+		Namespace:  p.namespace,
+		Kind:       p.kind,
+		Name:       p.name,
+		Outcome:    string(p.outcome),
 		Error:      errStr,
 		PromptHash: ph,
 		RunID:      deps.RunID,

@@ -31,18 +31,7 @@ import (
 )
 
 func buildDepsWithAudit(auditSink *testutil.CaptureAudit) tools.Deps {
-	logger, _ := testutil.NewCaptureLogger()
-	return tools.Deps{
-		Kube:    k8sfake.NewSimpleClientset(),
-		Metrics: metricsfake.NewSimpleClientset(),
-		Target:  tools.Target{Cluster: "test-cluster", Namespace: "default"},
-		Limits:  tools.Limits{MaxToolBytes: 64 * 1024, MaxLogBytes: 64 * 1024, MaxItems: 50},
-		Clock:   tools.RealClocker{},
-		State:   &tools.ToolState{},
-		Audit:   auditSink,
-		RunID:   "run-abc123",
-		Logger:  logger,
-	}
+	return makeTestDeps(nil, auditSink, "run-abc123")
 }
 
 func TestRolloutRestart_AuditEmitted(t *testing.T) {
@@ -57,15 +46,8 @@ func TestRolloutRestart_AuditEmitted(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeNotFound, env.Outcome, "expected not_found for missing deployment")
 
-	require.Len(t, auditSink.Events, 1, "rollout restart should emit one audit event")
+	assertAuditEvent(t, auditSink, "k8s_rollout_restart", "test-cluster", "default", "Deployment", "api", "run-abc123")
 	ev := auditSink.Events[0]
-	assert.Equal(t, "k8s_rollout_restart", ev.Action)
-	assert.Equal(t, "test-cluster", ev.Cluster)
-	assert.Equal(t, "default", ev.Namespace)
-	assert.Equal(t, "Deployment", ev.Kind)
-	assert.Equal(t, "api", ev.Name)
-	assert.NotEmpty(t, ev.PromptHash, "prompt hash should be derived from run_id")
-	assert.Equal(t, "run-abc123", ev.RunID, "run_id should be propagated to audit event")
 	assert.Empty(t, ev.TraceID)
 	assert.Empty(t, ev.SpanID)
 }

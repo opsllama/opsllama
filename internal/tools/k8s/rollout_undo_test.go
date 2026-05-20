@@ -33,14 +33,22 @@ import (
 	k8stesting "k8s.io/client-go/testing"
 	metricsfake "k8s.io/metrics/pkg/client/clientset/versioned/fake"
 
+	"github.com/devops-thiago/opsllama/internal/audit"
 	"github.com/devops-thiago/opsllama/internal/guard"
 	"github.com/devops-thiago/opsllama/internal/testutil"
 	"github.com/devops-thiago/opsllama/internal/tools"
 	k8stools "github.com/devops-thiago/opsllama/internal/tools/k8s"
 )
 
-func makeUndoDeps(kube *k8sfake.Clientset) tools.Deps {
+func makeTestDeps(kube *k8sfake.Clientset, auditSink *testutil.CaptureAudit, runID string) tools.Deps {
 	logger, _ := testutil.NewCaptureLogger()
+	if kube == nil {
+		kube = k8sfake.NewSimpleClientset()
+	}
+	var emitter audit.Emitter
+	if auditSink != nil {
+		emitter = auditSink
+	}
 	return tools.Deps{
 		Kube:    kube,
 		Metrics: metricsfake.NewSimpleClientset(),
@@ -48,15 +56,31 @@ func makeUndoDeps(kube *k8sfake.Clientset) tools.Deps {
 		Limits:  tools.Limits{MaxToolBytes: 64 * 1024, MaxLogBytes: 64 * 1024, MaxItems: 50},
 		Clock:   tools.RealClocker{},
 		State:   &tools.ToolState{},
+		Audit:   emitter,
+		RunID:   runID,
 		Logger:  logger,
 	}
 }
 
+func assertAuditEvent(t *testing.T, auditSink *testutil.CaptureAudit, action, cluster, namespace, kind, name, runID string) {
+	t.Helper()
+	require.Len(t, auditSink.Events, 1)
+	ev := auditSink.Events[0]
+	assert.Equal(t, action, ev.Action)
+	assert.Equal(t, cluster, ev.Cluster)
+	assert.Equal(t, namespace, ev.Namespace)
+	assert.Equal(t, kind, ev.Kind)
+	assert.Equal(t, name, ev.Name)
+	assert.NotEmpty(t, ev.PromptHash)
+	assert.Equal(t, runID, ev.RunID)
+}
+
+func makeUndoDeps(kube *k8sfake.Clientset) tools.Deps {
+	return makeTestDeps(kube, nil, "")
+}
+
 func makeUndoDepsWithAudit(kube *k8sfake.Clientset, auditSink *testutil.CaptureAudit) tools.Deps {
-	deps := makeUndoDeps(kube)
-	deps.Audit = auditSink
-	deps.RunID = "run-undo-xyz"
-	return deps
+	return makeTestDeps(kube, auditSink, "run-undo-xyz")
 }
 
 func crData(t *testing.T, template corev1.PodTemplateSpec) []byte {
@@ -442,15 +466,7 @@ func TestRolloutUndo_AuditEmitted(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
 
-	require.Len(t, auditSink.Events, 1)
-	ev := auditSink.Events[0]
-	assert.Equal(t, "k8s_rollout_undo", ev.Action)
-	assert.Equal(t, "test-cluster", ev.Cluster)
-	assert.Equal(t, "default", ev.Namespace)
-	assert.Equal(t, "Deployment", ev.Kind)
-	assert.Equal(t, "api", ev.Name)
-	assert.NotEmpty(t, ev.PromptHash)
-	assert.Equal(t, "run-undo-xyz", ev.RunID)
+	assertAuditEvent(t, auditSink, "k8s_rollout_undo", "test-cluster", "default", "Deployment", "api", "run-undo-xyz")
 }
 
 func TestRolloutUndo_NoAuditWithNilEmitter(t *testing.T) {
