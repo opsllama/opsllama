@@ -6,6 +6,7 @@ import (
 	"github.com/devops-thiago/opsllama/internal/tools"
 	ekstools "github.com/devops-thiago/opsllama/internal/tools/eks"
 	gitopstools "github.com/devops-thiago/opsllama/internal/tools/gitops"
+	karpentertools "github.com/devops-thiago/opsllama/internal/tools/karpenter"
 	k8stools "github.com/devops-thiago/opsllama/internal/tools/k8s"
 	kedatools "github.com/devops-thiago/opsllama/internal/tools/keda"
 	"github.com/devops-thiago/opsllama/internal/tools/preflight"
@@ -18,6 +19,7 @@ type StandardOptions struct {
 	EnableArgoCD         bool
 	EnableFlux           bool
 	EnableKEDA           bool
+	EnableKarpenter      bool
 }
 
 // RegisterStandard registers the baseline opsllama tool set on reg.
@@ -61,6 +63,11 @@ func RegisterStandard(reg *tools.Registry, opts StandardOptions) {
 		reg.Register(kedatools.ListScaledObjectsTool{})
 		reg.Register(kedatools.ListScaledJobsTool{})
 		reg.Register(kedatools.GetScaledObjectTool{})
+	}
+	if opts.EnableKarpenter {
+		reg.Register(karpentertools.ListNodePoolsTool{})
+		reg.Register(karpentertools.ListNodeClaimsTool{})
+		reg.Register(karpentertools.GetNodePoolTool{})
 	}
 	reg.Register(agentpkg.FinalReportTool{})
 }
