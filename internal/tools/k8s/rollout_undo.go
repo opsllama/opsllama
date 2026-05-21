@@ -128,7 +128,7 @@ func (RolloutUndoTool) Execute(ctx context.Context, args any, deps tools.Deps) (
 		//   • Tool-domain errors (no previous revision, invalid selector, decode failure, etc.)
 		//     → explicit OutcomeError envelope: these are logic errors, never retryable,
 		//     and must not be wrapped by TryMapKubeError which would produce a misleading
-		//     "kubernetes error" Summary (see review threads #9, #30).
+		//     "kubernetes error" Summary.
 		var statusErr *k8serrors.StatusError
 		if errors.As(undoErr, &statusErr) {
 			var execErr error

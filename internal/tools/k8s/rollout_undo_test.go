@@ -522,9 +522,8 @@ func TestRolloutUndo_NoAuditWithNilEmitter(t *testing.T) {
 
 // TestRolloutUndo_AuditOutcomeOnContextCanceled verifies that the deferred audit event
 // carries a non-empty Outcome even when Execute returns early due to context cancellation.
-// This locks in the fix for review thread PRRT_kwDOSSc7As6DBQYn (comment #19):
-// the defer captures env by reference, so setting env.Outcome before the early return
-// ensures the audit event reflects the cancellation.
+// This ensures that since the defer captures env by reference, any update to env.Outcome
+// before the early return is correctly recorded in the audit event.
 func TestRolloutUndo_AuditOutcomeOnContextCanceled(t *testing.T) {
 	auditSink := &testutil.CaptureAudit{}
 	kube := k8sfake.NewSimpleClientset()

@@ -77,7 +77,7 @@ mapUsers:
     username: opsllama
     groups:
       - opsllama-readonly      # required for all runs
-      - opsllama-recovery      # add when using recovery tools (rollout-restart, rollout-undo)
+      # - opsllama-recovery    # uncomment when using recovery tools (rollout-restart, rollout-undo)
 ```
 
 ### 5. Kubernetes RBAC
