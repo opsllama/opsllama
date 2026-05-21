@@ -7,6 +7,7 @@ import (
 	ekstools "github.com/devops-thiago/opsllama/internal/tools/eks"
 	gitopstools "github.com/devops-thiago/opsllama/internal/tools/gitops"
 	k8stools "github.com/devops-thiago/opsllama/internal/tools/k8s"
+	kedatools "github.com/devops-thiago/opsllama/internal/tools/keda"
 	"github.com/devops-thiago/opsllama/internal/tools/preflight"
 )
 
@@ -16,6 +17,7 @@ type StandardOptions struct {
 	EnableRolloutUndo    bool
 	EnableArgoCD         bool
 	EnableFlux           bool
+	EnableKEDA           bool
 }
 
 // RegisterStandard registers the baseline opsllama tool set on reg.
@@ -53,6 +55,11 @@ func RegisterStandard(reg *tools.Registry, opts StandardOptions) {
 	if opts.EnableFlux {
 		reg.Register(gitopstools.FluxListKustomizationsTool{})
 		reg.Register(gitopstools.FluxListHelmReleasesTool{})
+	}
+	if opts.EnableKEDA {
+		reg.Register(kedatools.ListScaledObjectsTool{})
+		reg.Register(kedatools.ListScaledJobsTool{})
+		reg.Register(kedatools.GetScaledObjectTool{})
 	}
 	reg.Register(agentpkg.FinalReportTool{})
 }

@@ -24,14 +24,18 @@ import (
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
-func buildStandardRegistry(enableRollout, enableRolloutUndo, enableArgoCD, enableFlux bool) *tools.Registry {
+func buildStandardRegistry(enableRollout, enableRolloutUndo, enableArgoCD, enableFlux bool, extraOpts ...func(*registry.StandardOptions)) *tools.Registry {
 	reg := tools.NewRegistry()
-	registry.RegisterStandard(reg, registry.StandardOptions{
+	opts := registry.StandardOptions{
 		EnableRolloutRestart: enableRollout,
 		EnableRolloutUndo:    enableRolloutUndo,
 		EnableArgoCD:         enableArgoCD,
 		EnableFlux:           enableFlux,
-	})
+	}
+	for _, apply := range extraOpts {
+		apply(&opts)
+	}
+	registry.RegisterStandard(reg, opts)
 	return reg
 }
 
@@ -155,4 +159,28 @@ func TestRegistry_PreflightToolRegistered(t *testing.T) {
 	reg := buildStandardRegistry(false, false, false, false)
 	_, ok := reg.Lookup("target_preflight")
 	assert.True(t, ok, "target_preflight should always be registered")
+}
+
+// TestRegistry_KEDAToolsGated verifies KEDA tools are absent without the gate.
+func TestRegistry_KEDAToolsGated(t *testing.T) {
+	reg := buildStandardRegistry(false, false, false, false)
+	_, ok := reg.Lookup("keda_list_scaledobjects")
+	assert.False(t, ok, "keda_list_scaledobjects must be absent without --enable-keda")
+	_, ok = reg.Lookup("keda_list_scaledjobs")
+	assert.False(t, ok, "keda_list_scaledjobs must be absent without --enable-keda")
+	_, ok = reg.Lookup("keda_get_scaledobject")
+	assert.False(t, ok, "keda_get_scaledobject must be absent without --enable-keda")
+}
+
+// TestRegistry_KEDAToolsEnabledByGate verifies KEDA tools appear when gate is set.
+func TestRegistry_KEDAToolsEnabledByGate(t *testing.T) {
+	reg := buildStandardRegistry(false, false, false, false, func(o *registry.StandardOptions) {
+		o.EnableKEDA = true
+	})
+	_, ok := reg.Lookup("keda_list_scaledobjects")
+	assert.True(t, ok, "keda_list_scaledobjects should be registered with --enable-keda")
+	_, ok = reg.Lookup("keda_list_scaledjobs")
+	assert.True(t, ok, "keda_list_scaledjobs should be registered with --enable-keda")
+	_, ok = reg.Lookup("keda_get_scaledobject")
+	assert.True(t, ok, "keda_get_scaledobject should be registered with --enable-keda")
 }

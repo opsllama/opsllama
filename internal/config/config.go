@@ -50,6 +50,7 @@ type Config struct {
 	EnableRolloutUndo    bool
 	EnableArgoCD         bool
 	EnableFlux           bool
+	EnableKEDA           bool
 
 	JSONOutput    bool
 	AuditFile     string
@@ -84,6 +85,7 @@ func Load(v *viper.Viper) (*Config, error) {
 		EnableRolloutUndo:    v.GetBool("enable-rollout-undo"),
 		EnableArgoCD:         v.GetBool("enable-argocd"),
 		EnableFlux:           v.GetBool("enable-flux"),
+		EnableKEDA:           v.GetBool("enable-keda"),
 
 		JSONOutput:    v.GetBool("json"),
 		AuditFile:     v.GetString("audit-file"),
@@ -176,6 +178,7 @@ func SetDefaults(v *viper.Viper) {
 	v.SetDefault("enable-rollout-undo", false)
 	v.SetDefault("enable-argocd", false)
 	v.SetDefault("enable-flux", false)
+	v.SetDefault("enable-keda", false)
 	v.SetDefault("json", false)
 	v.SetDefault("audit-file", "")
 	v.SetDefault("log-format", "json")
