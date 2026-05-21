@@ -266,29 +266,33 @@ type endpointEntry struct {
 // svcKey uniquely identifies a service by namespace and name.
 type svcKey struct{ ns, name string }
 
-func groupByService(items []discoveryv1.EndpointSlice) map[svcKey][]discoveryv1.EndpointSlice {
-	m := map[svcKey][]discoveryv1.EndpointSlice{}
-	for _, sl := range items {
-		svc := sl.Labels[discoveryv1.LabelServiceName]
-		if svc == "" {
-			continue
-		}
-		k := svcKey{ns: sl.Namespace, name: svc}
-		m[k] = append(m[k], sl)
-	}
-	return m
-}
-
-func countReadyAddresses(group []discoveryv1.EndpointSlice) int {
-	n := 0
-	for _, sl := range group {
-		for _, ep := range sl.Endpoints {
-			if ep.Conditions.Ready != nil && *ep.Conditions.Ready {
-				n += len(ep.Addresses)
+// buildReadyCounts paginates all EndpointSlices in the namespace and aggregates
+// ready-address counts per service key in a single pass, avoiding the need to
+// hold the full slice list in memory before processing (O(endpoints) time and
+// O(services) peak memory instead of O(services × endpoints) / O(all slices)).
+func buildReadyCounts(ctx context.Context, deps tools.Deps, namespace string) (map[svcKey]int, error) {
+	counts := map[svcKey]int{}
+	err := paginateList(
+		func(opts metav1.ListOptions) (*discoveryv1.EndpointSliceList, error) {
+			return deps.Kube.DiscoveryV1().EndpointSlices(namespace).List(ctx, opts)
+		},
+		func(l *discoveryv1.EndpointSliceList) string { return l.Continue },
+		func(l *discoveryv1.EndpointSliceList) {
+			for _, sl := range l.Items {
+				svc := sl.Labels[discoveryv1.LabelServiceName]
+				if svc == "" {
+					continue
+				}
+				k := svcKey{ns: sl.Namespace, name: svc}
+				for _, ep := range sl.Endpoints {
+					if ep.Conditions.Ready != nil && *ep.Conditions.Ready {
+						counts[k] += len(ep.Addresses)
+					}
+				}
 			}
-		}
-	}
-	return n
+		},
+	)
+	return counts, err
 }
 
 func processEndpoint(ep discoveryv1.Endpoint, e *endpointEntry) {
@@ -461,32 +465,19 @@ func listServices(ctx context.Context, deps tools.Deps, namespace string) ([]cor
 	return svcs, err
 }
 
-func listEndpointSlices(ctx context.Context, deps tools.Deps, namespace string) ([]discoveryv1.EndpointSlice, error) {
-	var slices []discoveryv1.EndpointSlice
-	err := paginateList(
-		func(opts metav1.ListOptions) (*discoveryv1.EndpointSliceList, error) {
-			return deps.Kube.DiscoveryV1().EndpointSlices(namespace).List(ctx, opts)
-		},
-		func(l *discoveryv1.EndpointSliceList) string { return l.Continue },
-		func(l *discoveryv1.EndpointSliceList) {
-			slices = append(slices, l.Items...)
-		},
-	)
-	return slices, err
-}
-
 func executeListUnhealthyServices(ctx context.Context, a CheckEndpointsArgs, deps tools.Deps) (tools.Envelope, error) {
 	svcs, err := listServices(ctx, deps, a.Namespace)
 	if err != nil {
 		return tools.TryMapKubeError(err)
 	}
 
-	endpointSlices, err := listEndpointSlices(ctx, deps, a.Namespace)
+	// Build per-service ready counts in a single paginated pass (O(endpoints) time,
+	// O(services) peak memory) rather than collecting all EndpointSlices first.
+	readyCounts, err := buildReadyCounts(ctx, deps, a.Namespace)
 	if err != nil {
 		return tools.TryMapKubeError(err)
 	}
 
-	byService := groupByService(endpointSlices)
 	var unhealthy []endpointEntry
 	var total int
 	for _, svc := range svcs {
@@ -495,7 +486,7 @@ func executeListUnhealthyServices(ctx context.Context, a CheckEndpointsArgs, dep
 		}
 		total++
 		k := svcKey{ns: svc.Namespace, name: svc.Name}
-		if countReadyAddresses(byService[k]) == 0 {
+		if readyCounts[k] == 0 {
 			unhealthy = append(unhealthy, endpointEntry{Name: svc.Name, Namespace: svc.Namespace})
 		}
 	}
