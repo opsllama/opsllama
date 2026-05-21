@@ -17,6 +17,8 @@ package k8s_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -286,7 +288,7 @@ func makeFailingDaemonSet(name, ns string, desired, ready int32) *appsv1.DaemonS
 
 func TestListFailingWorkloads_Validate_NamespaceTooLong(t *testing.T) {
 	tool := k8stools.ListFailingWorkloadsTool{}
-	_, failEnv := tool.Validate([]byte(`{"namespace":"` + string(make([]byte, 64)) + `"}`))
+	_, failEnv := tool.Validate([]byte(`{"namespace":"` + strings.Repeat("a", 64) + `"}`))
 	require.NotNil(t, failEnv)
 	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 }
@@ -383,4 +385,98 @@ func TestListFailingWorkloads_RespectsLimit(t *testing.T) {
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
 	assert.Contains(t, env.Summary, "2 failing")
+}
+
+func TestListFailingWorkloadsTool_Interface(t *testing.T) {
+	tool := k8stools.ListFailingWorkloadsTool{}
+	assert.Equal(t, "k8s_list_failing_workloads", tool.Name())
+	assert.NotEmpty(t, tool.Description())
+	assert.NotEmpty(t, tool.Schema())
+}
+
+func TestListFailingWorkloads_Validate_InvalidJSON(t *testing.T) {
+	tool := k8stools.ListFailingWorkloadsTool{}
+	_, failEnv := tool.Validate([]byte(`{bad json`))
+	require.NotNil(t, failEnv)
+	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+}
+
+func TestListFailingWorkloads_Execute_KubeError(t *testing.T) {
+	kube := fake.NewSimpleClientset()
+	kube.PrependReactor("list", "deployments", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("connection refused")
+	})
+	tool := k8stools.ListFailingWorkloadsTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+}
+
+func TestListFailingWorkloads_Truncated(t *testing.T) {
+	kube := fake.NewSimpleClientset(
+		makeFailingDeployment("bad-deploy", "default", 2, 0),
+	)
+	tool := k8stools.ListFailingWorkloadsTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
+	deps := tools.Deps{
+		Kube:   kube,
+		Limits: tools.Limits{MaxToolBytes: 1, MaxLogBytes: 256 * 1024, MaxItems: 100},
+		Clock:  tools.RealClocker{},
+	}
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.True(t, env.Truncated)
+	assert.Contains(t, env.Summary, "truncated")
+}
+
+func TestListFailingWorkloads_Execute_StatefulSetKubeError(t *testing.T) {
+	kube := fake.NewSimpleClientset()
+	kube.PrependReactor("list", "statefulsets", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("statefulset list failed")
+	})
+	tool := k8stools.ListFailingWorkloadsTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+}
+
+func TestListFailingWorkloads_Execute_DaemonSetKubeError(t *testing.T) {
+	kube := fake.NewSimpleClientset()
+	kube.PrependReactor("list", "daemonsets", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("daemonset list failed")
+	})
+	tool := k8stools.ListFailingWorkloadsTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+}
+
+func TestListFailingWorkloads_Pagination(t *testing.T) {
+	kube := fake.NewSimpleClientset()
+	calls := 0
+	kube.PrependReactor("list", "deployments", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		la := action.(k8stesting.ListActionImpl)
+		calls++
+		if calls == 1 {
+			assert.Empty(t, la.ListOptions.Continue)
+			return true, &appsv1.DeploymentList{
+				ListMeta: metav1.ListMeta{Continue: "page2"},
+				Items:    []appsv1.Deployment{*makeFailingDeployment("bad-1", "default", 2, 0)},
+			}, nil
+		}
+		assert.Equal(t, "page2", la.ListOptions.Continue)
+		return true, &appsv1.DeploymentList{
+			Items: []appsv1.Deployment{*makeFailingDeployment("bad-2", "default", 2, 0)},
+		}, nil
+	})
+	tool := k8stools.ListFailingWorkloadsTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default","limit":50}`))
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.Contains(t, env.Summary, "2 failing")
+	assert.Equal(t, 2, calls)
 }

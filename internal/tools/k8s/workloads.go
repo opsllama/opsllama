@@ -239,84 +239,132 @@ func (ListFailingWorkloadsTool) Execute(ctx context.Context, args any, deps tool
 	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
 }
 
+const workloadPageSize = 500
+
+// paginateAndCollect pages through workload items using server-side pagination,
+// applies extract to each item, and appends truthy results to result until limit is reached.
+// list returns the raw items slice and the continue token for the next page.
+func paginateAndCollect[T any](
+	ctx context.Context,
+	result *[]failingWorkload,
+	limit int,
+	list func(context.Context, metav1.ListOptions) ([]T, string, error),
+	extract func(*T) (failingWorkload, bool),
+) error {
+	opts := metav1.ListOptions{Limit: workloadPageSize}
+	for {
+		items, cont, err := list(ctx, opts)
+		if err != nil {
+			return err
+		}
+		for i := range items {
+			fw, ok := extract(&items[i])
+			if !ok {
+				continue
+			}
+			*result = append(*result, fw)
+			if len(*result) >= limit {
+				return nil
+			}
+		}
+		if cont == "" {
+			break
+		}
+		opts.Continue = cont
+	}
+	return nil
+}
+
 // collectFailingWorkloads lists Deployments, StatefulSets, and DaemonSets that are
 // not at desired replica count or carry an unhealthy condition.
 func collectFailingWorkloads(ctx context.Context, deps tools.Deps, ns string, limit int) ([]failingWorkload, error) {
 	var result []failingWorkload
 
-	deploys, err := deps.Kube.AppsV1().Deployments(ns).List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return nil, err
-	}
-	for i := range deploys.Items {
-		d := &deploys.Items[i]
-		desired := derefInt32(d.Spec.Replicas)
-		ready := d.Status.ReadyReplicas
-		conds := collectConditions(d.Status.Conditions, func(c appsv1.DeploymentCondition) workloadCondition {
-			return mapCondition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime.Time)
-		})
-		unhealthy := countUnhealthyConditions(conds)
-		if ready < desired || unhealthy > 0 {
-			result = append(result, failingWorkload{
+	if err := paginateAndCollect(ctx, &result, limit,
+		func(ctx context.Context, opts metav1.ListOptions) ([]appsv1.Deployment, string, error) {
+			page, err := deps.Kube.AppsV1().Deployments(ns).List(ctx, opts)
+			if err != nil {
+				return nil, "", err
+			}
+			return page.Items, page.Continue, nil
+		},
+		func(d *appsv1.Deployment) (failingWorkload, bool) {
+			desired := derefInt32(d.Spec.Replicas)
+			ready := d.Status.ReadyReplicas
+			conds := collectConditions(d.Status.Conditions, func(c appsv1.DeploymentCondition) workloadCondition {
+				return mapCondition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime.Time)
+			})
+			unhealthy := countUnhealthyConditions(conds)
+			if ready >= desired && unhealthy == 0 {
+				return failingWorkload{}, false
+			}
+			return failingWorkload{
 				Kind: "Deployment", Namespace: d.Namespace, Name: d.Name,
 				DesiredReplicas: desired, ReadyReplicas: ready,
-				UpdatedReplicas: d.Status.UpdatedReplicas,
+				UpdatedReplicas:     d.Status.UpdatedReplicas,
 				UnhealthyConditions: unhealthy, Conditions: conds,
-			})
-			if len(result) >= limit {
-				return result, nil
-			}
-		}
-	}
-
-	statefulsets, err := deps.Kube.AppsV1().StatefulSets(ns).List(ctx, metav1.ListOptions{})
-	if err != nil {
+			}, true
+		},
+	); err != nil {
 		return nil, err
 	}
-	for i := range statefulsets.Items {
-		s := &statefulsets.Items[i]
-		desired := derefInt32(s.Spec.Replicas)
-		ready := s.Status.ReadyReplicas
-		conds := collectConditions(s.Status.Conditions, func(c appsv1.StatefulSetCondition) workloadCondition {
-			return mapCondition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime.Time)
-		})
-		unhealthy := countUnhealthyConditions(conds)
-		if ready < desired || unhealthy > 0 {
-			result = append(result, failingWorkload{
+
+	if err := paginateAndCollect(ctx, &result, limit,
+		func(ctx context.Context, opts metav1.ListOptions) ([]appsv1.StatefulSet, string, error) {
+			page, err := deps.Kube.AppsV1().StatefulSets(ns).List(ctx, opts)
+			if err != nil {
+				return nil, "", err
+			}
+			return page.Items, page.Continue, nil
+		},
+		func(s *appsv1.StatefulSet) (failingWorkload, bool) {
+			desired := derefInt32(s.Spec.Replicas)
+			ready := s.Status.ReadyReplicas
+			conds := collectConditions(s.Status.Conditions, func(c appsv1.StatefulSetCondition) workloadCondition {
+				return mapCondition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime.Time)
+			})
+			unhealthy := countUnhealthyConditions(conds)
+			if ready >= desired && unhealthy == 0 {
+				return failingWorkload{}, false
+			}
+			return failingWorkload{
 				Kind: "StatefulSet", Namespace: s.Namespace, Name: s.Name,
 				DesiredReplicas: desired, ReadyReplicas: ready,
-				UpdatedReplicas: s.Status.UpdatedReplicas,
+				UpdatedReplicas:     s.Status.UpdatedReplicas,
 				UnhealthyConditions: unhealthy, Conditions: conds,
-			})
-			if len(result) >= limit {
-				return result, nil
-			}
-		}
-	}
-
-	daemonsets, err := deps.Kube.AppsV1().DaemonSets(ns).List(ctx, metav1.ListOptions{})
-	if err != nil {
+			}, true
+		},
+	); err != nil {
 		return nil, err
 	}
-	for i := range daemonsets.Items {
-		d := &daemonsets.Items[i]
-		desired := d.Status.DesiredNumberScheduled
-		ready := d.Status.NumberReady
-		conds := collectConditions(d.Status.Conditions, func(c appsv1.DaemonSetCondition) workloadCondition {
-			return mapCondition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime.Time)
-		})
-		unhealthy := countUnhealthyConditions(conds)
-		if ready < desired || unhealthy > 0 {
-			result = append(result, failingWorkload{
+
+	if err := paginateAndCollect(ctx, &result, limit,
+		func(ctx context.Context, opts metav1.ListOptions) ([]appsv1.DaemonSet, string, error) {
+			page, err := deps.Kube.AppsV1().DaemonSets(ns).List(ctx, opts)
+			if err != nil {
+				return nil, "", err
+			}
+			return page.Items, page.Continue, nil
+		},
+		func(d *appsv1.DaemonSet) (failingWorkload, bool) {
+			desired := d.Status.DesiredNumberScheduled
+			ready := d.Status.NumberReady
+			conds := collectConditions(d.Status.Conditions, func(c appsv1.DaemonSetCondition) workloadCondition {
+				return mapCondition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime.Time)
+			})
+			unhealthy := countUnhealthyConditions(conds)
+			if ready >= desired && unhealthy == 0 {
+				return failingWorkload{}, false
+			}
+			return failingWorkload{
 				Kind: "DaemonSet", Namespace: d.Namespace, Name: d.Name,
 				DesiredReplicas: desired, ReadyReplicas: ready,
-				UpdatedReplicas: d.Status.UpdatedNumberScheduled,
+				UpdatedReplicas:     d.Status.UpdatedNumberScheduled,
 				UnhealthyConditions: unhealthy, Conditions: conds,
-			})
-			if len(result) >= limit {
-				return result, nil
-			}
-		}
+			}, true
+		},
+	); err != nil {
+		return nil, err
 	}
 
 	return result, nil
