@@ -459,26 +459,7 @@ func executeSpecificService(ctx context.Context, a CheckEndpointsArgs, deps tool
 	return env, nil
 }
 
-func listServices(ctx context.Context, deps tools.Deps, namespace string) ([]corev1.Service, error) {
-	var svcs []corev1.Service
-	err := paginateList(
-		func(opts metav1.ListOptions) (*corev1.ServiceList, error) {
-			return deps.Kube.CoreV1().Services(namespace).List(ctx, opts)
-		},
-		func(l *corev1.ServiceList) string { return l.Continue },
-		func(l *corev1.ServiceList) {
-			svcs = append(svcs, l.Items...)
-		},
-	)
-	return svcs, err
-}
-
 func executeListUnhealthyServices(ctx context.Context, a CheckEndpointsArgs, deps tools.Deps) (tools.Envelope, error) {
-	svcs, err := listServices(ctx, deps, a.Namespace)
-	if err != nil {
-		return tools.TryMapKubeError(err)
-	}
-
 	readyCounts, err := buildReadyCounts(ctx, deps, a.Namespace)
 	if err != nil {
 		return tools.TryMapKubeError(err)
@@ -486,15 +467,26 @@ func executeListUnhealthyServices(ctx context.Context, a CheckEndpointsArgs, dep
 
 	var unhealthy []endpointEntry
 	var total int
-	for _, svc := range svcs {
-		if svc.Spec.Type == corev1.ServiceTypeExternalName {
-			continue
-		}
-		total++
-		k := svcKey{ns: svc.Namespace, name: svc.Name}
-		if readyCounts[k] == 0 {
-			unhealthy = append(unhealthy, endpointEntry{Name: svc.Name, Namespace: svc.Namespace})
-		}
+	err = paginateList(
+		func(opts metav1.ListOptions) (*corev1.ServiceList, error) {
+			return deps.Kube.CoreV1().Services(a.Namespace).List(ctx, opts)
+		},
+		func(l *corev1.ServiceList) string { return l.Continue },
+		func(l *corev1.ServiceList) {
+			for _, svc := range l.Items {
+				if svc.Spec.Type == corev1.ServiceTypeExternalName {
+					continue
+				}
+				total++
+				k := svcKey{ns: svc.Namespace, name: svc.Name}
+				if readyCounts[k] == 0 {
+					unhealthy = append(unhealthy, endpointEntry{Name: svc.Name, Namespace: svc.Namespace})
+				}
+			}
+		},
+	)
+	if err != nil {
+		return tools.TryMapKubeError(err)
 	}
 
 	return okEnvelope(
