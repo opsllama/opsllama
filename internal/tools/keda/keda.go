@@ -294,22 +294,22 @@ func (GetScaledObjectTool) Execute(ctx context.Context, args any, deps tools.Dep
 			}
 			if meta, ok := tm["metadata"].(map[string]any); ok {
 				b, _ := json.Marshal(meta)
-				tr.Metadata = string(b)
+				tr.Metadata = tools.ScrubRedact(string(b))
 			}
 			triggers = append(triggers, tr)
 		}
 	}
 
 	type detail struct {
-		Name             string          `json:"name"`
-		Namespace        string          `json:"namespace"`
-		MinReplicas      int64           `json:"min_replicas"`
-		MaxReplicas      int64           `json:"max_replicas"`
-		FallbackReplicas int64           `json:"fallback_replicas,omitempty"`
-		PollingInterval  int64           `json:"polling_interval_seconds,omitempty"`
-		CooldownPeriod   int64           `json:"cooldown_period_seconds,omitempty"`
-		CurrentReplicas  int64           `json:"current_replicas"`
-		DesiredReplicas  int64           `json:"desired_replicas"`
+		Name             string           `json:"name"`
+		Namespace        string           `json:"namespace"`
+		MinReplicas      int64            `json:"min_replicas"`
+		MaxReplicas      int64            `json:"max_replicas"`
+		FallbackReplicas int64            `json:"fallback_replicas,omitempty"`
+		PollingInterval  int64            `json:"polling_interval_seconds,omitempty"`
+		CooldownPeriod   int64            `json:"cooldown_period_seconds,omitempty"`
+		CurrentReplicas  int64            `json:"current_replicas"`
+		DesiredReplicas  int64            `json:"desired_replicas"`
 		Triggers         []triggerSummary `json:"triggers,omitempty"`
 		Conditions       []condition      `json:"conditions,omitempty"`
 	}

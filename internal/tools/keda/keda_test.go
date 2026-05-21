@@ -373,3 +373,99 @@ func TestValidateInvalidJSON(t *testing.T) {
 		assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 	}
 }
+
+//nolint:gosec // G101: mock credentials for redaction test
+func TestKEDATools_Redaction(t *testing.T) {
+	// A condition containing secret details
+	conds := []any{
+		makeCondition("Ready", "False", "AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE", "password=s3cr3tP@ss"),
+	}
+
+	// Trigger with sensitive metadata
+	soMap := map[string]any{
+		"apiVersion": "keda.sh/v1alpha1",
+		"kind":       "ScaledObject",
+		"metadata": map[string]any{
+			"name":      "api-so",
+			"namespace": "prod",
+		},
+		"spec": map[string]any{
+			"minReplicaCount": int64(1),
+			"maxReplicaCount": int64(20),
+			"triggers": []any{
+				map[string]any{
+					"type": "aws-sqs",
+					"name": "sqs-trigger",
+					"metadata": map[string]any{
+						"awsAccessKeyId": "AKIAIOSFODNN7EXAMPLE", //nolint:gosec // G101: mock credentials for redaction test
+						"queueURL":       "https://sqs.us-east-1.amazonaws.com/123456789012/my-queue",
+					},
+				},
+			},
+		},
+		"status": map[string]any{
+			"currentReplicas": int64(5),
+			"desiredReplicas": int64(8),
+			"conditions":      conds,
+		},
+	}
+	so := makeUnstructured(soMap)
+	deps := makeScaledObjectDeps(so)
+
+	t.Run("ListScaledObjects redacts condition fields", func(t *testing.T) {
+		tool := keda.ListScaledObjectsTool{}
+		args, env := tool.Validate([]byte(`{"namespace":"prod"}`))
+		require.Nil(t, env)
+
+		result, err := tool.Execute(context.Background(), args, deps)
+		require.NoError(t, err)
+		assert.Equal(t, tools.OutcomeOK, result.Outcome)
+
+		var items []map[string]any
+		require.NoError(t, json.Unmarshal(result.Data, &items))
+		require.Len(t, items, 1)
+
+		gotConds, ok := items[0]["conditions"].([]any)
+		require.True(t, ok)
+		require.Len(t, gotConds, 1)
+
+		cond := gotConds[0].(map[string]any)
+		assert.NotContains(t, cond["reason"].(string), "AKIAIOSFODNN7EXAMPLE")
+		assert.Contains(t, cond["reason"].(string), "[REDACTED]")
+		assert.NotContains(t, cond["message"].(string), "s3cr3tP@ss")
+		assert.Contains(t, cond["message"].(string), "[REDACTED]")
+	})
+
+	t.Run("GetScaledObject redacts condition and trigger metadata fields", func(t *testing.T) {
+		tool := keda.GetScaledObjectTool{}
+		args, env := tool.Validate([]byte(`{"namespace":"prod","name":"api-so"}`))
+		require.Nil(t, env)
+
+		result, err := tool.Execute(context.Background(), args, deps)
+		require.NoError(t, err)
+		assert.Equal(t, tools.OutcomeOK, result.Outcome)
+
+		var detail map[string]any
+		require.NoError(t, json.Unmarshal(result.Data, &detail))
+		assert.Equal(t, "api-so", detail["name"])
+
+		gotConds, ok := detail["conditions"].([]any)
+		require.True(t, ok)
+		require.Len(t, gotConds, 1)
+
+		cond := gotConds[0].(map[string]any)
+		assert.NotContains(t, cond["reason"].(string), "AKIAIOSFODNN7EXAMPLE")
+		assert.Contains(t, cond["reason"].(string), "[REDACTED]")
+		assert.NotContains(t, cond["message"].(string), "s3cr3tP@ss")
+		assert.Contains(t, cond["message"].(string), "[REDACTED]")
+
+		gotTriggers, ok := detail["triggers"].([]any)
+		require.True(t, ok)
+		require.Len(t, gotTriggers, 1)
+
+		trig := gotTriggers[0].(map[string]any)
+		metaStr := trig["metadata"].(string)
+		assert.NotContains(t, metaStr, "AKIAIOSFODNN7EXAMPLE")
+		assert.Contains(t, metaStr, "[REDACTED]")
+	})
+}

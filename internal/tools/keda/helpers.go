@@ -191,8 +191,8 @@ func allConditions(status map[string]any) []condition {
 		result = append(result, condition{
 			Type:               strField(cond, "type"),
 			Status:             strField(cond, "status"),
-			Reason:             strField(cond, "reason"),
-			Message:            strField(cond, "message"),
+			Reason:             tools.ScrubRedact(strField(cond, "reason")),
+			Message:            tools.ScrubRedact(strField(cond, "message")),
 			LastTransitionTime: strField(cond, "lastTransitionTime"),
 		})
 	}
