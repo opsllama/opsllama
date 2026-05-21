@@ -23,6 +23,7 @@ func RegisterStandard(reg *tools.Registry, opts StandardOptions) {
 	reg.Register(preflight.Tool{})
 	reg.Register(k8stools.ListUnhealthyPodsTool{})
 	reg.Register(k8stools.ListRestartedPodsTool{})
+	reg.Register(k8stools.ListFailingWorkloadsTool{})
 	reg.Register(k8stools.GetWorkloadStatusTool{})
 	reg.Register(k8stools.GetPodTool{})
 	reg.Register(k8stools.GetPodEventsTool{})

@@ -178,3 +178,146 @@ func formatOptionalTime(t time.Time) string {
 	}
 	return t.UTC().Format(time.RFC3339)
 }
+
+// ListFailingWorkloadsArgs holds the arguments for the k8s_list_failing_workloads tool.
+type ListFailingWorkloadsArgs struct {
+	Namespace string `json:"namespace"`
+	Limit     int    `json:"limit,omitempty"`
+}
+
+type failingWorkload struct {
+	Kind                string              `json:"kind"`
+	Namespace           string              `json:"namespace"`
+	Name                string              `json:"name"`
+	DesiredReplicas     int32               `json:"desired_replicas"`
+	ReadyReplicas       int32               `json:"ready_replicas"`
+	UpdatedReplicas     int32               `json:"updated_replicas,omitempty"`
+	UnhealthyConditions int                 `json:"unhealthy_conditions"`
+	Conditions          []workloadCondition `json:"conditions,omitempty"`
+}
+
+// ListFailingWorkloadsTool implements tools.Tool for k8s_list_failing_workloads.
+type ListFailingWorkloadsTool struct{}
+
+// Name returns the tool identifier.
+func (ListFailingWorkloadsTool) Name() string { return "k8s_list_failing_workloads" }
+
+// Description returns a short summary for the model.
+func (ListFailingWorkloadsTool) Description() string {
+	return "List Deployments, StatefulSets, and DaemonSets that are not at desired replica count or carry a failed condition."
+}
+
+// Schema returns the JSON Schema for the tool's arguments.
+func (ListFailingWorkloadsTool) Schema() json.RawMessage {
+	return json.RawMessage(schemaListFailingWorkloads)
+}
+
+// Validate parses and validates raw JSON arguments.
+func (ListFailingWorkloadsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
+	a, env := unmarshalArgs[ListFailingWorkloadsArgs](raw)
+	if env != nil {
+		return nil, env
+	}
+	if env := validateOptionalNamespaceAndLimit(a.Namespace, &a.Limit, 50, 500); env != nil {
+		return nil, env
+	}
+	return a, nil
+}
+
+// Execute runs the tool and returns an envelope.
+func (ListFailingWorkloadsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
+	a := args.(ListFailingWorkloadsArgs)
+	failing, err := collectFailingWorkloads(ctx, deps, a.Namespace, a.Limit)
+	if err != nil {
+		return tools.TryMapKubeError(err)
+	}
+	data, truncated := tools.TruncateForModel(failing, deps.Limits.MaxToolBytes)
+	sum := fmt.Sprintf("%d failing workload(s) in namespace %q", len(failing), coalesceNS(a.Namespace))
+	if truncated {
+		sum += " (output truncated)"
+	}
+	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
+}
+
+// collectFailingWorkloads lists Deployments, StatefulSets, and DaemonSets that are
+// not at desired replica count or carry an unhealthy condition.
+func collectFailingWorkloads(ctx context.Context, deps tools.Deps, ns string, limit int) ([]failingWorkload, error) {
+	var result []failingWorkload
+
+	deploys, err := deps.Kube.AppsV1().Deployments(ns).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, err
+	}
+	for i := range deploys.Items {
+		d := &deploys.Items[i]
+		desired := derefInt32(d.Spec.Replicas)
+		ready := d.Status.ReadyReplicas
+		conds := collectConditions(d.Status.Conditions, func(c appsv1.DeploymentCondition) workloadCondition {
+			return mapCondition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime.Time)
+		})
+		unhealthy := countUnhealthyConditions(conds)
+		if ready < desired || unhealthy > 0 {
+			result = append(result, failingWorkload{
+				Kind: "Deployment", Namespace: d.Namespace, Name: d.Name,
+				DesiredReplicas: desired, ReadyReplicas: ready,
+				UpdatedReplicas: d.Status.UpdatedReplicas,
+				UnhealthyConditions: unhealthy, Conditions: conds,
+			})
+			if len(result) >= limit {
+				return result, nil
+			}
+		}
+	}
+
+	statefulsets, err := deps.Kube.AppsV1().StatefulSets(ns).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, err
+	}
+	for i := range statefulsets.Items {
+		s := &statefulsets.Items[i]
+		desired := derefInt32(s.Spec.Replicas)
+		ready := s.Status.ReadyReplicas
+		conds := collectConditions(s.Status.Conditions, func(c appsv1.StatefulSetCondition) workloadCondition {
+			return mapCondition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime.Time)
+		})
+		unhealthy := countUnhealthyConditions(conds)
+		if ready < desired || unhealthy > 0 {
+			result = append(result, failingWorkload{
+				Kind: "StatefulSet", Namespace: s.Namespace, Name: s.Name,
+				DesiredReplicas: desired, ReadyReplicas: ready,
+				UpdatedReplicas: s.Status.UpdatedReplicas,
+				UnhealthyConditions: unhealthy, Conditions: conds,
+			})
+			if len(result) >= limit {
+				return result, nil
+			}
+		}
+	}
+
+	daemonsets, err := deps.Kube.AppsV1().DaemonSets(ns).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, err
+	}
+	for i := range daemonsets.Items {
+		d := &daemonsets.Items[i]
+		desired := d.Status.DesiredNumberScheduled
+		ready := d.Status.NumberReady
+		conds := collectConditions(d.Status.Conditions, func(c appsv1.DaemonSetCondition) workloadCondition {
+			return mapCondition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime.Time)
+		})
+		unhealthy := countUnhealthyConditions(conds)
+		if ready < desired || unhealthy > 0 {
+			result = append(result, failingWorkload{
+				Kind: "DaemonSet", Namespace: d.Namespace, Name: d.Name,
+				DesiredReplicas: desired, ReadyReplicas: ready,
+				UpdatedReplicas: d.Status.UpdatedNumberScheduled,
+				UnhealthyConditions: unhealthy, Conditions: conds,
+			})
+			if len(result) >= limit {
+				return result, nil
+			}
+		}
+	}
+
+	return result, nil
+}
