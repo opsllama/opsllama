@@ -243,6 +243,17 @@ Precedence: **CLI flag → env var → config file → compiled default**.
 | `--ollama-host` | `OPSLLAMA_OLLAMA_HOST` | `http://localhost:11434` |
 | `--enable-thinking` | `OPSLLAMA_ENABLE_THINKING` | `false` |
 
+#### `--enable-thinking` trade-offs
+
+By default, `<think>` blocks are enabled only on the **final synthesis turn** and stripped from the message history for tool-driven turns. This keeps context usage low while still giving the model a reasoning pass when composing the report.
+
+When `--enable-thinking` is set, thinking blocks are preserved on **every turn**. This improves multi-step reasoning quality with capable models but has a cost:
+
+- **~2× context usage** — thinking tokens accumulate in the message history. Long investigations are more likely to hit `--max-context-tokens`.
+- **Compatible models** — any Ollama model that exposes the `think` option (e.g. `qwen3.6:35b`, DeepSeek-R1 variants). Verify with `ollama show <model>`.
+
+Use `--enable-thinking` when investigation depth matters more than context budget.
+
 ### Target
 
 | Flag | Env | Default |
