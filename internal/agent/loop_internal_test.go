@@ -15,14 +15,18 @@
 package agent
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/metric/noop"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 )
 
 func TestTruncateLogBody_ShortContent(t *testing.T) {
@@ -128,5 +132,56 @@ func TestNewAgentMetrics_InstrumentErrors(t *testing.T) {
 			require.Error(t, err)
 			assert.Nil(t, am)
 		})
+	}
+}
+
+// TestMetrics_ExpectedInstrumentNames verifies that all 12 expected instruments
+// are successfully created, register correctly, and are emitted upon collection.
+func TestMetrics_ExpectedInstrumentNames(t *testing.T) {
+	reader := sdkmetric.NewManualReader()
+	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	defer func() { _ = mp.Shutdown(context.Background()) }()
+
+	am, err := newAgentMetrics(mp.Meter("opsllama"), "test-model")
+	require.NoError(t, err)
+	defer func() { _ = am.Close() }()
+
+	ctx := context.Background()
+	// Trigger synchronous counters/histograms so they are recorded and emitted
+	am.addIteration(ctx)
+	am.addToolCall(ctx, "tool", "success")
+	am.recordLLMCall(ctx, time.Millisecond, "success", 10)
+	am.addBreakerTrip(ctx, "repeated-call")
+	am.addBudgetExhausted(ctx, "wall_clock")
+	am.recordToolCall(ctx, "tool", "success", time.Millisecond, 20)
+
+	var rm metricdata.ResourceMetrics
+	err = reader.Collect(ctx, &rm)
+	require.NoError(t, err)
+
+	names := make(map[string]bool)
+	for _, scope := range rm.ScopeMetrics {
+		for _, m := range scope.Metrics {
+			names[m.Name] = true
+		}
+	}
+
+	expected := []string{
+		"opsllama.iterations",
+		"opsllama.tool_calls",
+		"opsllama.llm_calls",
+		"opsllama.breaker_trips",
+		"opsllama.budget_exhausted",
+		"opsllama.tool_call_duration",
+		"opsllama.llm_call_duration",
+		"opsllama.llm_eval_count",
+		"opsllama.tool_output_bytes",
+		"opsllama.context_tokens_remaining",
+		"opsllama.tool_bytes_accumulated",
+		"opsllama.iterations_remaining",
+	}
+
+	for _, want := range expected {
+		assert.True(t, names[want], "expected metric %q to be emitted", want)
 	}
 }

@@ -110,17 +110,6 @@ func runLoopWithMeter(
 	return report, collectedRM
 }
 
-// metricNames returns the names of all metrics present in rm.
-func metricNames(rm metricdata.ResourceMetrics) []string {
-	var names []string
-	for _, scope := range rm.ScopeMetrics {
-		for _, m := range scope.Metrics {
-			names = append(names, m.Name)
-		}
-	}
-	return names
-}
-
 // attributeValues returns the string values of attribute key across all
 // data points of an Int64 sum metric named metricName within rm.
 func attributeValues(rm metricdata.ResourceMetrics, metricName, key string) []string {
@@ -144,34 +133,7 @@ func attributeValues(rm metricdata.ResourceMetrics, metricName, key string) []st
 	return vals
 }
 
-// ─── metric name coverage ────────────────────────────────────────────────────
-
-func TestMetrics_ExpectedInstrumentNames(t *testing.T) {
-	reg := tools.NewRegistry()
-	reg.Register(newEchoTool("k8s_get_pod"))
-	reg.Register(agent.FinalReportTool{})
-
-	_, rm := runLoopWithMeter(t, []testutil.OllamaTurn{
-		{ToolCalls: []testutil.OllamaToolCall{{Name: "k8s_get_pod", Arguments: map[string]any{}}}},
-		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
-	}, reg, testutil.NewInMemoryMeterReader(), minBudget())
-
-	names := metricNames(rm)
-	for _, want := range []string{
-		"opsllama.iterations",
-		"opsllama.tool_calls",
-		"opsllama.llm_calls",
-		"opsllama.llm_call_duration",
-		"opsllama.llm_eval_count",
-		"opsllama.tool_call_duration",
-		"opsllama.tool_output_bytes",
-		"opsllama.context_tokens_remaining",
-		"opsllama.tool_bytes_accumulated",
-		"opsllama.iterations_remaining",
-	} {
-		assert.Contains(t, names, want, "expected metric %q to be emitted", want)
-	}
-}
+// ─── metric name coverage relocated to loop_internal_test.go ──────────────────
 
 // ─── cardinality guard ───────────────────────────────────────────────────────
 
