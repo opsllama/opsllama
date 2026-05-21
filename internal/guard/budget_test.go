@@ -15,6 +15,7 @@
 package guard_test
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -100,5 +101,26 @@ func TestBudget_IterationsRemaining(t *testing.T) {
 	t.Run("returns large value when limit is unset", func(t *testing.T) {
 		b := guard.NewBudget(guard.BudgetConfig{MaxIterations: 0})
 		assert.Greater(t, b.IterationsRemaining(), 1_000_000)
+	})
+}
+
+func TestBudget_ContextTokensRemaining(t *testing.T) {
+	t.Run("counts down as tokens are added", func(t *testing.T) {
+		b := guard.NewBudget(guard.BudgetConfig{MaxContextTokens: 1000})
+		assert.Equal(t, 1000, b.ContextTokensRemaining())
+		require.NoError(t, b.AddTokens(300, 0))
+		assert.Equal(t, 700, b.ContextTokensRemaining())
+	})
+
+	t.Run("clamps to zero when limit is exceeded", func(t *testing.T) {
+		b := guard.NewBudget(guard.BudgetConfig{MaxContextTokens: 100})
+		// Overshoot the limit (AddTokens returns an error but still records)
+		_ = b.AddTokens(200, 0)
+		assert.Equal(t, 0, b.ContextTokensRemaining())
+	})
+
+	t.Run("returns math.MaxInt when uncapped", func(t *testing.T) {
+		b := guard.NewBudget(guard.BudgetConfig{}) // MaxContextTokens = 0 → no cap
+		assert.Equal(t, math.MaxInt, b.ContextTokensRemaining())
 	})
 }

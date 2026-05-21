@@ -61,6 +61,9 @@ func New(model string, opts Options) (*Client, error) {
 	return &Client{api: api, model: model, opts: opts}, nil
 }
 
+// Model returns the model name this client is configured to use.
+func (c *Client) Model() string { return c.model }
+
 // Ping confirms the Ollama server is reachable.
 func (c *Client) Ping(ctx context.Context) error {
 	// /api/version or /api/tags — use List as a lightweight probe

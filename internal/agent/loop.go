@@ -23,6 +23,7 @@ import (
 	"log/slog"
 	"os"
 	"runtime/debug"
+	"time"
 
 	ollamaapi "github.com/ollama/ollama/api"
 
@@ -51,6 +52,7 @@ type RunConfig struct {
 type runState struct {
 	msgs  []ollamaapi.Message
 	scope Scope
+	am    *agentMetrics
 
 	finalNotAloneRetried bool
 	finalSchemaRetried   bool
@@ -79,11 +81,24 @@ func Run(
 
 	budget := guard.NewBudget(cfg.Budget)
 
+	am, err := newAgentMetrics(deps.Meter, client.Model())
+	if err != nil {
+		logger.WarnContext(ctx, "failed to initialise agent metrics; proceeding without instrumentation", "error", err)
+		am, _ = newAgentMetrics(nil, client.Model())
+	}
+	defer func() {
+		if closeErr := am.Close(); closeErr != nil {
+			logger.WarnContext(ctx, "failed to unregister metrics callback", "error", closeErr)
+		}
+	}()
+	am.setGauges(ctx, budget)
+
 	state := &runState{
 		msgs: []ollamaapi.Message{
 			{Role: "system", Content: cfg.SystemPrompt},
 			{Role: "user", Content: cfg.Task},
 		},
+		am: am,
 	}
 
 	for {
@@ -103,7 +118,7 @@ func (s *runState) iterate(
 	budget *guard.Budget,
 	logger *slog.Logger,
 ) (FinalReport, bool, error) {
-	if r, exhausted := s.checkPreCallBudget(budget); exhausted {
+	if r, exhausted := s.checkPreCallBudget(ctx, budget); exhausted {
 		return r, true, nil
 	}
 
@@ -137,13 +152,17 @@ func (s *runState) iterate(
 	return FinalReport{}, false, nil
 }
 
-func (s *runState) checkPreCallBudget(budget *guard.Budget) (FinalReport, bool) {
+func (s *runState) checkPreCallBudget(ctx context.Context, budget *guard.Budget) (FinalReport, bool) {
 	if err := budget.CheckWallClock(); err != nil {
+		s.am.addBudgetExhausted(ctx, "wall_clock")
 		return forceReport(StatusBudgetExhausted, err.Error(), s.scope), true
 	}
 	if err := budget.CheckIteration(); err != nil {
+		s.am.addBudgetExhausted(ctx, "iterations")
 		return forceReport(StatusBudgetExhausted, err.Error(), s.scope), true
 	}
+	s.am.addIteration(ctx)
+	s.am.setGauges(ctx, budget)
 	return FinalReport{}, false
 }
 
@@ -157,18 +176,26 @@ func (s *runState) callModel(
 	isFinalTurn := s.needsFinalTurn
 	s.needsFinalTurn = false
 
+	llmStart := time.Now()
 	turn, err := client.Chat(ctx, s.msgs, reg, isFinalTurn)
+	llmDur := time.Since(llmStart)
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return ollama.TurnResult{}, nil, err
 		}
+		s.am.recordLLMCall(ctx, llmDur, "error", 0)
 		logger.ErrorContext(ctx, "ollama chat error", "error", err, "iteration", budget.Iterations)
 		r := forceReport(StatusBlocked,
 			fmt.Sprintf("Ollama returned an error: %v", err), s.scope)
 		return ollama.TurnResult{}, &r, nil
 	}
-	if err := budget.AddTokens(turn.Usage.PromptEvalCount, turn.Usage.EvalCount); err != nil {
-		r := forceReport(StatusBudgetExhausted, err.Error(), s.scope)
+	s.am.recordLLMCall(ctx, llmDur, "success", turn.Usage.EvalCount)
+
+	tokenErr := budget.AddTokens(turn.Usage.PromptEvalCount, turn.Usage.EvalCount)
+	s.am.setGauges(ctx, budget)
+	if tokenErr != nil {
+		s.am.addBudgetExhausted(ctx, "context_tokens")
+		r := forceReport(StatusBudgetExhausted, tokenErr.Error(), s.scope)
 		return ollama.TurnResult{}, &r, nil
 	}
 
@@ -326,7 +353,15 @@ func (s *runState) runOneToolCall(
 	budget *guard.Budget,
 	logger *slog.Logger,
 ) (tools.Envelope, *FinalReport, error) {
+	// Cardinality guard: only registered names are safe as metric labels.
+	// Map LLM-hallucinated names to a fixed sentinel to bound label cardinality.
+	toolLabel := tc.Function.Name
+	if _, ok := reg.Lookup(toolLabel); !ok {
+		toolLabel = "__unknown__"
+	}
+
 	if err := budget.CheckToolCall(); err != nil {
+		s.am.addBudgetExhausted(ctx, "tool_calls")
 		r := forceReport(StatusBudgetExhausted, err.Error(), s.scope)
 		return tools.Envelope{}, &r, nil
 	}
@@ -338,7 +373,9 @@ func (s *runState) runOneToolCall(
 			"args", truncateLogBody(tools.ScrubRedact(string(rawArgs))),
 		)
 	}
+	toolStart := time.Now()
 	env, execErr := executeTool(ctx, tc.Function.Name, rawArgs, reg, deps)
+	toolDur := time.Since(toolStart)
 	if execErr != nil {
 		return tools.Envelope{}, nil, execErr
 	}
@@ -351,11 +388,23 @@ func (s *runState) runOneToolCall(
 		)
 	}
 
+	preBreakerOutcome := env.Outcome
 	env = applyRepeatedCallBreaker(env, tc, rawArgs, cfg, deps, budget)
+	if env.Outcome == tools.OutcomeBreakerOpen {
+		kind := "repeated-call"
+		if preBreakerOutcome == tools.OutcomeBreakerOpen {
+			kind = "dependency" // gobreaker opened inside the tool
+		}
+		s.am.addBreakerTrip(ctx, kind)
+	}
 
 	envBytes, _ := json.Marshal(env)
-	if err := budget.AddToolBytes(len(envBytes)); err != nil {
-		r := forceReport(StatusBudgetExhausted, err.Error(), s.scope)
+	toolBytesErr := budget.AddToolBytes(len(envBytes))
+	s.am.recordToolCall(ctx, toolLabel, string(env.Outcome), toolDur, len(envBytes))
+	s.am.setGauges(ctx, budget)
+	if toolBytesErr != nil {
+		s.am.addBudgetExhausted(ctx, "tool_bytes")
+		r := forceReport(StatusBudgetExhausted, toolBytesErr.Error(), s.scope)
 		return tools.Envelope{}, &r, nil
 	}
 
