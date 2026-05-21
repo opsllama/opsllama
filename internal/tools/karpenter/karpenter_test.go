@@ -26,6 +26,7 @@ import (
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
@@ -139,16 +140,16 @@ func makeNodeClaim(name, nodePool, phase, nodeName string, launchFailed bool) ru
 		launchStatus = "False"
 		launchMsg = "InsufficientInstanceCapacity: no capacity for m5.large in us-east-1a"
 	}
-	labels := map[string]any{}
+	lbls := map[string]any{}
 	if nodePool != "" {
-		labels["karpenter.sh/nodepool"] = nodePool
+		lbls["karpenter.sh/nodepool"] = nodePool
 	}
 	return makeUnstructured(map[string]any{
 		"apiVersion": "karpenter.sh/v1",
 		"kind":       "NodeClaim",
 		"metadata": map[string]any{
 			"name":   name,
-			"labels": labels,
+			"labels": lbls,
 		},
 		"status": map[string]any{
 			"phase":    phase,
@@ -174,6 +175,28 @@ func makeNodePoolDeps(objs ...runtime.Object) tools.Deps {
 
 func makeNodeClaimDeps(objs ...runtime.Object) tools.Deps {
 	return makeDeps(ncGVR, "NodeClaimList", 100, objs...)
+}
+
+// makeNodeClaimDepsFiltered returns Deps whose list reactor honours the label
+// selector so tests can assert that the node_pool filter actually filters.
+func makeNodeClaimDepsFiltered(objs ...runtime.Object) (tools.Deps, []*unstructured.Unstructured) {
+	us := make([]*unstructured.Unstructured, len(objs))
+	for i, o := range objs {
+		us[i] = o.(*unstructured.Unstructured)
+	}
+	deps := makeNodeClaimDeps(objs...)
+	dc := deps.Dynamic.(*dynamicfake.FakeDynamicClient)
+	dc.PrependReactor("list", "nodeclaims", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		sel := a.(k8stesting.ListAction).GetListRestrictions().Labels
+		out := &unstructured.UnstructuredList{}
+		for _, u := range us {
+			if sel == nil || sel.Matches(labels.Set(u.GetLabels())) {
+				out.Items = append(out.Items, *u)
+			}
+		}
+		return true, out, nil
+	})
+	return deps, us
 }
 
 // ── karpenter_list_nodepools tests ────────────────────────────────────────────
@@ -325,9 +348,10 @@ func TestListNodeClaims_LaunchFailureInResult(t *testing.T) {
 }
 
 func TestListNodeClaims_NodePoolFilter(t *testing.T) {
-	deps := makeNodeClaimDeps(
-		makeNodeClaim("nc-1", "default", "Bound", "node-1", false),
-	)
+	ncMatch := makeNodeClaim("nc-match", "default", "Bound", "node-1", false)
+	ncOther := makeNodeClaim("nc-other", "other-pool", "Bound", "node-2", false)
+
+	deps, _ := makeNodeClaimDepsFiltered(ncMatch, ncOther)
 
 	tool := karpenter.ListNodeClaimsTool{}
 	args, env := tool.Validate([]byte(`{"node_pool":"default"}`))
@@ -336,6 +360,11 @@ func TestListNodeClaims_NodePoolFilter(t *testing.T) {
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+
+	var claims []map[string]any
+	require.NoError(t, json.Unmarshal(result.Data, &claims))
+	require.Len(t, claims, 1)
+	assert.Equal(t, "nc-match", claims[0]["name"])
 }
 
 func TestListNodeClaims_ValidateInvalidJSON(t *testing.T) {
@@ -343,6 +372,14 @@ func TestListNodeClaims_ValidateInvalidJSON(t *testing.T) {
 	_, env := tool.Validate([]byte("not json"))
 	require.NotNil(t, env)
 	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+}
+
+func TestListNodeClaims_ValidateInvalidNodePool(t *testing.T) {
+	tool := karpenter.ListNodeClaimsTool{}
+	_, env := tool.Validate([]byte(`{"node_pool":"INVALID POOL!"}`))
+	require.NotNil(t, env)
+	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	assert.Contains(t, env.Summary, "node_pool")
 }
 
 // ── karpenter_get_nodepool tests ──────────────────────────────────────────────
@@ -361,7 +398,7 @@ func TestGetNodePool_HappyPath(t *testing.T) {
 }
 
 func TestGetNodePool_NotFound(t *testing.T) {
-	deps := makeNodePoolDeps() // no node pools
+	deps := makeNodePoolDeps()
 
 	tool := karpenter.GetNodePoolTool{}
 	args, env := tool.Validate([]byte(`{"name":"missing"}`))
@@ -394,6 +431,14 @@ func TestGetNodePool_ValidateRequiresName(t *testing.T) {
 	_, env = tool.Validate([]byte(`{"name":""}`))
 	require.NotNil(t, env)
 	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+}
+
+func TestGetNodePool_ValidateInvalidDNSName(t *testing.T) {
+	tool := karpenter.GetNodePoolTool{}
+	_, env := tool.Validate([]byte(`{"name":"INVALID_NAME!"}`))
+	require.NotNil(t, env)
+	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	assert.Contains(t, env.Summary, "RFC 1123")
 }
 
 func TestGetNodePool_ValidateInvalidJSON(t *testing.T) {

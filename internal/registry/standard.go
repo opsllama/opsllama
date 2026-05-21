@@ -6,8 +6,8 @@ import (
 	"github.com/devops-thiago/opsllama/internal/tools"
 	ekstools "github.com/devops-thiago/opsllama/internal/tools/eks"
 	gitopstools "github.com/devops-thiago/opsllama/internal/tools/gitops"
-	karpentertools "github.com/devops-thiago/opsllama/internal/tools/karpenter"
 	k8stools "github.com/devops-thiago/opsllama/internal/tools/k8s"
+	karpentertools "github.com/devops-thiago/opsllama/internal/tools/karpenter"
 	kedatools "github.com/devops-thiago/opsllama/internal/tools/keda"
 	"github.com/devops-thiago/opsllama/internal/tools/preflight"
 )

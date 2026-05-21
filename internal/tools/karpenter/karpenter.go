@@ -18,10 +18,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/devops-thiago/opsllama/internal/guard"
 	"github.com/devops-thiago/opsllama/internal/tools"
@@ -29,13 +32,13 @@ import (
 
 var (
 	nodePoolGVR = schema.GroupVersionResource{
-		Group:   "karpenter.sh",
-		Version: "v1",
+		Group:    "karpenter.sh",
+		Version:  "v1",
 		Resource: "nodepools",
 	}
 	nodeClaimGVR = schema.GroupVersionResource{
-		Group:   "karpenter.sh",
-		Version: "v1",
+		Group:    "karpenter.sh",
+		Version:  "v1",
 		Resource: "nodeclaims",
 	}
 )
@@ -45,10 +48,15 @@ var (
 // ListNodePoolsTool implements tools.Tool for karpenter_list_nodepools.
 type ListNodePoolsTool struct{}
 
+// Name returns the tool identifier.
 func (ListNodePoolsTool) Name() string { return "karpenter_list_nodepools" }
+
+// Description returns a short summary for the model.
 func (ListNodePoolsTool) Description() string {
 	return "List Karpenter NodePools with their scheduling constraints, resource limits, and ready status. Requires --enable-karpenter."
 }
+
+// Schema returns the JSON Schema for the tool's arguments.
 func (ListNodePoolsTool) Schema() json.RawMessage {
 	return json.RawMessage(`{
 		"type":"object",
@@ -113,9 +121,9 @@ func (ListNodePoolsTool) Execute(ctx context.Context, _ any, deps tools.Deps) (t
 				}
 			}
 
-			var limits map[string]any
+			var lims map[string]any
 			if l, ok := spec["limits"].(map[string]any); ok {
-				limits = l
+				lims = l
 			}
 
 			var resources map[string]any
@@ -129,7 +137,7 @@ func (ListNodePoolsTool) Execute(ctx context.Context, _ any, deps tools.Deps) (t
 				ReadyStatus:  readyStatus,
 				ReadyMessage: readyMsg,
 				Requirements: reqs,
-				Limits:       limits,
+				Limits:       lims,
 				Weight:       int64Field(spec, "weight"),
 				Resources:    resources,
 			})
@@ -153,16 +161,21 @@ func (ListNodePoolsTool) Execute(ctx context.Context, _ any, deps tools.Deps) (t
 // ListNodeClaimsTool implements tools.Tool for karpenter_list_nodeclaims.
 type ListNodeClaimsTool struct{}
 
+// Name returns the tool identifier.
 func (ListNodeClaimsTool) Name() string { return "karpenter_list_nodeclaims" }
+
+// Description returns a short summary for the model.
 func (ListNodeClaimsTool) Description() string {
 	return "List Karpenter NodeClaims with their phase, bound node name, and failure conditions. Use node_pool to filter by owning NodePool. Requires --enable-karpenter."
 }
+
+// Schema returns the JSON Schema for the tool's arguments.
 func (ListNodeClaimsTool) Schema() json.RawMessage {
 	return json.RawMessage(`{
 		"type":"object",
 		"additionalProperties":false,
 		"properties":{
-			"node_pool":{"type":"string","maxLength":253,"pattern":"^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$","description":"Filter by NodePool name (empty = all NodeClaims)"}
+			"node_pool":{"type":"string","maxLength":63,"pattern":"^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$","description":"Filter by NodePool name (empty = all NodeClaims)"}
 		},
 		"required":[]
 	}`)
@@ -179,6 +192,14 @@ func (ListNodeClaimsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	if err := json.Unmarshal(raw, &a); err != nil {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "invalid JSON", Error: err.Error()}
 	}
+	if a.NodePool != "" {
+		if errs := validation.IsValidLabelValue(a.NodePool); len(errs) > 0 {
+			return nil, &tools.Envelope{
+				Outcome: tools.OutcomeInvalidArgs,
+				Summary: "node_pool: " + strings.Join(errs, "; "),
+			}
+		}
+	}
 	return a, nil
 }
 
@@ -187,14 +208,14 @@ func (ListNodeClaimsTool) Execute(ctx context.Context, args any, deps tools.Deps
 	a := args.(ListNodeClaimsArgs)
 
 	type nodeClaimSummary struct {
-		Name           string `json:"name"`
-		NodePool       string `json:"node_pool,omitempty"`
-		Phase          string `json:"phase"`
-		NodeName       string `json:"node_name,omitempty"`
-		LaunchStatus   string `json:"launch_status,omitempty"`
-		LaunchMessage  string `json:"launch_message,omitempty"`
-		ReadyStatus    string `json:"ready_status,omitempty"`
-		ReadyMessage   string `json:"ready_message,omitempty"`
+		Name          string `json:"name"`
+		NodePool      string `json:"node_pool,omitempty"`
+		Phase         string `json:"phase"`
+		NodeName      string `json:"node_name,omitempty"`
+		LaunchStatus  string `json:"launch_status,omitempty"`
+		LaunchMessage string `json:"launch_message,omitempty"`
+		ReadyStatus   string `json:"ready_status,omitempty"`
+		ReadyMessage  string `json:"ready_message,omitempty"`
 	}
 
 	limit, pageSize := effectiveLimit(deps)
@@ -203,7 +224,7 @@ func (ListNodeClaimsTool) Execute(ctx context.Context, args any, deps tools.Deps
 
 	opts := metav1.ListOptions{Limit: pageSize}
 	if a.NodePool != "" {
-		opts.LabelSelector = "karpenter.sh/nodepool=" + a.NodePool
+		opts.LabelSelector = labels.Set{"karpenter.sh/nodepool": a.NodePool}.String()
 	}
 
 	for {
@@ -250,10 +271,15 @@ func (ListNodeClaimsTool) Execute(ctx context.Context, args any, deps tools.Deps
 // GetNodePoolTool implements tools.Tool for karpenter_get_nodepool.
 type GetNodePoolTool struct{}
 
+// Name returns the tool identifier.
 func (GetNodePoolTool) Name() string { return "karpenter_get_nodepool" }
+
+// Description returns a short summary for the model.
 func (GetNodePoolTool) Description() string {
 	return "Get full detail for a single Karpenter NodePool: disruption budgets, expiry TTL, weight, limits, and conditions. Requires --enable-karpenter."
 }
+
+// Schema returns the JSON Schema for the tool's arguments.
 func (GetNodePoolTool) Schema() json.RawMessage {
 	return json.RawMessage(`{
 		"type":"object",
@@ -278,6 +304,12 @@ func (GetNodePoolTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	}
 	if a.Name == "" {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "name is required"}
+	}
+	if errs := validation.IsDNS1123Subdomain(a.Name); len(errs) > 0 {
+		return nil, &tools.Envelope{
+			Outcome: tools.OutcomeInvalidArgs,
+			Summary: "name is not a valid RFC 1123 DNS subdomain: " + strings.Join(errs, "; "),
+		}
 	}
 	return a, nil
 }
