@@ -162,7 +162,7 @@ func newAgentMetrics(m metric.Meter, model string) (*agentMetrics, error) {
 	am.iterationsRemaining.Store(math.MaxInt64)
 
 	// Register multi-instrument callback for asynchronous gauges
-	_, err = m.RegisterCallback(func(ctx context.Context, obs metric.Observer) error {
+	_, err = m.RegisterCallback(func(_ context.Context, obs metric.Observer) error {
 		if ct := am.contextTokensRemaining.Load(); ct != math.MaxInt64 {
 			obs.ObserveInt64(contextTokensRemaining, ct)
 		}
@@ -231,7 +231,7 @@ func (am *agentMetrics) recordToolCall(ctx context.Context, toolName, outcome st
 
 // setGauges updates all three absolute-value gauges from the current budget
 // snapshot. Call after each LLM call or tool execution.
-func (am *agentMetrics) setGauges(ctx context.Context, budget *guard.Budget) {
+func (am *agentMetrics) setGauges(_ context.Context, budget *guard.Budget) {
 	if remaining := budget.ContextTokensRemaining(); remaining != math.MaxInt {
 		am.contextTokensRemaining.Store(int64(remaining))
 	} else {
