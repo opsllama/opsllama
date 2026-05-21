@@ -163,13 +163,9 @@ func newAgentMetrics(m metric.Meter, model string) (*agentMetrics, error) {
 
 	// Register multi-instrument callback for asynchronous gauges
 	_, err = m.RegisterCallback(func(_ context.Context, obs metric.Observer) error {
-		if ct := am.contextTokensRemaining.Load(); ct != math.MaxInt64 {
-			obs.ObserveInt64(contextTokensRemaining, ct)
-		}
+		obs.ObserveInt64(contextTokensRemaining, am.contextTokensRemaining.Load())
 		obs.ObserveInt64(toolBytesAccumulated, am.toolBytesAccumulated.Load())
-		if ir := am.iterationsRemaining.Load(); ir != math.MaxInt64 {
-			obs.ObserveInt64(iterationsRemaining, ir)
-		}
+		obs.ObserveInt64(iterationsRemaining, am.iterationsRemaining.Load())
 		return nil
 	}, contextTokensRemaining, toolBytesAccumulated, iterationsRemaining)
 	if err != nil {

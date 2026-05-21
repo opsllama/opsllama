@@ -109,12 +109,19 @@ func (m *countingMeter) Int64ObservableGauge(name string, opts ...metric.Int64Ob
 	return m.Meter.Int64ObservableGauge(name, opts...)
 }
 
+func (m *countingMeter) RegisterCallback(f metric.Callback, instruments ...metric.Observable) (metric.Registration, error) {
+	if err := m.next(); err != nil {
+		return nil, err
+	}
+	return m.Meter.RegisterCallback(f, instruments...)
+}
+
 // TestNewAgentMetrics_InstrumentErrors verifies that a meter failure at any
-// of the 12 instrument-creation points causes newAgentMetrics to propagate
+// of the 13 instrument-creation and registration points causes newAgentMetrics to propagate
 // the error immediately.  This exercises every `if err != nil { return nil, err }`
 // block in newAgentMetrics.
 func TestNewAgentMetrics_InstrumentErrors(t *testing.T) {
-	for i := 1; i <= 12; i++ {
+	for i := 1; i <= 13; i++ {
 		t.Run(fmt.Sprintf("fail_at_instrument_%d", i), func(t *testing.T) {
 			m := &countingMeter{failOn: i}
 			am, err := newAgentMetrics(m, "test-model")
