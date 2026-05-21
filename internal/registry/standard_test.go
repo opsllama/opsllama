@@ -111,6 +111,26 @@ func TestRegisterStandard_FluxToolsEnabled(t *testing.T) {
 	assert.True(t, ok)
 }
 
+func TestRegisterStandard_KEDAToolsGated(t *testing.T) {
+	reg := tools.NewRegistry()
+	registry.RegisterStandard(reg, registry.StandardOptions{EnableKEDA: false})
+
+	_, ok := reg.Lookup("keda_list_scaledobjects")
+	assert.False(t, ok, "keda_list_scaledobjects must be absent without EnableKEDA")
+}
+
+func TestRegisterStandard_KEDAToolsEnabled(t *testing.T) {
+	reg := tools.NewRegistry()
+	registry.RegisterStandard(reg, registry.StandardOptions{EnableKEDA: true})
+
+	_, ok := reg.Lookup("keda_list_scaledobjects")
+	assert.True(t, ok)
+	_, ok = reg.Lookup("keda_list_scaledjobs")
+	assert.True(t, ok)
+	_, ok = reg.Lookup("keda_get_scaledobject")
+	assert.True(t, ok)
+}
+
 func TestRegisterStandard_AllGatesEnabled(t *testing.T) {
 	reg := tools.NewRegistry()
 	registry.RegisterStandard(reg, registry.StandardOptions{
@@ -118,6 +138,7 @@ func TestRegisterStandard_AllGatesEnabled(t *testing.T) {
 		EnableRolloutUndo:    true,
 		EnableArgoCD:         true,
 		EnableFlux:           true,
+		EnableKEDA:           true,
 	})
 	assert.Greater(t, reg.Len(), 14)
 }

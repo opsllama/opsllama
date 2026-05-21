@@ -33,6 +33,7 @@ import (
 
 	"github.com/devops-thiago/opsllama/internal/tools"
 	"github.com/devops-thiago/opsllama/internal/tools/keda"
+	"github.com/sony/gobreaker/v2"
 )
 
 var (
@@ -468,4 +469,341 @@ func TestKEDATools_Redaction(t *testing.T) {
 		assert.NotContains(t, metaStr, "AKIAIOSFODNN7EXAMPLE")
 		assert.Contains(t, metaStr, "[REDACTED]")
 	})
+}
+
+func TestListScaledObjects_CircuitBreaker(t *testing.T) {
+	deps := makeScaledObjectDeps()
+	dc := deps.Dynamic.(*dynamicfake.FakeDynamicClient)
+	dc.PrependReactor("list", "scaledobjects", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, gobreaker.ErrOpenState
+	})
+
+	tool := keda.ListScaledObjectsTool{}
+	args, _ := tool.Validate([]byte(`{}`))
+	result, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeBreakerOpen, result.Outcome)
+}
+
+func TestGetScaledObject_CircuitBreaker(t *testing.T) {
+	deps := makeScaledObjectDeps()
+	dc := deps.Dynamic.(*dynamicfake.FakeDynamicClient)
+	dc.PrependReactor("get", "scaledobjects", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, gobreaker.ErrOpenState
+	})
+
+	tool := keda.GetScaledObjectTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default","name":"so"}`))
+	result, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeBreakerOpen, result.Outcome)
+}
+
+func TestListScaledObjects_TruncationAndLimit(t *testing.T) {
+	deps := makeScaledObjectDeps()
+	dc := deps.Dynamic.(*dynamicfake.FakeDynamicClient)
+	dc.PrependReactor("list", "scaledobjects", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		list := &unstructured.UnstructuredList{
+			Object: map[string]any{
+				"apiVersion": "keda.sh/v1alpha1",
+				"kind":       "ScaledObjectList",
+				"metadata": map[string]any{
+					"continue": "token",
+				},
+			},
+			Items: []unstructured.Unstructured{
+				{
+					Object: map[string]any{
+						"apiVersion": "keda.sh/v1alpha1",
+						"kind":       "ScaledObject",
+						"metadata": map[string]any{
+							"name":      "so1",
+							"namespace": "default",
+						},
+					},
+				},
+			},
+		}
+		return true, list, nil
+	})
+	deps.Limits.MaxItems = 1 // Limit to 1 item to trigger truncation
+
+	tool := keda.ListScaledObjectsTool{}
+	args, _ := tool.Validate([]byte(`{}`))
+	result, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	assert.True(t, result.Truncated)
+}
+
+func TestListScaledJobs_TruncationAndLimit(t *testing.T) {
+	deps := makeScaledJobDeps()
+	dc := deps.Dynamic.(*dynamicfake.FakeDynamicClient)
+	dc.PrependReactor("list", "scaledjobs", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		list := &unstructured.UnstructuredList{
+			Object: map[string]any{
+				"apiVersion": "keda.sh/v1alpha1",
+				"kind":       "ScaledJobList",
+				"metadata": map[string]any{
+					"continue": "token",
+				},
+			},
+			Items: []unstructured.Unstructured{
+				{
+					Object: map[string]any{
+						"apiVersion": "keda.sh/v1alpha1",
+						"kind":       "ScaledJob",
+						"metadata": map[string]any{
+							"name":      "sj1",
+							"namespace": "default",
+						},
+					},
+				},
+			},
+		}
+		return true, list, nil
+	})
+	deps.Limits.MaxItems = 1 // Limit to 1 item to trigger truncation
+
+	tool := keda.ListScaledJobsTool{}
+	args, _ := tool.Validate([]byte(`{}`))
+	result, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	assert.True(t, result.Truncated)
+}
+
+func TestGetScaledObject_Truncation(t *testing.T) {
+	deps := makeScaledObjectDeps(
+		makeScaledObject("default", "so", 0, 10, 1, 1, nil),
+	)
+	deps.Limits.MaxToolBytes = 5 // Very small budget to trigger truncation
+
+	tool := keda.GetScaledObjectTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default","name":"so"}`))
+	result, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	assert.True(t, result.Truncated)
+}
+
+func TestListScaledObjects_ContextError(t *testing.T) {
+	deps := makeScaledObjectDeps()
+	dc := deps.Dynamic.(*dynamicfake.FakeDynamicClient)
+	dc.PrependReactor("list", "scaledobjects", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, context.DeadlineExceeded
+	})
+
+	tool := keda.ListScaledObjectsTool{}
+	args, _ := tool.Validate([]byte(`{}`))
+	_, err := tool.Execute(context.Background(), args, deps)
+	assert.ErrorIs(t, err, context.DeadlineExceeded)
+}
+
+func TestGetScaledObject_ContextError(t *testing.T) {
+	deps := makeScaledObjectDeps()
+	dc := deps.Dynamic.(*dynamicfake.FakeDynamicClient)
+	dc.PrependReactor("get", "scaledobjects", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, context.DeadlineExceeded
+	})
+
+	tool := keda.GetScaledObjectTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default","name":"so"}`))
+	_, err := tool.Execute(context.Background(), args, deps)
+	assert.ErrorIs(t, err, context.DeadlineExceeded)
+}
+
+func TestListScaledJobs_ContextError(t *testing.T) {
+	deps := makeScaledJobDeps()
+	dc := deps.Dynamic.(*dynamicfake.FakeDynamicClient)
+	dc.PrependReactor("list", "scaledjobs", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, context.DeadlineExceeded
+	})
+
+	tool := keda.ListScaledJobsTool{}
+	args, _ := tool.Validate([]byte(`{}`))
+	_, err := tool.Execute(context.Background(), args, deps)
+	assert.ErrorIs(t, err, context.DeadlineExceeded)
+}
+
+func TestListScaledObjects_PaginationLoop(t *testing.T) {
+	// Construct deps where listing returns a continue token, then a next page
+	deps := makeScaledObjectDeps()
+	dc := deps.Dynamic.(*dynamicfake.FakeDynamicClient)
+	callCount := 0
+	dc.PrependReactor("list", "scaledobjects", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		callCount++
+		if callCount == 1 {
+			// First call returns a list with a continue token
+			list := &unstructured.UnstructuredList{
+				Object: map[string]any{
+					"apiVersion": "keda.sh/v1alpha1",
+					"kind":       "ScaledObjectList",
+					"metadata": map[string]any{
+						"continue": "next-page-token-123",
+					},
+				},
+				Items: []unstructured.Unstructured{
+					{
+						Object: map[string]any{
+							"apiVersion": "keda.sh/v1alpha1",
+							"kind":       "ScaledObject",
+							"metadata": map[string]any{
+								"name":      "so-page-1",
+								"namespace": "default",
+							},
+							"spec": map[string]any{
+								"minReplicaCount": int64(1),
+								"maxReplicaCount": int64(10),
+							},
+							"status": map[string]any{
+								"currentReplicas": int64(2),
+								"desiredReplicas": int64(2),
+							},
+						},
+					},
+				},
+			}
+			return true, list, nil
+		}
+		// Second call returns empty continue
+		list := &unstructured.UnstructuredList{
+			Object: map[string]any{
+				"apiVersion": "keda.sh/v1alpha1",
+				"kind":       "ScaledObjectList",
+				"metadata": map[string]any{
+					"continue": "",
+				},
+			},
+			Items: []unstructured.Unstructured{
+				{
+					Object: map[string]any{
+						"apiVersion": "keda.sh/v1alpha1",
+						"kind":       "ScaledObject",
+						"metadata": map[string]any{
+							"name":      "so-page-2",
+							"namespace": "default",
+						},
+						"spec": map[string]any{
+							"minReplicaCount": int64(1),
+							"maxReplicaCount": int64(10),
+						},
+						"status": map[string]any{
+							"currentReplicas": int64(3),
+							"desiredReplicas": int64(3),
+						},
+					},
+				},
+			},
+		}
+		return true, list, nil
+	})
+
+	tool := keda.ListScaledObjectsTool{}
+	args, _ := tool.Validate([]byte(`{}`))
+	result, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+
+	var items []map[string]any
+	require.NoError(t, json.Unmarshal(result.Data, &items))
+	assert.Len(t, items, 2)
+	assert.Equal(t, "so-page-1", items[0]["name"])
+	assert.Equal(t, "so-page-2", items[1]["name"])
+}
+
+func TestListScaledJobs_PaginationLoop(t *testing.T) {
+	deps := makeScaledJobDeps()
+	dc := deps.Dynamic.(*dynamicfake.FakeDynamicClient)
+	callCount := 0
+	dc.PrependReactor("list", "scaledjobs", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		callCount++
+		if callCount == 1 {
+			list := &unstructured.UnstructuredList{
+				Object: map[string]any{
+					"apiVersion": "keda.sh/v1alpha1",
+					"kind":       "ScaledJobList",
+					"metadata": map[string]any{
+						"continue": "next-page-token-123",
+					},
+				},
+				Items: []unstructured.Unstructured{
+					{
+						Object: map[string]any{
+							"apiVersion": "keda.sh/v1alpha1",
+							"kind":       "ScaledJob",
+							"metadata": map[string]any{
+								"name":      "sj-page-1",
+								"namespace": "default",
+							},
+						},
+					},
+				},
+			}
+			return true, list, nil
+		}
+		list := &unstructured.UnstructuredList{
+			Object: map[string]any{
+				"apiVersion": "keda.sh/v1alpha1",
+				"kind":       "ScaledJobList",
+				"metadata": map[string]any{
+					"continue": "",
+				},
+			},
+			Items: []unstructured.Unstructured{
+				{
+					Object: map[string]any{
+						"apiVersion": "keda.sh/v1alpha1",
+						"kind":       "ScaledJob",
+						"metadata": map[string]any{
+							"name":      "sj-page-2",
+							"namespace": "default",
+						},
+					},
+				},
+			},
+		}
+		return true, list, nil
+	})
+
+	tool := keda.ListScaledJobsTool{}
+	args, _ := tool.Validate([]byte(`{}`))
+	result, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+
+	var items []map[string]any
+	require.NoError(t, json.Unmarshal(result.Data, &items))
+	assert.Len(t, items, 2)
+	assert.Equal(t, "sj-page-1", items[0]["name"])
+	assert.Equal(t, "sj-page-2", items[1]["name"])
+}
+
+func TestGetScaledObject_InvalidTrigger(t *testing.T) {
+	// A trigger element that is not a map
+	soMap := map[string]any{
+		"apiVersion": "keda.sh/v1alpha1",
+		"kind":       "ScaledObject",
+		"metadata": map[string]any{
+			"name":      "api-so",
+			"namespace": "prod",
+		},
+		"spec": map[string]any{
+			"triggers": []any{
+				"string-trigger-instead-of-map",
+			},
+		},
+	}
+	so := makeUnstructured(soMap)
+	deps := makeScaledObjectDeps(so)
+
+	tool := keda.GetScaledObjectTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"prod","name":"api-so"}`))
+	result, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+
+	var detail map[string]any
+	require.NoError(t, json.Unmarshal(result.Data, &detail))
+	assert.Empty(t, detail["triggers"])
 }

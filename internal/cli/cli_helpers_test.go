@@ -54,6 +54,30 @@ func TestBuildToolRegistry_WithRolloutUndo(t *testing.T) {
 	assert.NotNil(t, reg)
 }
 
+func TestBuildToolRegistry_WithKEDA(t *testing.T) {
+	cfg := &config.Config{EnableKEDA: true}
+	reg := buildToolRegistry(cfg, slog.Default())
+	assert.NotNil(t, reg)
+	_, ok := reg.Lookup("keda_list_scaledobjects")
+	assert.True(t, ok)
+}
+
+func TestBuildToolRegistry_WithArgoCD(t *testing.T) {
+	cfg := &config.Config{EnableArgoCD: true}
+	reg := buildToolRegistry(cfg, slog.Default())
+	assert.NotNil(t, reg)
+	_, ok := reg.Lookup("argo_list_apps")
+	assert.True(t, ok)
+}
+
+func TestBuildToolRegistry_WithFlux(t *testing.T) {
+	cfg := &config.Config{EnableFlux: true}
+	reg := buildToolRegistry(cfg, slog.Default())
+	assert.NotNil(t, reg)
+	_, ok := reg.Lookup("flux_list_kustomizations")
+	assert.True(t, ok)
+}
+
 // ─── connectKubernetes ────────────────────────────────────────────────────────
 
 func TestConnectKubernetes_AmbiguousFlags_ReturnsError(t *testing.T) {
