@@ -23,21 +23,33 @@ import (
 )
 
 func openAuditFile(path string) (*os.File, error) {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600) //nolint:gosec // G304: user-configured audit path
+	pathPtr, err := syscall.UTF16PtrFromString(path)
+	if err != nil {
+		return nil, fmt.Errorf("audit: invalid path %q: %w", path, err)
+	}
+
+	// Open with write-only/append access, sharing read/write.
+	access := uint32(syscall.FILE_APPEND_DATA | syscall.GENERIC_WRITE)
+	shareMode := uint32(syscall.FILE_SHARE_READ | syscall.FILE_SHARE_WRITE)
+	createmode := uint32(syscall.OPEN_ALWAYS)
+	// Use FILE_FLAG_OPEN_REPARSE_POINT so we open the reparse point itself instead of following it.
+	attrs := uint32(syscall.FILE_ATTRIBUTE_NORMAL | syscall.FILE_FLAG_OPEN_REPARSE_POINT)
+
+	h, err := syscall.CreateFile(pathPtr, access, shareMode, nil, createmode, attrs, 0)
 	if err != nil {
 		return nil, fmt.Errorf("audit: open file %q: %w", path, err)
 	}
 
 	var d syscall.ByHandleFileInformation
-	if err := syscall.GetFileInformationByHandle(syscall.Handle(f.Fd()), &d); err != nil {
-		_ = f.Close()
+	if err := syscall.GetFileInformationByHandle(h, &d); err != nil {
+		_ = syscall.CloseHandle(h)
 		return nil, fmt.Errorf("audit: get file info %q: %w", path, err)
 	}
 
 	if d.FileAttributes&syscall.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-		_ = f.Close()
+		_ = syscall.CloseHandle(h)
 		return nil, fmt.Errorf("audit: path %q is a reparse point/symlink", path)
 	}
 
-	return f, nil
+	return os.NewFile(uintptr(h), path), nil
 }
