@@ -28,8 +28,10 @@ func openAuditFile(path string) (*os.File, error) {
 		return nil, fmt.Errorf("audit: invalid path %q: %w", path, err)
 	}
 
-	// Open with write-only/append access, sharing read/write.
-	access := uint32(syscall.FILE_APPEND_DATA | syscall.GENERIC_WRITE)
+	// Open with append access, plus read-attributes for the metadata check below.
+	// Avoid GENERIC_WRITE here because it expands to broader rights such as FILE_WRITE_DATA,
+	// which can fail on append-only ACLs.
+	access := uint32(syscall.FILE_APPEND_DATA | syscall.FILE_READ_ATTRIBUTES)
 	shareMode := uint32(syscall.FILE_SHARE_READ | syscall.FILE_SHARE_WRITE)
 	createmode := uint32(syscall.OPEN_ALWAYS)
 	// Use FILE_FLAG_OPEN_REPARSE_POINT so we open the reparse point itself instead of following it.
