@@ -14,6 +14,8 @@
 
 package k8s
 
+import "github.com/devops-thiago/opsllama/internal/tools"
+
 // Common envelope strings shared across tools in this package.
 // Centralised here so duplicate string literals don't drift.
 const (
@@ -25,3 +27,11 @@ const (
 	// was clipped to fit Limits.MaxToolBytes.
 	truncatedSuffix = " (truncated)"
 )
+
+func okEnvelope(data any, sum string, maxBytes int) tools.Envelope {
+	raw, truncated := tools.TruncateForModel(data, maxBytes)
+	if truncated {
+		sum += truncatedSuffix
+	}
+	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: raw, Truncated: truncated}
+}

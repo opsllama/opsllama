@@ -76,7 +76,8 @@ mapUsers:
   - userarn: arn:aws:iam::<account>:user/<user>
     username: opsllama
     groups:
-      - opsllama-readonly      # or opsllama-recovery for rollout restart
+      - opsllama-readonly      # required for all runs
+      # - opsllama-recovery    # uncomment when using recovery tools (rollout-restart, rollout-undo)
 ```
 
 ### 5. Kubernetes RBAC
@@ -92,10 +93,13 @@ metadata:
   name: opsllama-readonly
 rules:
   - apiGroups: [""]
-    resources: ["pods", "pods/log", "nodes", "namespaces", "events"]
+    resources: ["pods", "pods/log", "nodes", "namespaces", "events", "services", "persistentvolumeclaims", "resourcequotas"]
     verbs: ["get", "list", "watch"]
   - apiGroups: ["apps"]
     resources: ["deployments", "daemonsets", "statefulsets", "replicasets"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["discovery.k8s.io"]
+    resources: ["endpointslices"]
     verbs: ["get", "list", "watch"]
   - apiGroups: ["events.k8s.io"]
     resources: ["events"]
@@ -151,6 +155,11 @@ subjects:
     name: opsllama-recovery
     apiGroup: rbac.authorization.k8s.io
 ```
+
+> **Note:** The recovery Role grants `patch` on workloads and `list` on ReplicaSets/ControllerRevisions.
+> It does **not** grant `get` on workloads — that is provided by the `opsllama-readonly` ClusterRole.
+> When using recovery tools (`--enable-rollout-restart`, `--enable-rollout-undo`), the identity must
+> belong to **both** `opsllama-readonly` and `opsllama-recovery` groups.
 
 Note: metrics require `metrics-server` or another `metrics.k8s.io` provider. If unavailable,
 metric tools return a clear "unavailable" result and the agent continues with other evidence.

@@ -244,7 +244,7 @@ func getSortedOwnedReplicaSets(ctx context.Context, deps tools.Deps, ns, selStr 
 			}
 			rev, parseErr := strconv.ParseInt(rs.Annotations[deploymentRevisionAnnotation], 10, 64)
 			if parseErr != nil || rev <= 0 {
-				break // skip RSes with missing or invalid revision annotations
+				break
 			}
 			owned = append(owned, revRS{rev, rs})
 			break
@@ -356,8 +356,6 @@ func undoViaControllerRevision(ctx context.Context, deps tools.Deps, q rolloutUn
 		return 0, nil, err
 	}
 
-	// ControllerRevision.Data contains the serialized workload snapshot.
-	// Extract spec.template to build a JSON replace patch.
 	var snapshot struct {
 		Spec struct {
 			Template json.RawMessage `json:"template"`

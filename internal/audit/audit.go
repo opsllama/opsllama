@@ -19,7 +19,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"sync"
 	"time"
 )
@@ -61,9 +60,18 @@ type Writer struct {
 func NewWriter(fileOut string) (*Writer, error) {
 	w := &Writer{stderr: os.Stderr}
 	if fileOut != "" {
-		f, err := os.OpenFile(filepath.Clean(fileOut), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600) //nolint:gosec // G304: path cleaned; user-configured audit file
+		f, err := openAuditFile(fileOut)
 		if err != nil {
-			return nil, fmt.Errorf("audit: open file %q: %w", fileOut, err)
+			return nil, err
+		}
+		fi, statErr := f.Stat()
+		if statErr != nil {
+			_ = f.Close()
+			return nil, fmt.Errorf("audit: stat %q: %w", fileOut, statErr)
+		}
+		if !fi.Mode().IsRegular() {
+			_ = f.Close()
+			return nil, fmt.Errorf("audit: %q is not a regular file", fileOut)
 		}
 		w.file = f
 	}
