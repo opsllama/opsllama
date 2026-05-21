@@ -290,8 +290,13 @@ func TestMetrics_BudgetExhausted_WallClock(t *testing.T) {
 	reg := tools.NewRegistry()
 	reg.Register(agent.FinalReportTool{})
 
-	// 1 nanosecond is always exceeded by the time OTel instrument setup completes inside Run.
-	budget := guard.BudgetConfig{MaxIterations: 10, MaxToolCalls: 100, MaxContextTokens: 180_000, MaxWallClock: time.Duration(1)}
+	budget := guard.BudgetConfig{
+		MaxIterations:    10,
+		MaxToolCalls:     100,
+		MaxContextTokens: 180_000,
+		MaxWallClock:     time.Second,
+		StartTime:        time.Now().Add(-2 * time.Second),
+	}
 	report, rm := runLoopWithMeter(t, nil, reg, testutil.NewInMemoryMeterReader(), budget)
 
 	assert.Equal(t, agent.StatusBudgetExhausted, report.Status)

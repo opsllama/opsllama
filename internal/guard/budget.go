@@ -28,6 +28,11 @@ type BudgetConfig struct {
 	MaxWallClock     time.Duration
 	MaxToolBytes     int // cumulative raw bytes across all tool results
 	MaxContextTokens int // estimated context tokens before summarisation
+
+	// StartTime overrides the run start time used for wall-clock checks.
+	// Zero means time.Now() at the moment NewBudget is called.
+	// Set a past time in tests to pre-expire the wall-clock budget deterministically.
+	StartTime time.Time
 }
 
 // DefaultBudget returns safe defaults for an interactive run.
@@ -58,7 +63,11 @@ type Budget struct {
 
 // NewBudget creates a fresh budget for a run.
 func NewBudget(cfg BudgetConfig) *Budget {
-	return &Budget{cfg: cfg, startTime: time.Now(), keyCounts: make(map[string]int)}
+	start := cfg.StartTime
+	if start.IsZero() {
+		start = time.Now()
+	}
+	return &Budget{cfg: cfg, startTime: start, keyCounts: make(map[string]int)}
 }
 
 // BudgetError describes which budget was exceeded.

@@ -184,12 +184,13 @@ func (s *runState) callModel(
 	}
 	s.am.recordLLMCall(ctx, llmDur, "success", turn.Usage.EvalCount)
 
-	if err := budget.AddTokens(turn.Usage.PromptEvalCount, turn.Usage.EvalCount); err != nil {
+	tokenErr := budget.AddTokens(turn.Usage.PromptEvalCount, turn.Usage.EvalCount)
+	s.am.setGauges(ctx, budget)
+	if tokenErr != nil {
 		s.am.addBudgetExhausted(ctx, "context_tokens")
-		r := forceReport(StatusBudgetExhausted, err.Error(), s.scope)
+		r := forceReport(StatusBudgetExhausted, tokenErr.Error(), s.scope)
 		return ollama.TurnResult{}, &r, nil
 	}
-	s.am.setGauges(ctx, budget)
 
 	logger.InfoContext(ctx, "agent turn",
 		"iteration", budget.Iterations,
@@ -391,13 +392,14 @@ func (s *runState) runOneToolCall(
 	}
 
 	envBytes, _ := json.Marshal(env)
-	if err := budget.AddToolBytes(len(envBytes)); err != nil {
-		s.am.addBudgetExhausted(ctx, "tool_bytes")
-		r := forceReport(StatusBudgetExhausted, err.Error(), s.scope)
-		return tools.Envelope{}, &r, nil
-	}
+	toolBytesErr := budget.AddToolBytes(len(envBytes))
 	s.am.recordToolCall(ctx, toolLabel, string(env.Outcome), toolDur, len(envBytes))
 	s.am.setGauges(ctx, budget)
+	if toolBytesErr != nil {
+		s.am.addBudgetExhausted(ctx, "tool_bytes")
+		r := forceReport(StatusBudgetExhausted, toolBytesErr.Error(), s.scope)
+		return tools.Envelope{}, &r, nil
+	}
 
 	s.updateScopeFromTool(tc, env)
 

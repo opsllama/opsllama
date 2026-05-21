@@ -129,7 +129,7 @@ func newAgentMetrics(m metric.Meter, model string) (*agentMetrics, error) {
 	}
 
 	toolBytesAccumulated, err := m.Int64Gauge("opsllama.tool_bytes_accumulated",
-		metric.WithDescription("Cumulative raw bytes of tool output accumulated in the run so far"),
+		metric.WithDescription("Cumulative serialised bytes of tool result envelopes accumulated in the run so far"),
 		metric.WithUnit("By"))
 	if err != nil {
 		return nil, err
@@ -202,10 +202,8 @@ func (am *agentMetrics) recordLLMCall(ctx context.Context, dur time.Duration, ou
 // recordToolCall records timing and output size for one completed tool
 // execution. toolName and outcome must be low-cardinality safe values.
 func (am *agentMetrics) recordToolCall(ctx context.Context, toolName, outcome string, dur time.Duration, outputBytes int) {
-	am.toolCallDuration.Record(ctx, dur.Seconds(),
-		metric.WithAttributes(attribute.String("tool", toolName)))
-	am.toolOutputBytes.Record(ctx, int64(outputBytes),
-		metric.WithAttributes(attribute.String("tool", toolName)))
+	am.toolCallDuration.Record(ctx, dur.Seconds())
+	am.toolOutputBytes.Record(ctx, int64(outputBytes))
 	am.addToolCall(ctx, toolName, outcome)
 }
 
