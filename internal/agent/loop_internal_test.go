@@ -102,11 +102,11 @@ func (m *countingMeter) Int64Histogram(name string, opts ...metric.Int64Histogra
 	return m.Meter.Int64Histogram(name, opts...)
 }
 
-func (m *countingMeter) Int64Gauge(name string, opts ...metric.Int64GaugeOption) (metric.Int64Gauge, error) {
+func (m *countingMeter) Int64ObservableGauge(name string, opts ...metric.Int64ObservableGaugeOption) (metric.Int64ObservableGauge, error) {
 	if err := m.next(); err != nil {
-		return noop.Int64Gauge{}, err
+		return nil, err
 	}
-	return m.Meter.Int64Gauge(name, opts...)
+	return m.Meter.Int64ObservableGauge(name, opts...)
 }
 
 // TestNewAgentMetrics_InstrumentErrors verifies that a meter failure at any

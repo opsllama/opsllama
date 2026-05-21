@@ -17,6 +17,7 @@ package agent
 import (
 	"context"
 	"math"
+	"sync/atomic"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -49,10 +50,10 @@ type agentMetrics struct {
 	llmEvalCount     metric.Int64Histogram   // opsllama.llm_eval_count
 	toolOutputBytes  metric.Int64Histogram   // opsllama.tool_output_bytes
 
-	// Synchronous gauges — record absolute values directly
-	contextTokensRemaining metric.Int64Gauge // opsllama.context_tokens_remaining
-	toolBytesAccumulated   metric.Int64Gauge // opsllama.tool_bytes_accumulated
-	iterationsRemaining    metric.Int64Gauge // opsllama.iterations_remaining
+	// Observable gauges — recorded asynchronously via OTel callbacks backed by atomic values
+	contextTokensRemaining atomic.Int64
+	toolBytesAccumulated   atomic.Int64
+	iterationsRemaining    atomic.Int64
 }
 
 // newAgentMetrics creates metric instruments under m tagged with model.
@@ -121,42 +122,61 @@ func newAgentMetrics(m metric.Meter, model string) (*agentMetrics, error) {
 		return nil, err
 	}
 
-	contextTokensRemaining, err := m.Int64Gauge("opsllama.context_tokens_remaining",
+	contextTokensRemaining, err := m.Int64ObservableGauge("opsllama.context_tokens_remaining",
 		metric.WithDescription("Estimated remaining context token budget after each LLM call"),
 		metric.WithUnit("{token}"))
 	if err != nil {
 		return nil, err
 	}
 
-	toolBytesAccumulated, err := m.Int64Gauge("opsllama.tool_bytes_accumulated",
+	toolBytesAccumulated, err := m.Int64ObservableGauge("opsllama.tool_bytes_accumulated",
 		metric.WithDescription("Cumulative serialised bytes of tool result envelopes accumulated in the run so far"),
 		metric.WithUnit("By"))
 	if err != nil {
 		return nil, err
 	}
 
-	iterationsRemaining, err := m.Int64Gauge("opsllama.iterations_remaining",
+	iterationsRemaining, err := m.Int64ObservableGauge("opsllama.iterations_remaining",
 		metric.WithDescription("Agent loop iterations remaining before the iteration budget is hit"),
 		metric.WithUnit("{iteration}"))
 	if err != nil {
 		return nil, err
 	}
 
-	return &agentMetrics{
-		model:                  model,
-		iterations:             iterations,
-		toolCalls:              toolCalls,
-		llmCalls:               llmCalls,
-		breakerTrips:           breakerTrips,
-		budgetExhausted:        budgetExhausted,
-		toolCallDuration:       toolCallDuration,
-		llmCallDuration:        llmCallDuration,
-		llmEvalCount:           llmEvalCount,
-		toolOutputBytes:        toolOutputBytes,
-		contextTokensRemaining: contextTokensRemaining,
-		toolBytesAccumulated:   toolBytesAccumulated,
-		iterationsRemaining:    iterationsRemaining,
-	}, nil
+	am := &agentMetrics{
+		model:            model,
+		iterations:       iterations,
+		toolCalls:        toolCalls,
+		llmCalls:         llmCalls,
+		breakerTrips:     breakerTrips,
+		budgetExhausted:  budgetExhausted,
+		toolCallDuration: toolCallDuration,
+		llmCallDuration:  llmCallDuration,
+		llmEvalCount:     llmEvalCount,
+		toolOutputBytes:  toolOutputBytes,
+	}
+
+	// Initialize atomic values
+	am.contextTokensRemaining.Store(math.MaxInt64)
+	am.toolBytesAccumulated.Store(0)
+	am.iterationsRemaining.Store(math.MaxInt64)
+
+	// Register multi-instrument callback for asynchronous gauges
+	_, err = m.RegisterCallback(func(ctx context.Context, obs metric.Observer) error {
+		if ct := am.contextTokensRemaining.Load(); ct != math.MaxInt64 {
+			obs.ObserveInt64(contextTokensRemaining, ct)
+		}
+		obs.ObserveInt64(toolBytesAccumulated, am.toolBytesAccumulated.Load())
+		if ir := am.iterationsRemaining.Load(); ir != math.MaxInt64 {
+			obs.ObserveInt64(iterationsRemaining, ir)
+		}
+		return nil
+	}, contextTokensRemaining, toolBytesAccumulated, iterationsRemaining)
+	if err != nil {
+		return nil, err
+	}
+
+	return am, nil
 }
 
 func (am *agentMetrics) addIteration(ctx context.Context) {
@@ -196,7 +216,9 @@ func (am *agentMetrics) recordLLMCall(ctx context.Context, dur time.Duration, ou
 			attribute.String("outcome", outcome),
 		))
 	am.llmCallDuration.Record(ctx, dur.Seconds())
-	am.llmEvalCount.Record(ctx, int64(evalToks))
+	if outcome == "success" {
+		am.llmEvalCount.Record(ctx, int64(evalToks))
+	}
 }
 
 // recordToolCall records timing and output size for one completed tool
@@ -211,10 +233,14 @@ func (am *agentMetrics) recordToolCall(ctx context.Context, toolName, outcome st
 // snapshot. Call after each LLM call or tool execution.
 func (am *agentMetrics) setGauges(ctx context.Context, budget *guard.Budget) {
 	if remaining := budget.ContextTokensRemaining(); remaining != math.MaxInt {
-		am.contextTokensRemaining.Record(ctx, int64(remaining))
+		am.contextTokensRemaining.Store(int64(remaining))
+	} else {
+		am.contextTokensRemaining.Store(math.MaxInt64)
 	}
-	am.toolBytesAccumulated.Record(ctx, int64(budget.ToolBytes))
+	am.toolBytesAccumulated.Store(int64(budget.ToolBytes))
 	if ir := budget.IterationsRemaining(); ir != math.MaxInt {
-		am.iterationsRemaining.Record(ctx, int64(ir))
+		am.iterationsRemaining.Store(int64(ir))
+	} else {
+		am.iterationsRemaining.Store(math.MaxInt64)
 	}
 }

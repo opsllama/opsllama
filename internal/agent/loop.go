@@ -86,6 +86,7 @@ func Run(
 		logger.WarnContext(ctx, "failed to initialise agent metrics; proceeding without instrumentation", "error", err)
 		am, _ = newAgentMetrics(nil, client.Model())
 	}
+	am.setGauges(ctx, budget)
 
 	state := &runState{
 		msgs: []ollamaapi.Message{
@@ -156,6 +157,7 @@ func (s *runState) checkPreCallBudget(ctx context.Context, budget *guard.Budget)
 		return forceReport(StatusBudgetExhausted, err.Error(), s.scope), true
 	}
 	s.am.addIteration(ctx)
+	s.am.setGauges(ctx, budget)
 	return FinalReport{}, false
 }
 
