@@ -104,8 +104,20 @@ func (GetResourceQuotasTool) Execute(ctx context.Context, args any, deps tools.D
 		func(l *corev1.ResourceQuotaList) string { return l.Continue },
 		func(l *corev1.ResourceQuotaList) {
 			for _, q := range l.Items {
-				resources := make([]quotaResource, 0, len(q.Status.Hard))
-				for resName, hardQty := range q.Status.Hard {
+				resourceNames := make(map[corev1.ResourceName]struct{})
+				for resName := range q.Spec.Hard {
+					resourceNames[resName] = struct{}{}
+				}
+				for resName := range q.Status.Hard {
+					resourceNames[resName] = struct{}{}
+				}
+
+				resources := make([]quotaResource, 0, len(resourceNames))
+				for resName := range resourceNames {
+					hardQty, ok := q.Spec.Hard[resName]
+					if !ok {
+						hardQty = q.Status.Hard[resName]
+					}
 					usedQty := q.Status.Used[resName]
 					r := quotaResource{
 						Name: string(resName),

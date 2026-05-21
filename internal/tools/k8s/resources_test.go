@@ -139,6 +139,62 @@ func TestGetResourceQuotas_ShowsUsage(t *testing.T) {
 	assert.True(t, found, "cpu resource not found in quota response")
 }
 
+func TestGetResourceQuotas_SpecAndStatusMerge(t *testing.T) {
+	quota := &corev1.ResourceQuota{
+		ObjectMeta: metav1.ObjectMeta{Name: "merged-quota", Namespace: "default"},
+		Spec: corev1.ResourceQuotaSpec{
+			Hard: corev1.ResourceList{
+				corev1.ResourceCPU:    resource.MustParse("6"),
+				corev1.ResourceMemory: resource.MustParse("12Gi"),
+			},
+		},
+		Status: corev1.ResourceQuotaStatus{
+			Hard: corev1.ResourceList{
+				corev1.ResourceCPU: resource.MustParse("6"),
+				// memory is missing from Status.Hard (e.g., stale or empty status)
+			},
+			Used: corev1.ResourceList{
+				corev1.ResourceCPU:    resource.MustParse("2"),
+				corev1.ResourceMemory: resource.MustParse("3Gi"),
+			},
+		},
+	}
+	kube := fake.NewSimpleClientset(quota)
+	tool := k8stools.GetResourceQuotasTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+
+	var entries []map[string]any
+	require.NoError(t, json.Unmarshal(env.Data, &entries))
+	require.Len(t, entries, 1)
+
+	resources, ok := entries[0]["resources"].([]any)
+	require.True(t, ok)
+	require.Len(t, resources, 2) // both cpu and memory
+
+	foundCPU := false
+	foundMemory := false
+	for _, r := range resources {
+		rm := r.(map[string]any)
+		switch rm["name"] {
+		case "cpu":
+			assert.Equal(t, "6", rm["hard"])
+			assert.Equal(t, "2", rm["used"])
+			assert.Equal(t, "33%", rm["pct_used"])
+			foundCPU = true
+		case "memory":
+			assert.Equal(t, "12Gi", rm["hard"])
+			assert.Equal(t, "3Gi", rm["used"])
+			assert.Equal(t, "25%", rm["pct_used"])
+			foundMemory = true
+		}
+	}
+	assert.True(t, foundCPU, "cpu resource not found")
+	assert.True(t, foundMemory, "memory resource not found")
+}
+
 func TestGetResourceQuotas_RBACDenied(t *testing.T) {
 	testToolRBACDenied(t, k8stools.GetResourceQuotasTool{}, "resourcequotas")
 }
