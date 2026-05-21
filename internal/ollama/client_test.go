@@ -171,6 +171,15 @@ func TestAppendAssistantAndToolResults_ToolTurnStripsThinking(t *testing.T) {
 	assert.NotContains(t, out[0].Content, "<think>")
 }
 
+func TestAppendAssistantAndToolResults_EnableThinkingAllTurns_ToolTurnPreservesThinking(t *testing.T) {
+	msgs := []ollamaapi.Message{}
+	assistant := ollamaapi.Message{Role: "assistant", Content: "<think>reasoning</think>action"}
+	out := ollama.AppendAssistantAndToolResults(msgs, assistant, nil, false, true)
+	require.Len(t, out, 1)
+	assert.Contains(t, out[0].Content, "<think>")
+	assert.Contains(t, out[0].Content, "action")
+}
+
 // ─── stripThinking edge cases (exercised via Chat/AppendAssistantAndToolResults) ──
 
 func TestChat_StripThinking_UnclosedTag(t *testing.T) {
