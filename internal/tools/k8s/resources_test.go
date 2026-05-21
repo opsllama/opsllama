@@ -125,7 +125,6 @@ func TestGetResourceQuotas_ShowsUsage(t *testing.T) {
 
 	resources, ok := entries[0]["resources"].([]any)
 	require.True(t, ok)
-	// Find the CPU resource entry and verify percentage is present.
 	found := false
 	for _, r := range resources {
 		rm := r.(map[string]any)
@@ -151,12 +150,11 @@ func TestGetResourceQuotas_SpecAndStatusMerge(t *testing.T) {
 		Status: corev1.ResourceQuotaStatus{
 			Hard: corev1.ResourceList{
 				corev1.ResourceCPU: resource.MustParse("6"),
-				// memory is missing from Status.Hard (e.g., stale or empty status)
 			},
 			Used: corev1.ResourceList{
 				corev1.ResourceCPU:    resource.MustParse("2"),
 				corev1.ResourceMemory: resource.MustParse("3Gi"),
-				corev1.ResourcePods:   resource.MustParse("1"), // pods only present in Used (stale/transient state)
+				corev1.ResourcePods:   resource.MustParse("1"),
 			},
 		},
 	}
@@ -173,7 +171,7 @@ func TestGetResourceQuotas_SpecAndStatusMerge(t *testing.T) {
 
 	resources, ok := entries[0]["resources"].([]any)
 	require.True(t, ok)
-	require.Len(t, resources, 3) // cpu, memory, and pods
+	require.Len(t, resources, 3)
 
 	foundCPU := false
 	foundMemory := false
@@ -270,13 +268,13 @@ func makeEndpointSlice(sliceName, svcName, ns string, ready, notReady int) *disc
 	readyTrue := true
 	readyFalse := false
 	var endpoints []discoveryv1.Endpoint
-	for range ready {
+	for i := 0; i < ready; i++ {
 		endpoints = append(endpoints, discoveryv1.Endpoint{
 			Addresses:  []string{"10.0.0.1"},
 			Conditions: discoveryv1.EndpointConditions{Ready: &readyTrue},
 		})
 	}
-	for range notReady {
+	for i := 0; i < notReady; i++ {
 		endpoints = append(endpoints, discoveryv1.Endpoint{
 			Addresses:  []string{"10.0.0.2"},
 			Conditions: discoveryv1.EndpointConditions{Ready: &readyFalse},
@@ -529,8 +527,6 @@ func TestCheckEndpoints_TruncatedList(t *testing.T) {
 // ─── buildReadyCounts fallback ───────────────────────────────────────────────
 
 func TestCheckEndpoints_NoLabelFallback(t *testing.T) {
-	// EndpointSlice has no LabelServiceName; buildReadyCounts drops it. The
-	// service still appears as zero-ready because readyCounts has no entry for it.
 	sl := &discoveryv1.EndpointSlice{
 		ObjectMeta:  metav1.ObjectMeta{Name: "orphan-slice", Namespace: "default"},
 		AddressType: discoveryv1.AddressTypeIPv4,
@@ -551,8 +547,6 @@ func TestCheckEndpoints_NoLabelFallback(t *testing.T) {
 
 func TestCheckEndpoints_RBACDeniedSpecificService(t *testing.T) {
 	kube := fake.NewSimpleClientset(
-		// Service must exist so that GET succeeds before we attempt the EndpointSlice list.
-		// The RBAC denial on endpointslices is then the first failure encountered.
 		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "my-svc", Namespace: "default"}},
 	)
 	kube.PrependReactor("list", "endpointslices", func(_ k8stesting.Action) (bool, runtime.Object, error) {
@@ -818,7 +812,6 @@ func TestCheckEndpoints_AllNamespacesServiceWithAndWithoutSlices(t *testing.T) {
 		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "my-svc", Namespace: "ns1"}},
 		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "my-svc", Namespace: "ns2"}},
 		makeEndpointSlice("svc-ns1-slice", "my-svc", "ns1", 2, 0),
-		// ns2 has the service but no EndpointSlices
 	)
 	verifyCheckEndpointsAllNamespaces(t, kube)
 }

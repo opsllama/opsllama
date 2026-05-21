@@ -156,8 +156,6 @@ func parsePatchTemplate(t *testing.T, actions []k8stesting.Action, resource stri
 	return template
 }
 
-// --- Validate tests ---
-
 func TestRolloutUndo_Validate_InvalidJSON(t *testing.T) {
 	tool := k8stools.RolloutUndoTool{}
 	_, failEnv := tool.Validate(json.RawMessage(`not json`))
@@ -200,8 +198,6 @@ func TestRolloutUndo_Validate_NegativeRevision(t *testing.T) {
 	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 }
 
-// --- Execute context cancellation ---
-
 func TestRolloutUndo_Execute_ContextCanceled(t *testing.T) {
 	kube := k8sfake.NewSimpleClientset()
 	kube.PrependReactor("get", "deployments", func(_ k8stesting.Action) (bool, runtime.Object, error) {
@@ -214,8 +210,6 @@ func TestRolloutUndo_Execute_ContextCanceled(t *testing.T) {
 	_, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
 	assert.ErrorIs(t, err, context.Canceled)
 }
-
-// --- Deployment tests ---
 
 func TestRolloutUndo_Deployment_Success(t *testing.T) {
 	dep := makeDeployment("dep-uid-1", "web", "web")
@@ -311,8 +305,6 @@ func TestRolloutUndo_Deployment_RBACDenied(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeBlocked, env.Outcome)
 }
-
-// --- ControllerRevision-based tests (DaemonSet + StatefulSet) ---
 
 func TestRolloutUndo_ControllerRevision_Success(t *testing.T) {
 	prevTemplate := corev1.PodTemplateSpec{
@@ -484,8 +476,6 @@ func TestRolloutUndo_StatefulSet_NotFound(t *testing.T) {
 	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
 }
 
-// --- Audit tests ---
-
 func TestRolloutUndo_AuditEmitted(t *testing.T) {
 	auditSink := &testutil.CaptureAudit{}
 	kube := k8sfake.NewSimpleClientset()
@@ -544,8 +534,6 @@ func TestRolloutUndo_AuditOutcomeOnContextCanceled(t *testing.T) {
 	require.Len(t, auditSink.Events, 1)
 	assert.NotEmpty(t, auditSink.Events[0].Outcome, "audit Outcome must not be empty on context cancellation")
 }
-
-// --- Edge-case coverage tests ---
 
 func TestRolloutUndo_Deployment_NilSelector(t *testing.T) {
 	dep := &appsv1.Deployment{
@@ -608,8 +596,8 @@ func TestRolloutUndo_Deployment_RSListError(t *testing.T) {
 
 func TestRolloutUndo_Deployment_SkipsWrongOwnerAndBadAnnotation(t *testing.T) {
 	dep := makeDeployment("dep-uid-filt", "web", "web")
-	rsWrong := makeRS("other-uid", "web-wrong", "web", "3")  // wrong owner → hits continue
-	rsBad := makeRS("dep-uid-filt", "web-bad", "web", "bad") // bad annotation → hits break
+	rsWrong := makeRS("other-uid", "web-wrong", "web", "3")
+	rsBad := makeRS("dep-uid-filt", "web-bad", "web", "bad")
 	rs1 := makeRS("dep-uid-filt", "web-rs1", "web", "1")
 	rs2 := makeRS("dep-uid-filt", "web-rs2", "web", "2")
 	kube := k8sfake.NewSimpleClientset(dep, rsWrong, rsBad, rs1, rs2)

@@ -215,9 +215,6 @@ func (ListPendingPVCsTool) Execute(ctx context.Context, args any, deps tools.Dep
 		func(l *corev1.PersistentVolumeClaimList) string { return l.Continue },
 		func(l *corev1.PersistentVolumeClaimList) {
 			for _, pvc := range l.Items {
-				// Only Pending and Lost are included. The corev1 package defines no "Unknown"
-				// PVC phase constant; an empty/unset phase is not a normal Kubernetes PVC state
-				// and is intentionally excluded.
 				if pvc.Status.Phase == corev1.ClaimPending || pvc.Status.Phase == corev1.ClaimLost {
 					entries = append(entries, buildPVCEntry(pvc))
 				}
@@ -422,8 +419,6 @@ func executeSpecificServiceAllNamespaces(ctx context.Context, service string, de
 // cases are resolved without an unnecessary (and RBAC-gated) EndpointSlice list.
 func executeSpecificService(ctx context.Context, a CheckEndpointsArgs, deps tools.Deps) (tools.Envelope, error) {
 	if a.Namespace != "" {
-		// 1. GET Service first — allows early return for ExternalName / NotFound
-		//    before issuing the EndpointSlice list that may be RBAC-denied.
 		svc, svcErr := deps.Kube.CoreV1().Services(a.Namespace).Get(ctx, a.Service, metav1.GetOptions{})
 		if svcErr != nil {
 			if k8serrors.IsNotFound(svcErr) {
@@ -431,7 +426,6 @@ func executeSpecificService(ctx context.Context, a CheckEndpointsArgs, deps tool
 			}
 			return tools.TryMapKubeError(svcErr)
 		}
-		// 2. ExternalName services have no Kubernetes endpoints — return without listing slices.
 		if svc.Spec.Type == corev1.ServiceTypeExternalName {
 			return okEnvelope(
 				endpointEntry{Name: a.Service, Namespace: a.Namespace, ExternalName: svc.Spec.ExternalName},
@@ -439,7 +433,6 @@ func executeSpecificService(ctx context.Context, a CheckEndpointsArgs, deps tool
 				deps.Limits.MaxToolBytes,
 			)
 		}
-		// 3. Non-ExternalName: list EndpointSlices scoped to this service.
 		matching, err := listMatchingSlices(ctx, deps, a.Namespace, a.Service)
 		if err != nil {
 			return tools.TryMapKubeError(err)
@@ -486,8 +479,6 @@ func executeListUnhealthyServices(ctx context.Context, a CheckEndpointsArgs, dep
 		return tools.TryMapKubeError(err)
 	}
 
-	// Build per-service ready counts in a single paginated pass (O(endpoints) time,
-	// O(services) peak memory) rather than collecting all EndpointSlices first.
 	readyCounts, err := buildReadyCounts(ctx, deps, a.Namespace)
 	if err != nil {
 		return tools.TryMapKubeError(err)
