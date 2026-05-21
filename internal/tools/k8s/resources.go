@@ -111,6 +111,9 @@ func (GetResourceQuotasTool) Execute(ctx context.Context, args any, deps tools.D
 				for resName := range q.Status.Hard {
 					resourceNames[resName] = struct{}{}
 				}
+				for resName := range q.Status.Used {
+					resourceNames[resName] = struct{}{}
+				}
 
 				resources := make([]quotaResource, 0, len(resourceNames))
 				for resName := range resourceNames {

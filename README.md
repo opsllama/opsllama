@@ -93,10 +93,13 @@ metadata:
   name: opsllama-readonly
 rules:
   - apiGroups: [""]
-    resources: ["pods", "pods/log", "nodes", "namespaces", "events"]
+    resources: ["pods", "pods/log", "nodes", "namespaces", "events", "services", "persistentvolumeclaims", "resourcequotas"]
     verbs: ["get", "list", "watch"]
   - apiGroups: ["apps"]
     resources: ["deployments", "daemonsets", "statefulsets", "replicasets"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["discovery.k8s.io"]
+    resources: ["endpointslices"]
     verbs: ["get", "list", "watch"]
   - apiGroups: ["events.k8s.io"]
     resources: ["events"]

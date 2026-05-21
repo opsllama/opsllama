@@ -156,6 +156,7 @@ func TestGetResourceQuotas_SpecAndStatusMerge(t *testing.T) {
 			Used: corev1.ResourceList{
 				corev1.ResourceCPU:    resource.MustParse("2"),
 				corev1.ResourceMemory: resource.MustParse("3Gi"),
+				corev1.ResourcePods:   resource.MustParse("1"), // pods only present in Used (stale/transient state)
 			},
 		},
 	}
@@ -172,10 +173,11 @@ func TestGetResourceQuotas_SpecAndStatusMerge(t *testing.T) {
 
 	resources, ok := entries[0]["resources"].([]any)
 	require.True(t, ok)
-	require.Len(t, resources, 2) // both cpu and memory
+	require.Len(t, resources, 3) // cpu, memory, and pods
 
 	foundCPU := false
 	foundMemory := false
+	foundPods := false
 	for _, r := range resources {
 		rm := r.(map[string]any)
 		switch rm["name"] {
@@ -189,10 +191,16 @@ func TestGetResourceQuotas_SpecAndStatusMerge(t *testing.T) {
 			assert.Equal(t, "3Gi", rm["used"])
 			assert.Equal(t, "25%", rm["pct_used"])
 			foundMemory = true
+		case "pods":
+			assert.Equal(t, "0", rm["hard"])
+			assert.Equal(t, "1", rm["used"])
+			assert.Nil(t, rm["pct_used"])
+			foundPods = true
 		}
 	}
 	assert.True(t, foundCPU, "cpu resource not found")
 	assert.True(t, foundMemory, "memory resource not found")
+	assert.True(t, foundPods, "pods resource not found")
 }
 
 func TestGetResourceQuotas_RBACDenied(t *testing.T) {
@@ -518,11 +526,11 @@ func TestCheckEndpoints_TruncatedList(t *testing.T) {
 	)
 }
 
-// ─── groupByService fallback ─────────────────────────────────────────────────
+// ─── buildReadyCounts fallback ───────────────────────────────────────────────
 
 func TestCheckEndpoints_NoLabelFallback(t *testing.T) {
-	// EndpointSlice has no LabelServiceName; groupByService drops it. The
-	// service still appears as zero-ready because byService has no entry for it.
+	// EndpointSlice has no LabelServiceName; buildReadyCounts drops it. The
+	// service still appears as zero-ready because readyCounts has no entry for it.
 	sl := &discoveryv1.EndpointSlice{
 		ObjectMeta:  metav1.ObjectMeta{Name: "orphan-slice", Namespace: "default"},
 		AddressType: discoveryv1.AddressTypeIPv4,

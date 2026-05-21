@@ -22,6 +22,14 @@ import (
 )
 
 func openAuditFile(path string) (*os.File, error) {
+	if fi, err := os.Lstat(path); err == nil {
+		if fi.Mode()&os.ModeSymlink != 0 || !fi.Mode().IsRegular() {
+			return nil, fmt.Errorf("audit: path %q is a symlink or not a regular file", path)
+		}
+	} else if !os.IsNotExist(err) {
+		return nil, fmt.Errorf("audit: lstat %q: %w", path, err)
+	}
+
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600) //nolint:gosec // G304: user-configured audit path
 	if err != nil {
 		return nil, fmt.Errorf("audit: open file %q: %w", path, err)
