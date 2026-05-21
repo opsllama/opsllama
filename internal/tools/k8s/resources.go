@@ -145,7 +145,7 @@ func (GetResourceQuotasTool) Execute(ctx context.Context, args any, deps tools.D
 		return tools.TryMapKubeError(err)
 	}
 
-	return okEnvelope(entries, fmt.Sprintf("%d quota(s) found", len(entries)), deps.Limits.MaxToolBytes)
+	return okEnvelope(entries, fmt.Sprintf("%d quota(s) found", len(entries)), deps.Limits.MaxToolBytes), nil
 }
 
 // ─── k8s_list_pending_pvcs ───────────────────────────────────────────────────
@@ -225,7 +225,7 @@ func (ListPendingPVCsTool) Execute(ctx context.Context, args any, deps tools.Dep
 		return tools.TryMapKubeError(err)
 	}
 
-	return okEnvelope(entries, fmt.Sprintf("%d Pending/Lost PVC(s)", len(entries)), deps.Limits.MaxToolBytes)
+	return okEnvelope(entries, fmt.Sprintf("%d Pending/Lost PVC(s)", len(entries)), deps.Limits.MaxToolBytes), nil
 }
 
 // ─── k8s_check_endpoints ─────────────────────────────────────────────────────
@@ -411,7 +411,7 @@ func executeSpecificServiceAllNamespaces(ctx context.Context, service string, de
 			entries = append(entries, summariseEndpoints(service, svc.Namespace, byNS[svc.Namespace]))
 		}
 	}
-	return okEnvelope(entries, fmt.Sprintf("service %s found in %d namespace(s)", service, len(entries)), deps.Limits.MaxToolBytes)
+	return okEnvelope(entries, fmt.Sprintf("service %s found in %d namespace(s)", service, len(entries)), deps.Limits.MaxToolBytes), nil
 }
 
 // executeSpecificService looks up a named service and its endpoint health.
@@ -431,7 +431,7 @@ func executeSpecificService(ctx context.Context, a CheckEndpointsArgs, deps tool
 				endpointEntry{Name: a.Service, Namespace: a.Namespace, ExternalName: svc.Spec.ExternalName},
 				fmt.Sprintf("service %s/%s is an ExternalName service pointing to %s (no Kubernetes endpoints)", a.Namespace, a.Service, svc.Spec.ExternalName),
 				deps.Limits.MaxToolBytes,
-			)
+			), nil
 		}
 		matching, err := listMatchingSlices(ctx, deps, a.Namespace, a.Service)
 		if err != nil {
@@ -442,14 +442,14 @@ func executeSpecificService(ctx context.Context, a CheckEndpointsArgs, deps tool
 				endpointEntry{Name: a.Service, Namespace: a.Namespace},
 				fmt.Sprintf("service %s/%s: 0 ready (no endpoint slices)", a.Namespace, a.Service),
 				deps.Limits.MaxToolBytes,
-			)
+			), nil
 		}
 		e := summariseEndpoints(a.Service, a.Namespace, matching)
 		return okEnvelope(
 			e,
 			fmt.Sprintf("service %s/%s: %d ready, %d not-ready", a.Namespace, a.Service, e.ReadyAddresses, e.NotReadyAddresses),
 			deps.Limits.MaxToolBytes,
-		)
+		), nil
 	}
 
 	env, err := executeSpecificServiceAllNamespaces(ctx, a.Service, deps)
@@ -493,7 +493,7 @@ func executeListUnhealthyServices(ctx context.Context, a CheckEndpointsArgs, dep
 		unhealthy,
 		fmt.Sprintf("%d service(s) with zero ready endpoints (out of %d total)", len(unhealthy), total),
 		deps.Limits.MaxToolBytes,
-	)
+	), nil
 }
 
 // Execute runs the tool and returns an envelope.

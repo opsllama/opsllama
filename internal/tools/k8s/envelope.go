@@ -28,12 +28,10 @@ const (
 	truncatedSuffix = " (truncated)"
 )
 
-// okEnvelope marshals data via TruncateForModel and returns an OutcomeOK
-// envelope. "(truncated)" is appended to the summary when the payload is clipped.
-func okEnvelope(data any, sum string, maxBytes int) (tools.Envelope, error) {
+func okEnvelope(data any, sum string, maxBytes int) tools.Envelope {
 	raw, truncated := tools.TruncateForModel(data, maxBytes)
 	if truncated {
 		sum += truncatedSuffix
 	}
-	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: raw, Truncated: truncated}, nil
+	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: raw, Truncated: truncated}
 }
