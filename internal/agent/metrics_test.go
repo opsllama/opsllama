@@ -21,6 +21,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/metric"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
@@ -31,6 +32,34 @@ import (
 	"github.com/devops-thiago/opsllama/internal/testutil"
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
+
+type collectingMeter struct {
+	metric.Meter
+	onUnregister func()
+}
+
+func (m *collectingMeter) RegisterCallback(f metric.Callback, instruments ...metric.Observable) (metric.Registration, error) {
+	reg, err := m.Meter.RegisterCallback(f, instruments...)
+	if err != nil {
+		return nil, err
+	}
+	return &collectingRegistration{
+		Registration: reg,
+		onUnregister: m.onUnregister,
+	}, nil
+}
+
+type collectingRegistration struct {
+	metric.Registration
+	onUnregister func()
+}
+
+func (r *collectingRegistration) Unregister() error {
+	if r.onUnregister != nil {
+		r.onUnregister()
+	}
+	return r.Registration.Unregister()
+}
 
 // runLoopWithMeter runs the agent loop backed by reader and budget, returning
 // the final report and a collected metric snapshot.
@@ -53,7 +82,14 @@ func runLoopWithMeter(
 	require.NoError(t, err)
 
 	deps := buildDeps()
-	deps.Meter = mp.Meter("opsllama")
+
+	var collectedRM metricdata.ResourceMetrics
+	deps.Meter = &collectingMeter{
+		Meter: mp.Meter("opsllama"),
+		onUnregister: func() {
+			_ = reader.Collect(context.Background(), &collectedRM)
+		},
+	}
 
 	logger, _ := testutil.NewCaptureLogger()
 	cfg := agent.RunConfig{
@@ -66,8 +102,12 @@ func runLoopWithMeter(
 	report, runErr := agent.Run(context.Background(), cfg, client, reg, deps)
 	require.NoError(t, runErr)
 
-	rm := testutil.CollectMetrics(t, reader)
-	return report, rm
+	// If the callback wasn't unregistered or we didn't collect for any reason,
+	// fallback to collecting metrics now.
+	if len(collectedRM.ScopeMetrics) == 0 {
+		collectedRM = testutil.CollectMetrics(t, reader)
+	}
+	return report, collectedRM
 }
 
 // metricNames returns the names of all metrics present in rm.

@@ -86,6 +86,11 @@ func Run(
 		logger.WarnContext(ctx, "failed to initialise agent metrics; proceeding without instrumentation", "error", err)
 		am, _ = newAgentMetrics(nil, client.Model())
 	}
+	defer func() {
+		if closeErr := am.Close(); closeErr != nil {
+			logger.WarnContext(ctx, "failed to unregister metrics callback", "error", closeErr)
+		}
+	}()
 	am.setGauges(ctx, budget)
 
 	state := &runState{

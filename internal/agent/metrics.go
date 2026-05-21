@@ -36,6 +36,7 @@ import (
 // to prevent cardinality explosions.
 type agentMetrics struct {
 	model string // used as the "model" label on llm_calls
+	reg   metric.Registration
 
 	// Counters
 	iterations      metric.Int64Counter // opsllama.iterations
@@ -162,7 +163,7 @@ func newAgentMetrics(m metric.Meter, model string) (*agentMetrics, error) {
 	am.iterationsRemaining.Store(math.MaxInt64)
 
 	// Register multi-instrument callback for asynchronous gauges
-	_, err = m.RegisterCallback(func(_ context.Context, obs metric.Observer) error {
+	reg, err := m.RegisterCallback(func(_ context.Context, obs metric.Observer) error {
 		obs.ObserveInt64(contextTokensRemaining, am.contextTokensRemaining.Load())
 		obs.ObserveInt64(toolBytesAccumulated, am.toolBytesAccumulated.Load())
 		obs.ObserveInt64(iterationsRemaining, am.iterationsRemaining.Load())
@@ -171,8 +172,17 @@ func newAgentMetrics(m metric.Meter, model string) (*agentMetrics, error) {
 	if err != nil {
 		return nil, err
 	}
+	am.reg = reg
 
 	return am, nil
+}
+
+// Close unregisters the asynchronous multi-instrument callback to prevent resource leaks.
+func (am *agentMetrics) Close() error {
+	if am.reg != nil {
+		return am.reg.Unregister()
+	}
+	return nil
 }
 
 func (am *agentMetrics) addIteration(ctx context.Context) {
