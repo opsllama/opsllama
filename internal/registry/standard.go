@@ -6,6 +6,7 @@ import (
 	"github.com/devops-thiago/opsllama/internal/tools"
 	ekstools "github.com/devops-thiago/opsllama/internal/tools/eks"
 	gitopstools "github.com/devops-thiago/opsllama/internal/tools/gitops"
+	helmtools "github.com/devops-thiago/opsllama/internal/tools/helm"
 	k8stools "github.com/devops-thiago/opsllama/internal/tools/k8s"
 	karpentertools "github.com/devops-thiago/opsllama/internal/tools/karpenter"
 	kedatools "github.com/devops-thiago/opsllama/internal/tools/keda"
@@ -16,6 +17,7 @@ import (
 type StandardOptions struct {
 	EnableRolloutRestart bool
 	EnableRolloutUndo    bool
+	EnableHelmRollback   bool
 	EnableArgoCD         bool
 	EnableFlux           bool
 	EnableKEDA           bool
@@ -50,6 +52,9 @@ func RegisterStandard(reg *tools.Registry, opts StandardOptions) {
 	}
 	if opts.EnableRolloutUndo {
 		reg.Register(k8stools.RolloutUndoTool{})
+	}
+	if opts.EnableHelmRollback {
+		reg.Register(helmtools.HelmRollbackTool{})
 	}
 	if opts.EnableArgoCD {
 		reg.Register(gitopstools.ArgoListAppsTool{})
