@@ -122,13 +122,6 @@ func (RolloutUndoTool) Execute(ctx context.Context, args any, deps tools.Deps) (
 			env = tools.Envelope{Outcome: tools.OutcomeBreakerOpen, Summary: undoErr.Error(), Retryable: false}
 			return env, nil
 		}
-		// Two-branch error mapping (intentional design):
-		//   • Kubernetes API errors (*StatusError) → TryMapKubeError: produces structured
-		//     Outcome values (NotFound, Blocked, Transient) and sets Retryable correctly.
-		//   • Tool-domain errors (no previous revision, invalid selector, decode failure, etc.)
-		//     → explicit OutcomeError envelope: these are logic errors, never retryable,
-		//     and must not be wrapped by TryMapKubeError which would produce a misleading
-		//     "kubernetes error" Summary.
 		var statusErr *k8serrors.StatusError
 		if errors.As(undoErr, &statusErr) {
 			var execErr error
