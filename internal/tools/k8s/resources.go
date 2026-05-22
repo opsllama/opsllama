@@ -36,7 +36,16 @@ func paginateList[List any](
 	getContinue func(List) string,
 	process func(List),
 ) error {
-	opts := metav1.ListOptions{Limit: resourcePageSize}
+	return paginateListWithPageSize(resourcePageSize, listFn, getContinue, process)
+}
+
+func paginateListWithPageSize[List any](
+	pageSize int64,
+	listFn func(metav1.ListOptions) (List, error),
+	getContinue func(List) string,
+	process func(List),
+) error {
+	opts := metav1.ListOptions{Limit: pageSize}
 	for {
 		page, err := listFn(opts)
 		if err != nil {

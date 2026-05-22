@@ -752,3 +752,91 @@ func TestClusterOverview_MaxItemsCapping_Pagination(t *testing.T) {
 	// And calls should be exactly 1, since errLimitReached broke early and prevented page 2 from being fetched!
 	assert.Equal(t, 1, calls)
 }
+
+func TestClusterOverview_DynamicPageSize(t *testing.T) {
+	tests := []struct {
+		name             string
+		maxItems         int
+		expectedPageSize int64
+	}{
+		{
+			name:             "default limit when MaxItems is <= 0",
+			maxItems:         0,
+			expectedPageSize: 100,
+		},
+		{
+			name:             "small limit",
+			maxItems:         5,
+			expectedPageSize: 5,
+		},
+		{
+			name:             "large limit capped at resourcePageSize",
+			maxItems:         1000,
+			expectedPageSize: 500,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			kube := fake.NewSimpleClientset()
+			var observedLimits []int64
+
+			reactor := func(action k8stesting.Action) (bool, runtime.Object, error) {
+				if listAction, ok := action.(k8stesting.ListActionImpl); ok {
+					observedLimits = append(observedLimits, listAction.GetListOptions().Limit)
+				} else if listActionPtr, ok := action.(*k8stesting.ListActionImpl); ok {
+					observedLimits = append(observedLimits, listActionPtr.GetListOptions().Limit)
+				}
+				return false, nil, nil
+			}
+			kube.PrependReactor("list", "nodes", reactor)
+			kube.PrependReactor("list", "deployments", reactor)
+			kube.PrependReactor("list", "statefulsets", reactor)
+			kube.PrependReactor("list", "daemonsets", reactor)
+			kube.PrependReactor("list", "pods", reactor)
+			kube.PrependReactor("list", "events", reactor)
+
+			tool := k8stools.ClusterOverviewTool{}
+			args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
+
+			deps := makeDeps(kube)
+			deps.Limits.MaxItems = tc.maxItems
+
+			_, err := tool.Execute(context.Background(), args, deps)
+			require.NoError(t, err)
+
+			assert.NotEmpty(t, observedLimits)
+			for _, limit := range observedLimits {
+				assert.Equal(t, tc.expectedPageSize, limit)
+			}
+		})
+	}
+}
+
+func TestClusterOverview_DefaultMaxItems(t *testing.T) {
+	var objects []runtime.Object
+	for i := 1; i <= 105; i++ {
+		objects = append(objects, &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("pod-%d", i), Namespace: "default"},
+			Status:     corev1.PodStatus{Phase: corev1.PodRunning},
+		})
+	}
+
+	kube := fake.NewSimpleClientset(objects...)
+	tool := k8stools.ClusterOverviewTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
+
+	deps := makeDeps(kube)
+	deps.Limits.MaxItems = 0 // Trigger default cap of 100
+
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+
+	var overview k8stools.ClusterOverview
+	err = json.Unmarshal(env.Data, &overview)
+	require.NoError(t, err)
+
+	assert.Equal(t, 100, overview.Pods.TotalCount)
+	assert.True(t, overview.Pods.Truncated)
+}

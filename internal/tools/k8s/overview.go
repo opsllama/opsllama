@@ -124,14 +124,16 @@ func (t ClusterOverviewTool) Execute(ctx context.Context, args any, deps tools.D
 	var overview ClusterOverview
 	overview.Namespace = a.Namespace
 
-	limit := deps.Limits.MaxItems
-	if limit <= 0 {
-		limit = 1000
+	limit := effectiveLimit(deps)
+	pageSize := int64(limit)
+	if pageSize > resourcePageSize {
+		pageSize = resourcePageSize
 	}
 
 	// 1. Gather Nodes health
 	var nodesLimitReached bool
-	err := paginateList(
+	err := paginateListWithPageSize(
+		pageSize,
 		func(opts metav1.ListOptions) (*corev1.NodeList, error) {
 			if nodesLimitReached {
 				return nil, errLimitReached
@@ -149,21 +151,21 @@ func (t ClusterOverviewTool) Execute(ctx context.Context, args any, deps tools.D
 				n := &l.Items[i]
 				overview.Nodes.TotalCount++
 
-				// Check node readiness and failure/pressure conditions without allocating slices
-				ready := false
-				hasFailureCondition := false
-				for j := range n.Status.Conditions {
-					c := &n.Status.Conditions[j]
+				isHealthy := true
+				for _, c := range n.Status.Conditions {
 					if c.Type == corev1.NodeReady {
-						if c.Status == corev1.ConditionTrue {
-							ready = true
+						if c.Status != corev1.ConditionTrue {
+							isHealthy = false
 						}
-					} else if c.Status == corev1.ConditionTrue {
-						hasFailureCondition = true
+					} else {
+						// Pressure/failure conditions (OutOfDisk, MemoryPressure, DiskPressure, PIDPressure, NetworkUnavailable)
+						if c.Status == corev1.ConditionTrue {
+							isHealthy = false
+						}
 					}
 				}
 
-				if ready && !hasFailureCondition {
+				if isHealthy {
 					overview.Nodes.HealthyCount++
 				} else {
 					overview.Nodes.UnhealthyCount++
@@ -181,7 +183,8 @@ func (t ClusterOverviewTool) Execute(ctx context.Context, args any, deps tools.D
 	// 2. Gather Workloads health
 	// 2.1 Deployments
 	var deplLimitReached bool
-	err = paginateList(
+	err = paginateListWithPageSize(
+		pageSize,
 		func(opts metav1.ListOptions) (*appsv1.DeploymentList, error) {
 			if deplLimitReached {
 				return nil, errLimitReached
@@ -220,7 +223,8 @@ func (t ClusterOverviewTool) Execute(ctx context.Context, args any, deps tools.D
 
 	// 2.2 StatefulSets
 	var stsLimitReached bool
-	err = paginateList(
+	err = paginateListWithPageSize(
+		pageSize,
 		func(opts metav1.ListOptions) (*appsv1.StatefulSetList, error) {
 			if stsLimitReached {
 				return nil, errLimitReached
@@ -259,7 +263,8 @@ func (t ClusterOverviewTool) Execute(ctx context.Context, args any, deps tools.D
 
 	// 2.3 DaemonSets
 	var dsLimitReached bool
-	err = paginateList(
+	err = paginateListWithPageSize(
+		pageSize,
 		func(opts metav1.ListOptions) (*appsv1.DaemonSetList, error) {
 			if dsLimitReached {
 				return nil, errLimitReached
@@ -298,7 +303,8 @@ func (t ClusterOverviewTool) Execute(ctx context.Context, args any, deps tools.D
 
 	// 3. Gather Pods health
 	var podsLimitReached bool
-	err = paginateList(
+	err = paginateListWithPageSize(
+		pageSize,
 		func(opts metav1.ListOptions) (*corev1.PodList, error) {
 			if podsLimitReached {
 				return nil, errLimitReached
@@ -343,7 +349,8 @@ func (t ClusterOverviewTool) Execute(ctx context.Context, args any, deps tools.D
 
 	// 4. Gather Events count
 	var eventsLimitReached bool
-	err = paginateList(
+	err = paginateListWithPageSize(
+		pageSize,
 		func(opts metav1.ListOptions) (*corev1.EventList, error) {
 			if eventsLimitReached {
 				return nil, errLimitReached
@@ -384,8 +391,8 @@ func (t ClusterOverviewTool) Execute(ctx context.Context, args any, deps tools.D
 	env := okEnvelope(overview, sum, deps.Limits.MaxToolBytes)
 	if isTruncated {
 		env.Truncated = true
-		if !strings.HasSuffix(env.Summary, " (truncated)") {
-			env.Summary += " (truncated)"
+		if !strings.HasSuffix(env.Summary, truncatedSuffix) {
+			env.Summary += truncatedSuffix
 		}
 	}
 	return env, nil
