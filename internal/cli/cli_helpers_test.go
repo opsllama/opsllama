@@ -38,6 +38,25 @@ import (
 	"github.com/devops-thiago/opsllama/internal/testutil"
 )
 
+const validKubeconfigYAML = `
+apiVersion: v1
+kind: Config
+clusters:
+- cluster:
+    server: https://localhost:6443
+  name: test-cluster
+contexts:
+- context:
+    cluster: test-cluster
+    user: token-user
+  name: test
+current-context: test
+users:
+- name: token-user
+  user:
+    token: fake-token
+`
+
 // ─── buildToolRegistry ────────────────────────────────────────────────────────
 
 func TestBuildToolRegistry_NoRollout(t *testing.T) {
@@ -84,6 +103,18 @@ func TestBuildToolRegistry_WithFlux(t *testing.T) {
 
 // ─── connectKubernetes ────────────────────────────────────────────────────────
 
+func setupFakeAWSEnv(t *testing.T, srvURL string) {
+	dir := t.TempDir()
+	blankCfg := filepath.Join(dir, "config")
+	require.NoError(t, os.WriteFile(blankCfg, []byte("[default]\n"), 0o600))
+	t.Setenv("AWS_CONFIG_FILE", blankCfg)
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(dir, "credentials"))
+	t.Setenv("AWS_ENDPOINT_URL_EKS", srvURL)
+	t.Setenv("AWS_ACCESS_KEY_ID", "fake-key")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "fake-secret")
+	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
+}
+
 func TestConnectKubernetes_AmbiguousFlags_ReturnsError(t *testing.T) {
 	cfg := &config.Config{Cluster: "my-cluster", Kubeconfig: "/some/path"}
 	_, _, err := connectKubernetes(context.Background(), cfg, slog.Default())
@@ -103,15 +134,7 @@ func TestConnectKubernetes_EKSPath_ReturnsError(t *testing.T) {
 		w.WriteHeader(http.StatusForbidden)
 	}))
 	defer srv.Close()
-	dir := t.TempDir()
-	blankCfg := filepath.Join(dir, "config")
-	require.NoError(t, os.WriteFile(blankCfg, []byte("[default]\n"), 0o600))
-	t.Setenv("AWS_CONFIG_FILE", blankCfg)
-	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(dir, "credentials"))
-	t.Setenv("AWS_ENDPOINT_URL_EKS", srv.URL)
-	t.Setenv("AWS_ACCESS_KEY_ID", "fake-key")
-	t.Setenv("AWS_SECRET_ACCESS_KEY", "fake-secret")
-	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
+	setupFakeAWSEnv(t, srv.URL)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -135,15 +158,7 @@ func TestConnectKubernetes_EKSPath_DecodeError(t *testing.T) {
 		}`))
 	}))
 	defer srv.Close()
-	dir := t.TempDir()
-	blankCfg := filepath.Join(dir, "config")
-	require.NoError(t, os.WriteFile(blankCfg, []byte("[default]\n"), 0o600))
-	t.Setenv("AWS_CONFIG_FILE", blankCfg)
-	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(dir, "credentials"))
-	t.Setenv("AWS_ENDPOINT_URL_EKS", srv.URL)
-	t.Setenv("AWS_ACCESS_KEY_ID", "fake-key")
-	t.Setenv("AWS_SECRET_ACCESS_KEY", "fake-secret")
-	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
+	setupFakeAWSEnv(t, srv.URL)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -171,27 +186,9 @@ func TestConnectViaEKS_NoRegion_ReturnsError(t *testing.T) {
 // ─── connectViaKubeconfig ─────────────────────────────────────────────────────
 
 func TestConnectViaKubeconfig_ValidKubeconfig_Succeeds(t *testing.T) {
-	kubeconfig := `
-apiVersion: v1
-kind: Config
-clusters:
-- cluster:
-    server: https://localhost:6443
-  name: test-cluster
-contexts:
-- context:
-    cluster: test-cluster
-    user: token-user
-  name: test
-current-context: test
-users:
-- name: token-user
-  user:
-    token: fake-token
-`
 	dir := t.TempDir()
 	f := filepath.Join(dir, "kubeconfig")
-	require.NoError(t, os.WriteFile(f, []byte(kubeconfig), 0o600))
+	require.NoError(t, os.WriteFile(f, []byte(validKubeconfigYAML), 0o600))
 
 	cfg := &config.Config{Kubeconfig: f}
 	kc, err := connectViaKubeconfig(cfg, slog.Default())
@@ -291,27 +288,9 @@ func TestRunAsk_Success(t *testing.T) {
 	fakeSrv := testutil.NewFakeOllamaServer(t, turns)
 
 	// 2. Setup a valid kubeconfig file
-	kubeconfig := `
-apiVersion: v1
-kind: Config
-clusters:
-- cluster:
-    server: https://localhost:6443
-  name: test-cluster
-contexts:
-- context:
-    cluster: test-cluster
-    user: token-user
-  name: test
-current-context: test
-users:
-- name: token-user
-  user:
-    token: fake-token
-`
 	dir := t.TempDir()
 	kf := filepath.Join(dir, "kubeconfig")
-	require.NoError(t, os.WriteFile(kf, []byte(kubeconfig), 0o600))
+	require.NoError(t, os.WriteFile(kf, []byte(validKubeconfigYAML), 0o600))
 
 	// 3. Setup Viper and Cobra Command
 	v := viper.New()
@@ -360,27 +339,9 @@ func TestRunAsk_AgentRunError(t *testing.T) {
 	// Setup Fake Ollama Server but with empty turns to trigger chat error
 	fakeSrv := testutil.NewFakeOllamaServer(t, nil)
 
-	kubeconfig := `
-apiVersion: v1
-kind: Config
-clusters:
-- cluster:
-    server: https://localhost:6443
-  name: test-cluster
-contexts:
-- context:
-    cluster: test-cluster
-    user: token-user
-  name: test
-current-context: test
-users:
-- name: token-user
-  user:
-    token: fake-token
-`
 	dir := t.TempDir()
 	kf := filepath.Join(dir, "kubeconfig")
-	require.NoError(t, os.WriteFile(kf, []byte(kubeconfig), 0o600))
+	require.NoError(t, os.WriteFile(kf, []byte(validKubeconfigYAML), 0o600))
 
 	v := viper.New()
 	config.SetDefaults(v)

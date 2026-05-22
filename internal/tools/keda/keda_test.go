@@ -236,19 +236,21 @@ func TestListScaledJobs_HappyPath(t *testing.T) {
 	deps := makeScaledJobDeps(sj)
 
 	tool := keda.ListScaledJobsTool{}
-	args, env := tool.Validate([]byte(`{"namespace":"default"}`))
-	require.Nil(t, env)
+	sjArgs, sjEnv := tool.Validate([]byte(`{"namespace":"default"}`))
+	require.Nil(t, sjEnv)
 
-	result, err := tool.Execute(context.Background(), args, deps)
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
-	assert.Contains(t, result.Summary, "1")
+	res, runErr := tool.Execute(context.Background(), sjArgs, deps)
+	require.NoError(t, runErr)
+	assert.Equal(t, tools.OutcomeOK, res.Outcome)
+	assert.Contains(t, res.Summary, "1")
 
-	var items []map[string]any
-	require.NoError(t, json.Unmarshal(result.Data, &items))
-	require.Len(t, items, 1)
-	assert.Equal(t, "batch-job", items[0]["name"])
-	assert.Equal(t, "2026-01-01T00:00:00Z", items[0]["last_active_time"])
+	var parsedJobs []map[string]any
+	unmarshalErr := json.Unmarshal(res.Data, &parsedJobs)
+	require.NoError(t, unmarshalErr)
+	if assert.Len(t, parsedJobs, 1) {
+		assert.Equal(t, "batch-job", parsedJobs[0]["name"])
+		assert.Equal(t, "2026-01-01T00:00:00Z", parsedJobs[0]["last_active_time"])
+	}
 }
 
 func TestListScaledJobs_CRDAbsent(t *testing.T) {
