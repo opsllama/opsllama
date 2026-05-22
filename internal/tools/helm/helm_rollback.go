@@ -165,11 +165,14 @@ func (RollbackTool) Execute(ctx context.Context, args any, deps tools.Deps) (too
 	}
 
 	if storeErr := recordRollback(store, a.Release, targetRev); storeErr != nil {
-		// Resources are applied; store update failure is non-fatal but audit-worthy.
+		// Resources were applied but the Helm store record failed — the cluster is in
+		// the rolled-back state but `helm list` will not reflect it. Expose this as an
+		// error so callers know the operation is incomplete.
 		rollbackErr = storeErr
 		env = tools.Envelope{
-			Outcome: tools.OutcomeOK,
-			Summary: fmt.Sprintf("Rolled back release %s/%s to revision %d (store record failed: %s)", a.Namespace, a.Release, targetRev, storeErr),
+			Outcome: tools.OutcomeError,
+			Summary: fmt.Sprintf("applied rollback for %s/%s to revision %d but failed to update Helm store: %s", a.Namespace, a.Release, targetRev, storeErr),
+			Error:   storeErr.Error(),
 		}
 		return env, nil
 	}
@@ -198,12 +201,18 @@ func defaultHelmStore(deps tools.Deps, namespace string) (*helmstorage.Storage, 
 var buildRESTMapper = defaultBuildRESTMapper
 
 func defaultBuildRESTMapper(deps tools.Deps) (apimeta.RESTMapper, error) {
-	if deps.RESTConfig == nil {
-		return nil, fmt.Errorf("kubernetes REST config unavailable; ensure cluster connection is established")
-	}
-	dc, err := discovery.NewDiscoveryClientForConfig(deps.RESTConfig)
-	if err != nil {
-		return nil, err
+	var dc discovery.DiscoveryInterface
+	switch {
+	case deps.RESTConfig != nil:
+		var err error
+		dc, err = discovery.NewDiscoveryClientForConfig(deps.RESTConfig)
+		if err != nil {
+			return nil, err
+		}
+	case deps.Kube != nil:
+		dc = deps.Kube.Discovery()
+	default:
+		return nil, fmt.Errorf("kubernetes client unavailable; ensure cluster connection is established")
 	}
 	return restmapper.NewDeferredDiscoveryRESTMapper(memorycache.NewMemCacheClient(dc)), nil
 }
@@ -219,6 +228,9 @@ func findTargetManifest(store *helmstorage.Storage, name string, revision int) (
 	targetRev := revision
 	if targetRev == 0 {
 		targetRev = current.Version - 1
+		if targetRev < 1 {
+			return 0, "", fmt.Errorf("no previous revision exists: %w", errNoSuchRevision)
+		}
 	}
 
 	hist, err := store.History(name)
