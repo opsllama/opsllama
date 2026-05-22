@@ -165,7 +165,8 @@ func (RollbackTool) Execute(ctx context.Context, args any, deps tools.Deps) (too
 	}
 
 	if storeErr := recordRollback(store, a.Release, targetRev); storeErr != nil {
-		// Resources are applied; store update failure is non-fatal.
+		// Resources are applied; store update failure is non-fatal but audit-worthy.
+		rollbackErr = storeErr
 		env = tools.Envelope{
 			Outcome: tools.OutcomeOK,
 			Summary: fmt.Sprintf("Rolled back release %s/%s to revision %d (store record failed: %s)", a.Namespace, a.Release, targetRev, storeErr),

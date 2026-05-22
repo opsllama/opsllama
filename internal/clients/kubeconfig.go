@@ -296,7 +296,7 @@ func buildClients(restCfg *rest.Config) (*KubeClients, error) {
 	if err != nil {
 		return nil, fmt.Errorf("kube: create dynamic client: %w", err)
 	}
-	return &KubeClients{Kube: kube, Metrics: metrics, Dynamic: dyn, RESTConfig: rest.CopyConfig(restCfg)}, nil
+	return &KubeClients{Kube: kube, Metrics: metrics, Dynamic: dyn, RESTConfig: rest.CopyConfig(&cfg)}, nil
 }
 
 func safeStr(s *string) string {
