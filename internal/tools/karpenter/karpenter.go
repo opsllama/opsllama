@@ -135,7 +135,7 @@ func (ListNodePoolsTool) Execute(ctx context.Context, _ any, deps tools.Deps) (t
 			results = append(results, nodePoolSummary{
 				Name:         item.GetName(),
 				ReadyStatus:  readyStatus,
-				ReadyMessage: readyMsg,
+				ReadyMessage: tools.ScrubRedact(readyMsg),
 				Requirements: reqs,
 				Limits:       lims,
 				Weight:       int64Field(spec, "weight"),
@@ -247,9 +247,9 @@ func (ListNodeClaimsTool) Execute(ctx context.Context, args any, deps tools.Deps
 				Phase:         strField(status, "phase"),
 				NodeName:      strField(status, "nodeName"),
 				LaunchStatus:  launchStatus,
-				LaunchMessage: launchMsg,
+				LaunchMessage: tools.ScrubRedact(launchMsg),
 				ReadyStatus:   readyStatus,
-				ReadyMessage:  readyMsg,
+				ReadyMessage:  tools.ScrubRedact(readyMsg),
 			})
 		}
 
