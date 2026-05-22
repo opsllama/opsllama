@@ -43,11 +43,11 @@ STEP 3: Run the appropriate playbook path:
 PATH A: GENERAL OVERVIEW / HEALTH CHECK
 1. Call k8s_cluster_overview to check the high-level aggregate health of nodes, workloads, pods, and warning events.
 2. If the overview shows EVERYTHING IS HEALTHY (0 unhealthy nodes, 0 degraded workloads, 0 unhealthy pods, 0 warning events):
-   - Immediately call final_report and summarize that the core Kubernetes resources (nodes, workloads, pods, and events) are healthy. (Note: do not declare the entire GitOps/EKS system completely healthy unless also explicitly checked). Do not run any other tools.
+   - Immediately call final_report and summarize that the core Kubernetes resources (nodes, workloads, pods, and events) are healthy. Explicitly state in the final report that resource constraints (quotas, pending PVCs, and endpoints) were NOT checked as part of this quick overview path. (Note: do not declare the entire GitOps/EKS system completely healthy unless also explicitly checked). Do not run any other tools.
 3. If the overview shows a few specific failures (e.g. 1 degraded workload or a couple of unhealthy pods):
    - If the count of unhealthy items is small, run the diagnostic playbook ONLY for those specific affected resources (e.g. call k8s_get_pod, k8s_get_pod_events, and k8s_get_pod_logs for the 1-2 unhealthy pods mentioned in the overview's unhealthy list). Do not run a full deep investigation for all healthy resources.
    - If the number of unhealthy/degraded items is large (e.g. > 10, meaning some might be omitted from the overview's 10-item lists), fall back to PATH C to run a comprehensive namespace audit or list the full set of resources.
-4. Call final_report to report the summary if diagnostics were performed in step 3.
+4. Call final_report to report the summary if diagnostics were performed in step 3. You must explicitly state in the final report that resource constraints (quotas, pending PVCs, and endpoints) were NOT checked as part of this quick overview path.
 
 ---
 

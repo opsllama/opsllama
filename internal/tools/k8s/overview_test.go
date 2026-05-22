@@ -645,3 +645,110 @@ func TestClusterOverview_ListsCapping(t *testing.T) {
 func int32Ptr(i int32) *int32 {
 	return &i
 }
+
+func TestClusterOverview_MaxItemsCapping(t *testing.T) {
+	// Create 3 nodes, 3 deployments, 3 statefulsets, 3 daemonsets, 3 pods, 3 warning events
+	kube := fake.NewSimpleClientset(
+		// Nodes
+		&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node-1"}, Status: corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}}}},
+		&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node-2"}, Status: corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}}}},
+		&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node-3"}, Status: corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}}}},
+
+		// Deployments
+		&appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "deploy-1", Namespace: "default"}, Spec: appsv1.DeploymentSpec{Replicas: int32Ptr(1)}, Status: appsv1.DeploymentStatus{ReadyReplicas: 1, UpdatedReplicas: 1}},
+		&appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "deploy-2", Namespace: "default"}, Spec: appsv1.DeploymentSpec{Replicas: int32Ptr(1)}, Status: appsv1.DeploymentStatus{ReadyReplicas: 1, UpdatedReplicas: 1}},
+		&appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "deploy-3", Namespace: "default"}, Spec: appsv1.DeploymentSpec{Replicas: int32Ptr(1)}, Status: appsv1.DeploymentStatus{ReadyReplicas: 1, UpdatedReplicas: 1}},
+
+		// StatefulSets
+		&appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: "ss-1", Namespace: "default"}, Spec: appsv1.StatefulSetSpec{Replicas: int32Ptr(1)}, Status: appsv1.StatefulSetStatus{ReadyReplicas: 1, UpdatedReplicas: 1}},
+		&appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: "ss-2", Namespace: "default"}, Spec: appsv1.StatefulSetSpec{Replicas: int32Ptr(1)}, Status: appsv1.StatefulSetStatus{ReadyReplicas: 1, UpdatedReplicas: 1}},
+		&appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: "ss-3", Namespace: "default"}, Spec: appsv1.StatefulSetSpec{Replicas: int32Ptr(1)}, Status: appsv1.StatefulSetStatus{ReadyReplicas: 1, UpdatedReplicas: 1}},
+
+		// DaemonSets
+		&appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Name: "ds-1", Namespace: "default"}, Status: appsv1.DaemonSetStatus{DesiredNumberScheduled: 1, NumberReady: 1, UpdatedNumberScheduled: 1}},
+		&appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Name: "ds-2", Namespace: "default"}, Status: appsv1.DaemonSetStatus{DesiredNumberScheduled: 1, NumberReady: 1, UpdatedNumberScheduled: 1}},
+		&appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Name: "ds-3", Namespace: "default"}, Status: appsv1.DaemonSetStatus{DesiredNumberScheduled: 1, NumberReady: 1, UpdatedNumberScheduled: 1}},
+
+		// Pods
+		&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "pod-1", Namespace: "default"}, Status: corev1.PodStatus{Phase: corev1.PodRunning}},
+		&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "pod-2", Namespace: "default"}, Status: corev1.PodStatus{Phase: corev1.PodRunning}},
+		&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "pod-3", Namespace: "default"}, Status: corev1.PodStatus{Phase: corev1.PodRunning}},
+
+		// Warning Events
+		&corev1.Event{ObjectMeta: metav1.ObjectMeta{Name: "event-1", Namespace: "default"}, Type: "Warning", Reason: "FailedScheduling", Message: "error 1"},
+		&corev1.Event{ObjectMeta: metav1.ObjectMeta{Name: "event-2", Namespace: "default"}, Type: "Warning", Reason: "FailedScheduling", Message: "error 2"},
+		&corev1.Event{ObjectMeta: metav1.ObjectMeta{Name: "event-3", Namespace: "default"}, Type: "Warning", Reason: "FailedScheduling", Message: "error 3"},
+	)
+
+	tool := k8stools.ClusterOverviewTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
+
+	deps := makeDeps(kube)
+	deps.Limits.MaxItems = 2 // Cap at 2 items per resource type
+
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.True(t, env.Truncated)
+	assert.Contains(t, env.Summary, " (truncated)")
+
+	var overview k8stools.ClusterOverview
+	err = json.Unmarshal(env.Data, &overview)
+	require.NoError(t, err)
+
+	// Verify that each resource count is capped at 2 and Truncated is true
+	assert.Equal(t, 2, overview.Nodes.TotalCount)
+	assert.True(t, overview.Nodes.Truncated)
+
+	assert.Equal(t, 2, overview.Workloads.Deployments.TotalCount)
+	assert.True(t, overview.Workloads.Deployments.Truncated)
+
+	assert.Equal(t, 2, overview.Workloads.StatefulSets.TotalCount)
+	assert.True(t, overview.Workloads.StatefulSets.Truncated)
+
+	assert.Equal(t, 2, overview.Workloads.DaemonSets.TotalCount)
+	assert.True(t, overview.Workloads.DaemonSets.Truncated)
+
+	assert.Equal(t, 2, overview.Pods.TotalCount)
+	assert.True(t, overview.Pods.Truncated)
+
+	assert.Equal(t, 2, overview.Events.WarningCount)
+	assert.True(t, overview.Events.Truncated)
+}
+
+func TestClusterOverview_MaxItemsCapping_Pagination(t *testing.T) {
+	kube := fake.NewSimpleClientset()
+
+	calls := 0
+	kube.PrependReactor("list", "pods", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		calls++
+		return true, &corev1.PodList{
+			ListMeta: metav1.ListMeta{Continue: "more-pods"},
+			Items: []corev1.Pod{
+				{ObjectMeta: metav1.ObjectMeta{Name: "pod-1", Namespace: "default"}, Status: corev1.PodStatus{Phase: corev1.PodRunning}},
+				{ObjectMeta: metav1.ObjectMeta{Name: "pod-2", Namespace: "default"}, Status: corev1.PodStatus{Phase: corev1.PodRunning}},
+			},
+		}, nil
+	})
+
+	tool := k8stools.ClusterOverviewTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
+
+	deps := makeDeps(kube)
+	deps.Limits.MaxItems = 1 // Cap at 1 item
+
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.True(t, env.Truncated)
+
+	var overview k8stools.ClusterOverview
+	err = json.Unmarshal(env.Data, &overview)
+	require.NoError(t, err)
+
+	// Since we capped at 1, total count should be 1
+	assert.Equal(t, 1, overview.Pods.TotalCount)
+	assert.True(t, overview.Pods.Truncated)
+	// And calls should be exactly 1, since errLimitReached broke early and prevented page 2 from being fetched!
+	assert.Equal(t, 1, calls)
+}

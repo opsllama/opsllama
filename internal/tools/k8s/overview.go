@@ -17,7 +17,9 @@ package k8s
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"strings"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -61,6 +63,8 @@ func (ClusterOverviewTool) Validate(raw json.RawMessage) (any, *tools.Envelope) 
 	return a, nil
 }
 
+var errLimitReached = fmt.Errorf("limit reached")
+
 // ClusterOverview holds high-level aggregated health data for the cluster or namespace.
 type ClusterOverview struct {
 	Namespace string            `json:"namespace,omitempty"`
@@ -76,6 +80,7 @@ type NodesOverview struct {
 	HealthyCount   int      `json:"healthy_count"`
 	UnhealthyCount int      `json:"unhealthy_count"`
 	UnhealthyNodes []string `json:"unhealthy_nodes,omitempty"`
+	Truncated      bool     `json:"truncated,omitempty"`
 }
 
 // WorkloadsOverview holds health aggregates for Deployments, StatefulSets, and DaemonSets.
@@ -91,6 +96,7 @@ type WorkloadHealth struct {
 	HealthyCount  int      `json:"healthy_count"`
 	DegradedCount int      `json:"degraded_count"`
 	DegradedList  []string `json:"degraded_list,omitempty"`
+	Truncated     bool     `json:"truncated,omitempty"`
 }
 
 // PodsOverview holds aggregates of pod status counts and lists of unhealthy pods.
@@ -103,11 +109,13 @@ type PodsOverview struct {
 	UnknownCount   int      `json:"unknown_count"`
 	UnhealthyCount int      `json:"unhealthy_count"`
 	UnhealthyList  []string `json:"unhealthy_list,omitempty"`
+	Truncated      bool     `json:"truncated,omitempty"`
 }
 
 // EventsOverview holds warning event aggregates.
 type EventsOverview struct {
-	WarningCount int `json:"warning_count"`
+	WarningCount int  `json:"warning_count"`
+	Truncated    bool `json:"truncated,omitempty"`
 }
 
 // Execute runs the tool and returns an envelope.
@@ -116,14 +124,28 @@ func (t ClusterOverviewTool) Execute(ctx context.Context, args any, deps tools.D
 	var overview ClusterOverview
 	overview.Namespace = a.Namespace
 
+	limit := deps.Limits.MaxItems
+	if limit <= 0 {
+		limit = 1000
+	}
+
 	// 1. Gather Nodes health
+	var nodesLimitReached bool
 	err := paginateList(
 		func(opts metav1.ListOptions) (*corev1.NodeList, error) {
+			if nodesLimitReached {
+				return nil, errLimitReached
+			}
 			return deps.Kube.CoreV1().Nodes().List(ctx, opts)
 		},
 		func(l *corev1.NodeList) string { return l.Continue },
 		func(l *corev1.NodeList) {
 			for i := range l.Items {
+				if overview.Nodes.TotalCount >= limit {
+					nodesLimitReached = true
+					overview.Nodes.Truncated = true
+					break
+				}
 				n := &l.Items[i]
 				overview.Nodes.TotalCount++
 
@@ -152,19 +174,28 @@ func (t ClusterOverviewTool) Execute(ctx context.Context, args any, deps tools.D
 			}
 		},
 	)
-	if err != nil {
+	if err != nil && !errors.Is(err, errLimitReached) {
 		return tools.TryMapKubeError(err)
 	}
 
 	// 2. Gather Workloads health
 	// 2.1 Deployments
+	var deplLimitReached bool
 	err = paginateList(
 		func(opts metav1.ListOptions) (*appsv1.DeploymentList, error) {
+			if deplLimitReached {
+				return nil, errLimitReached
+			}
 			return deps.Kube.AppsV1().Deployments(a.Namespace).List(ctx, opts)
 		},
 		func(l *appsv1.DeploymentList) string { return l.Continue },
 		func(l *appsv1.DeploymentList) {
 			for i := range l.Items {
+				if overview.Workloads.Deployments.TotalCount >= limit {
+					deplLimitReached = true
+					overview.Workloads.Deployments.Truncated = true
+					break
+				}
 				d := &l.Items[i]
 				overview.Workloads.Deployments.TotalCount++
 
@@ -183,18 +214,27 @@ func (t ClusterOverviewTool) Execute(ctx context.Context, args any, deps tools.D
 			}
 		},
 	)
-	if err != nil {
+	if err != nil && !errors.Is(err, errLimitReached) {
 		return tools.TryMapKubeError(err)
 	}
 
 	// 2.2 StatefulSets
+	var stsLimitReached bool
 	err = paginateList(
 		func(opts metav1.ListOptions) (*appsv1.StatefulSetList, error) {
+			if stsLimitReached {
+				return nil, errLimitReached
+			}
 			return deps.Kube.AppsV1().StatefulSets(a.Namespace).List(ctx, opts)
 		},
 		func(l *appsv1.StatefulSetList) string { return l.Continue },
 		func(l *appsv1.StatefulSetList) {
 			for i := range l.Items {
+				if overview.Workloads.StatefulSets.TotalCount >= limit {
+					stsLimitReached = true
+					overview.Workloads.StatefulSets.Truncated = true
+					break
+				}
 				s := &l.Items[i]
 				overview.Workloads.StatefulSets.TotalCount++
 
@@ -213,18 +253,27 @@ func (t ClusterOverviewTool) Execute(ctx context.Context, args any, deps tools.D
 			}
 		},
 	)
-	if err != nil {
+	if err != nil && !errors.Is(err, errLimitReached) {
 		return tools.TryMapKubeError(err)
 	}
 
 	// 2.3 DaemonSets
+	var dsLimitReached bool
 	err = paginateList(
 		func(opts metav1.ListOptions) (*appsv1.DaemonSetList, error) {
+			if dsLimitReached {
+				return nil, errLimitReached
+			}
 			return deps.Kube.AppsV1().DaemonSets(a.Namespace).List(ctx, opts)
 		},
 		func(l *appsv1.DaemonSetList) string { return l.Continue },
 		func(l *appsv1.DaemonSetList) {
 			for i := range l.Items {
+				if overview.Workloads.DaemonSets.TotalCount >= limit {
+					dsLimitReached = true
+					overview.Workloads.DaemonSets.Truncated = true
+					break
+				}
 				d := &l.Items[i]
 				overview.Workloads.DaemonSets.TotalCount++
 
@@ -243,18 +292,27 @@ func (t ClusterOverviewTool) Execute(ctx context.Context, args any, deps tools.D
 			}
 		},
 	)
-	if err != nil {
+	if err != nil && !errors.Is(err, errLimitReached) {
 		return tools.TryMapKubeError(err)
 	}
 
 	// 3. Gather Pods health
+	var podsLimitReached bool
 	err = paginateList(
 		func(opts metav1.ListOptions) (*corev1.PodList, error) {
+			if podsLimitReached {
+				return nil, errLimitReached
+			}
 			return deps.Kube.CoreV1().Pods(a.Namespace).List(ctx, opts)
 		},
 		func(l *corev1.PodList) string { return l.Continue },
 		func(l *corev1.PodList) {
 			for i := range l.Items {
+				if overview.Pods.TotalCount >= limit {
+					podsLimitReached = true
+					overview.Pods.Truncated = true
+					break
+				}
 				p := &l.Items[i]
 				overview.Pods.TotalCount++
 				switch p.Status.Phase {
@@ -279,24 +337,42 @@ func (t ClusterOverviewTool) Execute(ctx context.Context, args any, deps tools.D
 			}
 		},
 	)
-	if err != nil {
+	if err != nil && !errors.Is(err, errLimitReached) {
 		return tools.TryMapKubeError(err)
 	}
 
 	// 4. Gather Events count
+	var eventsLimitReached bool
 	err = paginateList(
 		func(opts metav1.ListOptions) (*corev1.EventList, error) {
+			if eventsLimitReached {
+				return nil, errLimitReached
+			}
 			opts.FieldSelector = "type=Warning"
 			return deps.Kube.CoreV1().Events(a.Namespace).List(ctx, opts)
 		},
 		func(l *corev1.EventList) string { return l.Continue },
 		func(l *corev1.EventList) {
-			overview.Events.WarningCount += len(l.Items)
+			for range l.Items {
+				if overview.Events.WarningCount >= limit {
+					eventsLimitReached = true
+					overview.Events.Truncated = true
+					break
+				}
+				overview.Events.WarningCount++
+			}
 		},
 	)
-	if err != nil {
+	if err != nil && !errors.Is(err, errLimitReached) {
 		return tools.TryMapKubeError(err)
 	}
+
+	isTruncated := overview.Nodes.Truncated ||
+		overview.Workloads.Deployments.Truncated ||
+		overview.Workloads.StatefulSets.Truncated ||
+		overview.Workloads.DaemonSets.Truncated ||
+		overview.Pods.Truncated ||
+		overview.Events.Truncated
 
 	sum := fmt.Sprintf("Cluster overview for namespace %q: %d node(s), %d workload(s), %d pod(s), %d warning event(s)",
 		coalesceNS(a.Namespace),
@@ -304,5 +380,13 @@ func (t ClusterOverviewTool) Execute(ctx context.Context, args any, deps tools.D
 		overview.Workloads.Deployments.TotalCount+overview.Workloads.StatefulSets.TotalCount+overview.Workloads.DaemonSets.TotalCount,
 		overview.Pods.TotalCount,
 		overview.Events.WarningCount)
-	return okEnvelope(overview, sum, deps.Limits.MaxToolBytes), nil
+
+	env := okEnvelope(overview, sum, deps.Limits.MaxToolBytes)
+	if isTruncated {
+		env.Truncated = true
+		if !strings.HasSuffix(env.Summary, " (truncated)") {
+			env.Summary += " (truncated)"
+		}
+	}
+	return env, nil
 }
