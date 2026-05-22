@@ -25,6 +25,7 @@ type StandardOptions struct {
 // RegisterStandard registers the baseline opsllama tool set on reg.
 func RegisterStandard(reg *tools.Registry, opts StandardOptions) {
 	reg.Register(preflight.Tool{})
+	reg.Register(k8stools.ClusterOverviewTool{})
 	reg.Register(k8stools.ListUnhealthyPodsTool{})
 	reg.Register(k8stools.ListRestartedPodsTool{})
 	reg.Register(k8stools.ListFailingWorkloadsTool{})
