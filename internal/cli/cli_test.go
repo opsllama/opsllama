@@ -70,7 +70,7 @@ func TestRootCmd_HasRequiredFlags(t *testing.T) {
 	expected := []string{
 		"model", "ollama-host", "enable-thinking",
 		"cluster", "region", "profile", "kubeconfig", "context", "namespace",
-		"enable-rollout-restart", "enable-rollout-undo", "enable-keda",
+		"enable-rollout-restart", "enable-rollout-undo", "enable-argocd", "enable-flux", "enable-keda",
 		"json", "audit-file", "log-format", "log-level", "log-file", "log-tool-bodies",
 		"otel-endpoint", "otel-insecure", "otel-protocol", "otel-headers", "otel-sample-ratio",
 		"max-iterations", "max-tool-calls", "max-repeated-calls", "max-duration",
