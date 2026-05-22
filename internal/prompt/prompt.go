@@ -53,7 +53,7 @@ PATH A: GENERAL OVERVIEW / HEALTH CHECK
 
 PATH B: SPECIFIC DIAGNOSTIC
 1. Focus your investigation on the specific resources/problems asked by the user.
-2. Rule out node pressure (k8s_list_nodes, k8s_describe_node) or resource constraints (k8s_get_resource_quotas, k8s_list_pending_pvcs, k8s_check_endpoints) ONLY if they are relevant to the target workload's failure.
+2. Rule out upstream node pressure or resource constraints by performing a minimal sanity check (e.g. check nodes/quotas) when diagnosing pod/workload failures to ensure upstream causes are not overlooked before deep-diving into target workload failures.
 3. Diagnose the target workload/pods in depth:
    - Call k8s_get_pod, k8s_get_pod_events, and k8s_get_pod_logs (optionally previous=true) for the affected pods.
    - Use k8s_get_pod_restart_evidence if the pod has restarted.

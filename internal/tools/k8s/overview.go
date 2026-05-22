@@ -26,6 +26,8 @@ import (
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
+const maxSampleNames = 10
+
 // ClusterOverviewArgs holds the arguments for the k8s_cluster_overview tool.
 type ClusterOverviewArgs struct {
 	Namespace string `json:"namespace"`
@@ -71,7 +73,7 @@ type ClusterOverview struct {
 // NodesOverview holds summary information about Kubernetes node counts and health.
 type NodesOverview struct {
 	TotalCount     int      `json:"total_count"`
-	ReadyCount     int      `json:"ready_count"`
+	HealthyCount   int      `json:"healthy_count"`
 	UnhealthyCount int      `json:"unhealthy_count"`
 	UnhealthyNodes []string `json:"unhealthy_nodes,omitempty"`
 }
@@ -124,22 +126,26 @@ func (t ClusterOverviewTool) Execute(ctx context.Context, args any, deps tools.D
 			for i := range l.Items {
 				n := &l.Items[i]
 				overview.Nodes.TotalCount++
-				_, ready := nodeConditions(n)
 
-				// Check for active failure or pressure conditions (e.g., DiskPressure, MemoryPressure, PIDPressure, NetworkUnavailable)
+				// Check node readiness and failure/pressure conditions without allocating slices
+				ready := false
 				hasFailureCondition := false
-				for _, cond := range n.Status.Conditions {
-					if cond.Type != corev1.NodeReady && cond.Status == corev1.ConditionTrue {
+				for j := range n.Status.Conditions {
+					c := &n.Status.Conditions[j]
+					if c.Type == corev1.NodeReady {
+						if c.Status == corev1.ConditionTrue {
+							ready = true
+						}
+					} else if c.Status == corev1.ConditionTrue {
 						hasFailureCondition = true
-						break
 					}
 				}
 
 				if ready && !hasFailureCondition {
-					overview.Nodes.ReadyCount++
+					overview.Nodes.HealthyCount++
 				} else {
 					overview.Nodes.UnhealthyCount++
-					if len(overview.Nodes.UnhealthyNodes) < 10 {
+					if len(overview.Nodes.UnhealthyNodes) < maxSampleNames {
 						overview.Nodes.UnhealthyNodes = append(overview.Nodes.UnhealthyNodes, n.Name)
 					}
 				}
@@ -170,7 +176,7 @@ func (t ClusterOverviewTool) Execute(ctx context.Context, args any, deps tools.D
 					overview.Workloads.Deployments.HealthyCount++
 				} else {
 					overview.Workloads.Deployments.DegradedCount++
-					if len(overview.Workloads.Deployments.DegradedList) < 10 {
+					if len(overview.Workloads.Deployments.DegradedList) < maxSampleNames {
 						overview.Workloads.Deployments.DegradedList = append(overview.Workloads.Deployments.DegradedList, fmt.Sprintf("%s/%s", d.Namespace, d.Name))
 					}
 				}
@@ -200,7 +206,7 @@ func (t ClusterOverviewTool) Execute(ctx context.Context, args any, deps tools.D
 					overview.Workloads.StatefulSets.HealthyCount++
 				} else {
 					overview.Workloads.StatefulSets.DegradedCount++
-					if len(overview.Workloads.StatefulSets.DegradedList) < 10 {
+					if len(overview.Workloads.StatefulSets.DegradedList) < maxSampleNames {
 						overview.Workloads.StatefulSets.DegradedList = append(overview.Workloads.StatefulSets.DegradedList, fmt.Sprintf("%s/%s", s.Namespace, s.Name))
 					}
 				}
@@ -230,7 +236,7 @@ func (t ClusterOverviewTool) Execute(ctx context.Context, args any, deps tools.D
 					overview.Workloads.DaemonSets.HealthyCount++
 				} else {
 					overview.Workloads.DaemonSets.DegradedCount++
-					if len(overview.Workloads.DaemonSets.DegradedList) < 10 {
+					if len(overview.Workloads.DaemonSets.DegradedList) < maxSampleNames {
 						overview.Workloads.DaemonSets.DegradedList = append(overview.Workloads.DaemonSets.DegradedList, fmt.Sprintf("%s/%s", d.Namespace, d.Name))
 					}
 				}
@@ -266,7 +272,7 @@ func (t ClusterOverviewTool) Execute(ctx context.Context, args any, deps tools.D
 
 				if podHealthSummary(p) != nil {
 					overview.Pods.UnhealthyCount++
-					if len(overview.Pods.UnhealthyList) < 10 {
+					if len(overview.Pods.UnhealthyList) < maxSampleNames {
 						overview.Pods.UnhealthyList = append(overview.Pods.UnhealthyList, fmt.Sprintf("%s/%s", p.Namespace, p.Name))
 					}
 				}

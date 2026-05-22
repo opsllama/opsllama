@@ -125,7 +125,7 @@ func TestClusterOverview_Healthy(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, 1, overview.Nodes.TotalCount)
-	assert.Equal(t, 1, overview.Nodes.ReadyCount)
+	assert.Equal(t, 1, overview.Nodes.HealthyCount)
 	assert.Equal(t, 0, overview.Nodes.UnhealthyCount)
 
 	assert.Equal(t, 1, overview.Workloads.Deployments.TotalCount)
