@@ -50,14 +50,18 @@ type alertRow struct {
 // ListAlertsTool implements tools.Tool for prometheus_list_alerts.
 type ListAlertsTool struct{}
 
+// Name returns the tool identifier.
 func (ListAlertsTool) Name() string { return "prometheus_list_alerts" }
 
+// Description returns a short summary for the model.
 func (ListAlertsTool) Description() string {
 	return "List active Prometheus alerts (firing and pending). Optionally filter by severity or state. Provides cross-service visibility into what is currently alerting. Requires --enable-prometheus."
 }
 
+// Schema returns the JSON Schema for the tool's arguments.
 func (ListAlertsTool) Schema() json.RawMessage { return json.RawMessage(schemaListAlerts) }
 
+// Validate parses and validates raw JSON arguments.
 func (ListAlertsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	a, env := unmarshalArgs[ListAlertsArgs](raw)
 	if env != nil {
@@ -71,6 +75,7 @@ func (ListAlertsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	return a, nil
 }
 
+// Execute runs the tool and returns an envelope.
 func (ListAlertsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	if deps.Prometheus == nil {
 		return notConfigured()
@@ -103,14 +108,14 @@ func (ListAlertsTool) Execute(ctx context.Context, args any, deps tools.Deps) (t
 		}
 
 		row := alertRow{
-			Name:      string(al.Labels["alertname"]),
-			State:     string(al.State),
-			Severity:  string(al.Labels["severity"]),
-			Namespace: string(al.Labels["namespace"]),
-			Summary:   string(al.Annotations["summary"]),
+			Name:        string(al.Labels["alertname"]),
+			State:       string(al.State),
+			Severity:    string(al.Labels["severity"]),
+			Namespace:   string(al.Labels["namespace"]),
+			Summary:     string(al.Annotations["summary"]),
 			Description: string(al.Annotations["description"]),
-			Labels:    lblMap,
-			Value:     al.Value,
+			Labels:      lblMap,
+			Value:       al.Value,
 		}
 		if !al.ActiveAt.IsZero() {
 			row.ActiveSince = al.ActiveAt.UTC().Format(time.RFC3339)
@@ -158,7 +163,7 @@ type ruleRow struct {
 	Type   string `json:"type"`
 	Name   string `json:"name"`
 	Query  string `json:"query"`
-	State  string `json:"state,omitempty"`  // alerting rules only
+	State  string `json:"state,omitempty"` // alerting rules only
 	Health string `json:"health,omitempty"`
 	Error  string `json:"error,omitempty"`
 }
@@ -166,14 +171,18 @@ type ruleRow struct {
 // ListRulesTool implements tools.Tool for prometheus_list_rules.
 type ListRulesTool struct{}
 
+// Name returns the tool identifier.
 func (ListRulesTool) Name() string { return "prometheus_list_rules" }
 
+// Description returns a short summary for the model.
 func (ListRulesTool) Description() string {
 	return "List alerting and recording rules currently loaded in Prometheus. Useful for understanding what is being monitored and discovering recording rule metric names. Requires --enable-prometheus."
 }
 
+// Schema returns the JSON Schema for the tool's arguments.
 func (ListRulesTool) Schema() json.RawMessage { return json.RawMessage(schemaListRules) }
 
+// Validate parses and validates raw JSON arguments.
 func (ListRulesTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	a, env := unmarshalArgs[ListRulesArgs](raw)
 	if env != nil {
@@ -187,6 +196,7 @@ func (ListRulesTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	return a, nil
 }
 
+// Execute runs the tool and returns an envelope.
 func (ListRulesTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	if deps.Prometheus == nil {
 		return notConfigured()

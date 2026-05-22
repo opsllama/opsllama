@@ -35,14 +35,18 @@ type ListMetricsArgs struct {
 // ListMetricsTool implements tools.Tool for prometheus_list_metrics.
 type ListMetricsTool struct{}
 
+// Name returns the tool identifier.
 func (ListMetricsTool) Name() string { return "prometheus_list_metrics" }
 
+// Description returns a short summary for the model.
 func (ListMetricsTool) Description() string {
 	return "Discover available Prometheus metric names with their type (counter/gauge/histogram/summary) and help text. Use this before writing PromQL to find the correct metric name. Requires --enable-prometheus."
 }
 
+// Schema returns the JSON Schema for the tool's arguments.
 func (ListMetricsTool) Schema() json.RawMessage { return json.RawMessage(schemaListMetrics) }
 
+// Validate parses and validates raw JSON arguments.
 func (ListMetricsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	a, env := unmarshalArgs[ListMetricsArgs](raw)
 	if env != nil {
@@ -52,6 +56,7 @@ func (ListMetricsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	return a, nil
 }
 
+// Execute runs the tool and returns an envelope.
 func (ListMetricsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	if deps.Prometheus == nil {
 		return notConfigured()
@@ -128,14 +133,18 @@ type GetLabelNamesArgs struct {
 // GetLabelNamesTool implements tools.Tool for prometheus_get_label_names.
 type GetLabelNamesTool struct{}
 
+// Name returns the tool identifier.
 func (GetLabelNamesTool) Name() string { return "prometheus_get_label_names" }
 
+// Description returns a short summary for the model.
 func (GetLabelNamesTool) Description() string {
 	return "Discover which label names are attached to a metric (e.g. namespace, pod, status_code). Use this after prometheus_list_metrics to learn the correct label names before building a PromQL filter. Requires --enable-prometheus."
 }
 
+// Schema returns the JSON Schema for the tool's arguments.
 func (GetLabelNamesTool) Schema() json.RawMessage { return json.RawMessage(schemaGetLabelNames) }
 
+// Validate parses and validates raw JSON arguments.
 func (GetLabelNamesTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	a, env := unmarshalArgs[GetLabelNamesArgs](raw)
 	if env != nil {
@@ -147,6 +156,7 @@ func (GetLabelNamesTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	return a, nil
 }
 
+// Execute runs the tool and returns an envelope.
 func (GetLabelNamesTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	if deps.Prometheus == nil {
 		return notConfigured()
@@ -204,14 +214,18 @@ type GetLabelValuesArgs struct {
 // GetLabelValuesTool implements tools.Tool for prometheus_get_label_values.
 type GetLabelValuesTool struct{}
 
+// Name returns the tool identifier.
 func (GetLabelValuesTool) Name() string { return "prometheus_get_label_values" }
 
+// Description returns a short summary for the model.
 func (GetLabelValuesTool) Description() string {
 	return "Fetch the actual values a label takes on a given metric (e.g. which namespaces or pods exist). Use this to ensure your PromQL filter uses correct label values. Requires --enable-prometheus."
 }
 
+// Schema returns the JSON Schema for the tool's arguments.
 func (GetLabelValuesTool) Schema() json.RawMessage { return json.RawMessage(schemaGetLabelValues) }
 
+// Validate parses and validates raw JSON arguments.
 func (GetLabelValuesTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	a, env := unmarshalArgs[GetLabelValuesArgs](raw)
 	if env != nil {
@@ -227,6 +241,7 @@ func (GetLabelValuesTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	return a, nil
 }
 
+// Execute runs the tool and returns an envelope.
 func (GetLabelValuesTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	if deps.Prometheus == nil {
 		return notConfigured()

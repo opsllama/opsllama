@@ -607,9 +607,9 @@ func TestAllTools_NotConfiguredReturnsError(t *testing.T) {
 
 // newFixedPromServer returns an httptest.Server that always writes the given
 // HTTP status code and body for /api/v1/query, plus a real prometheusv1.API.
-func newFixedPromServer(t *testing.T, path string, statusCode int, body []byte) prometheusv1.API {
+func newFixedPromServer(t *testing.T, _ string, statusCode int, body []byte) prometheusv1.API {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(statusCode)
 		_, _ = w.Write(body)
@@ -690,7 +690,7 @@ func TestQuery_ErrExecution(t *testing.T) {
 
 func TestQuery_NetworkError(t *testing.T) {
 	// Closed server → raw net error (not *prometheusv1.Error) → generic Prometheus error envelope.
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {}))
 	srv.Close() // close immediately so the client gets a connection refused
 
 	pc, err := promapi.NewClient(promapi.Config{Address: srv.URL})
@@ -876,7 +876,6 @@ func TestQuery_ScalarResult(t *testing.T) {
 	assert.Contains(t, result.Summary, "scalar")
 	assert.Contains(t, string(result.Data), "42")
 }
-
 
 func TestQuery_VectorWithInternalLabels(t *testing.T) {
 	// A metric with only __ labels → labelSetToMap returns nil (all filtered out).

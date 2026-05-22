@@ -47,14 +47,18 @@ type QueryArgs struct {
 // QueryTool implements tools.Tool for prometheus_query.
 type QueryTool struct{}
 
+// Name returns the tool identifier.
 func (QueryTool) Name() string { return "prometheus_query" }
 
+// Description returns a short summary for the model.
 func (QueryTool) Description() string {
 	return "Execute a PromQL instant query against Prometheus and return the result. Use prometheus_list_metrics and prometheus_get_label_names first to discover correct metric names and labels. Requires --enable-prometheus."
 }
 
+// Schema returns the JSON Schema for the tool's arguments.
 func (QueryTool) Schema() json.RawMessage { return json.RawMessage(schemaQuery) }
 
+// Validate parses and validates raw JSON arguments.
 func (QueryTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	a, env := unmarshalArgs[QueryArgs](raw)
 	if env != nil {
@@ -78,6 +82,7 @@ func (QueryTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	return a, nil
 }
 
+// Execute runs the tool and returns an envelope.
 func (QueryTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	if deps.Prometheus == nil {
 		return notConfigured()
@@ -132,14 +137,18 @@ type QueryRangeArgs struct {
 // QueryRangeTool implements tools.Tool for prometheus_query_range.
 type QueryRangeTool struct{}
 
+// Name returns the tool identifier.
 func (QueryRangeTool) Name() string { return "prometheus_query_range" }
 
+// Description returns a short summary for the model.
 func (QueryRangeTool) Description() string {
 	return "Execute a PromQL range query against Prometheus and return time-series results. Range is capped at 1 hour; step must be >= 30s. Use for trend analysis and rate queries over time. Requires --enable-prometheus."
 }
 
+// Schema returns the JSON Schema for the tool's arguments.
 func (QueryRangeTool) Schema() json.RawMessage { return json.RawMessage(schemaQueryRange) }
 
+// Validate parses and validates raw JSON arguments.
 func (QueryRangeTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	a, env := unmarshalArgs[QueryRangeArgs](raw)
 	if env != nil {
@@ -184,6 +193,7 @@ func (QueryRangeTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	return a, nil
 }
 
+// Execute runs the tool and returns an envelope.
 func (QueryRangeTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	if deps.Prometheus == nil {
 		return notConfigured()

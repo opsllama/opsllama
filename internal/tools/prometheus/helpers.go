@@ -69,9 +69,9 @@ func mapPrometheusError(err error) (tools.Envelope, error) {
 				detail = pErr.Msg
 			}
 			return tools.Envelope{
-				Outcome: tools.OutcomeError,
-				Summary: "invalid query or bad input: " + detail,
-				Error:   pErr.Error(),
+				Outcome:   tools.OutcomeError,
+				Summary:   "invalid query or bad input: " + detail,
+				Error:     pErr.Error(),
 				Retryable: true,
 			}, nil
 		case prometheusv1.ErrTimeout:
@@ -92,31 +92,31 @@ func mapPrometheusError(err error) (tools.Envelope, error) {
 			// 4xx — check for auth errors.
 			if strings.Contains(pErr.Msg, "401") || strings.Contains(pErr.Msg, "403") {
 				return tools.Envelope{
-					Outcome: tools.OutcomeBlocked,
-					Summary: "access denied",
-					Error:   pErr.Error(),
+					Outcome:   tools.OutcomeBlocked,
+					Summary:   "access denied",
+					Error:     pErr.Error(),
 					Retryable: false,
 				}, nil
 			}
 			return tools.Envelope{
-				Outcome: tools.OutcomeError,
-				Summary: "Prometheus client error: " + pErr.Msg,
-				Error:   pErr.Error(),
+				Outcome:   tools.OutcomeError,
+				Summary:   "Prometheus client error: " + pErr.Msg,
+				Error:     pErr.Error(),
 				Retryable: false,
 			}, nil
 		default:
 			return tools.Envelope{
-				Outcome: tools.OutcomeError,
-				Summary: "Prometheus error",
-				Error:   pErr.Error(),
+				Outcome:   tools.OutcomeError,
+				Summary:   "Prometheus error",
+				Error:     pErr.Error(),
 				Retryable: false,
 			}, nil
 		}
 	}
 	return tools.Envelope{
-		Outcome: tools.OutcomeError,
-		Summary: "Prometheus error",
-		Error:   err.Error(),
+		Outcome:   tools.OutcomeError,
+		Summary:   "Prometheus error",
+		Error:     err.Error(),
 		Retryable: false,
 	}, nil
 }
@@ -156,13 +156,13 @@ func validateLabelName(label string) *tools.Envelope {
 	return nil
 }
 
-// clampLimit returns limit clamped to [1, cap], defaulting to def when limit <= 0.
-func clampLimit(limit, def, cap int) int {
+// clampLimit returns limit clamped to [1, maxCap], defaulting to def when limit <= 0.
+func clampLimit(limit, def, maxCap int) int {
 	if limit <= 0 {
 		return def
 	}
-	if limit > cap {
-		return cap
+	if limit > maxCap {
+		return maxCap
 	}
 	return limit
 }

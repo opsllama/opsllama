@@ -10,8 +10,8 @@ import (
 	k8stools "github.com/devops-thiago/opsllama/internal/tools/k8s"
 	karpentertools "github.com/devops-thiago/opsllama/internal/tools/karpenter"
 	kedatools "github.com/devops-thiago/opsllama/internal/tools/keda"
-	prometheustools "github.com/devops-thiago/opsllama/internal/tools/prometheus"
 	"github.com/devops-thiago/opsllama/internal/tools/preflight"
+	prometheustools "github.com/devops-thiago/opsllama/internal/tools/prometheus"
 )
 
 // StandardOptions gates optional tool families registered with RegisterStandard.
