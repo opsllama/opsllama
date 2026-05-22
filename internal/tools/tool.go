@@ -64,8 +64,9 @@ type Deps struct {
 	// Dynamic is used by CRD-based tools (gitops, etc.). May be nil in tests that don't need it.
 	Dynamic dynamic.Interface
 
-	// RESTConfig is the raw Kubernetes REST config, used by tools that need
-	// direct REST access (e.g. Helm action package). May be nil in tests.
+	// RESTConfig is a copy of the Kubernetes REST config used to build clients
+	// (may include transport wrappers), used by tools that need direct REST
+	// access (e.g. Helm action package). May be nil in tests.
 	RESTConfig *rest.Config
 
 	// AWS is non-nil only for EKS-backed runs.

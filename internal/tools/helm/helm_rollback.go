@@ -295,13 +295,20 @@ func applyManifest(ctx context.Context, mapper apimeta.RESTMapper, deps tools.De
 			return fmt.Errorf("resolve GVR for %s: %w", gvk.Kind, err)
 		}
 
-		// Reject objects whose metadata.namespace differs from the requested
-		// namespace. Allowing a manifest to target an arbitrary namespace would
-		// silently mutate resources outside the operator's intended scope, which
-		// is a security-boundary violation.
-		if objNS := obj.GetNamespace(); objNS != "" && objNS != namespace {
-			return fmt.Errorf("%s %q targets namespace %q but rollback was requested for %q; cross-namespace rollback is not permitted",
-				gvk.Kind, obj.GetName(), objNS, namespace)
+		if mapping.Scope.Name() == apimeta.RESTScopeNameRoot {
+			if objNS := obj.GetNamespace(); objNS != "" {
+				return fmt.Errorf("%s %q is cluster-scoped but targets namespace %q; cluster-scoped resources must not set namespace",
+					gvk.Kind, obj.GetName(), objNS)
+			}
+		} else {
+			// Reject objects whose metadata.namespace differs from the requested
+			// namespace. Allowing a manifest to target an arbitrary namespace would
+			// silently mutate resources outside the operator's intended scope, which
+			// is a security-boundary violation.
+			if objNS := obj.GetNamespace(); objNS != "" && objNS != namespace {
+				return fmt.Errorf("%s %q targets namespace %q but rollback was requested for %q; cross-namespace rollback is not permitted",
+					gvk.Kind, obj.GetName(), objNS, namespace)
+			}
 		}
 
 		ns := obj.GetNamespace()
@@ -404,7 +411,7 @@ func emitHelmAudit(ctx context.Context, deps tools.Deps, namespace, release stri
 	}
 	errStr := ""
 	if err != nil {
-		errStr = err.Error()
+		errStr = tools.ScrubRedact(err.Error())
 	}
 	ph := ""
 	if deps.RunID != "" {

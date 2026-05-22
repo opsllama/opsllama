@@ -794,6 +794,53 @@ func TestHelmRollbackExecute_WithCircuitBreaker(t *testing.T) {
 	assert.Equal(t, tools.OutcomeOK, result.Outcome)
 }
 
+func TestHelmRollbackExecute_ClusterScopedResourceWithNamespace(t *testing.T) {
+	// A cluster-scoped resource that explicitly defines a namespace must be rejected.
+	const clusterRoleWithNamespaceManifest = `
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: test-role
+  namespace: default
+rules: []
+`
+	store := newMemStore()
+	require.NoError(t, seedReleaseWithManifest(store, "default", "app", clusterRoleWithNamespaceManifest))
+	useStoreAndMapper(t, store, mapperFnWith(clusterRoleMapping()))
+
+	deps := makeHelmDeps(nil)
+	deps.Dynamic = newAcceptAllDynamic()
+	args, _ := helmtools.RollbackTool{}.Validate(json.RawMessage(`{"namespace":"default","release":"app"}`))
+
+	result, err := helmtools.RollbackTool{}.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, result.Outcome)
+	assert.Contains(t, result.Error, "cluster-scoped but targets namespace")
+}
+
+func TestHelmRollbackExecute_AuditScrubbedError(t *testing.T) {
+	// An audit event error string must be scrubbed using tools.ScrubRedact to
+	// avoid leaking credentials/tokens.
+	secretErr := fmt.Errorf("api failure with password=mySecretPassword")
+	helmtools.SetHelmStoreFn(func(_ tools.Deps, _ string) (*helmstorage.Storage, error) {
+		return nil, secretErr
+	})
+	t.Cleanup(helmtools.ResetHelmStoreFn)
+
+	auditSink := &testutil.CaptureAudit{}
+	deps := makeHelmDeps(auditSink)
+	args, _ := helmtools.RollbackTool{}.Validate(json.RawMessage(`{"namespace":"default","release":"app"}`))
+
+	_, err := helmtools.RollbackTool{}.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+
+	require.Len(t, auditSink.Events, 1)
+	ev := auditSink.Events[0]
+	assert.Equal(t, string(tools.OutcomeError), ev.Outcome)
+	assert.NotContains(t, ev.Error, "mySecretPassword")
+	assert.Contains(t, ev.Error, "[REDACTED]")
+}
+
 // staticRESTMapper is a minimal RESTMapper that knows about one resource
 // for testing the apply path.
 type staticRESTMapper struct {

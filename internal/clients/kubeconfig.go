@@ -52,7 +52,7 @@ type KubeClients struct {
 	Kube       kubernetes.Interface
 	Metrics    metricsclient.Interface
 	Dynamic    dynamic.Interface
-	RESTConfig *rest.Config // retained for tools that need raw REST access (e.g. Helm)
+	RESTConfig *rest.Config // a copy of the config used to build clients (may include transport wrappers), retained for tools that need direct REST access (e.g. Helm)
 }
 
 // NewKubeClientsFromEKS builds Kubernetes clients from an EKS DescribeCluster
