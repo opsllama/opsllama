@@ -24,6 +24,7 @@ import (
 
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
@@ -62,6 +63,11 @@ type Deps struct {
 	Metrics metricsv1beta1.Interface
 	// Dynamic is used by CRD-based tools (gitops, etc.). May be nil in tests that don't need it.
 	Dynamic dynamic.Interface
+
+	// RESTConfig is a copy of the Kubernetes REST config used to build clients
+	// (may include transport wrappers), used by tools that need direct REST
+	// access (e.g. Helm action package). May be nil in tests.
+	RESTConfig *rest.Config
 
 	// AWS is non-nil only for EKS-backed runs.
 	AWS *clients.AWSClients

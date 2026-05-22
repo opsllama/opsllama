@@ -48,6 +48,7 @@ type Config struct {
 
 	EnableRolloutRestart bool
 	EnableRolloutUndo    bool
+	EnableHelmRollback   bool
 	EnableArgoCD         bool
 	EnableFlux           bool
 	EnableKEDA           bool
@@ -84,6 +85,7 @@ func Load(v *viper.Viper) (*Config, error) {
 
 		EnableRolloutRestart: v.GetBool("enable-rollout-restart"),
 		EnableRolloutUndo:    v.GetBool("enable-rollout-undo"),
+		EnableHelmRollback:   v.GetBool("enable-helm-rollback"),
 		EnableArgoCD:         v.GetBool("enable-argocd"),
 		EnableFlux:           v.GetBool("enable-flux"),
 		EnableKEDA:           v.GetBool("enable-keda"),
@@ -178,6 +180,7 @@ func SetDefaults(v *viper.Viper) {
 	v.SetDefault("namespace", "")
 	v.SetDefault("enable-rollout-restart", false)
 	v.SetDefault("enable-rollout-undo", false)
+	v.SetDefault("enable-helm-rollback", false)
 	v.SetDefault("enable-argocd", false)
 	v.SetDefault("enable-flux", false)
 	v.SetDefault("enable-keda", false)

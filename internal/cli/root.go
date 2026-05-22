@@ -101,6 +101,7 @@ func registerFlags(root *cobra.Command) {
 
 	f.Bool("enable-rollout-restart", false, "Enable the k8s_rollout_restart and k8s_watch_rollout_status tools (off by default)")
 	f.Bool("enable-rollout-undo", false, "Enable the k8s_rollout_undo tool (off by default)")
+	f.Bool("enable-helm-rollback", false, "Enable the helm_rollback tool (off by default)")
 	f.Bool("enable-argocd", false, "Enable argo_list_apps and argo_get_app tools (off by default)")
 	f.Bool("enable-flux", false, "Enable flux_list_kustomizations and flux_list_helmreleases tools (off by default)")
 	f.Bool("enable-keda", false, "Enable keda_list_scaledobjects, keda_list_scaledjobs, and keda_get_scaledobject tools (off by default)")
@@ -229,6 +230,7 @@ func buildToolRegistry(cfg *config.Config, logger *slog.Logger) *tools.Registry 
 	registry.RegisterStandard(reg, registry.StandardOptions{
 		EnableRolloutRestart: cfg.EnableRolloutRestart,
 		EnableRolloutUndo:    cfg.EnableRolloutUndo,
+		EnableHelmRollback:   cfg.EnableHelmRollback,
 		EnableArgoCD:         cfg.EnableArgoCD,
 		EnableFlux:           cfg.EnableFlux,
 		EnableKEDA:           cfg.EnableKEDA,
@@ -239,6 +241,9 @@ func buildToolRegistry(cfg *config.Config, logger *slog.Logger) *tools.Registry 
 	}
 	if cfg.EnableRolloutUndo {
 		logger.Info("rollout-undo capability enabled")
+	}
+	if cfg.EnableHelmRollback {
+		logger.Info("helm-rollback capability enabled")
 	}
 	if cfg.EnableArgoCD {
 		logger.Info("argocd capability enabled")
@@ -265,10 +270,11 @@ func buildDeps(
 	breakers := guard.NewBreakers()
 	state := &tools.ToolState{}
 	return tools.Deps{
-		Kube:    kubeClients.Kube,
-		Metrics: kubeClients.Metrics,
-		Dynamic: kubeClients.Dynamic,
-		AWS:     awsClients,
+		Kube:       kubeClients.Kube,
+		Metrics:    kubeClients.Metrics,
+		Dynamic:    kubeClients.Dynamic,
+		RESTConfig: kubeClients.RESTConfig,
+		AWS:        awsClients,
 		Target: tools.Target{
 			Cluster:   cfg.Cluster,
 			Region:    cfg.Region,
