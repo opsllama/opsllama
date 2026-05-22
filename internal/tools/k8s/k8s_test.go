@@ -308,55 +308,51 @@ func TestListFailingWorkloads_AllHealthy(t *testing.T) {
 	assert.Contains(t, env.Summary, "0 failing")
 }
 
-func TestListFailingWorkloads_FailingDeployment(t *testing.T) {
-	kube := fake.NewSimpleClientset(
-		makeFailingDeployment("bad-deploy", "default", 3, 1),
-		makeFailingDeployment("ok-deploy", "default", 2, 2),
-	)
-	tool := k8stools.ListFailingWorkloadsTool{}
-	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
-	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "1 failing")
-
-	var result []map[string]any
-	require.NoError(t, json.Unmarshal(env.Data, &result))
-	require.Len(t, result, 1)
-	assert.Equal(t, "Deployment", result[0]["kind"])
-	assert.Equal(t, "bad-deploy", result[0]["name"])
-}
-
-func TestListFailingWorkloads_FailingStatefulSet(t *testing.T) {
-	kube := fake.NewSimpleClientset(
-		makeFailingStatefulSet("bad-ss", "default", 3, 0),
-	)
-	tool := k8stools.ListFailingWorkloadsTool{}
-	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
-	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
-	require.NoError(t, err)
-	assert.Contains(t, env.Summary, "1 failing")
-
-	var result []map[string]any
-	require.NoError(t, json.Unmarshal(env.Data, &result))
-	assert.Equal(t, "StatefulSet", result[0]["kind"])
-	assert.Equal(t, "bad-ss", result[0]["name"])
-}
-
-func TestListFailingWorkloads_FailingDaemonSet(t *testing.T) {
-	kube := fake.NewSimpleClientset(
-		makeFailingDaemonSet("bad-ds", "default", 5, 3),
-	)
-	tool := k8stools.ListFailingWorkloadsTool{}
-	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
-	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
-	require.NoError(t, err)
-	assert.Contains(t, env.Summary, "1 failing")
-
-	var result []map[string]any
-	require.NoError(t, json.Unmarshal(env.Data, &result))
-	assert.Equal(t, "DaemonSet", result[0]["kind"])
-	assert.Equal(t, "bad-ds", result[0]["name"])
+func TestListFailingWorkloads_FailingKinds(t *testing.T) {
+	tests := []struct {
+		name     string
+		fixtures []runtime.Object
+		kind     string
+		wkName   string
+	}{
+		{
+			name: "Deployment",
+			fixtures: []runtime.Object{
+				makeFailingDeployment("bad-deploy", "default", 3, 1),
+				makeFailingDeployment("ok-deploy", "default", 2, 2),
+			},
+			kind:   "Deployment",
+			wkName: "bad-deploy",
+		},
+		{
+			name:     "StatefulSet",
+			fixtures: []runtime.Object{makeFailingStatefulSet("bad-ss", "default", 3, 0)},
+			kind:     "StatefulSet",
+			wkName:   "bad-ss",
+		},
+		{
+			name:     "DaemonSet",
+			fixtures: []runtime.Object{makeFailingDaemonSet("bad-ds", "default", 5, 3)},
+			kind:     "DaemonSet",
+			wkName:   "bad-ds",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			kube := fake.NewSimpleClientset(tc.fixtures...)
+			tool := k8stools.ListFailingWorkloadsTool{}
+			args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
+			env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+			require.NoError(t, err)
+			assert.Equal(t, tools.OutcomeOK, env.Outcome)
+			assert.Contains(t, env.Summary, "1 failing")
+			var result []map[string]any
+			require.NoError(t, json.Unmarshal(env.Data, &result))
+			require.Len(t, result, 1)
+			assert.Equal(t, tc.kind, result[0]["kind"])
+			assert.Equal(t, tc.wkName, result[0]["name"])
+		})
+	}
 }
 
 func TestListFailingWorkloads_AllNamespaces(t *testing.T) {
