@@ -154,11 +154,18 @@ func (RollbackTool) Execute(ctx context.Context, args any, deps tools.Deps) (too
 
 		rollbackErr = applyManifest(ctx, mapper, deps.Dynamic, a.Namespace, manifest)
 		if rollbackErr != nil {
-			var execErr error
-			env, execErr = tools.TryMapKubeError(rollbackErr)
-			if execErr != nil {
+			// Context errors propagate to the agent loop unchanged.
+			if errors.Is(rollbackErr, context.Canceled) || errors.Is(rollbackErr, context.DeadlineExceeded) {
 				env = tools.Envelope{Outcome: tools.OutcomeError}
-				return tools.Envelope{}, execErr
+				return tools.Envelope{}, rollbackErr
+			}
+			// Only real Kubernetes API StatusErrors are classified via TryMapKubeError.
+			// Non-API failures (YAML decode, GVR lookup, etc.) carry their own message.
+			var statusErr *k8serrors.StatusError
+			if errors.As(rollbackErr, &statusErr) {
+				env, _ = tools.TryMapKubeError(rollbackErr) // ctx error already handled above
+			} else {
+				env = tools.Envelope{Outcome: tools.OutcomeError, Summary: rollbackErr.Error(), Error: rollbackErr.Error()}
 			}
 			return env, nil
 		}
