@@ -32,6 +32,7 @@ import (
 
 	"go.opentelemetry.io/otel/trace"
 
+	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -46,6 +47,10 @@ import (
 	"github.com/devops-thiago/opsllama/internal/audit"
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
+
+// errNoSuchRevision is returned by findTargetManifest when the requested
+// revision number does not exist in the release history.
+var errNoSuchRevision = errors.New("no such revision")
 
 // RollbackArgs holds the arguments for the helm_rollback tool.
 type RollbackArgs struct {
@@ -72,7 +77,7 @@ func (RollbackTool) Schema() json.RawMessage {
 		"additionalProperties":false,
 		"properties":{
 			"namespace":{"type":"string","minLength":1,"maxLength":63,"pattern":"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"},
-			"release":{"type":"string","minLength":1,"maxLength":253},
+			"release":{"type":"string","minLength":1,"maxLength":253,"pattern":"^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"},
 			"revision":{"type":"integer","minimum":0,"description":"Target revision number; 0 (default) means the previous revision"}
 		},
 		"required":["namespace","release"]
@@ -152,6 +157,7 @@ func (RollbackTool) Execute(ctx context.Context, args any, deps tools.Deps) (too
 			var execErr error
 			env, execErr = tools.TryMapKubeError(rollbackErr)
 			if execErr != nil {
+				env = tools.Envelope{Outcome: tools.OutcomeError}
 				return tools.Envelope{}, execErr
 			}
 			return env, nil
@@ -175,16 +181,8 @@ func (RollbackTool) Execute(ctx context.Context, args any, deps tools.Deps) (too
 }
 
 // helmStoreFn builds a Helm storage backed by Kubernetes secrets.
-// Overridden in tests to inject an in-memory store.
+// Overridden in tests via export_test.go.
 var helmStoreFn = defaultHelmStore
-
-// SetHelmStoreFn overrides the Helm store factory. Tests only.
-func SetHelmStoreFn(fn func(tools.Deps, string) (*helmstorage.Storage, error)) {
-	helmStoreFn = fn
-}
-
-// ResetHelmStoreFn restores the default Helm store factory. Tests only.
-func ResetHelmStoreFn() { helmStoreFn = defaultHelmStore }
 
 func defaultHelmStore(deps tools.Deps, namespace string) (*helmstorage.Storage, error) {
 	if deps.Kube == nil {
@@ -195,16 +193,8 @@ func defaultHelmStore(deps tools.Deps, namespace string) (*helmstorage.Storage, 
 }
 
 // buildRESTMapper creates a REST mapper from the configured REST config.
-// Overridden in tests to return a fake mapper.
+// Overridden in tests via export_test.go.
 var buildRESTMapper = defaultBuildRESTMapper
-
-// SetBuildRESTMapperFn overrides the REST mapper factory. Tests only.
-func SetBuildRESTMapperFn(fn func(tools.Deps) (apimeta.RESTMapper, error)) {
-	buildRESTMapper = fn
-}
-
-// ResetBuildRESTMapperFn restores the default REST mapper factory. Tests only.
-func ResetBuildRESTMapperFn() { buildRESTMapper = defaultBuildRESTMapper }
 
 func defaultBuildRESTMapper(deps tools.Deps) (apimeta.RESTMapper, error) {
 	if deps.RESTConfig == nil {
@@ -241,7 +231,7 @@ func findTargetManifest(store *helmstorage.Storage, name string, revision int) (
 			return targetRev, rel.Manifest, nil
 		}
 	}
-	return 0, "", fmt.Errorf("release has no %d version", targetRev)
+	return 0, "", fmt.Errorf("revision %d: %w", targetRev, errNoSuchRevision)
 }
 
 // applyManifest server-side-applies each resource in the YAML multi-document
@@ -266,6 +256,9 @@ func applyManifest(ctx context.Context, mapper apimeta.RESTMapper, dyn dynamic.I
 		gvk := obj.GroupVersionKind()
 		if gvk.Kind == "" {
 			continue
+		}
+		if obj.GetName() == "" {
+			return fmt.Errorf("%s resource has no metadata.name; generateName is not supported", gvk.Kind)
 		}
 
 		mapping, err := mapper.RESTMapping(gvk.GroupKind(), gvk.Version)
@@ -312,6 +305,9 @@ func recordRollback(store *helmstorage.Storage, name string, targetRev int) erro
 	if err != nil {
 		return err
 	}
+	if current.Info == nil {
+		current.Info = &helmrelease.Info{}
+	}
 	newRel := &helmrelease.Release{
 		Name:      prev.Name,
 		Namespace: prev.Namespace,
@@ -336,19 +332,17 @@ func recordRollback(store *helmstorage.Storage, name string, targetRev int) erro
 }
 
 func mapHelmError(err error, namespace, release string) tools.Envelope {
-	msg := err.Error()
-	lower := strings.ToLower(msg)
-	// "release: not found" or "release has no N version" (no prior revision)
-	if strings.Contains(lower, "not found") || strings.HasPrefix(lower, "release has no") {
+	// Type-based checks are preferred over string matching.
+	if errors.Is(err, helmdriver.ErrReleaseNotFound) || errors.Is(err, helmdriver.ErrNoDeployedReleases) || errors.Is(err, errNoSuchRevision) {
 		return tools.Envelope{
 			Outcome: tools.OutcomeNotFound,
-			Summary: fmt.Sprintf("release %s/%s: %s", namespace, release, msg),
+			Summary: fmt.Sprintf("release %s/%s: %s", namespace, release, err.Error()),
 		}
 	}
-	if strings.Contains(lower, "forbidden") || strings.Contains(lower, "unauthorized") {
-		return tools.Envelope{Outcome: tools.OutcomeBlocked, Summary: msg, Error: msg}
+	if k8serrors.IsForbidden(err) || k8serrors.IsUnauthorized(err) {
+		return tools.Envelope{Outcome: tools.OutcomeBlocked, Summary: err.Error(), Error: err.Error()}
 	}
-	return tools.Envelope{Outcome: tools.OutcomeError, Summary: msg, Error: msg}
+	return tools.Envelope{Outcome: tools.OutcomeError, Summary: err.Error(), Error: err.Error()}
 }
 
 func emitHelmAudit(ctx context.Context, deps tools.Deps, namespace, release string, outcome tools.Outcome, err error) {
