@@ -108,4 +108,14 @@ const (
 	schemaOptionalNamespaceOnly = `{"type":"object","additionalProperties":false,"properties":{"namespace":` + schemaPropNamespaceOptional + `},"required":[]}`
 
 	schemaCheckEndpoints = `{"type":"object","additionalProperties":false,"properties":{"namespace":` + schemaPropNamespaceOptional + `,"service":{"type":"string","maxLength":63,"pattern":"^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$","description":"Service name. If provided, returns full endpoint detail for that service only. Omit or leave empty to list all services with zero ready endpoints."}},"required":[]}`
+
+	schemaListFailingWorkloads = `{
+		"type":"object",
+		"additionalProperties":false,
+		"properties":{
+			"namespace":{"type":"string","description":"Kubernetes namespace; empty = all namespaces","maxLength":63,"pattern":"^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$"},
+			"limit":{"type":"integer","description":"Max number of workloads to return (default 50)","minimum":1,"maximum":500}
+		},
+		"required":[]
+	}`
 )

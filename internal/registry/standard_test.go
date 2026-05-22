@@ -17,6 +17,7 @@ func TestRegisterStandard_BaselineTools(t *testing.T) {
 		"target_preflight",
 		"k8s_list_unhealthy_pods",
 		"k8s_list_restarted_pods",
+		"k8s_list_failing_workloads",
 		"k8s_get_workload_status",
 		"k8s_get_pod",
 		"k8s_get_pod_events",

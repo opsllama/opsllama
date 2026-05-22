@@ -178,3 +178,183 @@ func formatOptionalTime(t time.Time) string {
 	}
 	return t.UTC().Format(time.RFC3339)
 }
+
+// ListFailingWorkloadsArgs holds the arguments for the k8s_list_failing_workloads tool.
+type ListFailingWorkloadsArgs struct {
+	Namespace string `json:"namespace"`
+	Limit     int    `json:"limit,omitempty"`
+}
+
+type failingWorkload struct {
+	Kind                string              `json:"kind"`
+	Namespace           string              `json:"namespace"`
+	Name                string              `json:"name"`
+	DesiredReplicas     int32               `json:"desired_replicas"`
+	ReadyReplicas       int32               `json:"ready_replicas"`
+	UpdatedReplicas     int32               `json:"updated_replicas,omitempty"`
+	UnhealthyConditions int                 `json:"unhealthy_conditions"`
+	Conditions          []workloadCondition `json:"conditions,omitempty"`
+}
+
+// ListFailingWorkloadsTool implements tools.Tool for k8s_list_failing_workloads.
+type ListFailingWorkloadsTool struct{}
+
+// Name returns the tool identifier.
+func (ListFailingWorkloadsTool) Name() string { return "k8s_list_failing_workloads" }
+
+// Description returns a short summary for the model.
+func (ListFailingWorkloadsTool) Description() string {
+	return "List Deployments, StatefulSets, and DaemonSets that are not at desired replica count or carry a failed condition."
+}
+
+// Schema returns the JSON Schema for the tool's arguments.
+func (ListFailingWorkloadsTool) Schema() json.RawMessage {
+	return json.RawMessage(schemaListFailingWorkloads)
+}
+
+// Validate parses and validates raw JSON arguments.
+func (ListFailingWorkloadsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
+	a, env := unmarshalArgs[ListFailingWorkloadsArgs](raw)
+	if env != nil {
+		return nil, env
+	}
+	if env := validateOptionalNamespaceAndLimit(a.Namespace, &a.Limit, 50, 500); env != nil {
+		return nil, env
+	}
+	return a, nil
+}
+
+// Execute runs the tool and returns an envelope.
+func (ListFailingWorkloadsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
+	a := args.(ListFailingWorkloadsArgs)
+	failing, err := collectFailingWorkloads(ctx, deps, a.Namespace, a.Limit)
+	if err != nil {
+		return tools.TryMapKubeError(err)
+	}
+	data, truncated := tools.TruncateForModel(failing, deps.Limits.MaxToolBytes)
+	sum := fmt.Sprintf("%d failing workload(s) in namespace %q", len(failing), coalesceNS(a.Namespace))
+	if truncated {
+		sum += " (output truncated)"
+	}
+	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
+}
+
+const workloadPageSize = 500
+
+// paginateAndCollect pages through workload items using server-side pagination,
+// applies extract to each item, and appends truthy results to result until limit is reached.
+// list returns the raw items slice and the continue token for the next page.
+func paginateAndCollect[T any](
+	ctx context.Context,
+	result *[]failingWorkload,
+	limit int,
+	list func(context.Context, metav1.ListOptions) ([]T, string, error),
+	extract func(*T) (failingWorkload, bool),
+) error {
+	if len(*result) >= limit {
+		return nil
+	}
+	opts := metav1.ListOptions{Limit: workloadPageSize}
+	for {
+		items, cont, err := list(ctx, opts)
+		if err != nil {
+			return err
+		}
+		for i := range items {
+			fw, ok := extract(&items[i])
+			if !ok {
+				continue
+			}
+			*result = append(*result, fw)
+			if len(*result) >= limit {
+				return nil
+			}
+		}
+		if cont == "" {
+			break
+		}
+		opts.Continue = cont
+	}
+	return nil
+}
+
+// toFailingWorkload builds a failingWorkload from common fields and returns false
+// (healthy) when ready >= desired and no conditions are unhealthy.
+func toFailingWorkload(kind, ns, name string, desired, ready, updated int32, conds []workloadCondition) (failingWorkload, bool) {
+	unhealthy := countUnhealthyConditions(conds)
+	if ready >= desired && unhealthy == 0 {
+		return failingWorkload{}, false
+	}
+	return failingWorkload{
+		Kind:                kind,
+		Namespace:           ns,
+		Name:                name,
+		DesiredReplicas:     desired,
+		ReadyReplicas:       ready,
+		UpdatedReplicas:     updated,
+		UnhealthyConditions: unhealthy,
+		Conditions:          conds,
+	}, true
+}
+
+// collectFailingWorkloads lists Deployments, StatefulSets, and DaemonSets that are
+// not at desired replica count or carry an unhealthy condition.
+func collectFailingWorkloads(ctx context.Context, deps tools.Deps, ns string, limit int) ([]failingWorkload, error) {
+	var result []failingWorkload
+
+	if err := paginateAndCollect(ctx, &result, limit,
+		func(ctx context.Context, opts metav1.ListOptions) ([]appsv1.Deployment, string, error) {
+			page, err := deps.Kube.AppsV1().Deployments(ns).List(ctx, opts)
+			if err != nil {
+				return nil, "", err
+			}
+			return page.Items, page.Continue, nil
+		},
+		func(d *appsv1.Deployment) (failingWorkload, bool) {
+			conds := collectConditions(d.Status.Conditions, func(c appsv1.DeploymentCondition) workloadCondition {
+				return mapCondition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime.Time)
+			})
+			return toFailingWorkload("Deployment", d.Namespace, d.Name, derefInt32(d.Spec.Replicas), d.Status.ReadyReplicas, d.Status.UpdatedReplicas, conds)
+		},
+	); err != nil {
+		return nil, err
+	}
+
+	if err := paginateAndCollect(ctx, &result, limit,
+		func(ctx context.Context, opts metav1.ListOptions) ([]appsv1.StatefulSet, string, error) {
+			page, err := deps.Kube.AppsV1().StatefulSets(ns).List(ctx, opts)
+			if err != nil {
+				return nil, "", err
+			}
+			return page.Items, page.Continue, nil
+		},
+		func(s *appsv1.StatefulSet) (failingWorkload, bool) {
+			conds := collectConditions(s.Status.Conditions, func(c appsv1.StatefulSetCondition) workloadCondition {
+				return mapCondition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime.Time)
+			})
+			return toFailingWorkload("StatefulSet", s.Namespace, s.Name, derefInt32(s.Spec.Replicas), s.Status.ReadyReplicas, s.Status.UpdatedReplicas, conds)
+		},
+	); err != nil {
+		return nil, err
+	}
+
+	if err := paginateAndCollect(ctx, &result, limit,
+		func(ctx context.Context, opts metav1.ListOptions) ([]appsv1.DaemonSet, string, error) {
+			page, err := deps.Kube.AppsV1().DaemonSets(ns).List(ctx, opts)
+			if err != nil {
+				return nil, "", err
+			}
+			return page.Items, page.Continue, nil
+		},
+		func(d *appsv1.DaemonSet) (failingWorkload, bool) {
+			conds := collectConditions(d.Status.Conditions, func(c appsv1.DaemonSetCondition) workloadCondition {
+				return mapCondition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime.Time)
+			})
+			return toFailingWorkload("DaemonSet", d.Namespace, d.Name, d.Status.DesiredNumberScheduled, d.Status.NumberReady, d.Status.UpdatedNumberScheduled, conds)
+		},
+	); err != nil {
+		return nil, err
+	}
+
+	return result, nil
+}
