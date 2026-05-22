@@ -184,7 +184,10 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 	}()
 
 	reg := buildToolRegistry(cfg, logger)
-	deps := buildDeps(cfg, runID, kubeClients, awsClients, auditWriter, tel, logger)
+	deps, err := buildDeps(cfg, runID, kubeClients, awsClients, auditWriter, tel)
+	if err != nil {
+		return err
+	}
 
 	runCfg := agentpkg.RunConfig{
 		Task:           task,
@@ -263,7 +266,7 @@ func buildToolRegistry(cfg *config.Config, logger *slog.Logger) *tools.Registry 
 		logger.Info("karpenter capability enabled")
 	}
 	if cfg.EnablePrometheus {
-		logger.Info("prometheus capability enabled", "url", cfg.PrometheusURL)
+		logger.Info("prometheus capability enabled", "url", tools.ScrubRedact(cfg.PrometheusURL))
 	}
 	return reg
 }
@@ -272,8 +275,7 @@ func buildDeps(
 	cfg *config.Config, runID string,
 	kubeClients *clients.KubeClients, awsClients *clients.AWSClients,
 	auditWriter audit.Emitter, tel telemetry.Providers,
-	logger *slog.Logger,
-) tools.Deps {
+) (tools.Deps, error) {
 	breakers := guard.NewBreakers()
 	state := &tools.ToolState{}
 
@@ -281,12 +283,9 @@ func buildDeps(
 	if cfg.EnablePrometheus && cfg.PrometheusURL != "" {
 		pc, err := promapi.NewClient(promapi.Config{Address: cfg.PrometheusURL})
 		if err != nil {
-			// URL validation failed — log and continue without Prometheus.
-			// The tools will surface the notConfigured envelope at call time.
-			logger.Warn("prometheus: failed to build client; tools will report not-configured", "error", err)
-		} else {
-			promAPI = prometheusv1.NewAPI(pc)
+			return tools.Deps{}, fmt.Errorf("prometheus: failed to build client: %w", err)
 		}
+		promAPI = prometheusv1.NewAPI(pc)
 	}
 
 	return tools.Deps{
@@ -315,5 +314,5 @@ func buildDeps(
 		Tracer:     tel.Tracer,
 		Meter:      tel.Meter,
 		Logger:     tel.Logger.With("run_id", runID),
-	}
+	}, nil
 }

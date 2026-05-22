@@ -17,6 +17,7 @@ package prometheus
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -102,6 +103,22 @@ func (QueryTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.
 
 	val, warnings, err := deps.Prometheus.Query(qctx, a.Query, deps.Clock.Now())
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+			return tools.Envelope{
+				Outcome:   tools.OutcomeError,
+				Summary:   "Prometheus query timed out",
+				Error:     err.Error(),
+				Retryable: true,
+			}, nil
+		}
+		if errors.Is(err, context.Canceled) && ctx.Err() == nil {
+			return tools.Envelope{
+				Outcome:   tools.OutcomeError,
+				Summary:   "Prometheus query canceled",
+				Error:     err.Error(),
+				Retryable: true,
+			}, nil
+		}
 		return mapPrometheusError(err)
 	}
 
@@ -219,6 +236,22 @@ func (QueryRangeTool) Execute(ctx context.Context, args any, deps tools.Deps) (t
 		Step:  step,
 	})
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+			return tools.Envelope{
+				Outcome:   tools.OutcomeError,
+				Summary:   "Prometheus query timed out",
+				Error:     err.Error(),
+				Retryable: true,
+			}, nil
+		}
+		if errors.Is(err, context.Canceled) && ctx.Err() == nil {
+			return tools.Envelope{
+				Outcome:   tools.OutcomeError,
+				Summary:   "Prometheus query canceled",
+				Error:     err.Error(),
+				Retryable: true,
+			}, nil
+		}
 		return mapPrometheusError(err)
 	}
 

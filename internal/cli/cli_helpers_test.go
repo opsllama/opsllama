@@ -257,7 +257,8 @@ func TestBuildDeps_ReturnsPopulatedDeps(t *testing.T) {
 	tel := telemetry.Setup(context.Background(), telemetry.Config{ServiceName: "test"})
 	defer tel.Shutdown(context.Background())
 
-	deps := buildDeps(cfg, "run-abc", kc, nil, audit.Nop{}, tel, slog.Default())
+	deps, err := buildDeps(cfg, "run-abc", kc, nil, audit.Nop{}, tel)
+	require.NoError(t, err)
 
 	assert.Equal(t, "test-cluster", deps.Target.Cluster)
 	assert.Equal(t, "default", deps.Target.Namespace)

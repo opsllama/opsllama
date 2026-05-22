@@ -607,9 +607,10 @@ func TestAllTools_NotConfiguredReturnsError(t *testing.T) {
 
 // newFixedPromServer returns an httptest.Server that always writes the given
 // HTTP status code and body for /api/v1/query, plus a real prometheusv1.API.
-func newFixedPromServer(t *testing.T, _ string, statusCode int, body []byte) prometheusv1.API {
+func newFixedPromServer(t *testing.T, expectedPath string, statusCode int, body []byte) prometheusv1.API {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, expectedPath, r.URL.Path)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(statusCode)
 		_, _ = w.Write(body)

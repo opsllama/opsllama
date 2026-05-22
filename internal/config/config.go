@@ -16,6 +16,7 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
@@ -169,8 +170,17 @@ func (c *Config) validate() error {
 	default:
 		errs = append(errs, fmt.Sprintf("log-format must be json or text; got %q", c.LogFormat))
 	}
-	if c.EnablePrometheus && strings.TrimSpace(c.PrometheusURL) == "" {
-		errs = append(errs, "--prometheus-url is required when --enable-prometheus is set")
+	if c.EnablePrometheus {
+		if strings.TrimSpace(c.PrometheusURL) == "" {
+			errs = append(errs, "--prometheus-url is required when --enable-prometheus is set")
+		} else {
+			u, err := url.Parse(c.PrometheusURL)
+			if err != nil {
+				errs = append(errs, fmt.Sprintf("invalid --prometheus-url: %s", err))
+			} else if u.Scheme != "http" && u.Scheme != "https" {
+				errs = append(errs, fmt.Sprintf("--prometheus-url must use http or https scheme (got %q)", u.Scheme))
+			}
+		}
 	}
 	if len(errs) > 0 {
 		return fmt.Errorf("config: %s", strings.Join(errs, "; "))

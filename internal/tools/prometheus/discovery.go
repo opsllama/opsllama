@@ -106,11 +106,12 @@ func (ListMetricsTool) Execute(ctx context.Context, args any, deps tools.Deps) (
 		truncated = true
 	}
 
-	data, _ := tools.TruncateForModel(rows, deps.Limits.MaxToolBytes)
+	data, dataTrunc := tools.TruncateForModel(rows, deps.Limits.MaxToolBytes)
 	sumText := fmt.Sprintf("%d metric(s) found", len(rows))
 	if filter != "" {
 		sumText += fmt.Sprintf(" matching %q", a.Filter)
 	}
+	truncated = truncated || dataTrunc
 	if truncated {
 		sumText += fmt.Sprintf(" (limited to %d; use filter or increase limit)", a.Limit)
 	}
@@ -150,8 +151,8 @@ func (GetLabelNamesTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	if env != nil {
 		return nil, env
 	}
-	if len(a.Metric) > 256 {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "metric exceeds 256 chars"}
+	if env := validateMetricName(a.Metric); env != nil {
+		return nil, env
 	}
 	return a, nil
 }
@@ -234,8 +235,8 @@ func (GetLabelValuesTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	if env := validateLabelName(a.Label); env != nil {
 		return nil, env
 	}
-	if len(a.Metric) > 256 {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "metric exceeds 256 chars"}
+	if env := validateMetricName(a.Metric); env != nil {
+		return nil, env
 	}
 	a.Limit = clampLimit(a.Limit, 200, maxLimitCap)
 	return a, nil

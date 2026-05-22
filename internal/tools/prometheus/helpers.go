@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -199,3 +200,26 @@ func parseDuration(field, s string) (time.Duration, *tools.Envelope) {
 // window is provided by the caller. 1 hour covers recent scrapes without being
 // so wide that it returns stale series from decommissioned services.
 const lookbackWindow = time.Hour
+
+var metricNameRegex = regexp.MustCompile(`^[a-zA-Z_:][a-zA-Z0-9_:]*$`)
+
+// validateMetricName checks that a metric name is non-empty, within length
+// limits, and matches the standard Prometheus metric-name regex.
+func validateMetricName(metric string) *tools.Envelope {
+	if metric == "" {
+		return nil
+	}
+	if len(metric) > 256 {
+		return &tools.Envelope{
+			Outcome: tools.OutcomeInvalidArgs,
+			Summary: "metric exceeds 256 chars",
+		}
+	}
+	if !metricNameRegex.MatchString(metric) {
+		return &tools.Envelope{
+			Outcome: tools.OutcomeInvalidArgs,
+			Summary: "metric name must be a valid Prometheus metric name matching ^[a-zA-Z_:][a-zA-Z0-9_:]*$",
+		}
+	}
+	return nil
+}

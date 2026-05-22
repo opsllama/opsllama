@@ -92,35 +92,9 @@ func (ListAlertsTool) Execute(ctx context.Context, args any, deps tools.Deps) (t
 
 	rows := make([]alertRow, 0, len(res.Alerts))
 	for _, al := range res.Alerts {
-		state := strings.ToLower(string(al.State))
-		severity := strings.ToLower(string(al.Labels["severity"]))
-
-		if stateFilter != "" && state != stateFilter {
-			continue
+		if matchesFilter(al, stateFilter, severityFilter) {
+			rows = append(rows, mapAlertToRow(al))
 		}
-		if severityFilter != "" && severity != severityFilter {
-			continue
-		}
-
-		lblMap := make(map[string]string, len(al.Labels))
-		for k, v := range al.Labels {
-			lblMap[string(k)] = string(v)
-		}
-
-		row := alertRow{
-			Name:        string(al.Labels["alertname"]),
-			State:       string(al.State),
-			Severity:    string(al.Labels["severity"]),
-			Namespace:   string(al.Labels["namespace"]),
-			Summary:     string(al.Annotations["summary"]),
-			Description: string(al.Annotations["description"]),
-			Labels:      lblMap,
-			Value:       al.Value,
-		}
-		if !al.ActiveAt.IsZero() {
-			row.ActiveSince = al.ActiveAt.UTC().Format(time.RFC3339)
-		}
-		rows = append(rows, row)
 	}
 
 	data, truncated := tools.TruncateForModel(rows, deps.Limits.MaxToolBytes)
@@ -147,6 +121,41 @@ func (ListAlertsTool) Execute(ctx context.Context, args any, deps tools.Deps) (t
 		Data:      data,
 		Truncated: truncated,
 	}, nil
+}
+
+func matchesFilter(al prometheusv1.Alert, stateFilter, severityFilter string) bool {
+	state := strings.ToLower(string(al.State))
+	severity := strings.ToLower(string(al.Labels["severity"]))
+
+	if stateFilter != "" && state != stateFilter {
+		return false
+	}
+	if severityFilter != "" && severity != severityFilter {
+		return false
+	}
+	return true
+}
+
+func mapAlertToRow(al prometheusv1.Alert) alertRow {
+	lblMap := make(map[string]string, len(al.Labels))
+	for k, v := range al.Labels {
+		lblMap[string(k)] = string(v)
+	}
+
+	row := alertRow{
+		Name:        string(al.Labels["alertname"]),
+		State:       string(al.State),
+		Severity:    string(al.Labels["severity"]),
+		Namespace:   string(al.Labels["namespace"]),
+		Summary:     string(al.Annotations["summary"]),
+		Description: string(al.Annotations["description"]),
+		Labels:      lblMap,
+		Value:       al.Value,
+	}
+	if !al.ActiveAt.IsZero() {
+		row.ActiveSince = al.ActiveAt.UTC().Format(time.RFC3339)
+	}
+	return row
 }
 
 // ─── prometheus_list_rules ───────────────────────────────────────────────────
@@ -214,38 +223,8 @@ func (ListRulesTool) Execute(ctx context.Context, args any, deps tools.Deps) (to
 	rows := make([]ruleRow, 0)
 	for _, group := range res.Groups {
 		for _, rule := range group.Rules {
-			switch r := rule.(type) {
-			case prometheusv1.AlertingRule:
-				if typeFilter == "recording" {
-					continue
-				}
-				if nameFilter != "" && !strings.Contains(strings.ToLower(r.Name), nameFilter) {
-					continue
-				}
-				rows = append(rows, ruleRow{
-					Group:  group.Name,
-					Type:   "alerting",
-					Name:   r.Name,
-					Query:  r.Query,
-					State:  r.State,
-					Health: string(r.Health),
-					Error:  r.LastError,
-				})
-			case prometheusv1.RecordingRule:
-				if typeFilter == "alerting" {
-					continue
-				}
-				if nameFilter != "" && !strings.Contains(strings.ToLower(r.Name), nameFilter) {
-					continue
-				}
-				rows = append(rows, ruleRow{
-					Group:  group.Name,
-					Type:   "recording",
-					Name:   r.Name,
-					Query:  r.Query,
-					Health: string(r.Health),
-					Error:  r.LastError,
-				})
+			if row, ok := mapRuleToRow(group.Name, rule, typeFilter, nameFilter); ok {
+				rows = append(rows, row)
 			}
 		}
 	}
@@ -265,4 +244,42 @@ func (ListRulesTool) Execute(ctx context.Context, args any, deps tools.Deps) (to
 		Data:      data,
 		Truncated: truncated,
 	}, nil
+}
+
+func mapRuleToRow(groupName string, rule any, typeFilter, nameFilter string) (ruleRow, bool) {
+	switch r := rule.(type) {
+	case prometheusv1.AlertingRule:
+		if typeFilter == "recording" {
+			return ruleRow{}, false
+		}
+		if nameFilter != "" && !strings.Contains(strings.ToLower(r.Name), nameFilter) {
+			return ruleRow{}, false
+		}
+		return ruleRow{
+			Group:  groupName,
+			Type:   "alerting",
+			Name:   r.Name,
+			Query:  r.Query,
+			State:  r.State,
+			Health: string(r.Health),
+			Error:  r.LastError,
+		}, true
+	case prometheusv1.RecordingRule:
+		if typeFilter == "alerting" {
+			return ruleRow{}, false
+		}
+		if nameFilter != "" && !strings.Contains(strings.ToLower(r.Name), nameFilter) {
+			return ruleRow{}, false
+		}
+		return ruleRow{
+			Group:  groupName,
+			Type:   "recording",
+			Name:   r.Name,
+			Query:  r.Query,
+			Health: string(r.Health),
+			Error:  r.LastError,
+		}, true
+	default:
+		return ruleRow{}, false
+	}
 }
