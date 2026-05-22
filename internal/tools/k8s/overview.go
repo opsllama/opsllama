@@ -44,7 +44,7 @@ func (ClusterOverviewTool) Description() string {
 
 // Schema returns the JSON Schema for the tool's arguments.
 func (ClusterOverviewTool) Schema() json.RawMessage {
-	return json.RawMessage(schemaClusterOverview)
+	return json.RawMessage(schemaOptionalNamespaceOnly)
 }
 
 // Validate parses and validates raw JSON arguments.
@@ -291,15 +291,11 @@ func (t ClusterOverviewTool) Execute(ctx context.Context, args any, deps tools.D
 		eventsOpts.Continue = eventsPage.Continue
 	}
 
-	data, truncated := tools.TruncateForModel(overview, deps.Limits.MaxToolBytes)
 	sum := fmt.Sprintf("Cluster overview for namespace %q: %d node(s), %d workload(s), %d pod(s), %d warning event(s)",
 		coalesceNS(a.Namespace),
 		overview.Nodes.TotalCount,
 		overview.Workloads.Deployments.TotalCount+overview.Workloads.StatefulSets.TotalCount+overview.Workloads.DaemonSets.TotalCount,
 		overview.Pods.TotalCount,
 		overview.Events.WarningCount)
-	if truncated {
-		sum += " (truncated)"
-	}
-	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
+	return okEnvelope(overview, sum, deps.Limits.MaxToolBytes), nil
 }

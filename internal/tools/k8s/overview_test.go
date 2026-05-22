@@ -511,77 +511,31 @@ func TestClusterOverview_Pagination(t *testing.T) {
 }
 
 func TestClusterOverview_Errors(t *testing.T) {
-	t.Run("nodes_error", func(t *testing.T) {
-		kube := fake.NewSimpleClientset()
-		kube.PrependReactor("list", "nodes", func(_ k8stesting.Action) (bool, runtime.Object, error) {
-			return true, nil, errors.New("list nodes failed")
-		})
-		tool := k8stools.ClusterOverviewTool{}
-		args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
-		env, err := tool.Execute(context.Background(), args, makeDeps(kube))
-		require.NoError(t, err)
-		assert.Equal(t, tools.OutcomeError, env.Outcome)
-	})
+	tests := []struct {
+		name     string
+		resource string
+	}{
+		{"nodes_error", "nodes"},
+		{"deployments_error", "deployments"},
+		{"statefulsets_error", "statefulsets"},
+		{"daemonsets_error", "daemonsets"},
+		{"pods_error", "pods"},
+		{"events_error", "events"},
+	}
 
-	t.Run("deployments_error", func(t *testing.T) {
-		kube := fake.NewSimpleClientset()
-		kube.PrependReactor("list", "deployments", func(_ k8stesting.Action) (bool, runtime.Object, error) {
-			return true, nil, errors.New("list deployments failed")
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			kube := fake.NewSimpleClientset()
+			kube.PrependReactor("list", tc.resource, func(_ k8stesting.Action) (bool, runtime.Object, error) {
+				return true, nil, errors.New("list " + tc.resource + " failed")
+			})
+			tool := k8stools.ClusterOverviewTool{}
+			args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
+			env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+			require.NoError(t, err)
+			assert.Equal(t, tools.OutcomeError, env.Outcome)
 		})
-		tool := k8stools.ClusterOverviewTool{}
-		args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
-		env, err := tool.Execute(context.Background(), args, makeDeps(kube))
-		require.NoError(t, err)
-		assert.Equal(t, tools.OutcomeError, env.Outcome)
-	})
-
-	t.Run("statefulsets_error", func(t *testing.T) {
-		kube := fake.NewSimpleClientset()
-		kube.PrependReactor("list", "statefulsets", func(_ k8stesting.Action) (bool, runtime.Object, error) {
-			return true, nil, errors.New("list statefulsets failed")
-		})
-		tool := k8stools.ClusterOverviewTool{}
-		args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
-		env, err := tool.Execute(context.Background(), args, makeDeps(kube))
-		require.NoError(t, err)
-		assert.Equal(t, tools.OutcomeError, env.Outcome)
-	})
-
-	t.Run("daemonsets_error", func(t *testing.T) {
-		kube := fake.NewSimpleClientset()
-		kube.PrependReactor("list", "daemonsets", func(_ k8stesting.Action) (bool, runtime.Object, error) {
-			return true, nil, errors.New("list daemonsets failed")
-		})
-		tool := k8stools.ClusterOverviewTool{}
-		args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
-		env, err := tool.Execute(context.Background(), args, makeDeps(kube))
-		require.NoError(t, err)
-		assert.Equal(t, tools.OutcomeError, env.Outcome)
-	})
-
-	t.Run("pods_error", func(t *testing.T) {
-		kube := fake.NewSimpleClientset()
-		kube.PrependReactor("list", "pods", func(_ k8stesting.Action) (bool, runtime.Object, error) {
-			return true, nil, errors.New("list pods failed")
-		})
-		tool := k8stools.ClusterOverviewTool{}
-		args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
-		env, err := tool.Execute(context.Background(), args, makeDeps(kube))
-		require.NoError(t, err)
-		assert.Equal(t, tools.OutcomeError, env.Outcome)
-	})
-
-	t.Run("events_error", func(t *testing.T) {
-		kube := fake.NewSimpleClientset()
-		kube.PrependReactor("list", "events", func(_ k8stesting.Action) (bool, runtime.Object, error) {
-			return true, nil, errors.New("list events failed")
-		})
-		tool := k8stools.ClusterOverviewTool{}
-		args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
-		env, err := tool.Execute(context.Background(), args, makeDeps(kube))
-		require.NoError(t, err)
-		assert.Equal(t, tools.OutcomeError, env.Outcome)
-	})
+	}
 }
 
 func TestClusterOverview_Truncation(t *testing.T) {
