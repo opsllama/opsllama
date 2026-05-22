@@ -223,3 +223,27 @@ func validateMetricName(metric string) *tools.Envelope {
 	}
 	return nil
 }
+
+// handleContextError intercepts context timeouts or cancellations when the parent context
+// is not yet canceled, returning a retryable outcome envelope.
+func handleContextError(ctx context.Context, err error) (tools.Envelope, bool) {
+	if ctx.Err() == nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return tools.Envelope{
+				Outcome:   tools.OutcomeError,
+				Summary:   "Prometheus query timed out",
+				Error:     err.Error(),
+				Retryable: true,
+			}, true
+		}
+		if errors.Is(err, context.Canceled) {
+			return tools.Envelope{
+				Outcome:   tools.OutcomeError,
+				Summary:   "Prometheus query canceled",
+				Error:     err.Error(),
+				Retryable: true,
+			}, true
+		}
+	}
+	return tools.Envelope{}, false
+}

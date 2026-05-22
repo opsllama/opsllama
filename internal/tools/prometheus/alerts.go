@@ -247,39 +247,43 @@ func (ListRulesTool) Execute(ctx context.Context, args any, deps tools.Deps) (to
 }
 
 func mapRuleToRow(groupName string, rule any, typeFilter, nameFilter string) (ruleRow, bool) {
+	var rName, rQuery, rType, rState, rHealth, rError string
+
 	switch r := rule.(type) {
 	case prometheusv1.AlertingRule:
 		if typeFilter == "recording" {
 			return ruleRow{}, false
 		}
-		if nameFilter != "" && !strings.Contains(strings.ToLower(r.Name), nameFilter) {
-			return ruleRow{}, false
-		}
-		return ruleRow{
-			Group:  groupName,
-			Type:   "alerting",
-			Name:   r.Name,
-			Query:  r.Query,
-			State:  r.State,
-			Health: string(r.Health),
-			Error:  r.LastError,
-		}, true
+		rName = r.Name
+		rQuery = r.Query
+		rType = "alerting"
+		rState = r.State
+		rHealth = string(r.Health)
+		rError = r.LastError
 	case prometheusv1.RecordingRule:
 		if typeFilter == "alerting" {
 			return ruleRow{}, false
 		}
-		if nameFilter != "" && !strings.Contains(strings.ToLower(r.Name), nameFilter) {
-			return ruleRow{}, false
-		}
-		return ruleRow{
-			Group:  groupName,
-			Type:   "recording",
-			Name:   r.Name,
-			Query:  r.Query,
-			Health: string(r.Health),
-			Error:  r.LastError,
-		}, true
+		rName = r.Name
+		rQuery = r.Query
+		rType = "recording"
+		rHealth = string(r.Health)
+		rError = r.LastError
 	default:
 		return ruleRow{}, false
 	}
+
+	if nameFilter != "" && !strings.Contains(strings.ToLower(rName), nameFilter) {
+		return ruleRow{}, false
+	}
+
+	return ruleRow{
+		Group:  groupName,
+		Type:   rType,
+		Name:   rName,
+		Query:  rQuery,
+		State:  rState,
+		Health: rHealth,
+		Error:  rError,
+	}, true
 }

@@ -171,3 +171,61 @@ func TestSetDefaults_RegistersAllBudgetFields(t *testing.T) {
 	assert.NotZero(t, v.GetInt("max-tool-bytes"))
 	assert.NotZero(t, v.GetInt("max-context-tokens"))
 }
+
+func TestLoad_InvalidRepeatedCalls(t *testing.T) {
+	v := newViper()
+	v.Set("max-repeated-calls", -1)
+	_, err := config.Load(v)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "max-repeated-calls")
+}
+
+func TestLoad_InvalidDuration(t *testing.T) {
+	v := newViper()
+	v.Set("max-duration", -time.Second)
+	_, err := config.Load(v)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "max-duration")
+}
+
+func TestLoad_InvalidToolBytes(t *testing.T) {
+	v := newViper()
+	v.Set("max-tool-bytes", -1)
+	_, err := config.Load(v)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "max-tool-bytes")
+}
+
+func TestLoad_InvalidContextTokens(t *testing.T) {
+	v := newViper()
+	v.Set("max-context-tokens", -1)
+	_, err := config.Load(v)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "max-context-tokens")
+}
+
+func TestLoad_PrometheusURLValidation(t *testing.T) {
+	// 1. Missing URL when enable-prometheus is true
+	v := newViper()
+	v.Set("enable-prometheus", true)
+	v.Set("prometheus-url", "")
+	_, err := config.Load(v)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "--prometheus-url is required")
+
+	// 2. Invalid URL scheme (non-http/https)
+	v2 := newViper()
+	v2.Set("enable-prometheus", true)
+	v2.Set("prometheus-url", "ftp://localhost:9090")
+	_, err = config.Load(v2)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "must use http or https scheme")
+
+	// 3. Unparseable URL
+	v3 := newViper()
+	v3.Set("enable-prometheus", true)
+	v3.Set("prometheus-url", "::invalid-url::")
+	_, err = config.Load(v3)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "invalid --prometheus-url")
+}

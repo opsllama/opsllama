@@ -17,6 +17,7 @@ package prometheus_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -25,6 +26,7 @@ import (
 
 	promapi "github.com/prometheus/client_golang/api"
 	prometheusv1 "github.com/prometheus/client_golang/api/prometheus/v1"
+	"github.com/prometheus/common/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -941,4 +943,235 @@ func TestPrometheusToolsEnabled(t *testing.T) {
 		_, ok := reg.Lookup(want)
 		assert.True(t, ok, "expected prometheus tool %q to be registered", want)
 	}
+}
+
+// ─── custom mock API implementation for testing edge case errors ───────────────
+
+type mockPrometheusAPI struct {
+	prometheusv1.API
+	queryErr      error
+	queryRangeErr error
+	alertsErr     error
+	rulesErr      error
+}
+
+func (m *mockPrometheusAPI) Query(ctx context.Context, query string, ts time.Time, opts ...prometheusv1.Option) (model.Value, prometheusv1.Warnings, error) {
+	if m.queryErr != nil {
+		return nil, nil, m.queryErr
+	}
+	return m.API.Query(ctx, query, ts, opts...)
+}
+
+func (m *mockPrometheusAPI) QueryRange(ctx context.Context, query string, r prometheusv1.Range, opts ...prometheusv1.Option) (model.Value, prometheusv1.Warnings, error) {
+	if m.queryRangeErr != nil {
+		return nil, nil, m.queryRangeErr
+	}
+	return m.API.QueryRange(ctx, query, r, opts...)
+}
+
+func (m *mockPrometheusAPI) Alerts(ctx context.Context) (prometheusv1.AlertsResult, error) {
+	if m.alertsErr != nil {
+		return prometheusv1.AlertsResult{}, m.alertsErr
+	}
+	return m.API.Alerts(ctx)
+}
+
+func (m *mockPrometheusAPI) Rules(ctx context.Context) (prometheusv1.RulesResult, error) {
+	if m.rulesErr != nil {
+		return prometheusv1.RulesResult{}, m.rulesErr
+	}
+	return m.API.Rules(ctx)
+}
+
+func TestQuery_ContextDeadlineExceeded(t *testing.T) {
+	api := &mockPrometheusAPI{
+		queryErr: context.DeadlineExceeded,
+	}
+	tool := prometheustools.QueryTool{}
+	raw, _ := json.Marshal(map[string]any{"query": "up"})
+	args, env := tool.Validate(json.RawMessage(raw))
+	require.Nil(t, env)
+
+	result, err := tool.Execute(context.Background(), args, depsWithPrometheus(t, api))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, result.Outcome)
+	assert.True(t, result.Retryable)
+	assert.Contains(t, result.Summary, "timed out")
+}
+
+func TestQuery_ContextCanceled(t *testing.T) {
+	api := &mockPrometheusAPI{
+		queryErr: context.Canceled,
+	}
+	tool := prometheustools.QueryTool{}
+	raw, _ := json.Marshal(map[string]any{"query": "up"})
+	args, env := tool.Validate(json.RawMessage(raw))
+	require.Nil(t, env)
+
+	result, err := tool.Execute(context.Background(), args, depsWithPrometheus(t, api))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, result.Outcome)
+	assert.True(t, result.Retryable)
+	assert.Contains(t, result.Summary, "canceled")
+}
+
+func TestQueryRange_ContextDeadlineExceeded(t *testing.T) {
+	api := &mockPrometheusAPI{
+		queryRangeErr: context.DeadlineExceeded,
+	}
+	tool := prometheustools.QueryRangeTool{}
+	raw, _ := json.Marshal(map[string]any{
+		"query": "up",
+		"start": "2026-05-22T10:00:00Z",
+		"end":   "2026-05-22T10:05:00Z",
+	})
+	args, env := tool.Validate(json.RawMessage(raw))
+	require.Nil(t, env)
+
+	result, err := tool.Execute(context.Background(), args, depsWithPrometheus(t, api))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, result.Outcome)
+	assert.True(t, result.Retryable)
+	assert.Contains(t, result.Summary, "timed out")
+}
+
+func TestQueryRange_ContextCanceled(t *testing.T) {
+	api := &mockPrometheusAPI{
+		queryRangeErr: context.Canceled,
+	}
+	tool := prometheustools.QueryRangeTool{}
+	raw, _ := json.Marshal(map[string]any{
+		"query": "up",
+		"start": "2026-05-22T10:00:00Z",
+		"end":   "2026-05-22T10:05:00Z",
+	})
+	args, env := tool.Validate(json.RawMessage(raw))
+	require.Nil(t, env)
+
+	result, err := tool.Execute(context.Background(), args, depsWithPrometheus(t, api))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, result.Outcome)
+	assert.True(t, result.Retryable)
+	assert.Contains(t, result.Summary, "canceled")
+}
+
+func TestGetLabelNames_InvalidMetric(t *testing.T) {
+	tool := prometheustools.GetLabelNamesTool{}
+	raw, _ := json.Marshal(map[string]any{"metric": "invalid-metric-name!"})
+	_, env := tool.Validate(json.RawMessage(raw))
+	require.NotNil(t, env)
+	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	assert.Contains(t, env.Summary, "valid Prometheus metric name")
+}
+
+func TestListAlerts_StateFilterAndTruncate(t *testing.T) {
+	_, api := newPromServer(t, map[string][]byte{
+		"/api/v1/alerts": successJSON(map[string]any{
+			"alerts": []map[string]any{
+				{
+					"labels":      map[string]string{"alertname": "FiringAlert", "severity": "critical"},
+					"annotations": map[string]string{"summary": "test"},
+					"state":       "firing",
+					"activeAt":    "2026-05-22T10:00:00Z",
+				},
+				{
+					"labels": map[string]string{"alertname": "PendingAlert", "severity": "warning"},
+					"state":  "pending",
+				},
+			},
+		}),
+	})
+
+	tool := prometheustools.ListAlertsTool{}
+	raw, _ := json.Marshal(map[string]any{
+		"state":    "firing",
+		"severity": "critical",
+	})
+	args, env := tool.Validate(json.RawMessage(raw))
+	require.Nil(t, env)
+
+	// Test with a very low limit to trigger truncation
+	deps := depsWithPrometheus(t, api)
+	deps.Limits.MaxToolBytes = 10
+
+	result, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	assert.True(t, result.Truncated)
+	assert.Contains(t, result.Summary, "firing")
+	assert.Contains(t, result.Summary, "critical")
+	assert.Contains(t, result.Summary, "output truncated")
+}
+
+func TestListAlerts_APIError(t *testing.T) {
+	api := &mockPrometheusAPI{
+		alertsErr: fmt.Errorf("alerts call failed"),
+	}
+	tool := prometheustools.ListAlertsTool{}
+	raw, _ := json.Marshal(map[string]any{})
+	args, env := tool.Validate(json.RawMessage(raw))
+	require.Nil(t, env)
+
+	result, err := tool.Execute(context.Background(), args, depsWithPrometheus(t, api))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, result.Outcome)
+	assert.Contains(t, result.Error, "alerts call failed")
+}
+
+func TestListRules_NameFilterAndAPIError(t *testing.T) {
+	// 1. Test API Error
+	apiErr := &mockPrometheusAPI{
+		rulesErr: fmt.Errorf("rules call failed"),
+	}
+	tool := prometheustools.ListRulesTool{}
+	rawErr, _ := json.Marshal(map[string]any{})
+	argsErr, envErr := tool.Validate(json.RawMessage(rawErr))
+	require.Nil(t, envErr)
+
+	resultErr, err := tool.Execute(context.Background(), argsErr, depsWithPrometheus(t, apiErr))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, resultErr.Outcome)
+	assert.Contains(t, resultErr.Error, "rules call failed")
+
+	// 2. Test Name Filtering and type filtering
+	_, api := newPromServer(t, map[string][]byte{
+		"/api/v1/rules": successJSON(map[string]any{
+			"groups": []map[string]any{
+				{
+					"name": "slo-rules",
+					"rules": []map[string]any{
+						{
+							"name":   "slo:request_duration_seconds:99quantile",
+							"query":  "histogram_quantile(0.99, ...)",
+							"health": "ok",
+							"type":   "recording",
+						},
+						{
+							"name":      "SLORequestLatencyTooHigh",
+							"query":     "slo:request_duration_seconds:99quantile > 0.5",
+							"health":    "ok",
+							"type":      "alerting",
+							"state":     "firing",
+							"lastError": "no error",
+						},
+					},
+				},
+			},
+		}),
+	})
+
+	// Filter by type=recording and name=slo
+	raw, _ := json.Marshal(map[string]any{
+		"type":        "recording",
+		"name_filter": "slo",
+	})
+	args, env := tool.Validate(json.RawMessage(raw))
+	require.Nil(t, env)
+
+	result, err := tool.Execute(context.Background(), args, depsWithPrometheus(t, api))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	assert.Contains(t, result.Summary, "recording")
+	assert.Contains(t, string(result.Data), "slo:request_duration_seconds:99quantile")
+	assert.NotContains(t, string(result.Data), "SLORequestLatencyTooHigh")
 }
