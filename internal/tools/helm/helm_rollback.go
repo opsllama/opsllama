@@ -403,17 +403,25 @@ func recordRollback(store *helmstorage.Storage, name string, targetRev int) erro
 func mapHelmError(err error, namespace, release string) tools.Envelope {
 	// Type-based checks are preferred over string matching.
 	if errors.Is(err, helmdriver.ErrReleaseNotFound) || errors.Is(err, helmdriver.ErrNoDeployedReleases) || errors.Is(err, errNoSuchRevision) {
+		nameStr := namespace
+		if release != "" {
+			nameStr = namespace + "/" + release
+		}
 		return tools.Envelope{
 			Outcome: tools.OutcomeNotFound,
-			Summary: fmt.Sprintf("release %s/%s: %s", namespace, release, err.Error()),
+			Summary: fmt.Sprintf("release %s: %s", nameStr, err.Error()),
 		}
 	}
 	// A Kubernetes 404 from the secrets driver means the namespace or the
 	// secret itself does not exist — treat it as not-found, not an error.
 	if k8serrors.IsNotFound(err) {
+		nameStr := namespace
+		if release != "" {
+			nameStr = namespace + "/" + release
+		}
 		return tools.Envelope{
 			Outcome: tools.OutcomeNotFound,
-			Summary: fmt.Sprintf("release %s/%s: %s", namespace, release, err.Error()),
+			Summary: fmt.Sprintf("release %s: %s", nameStr, err.Error()),
 		}
 	}
 	if k8serrors.IsForbidden(err) || k8serrors.IsUnauthorized(err) {

@@ -128,7 +128,7 @@ func TestGetValuesTool_Validate(t *testing.T) {
 	// Invalid revision
 	_, env = tool.Validate(json.RawMessage(`{"namespace":"my-ns","release":"my-rel","revision":-1}`))
 	require.NotNil(t, env)
-	assert.Contains(t, env.Summary, "revision must be >= 1")
+	assert.Contains(t, env.Summary, "revision must be >= 0")
 
 	// Invalid JSON
 	_, env = tool.Validate(json.RawMessage(`{invalid`))
@@ -159,7 +159,7 @@ func TestGetManifestTool_Validate(t *testing.T) {
 	// Invalid revision
 	_, env = tool.Validate(json.RawMessage(`{"namespace":"my-ns","release":"my-rel","revision":-1}`))
 	require.NotNil(t, env)
-	assert.Contains(t, env.Summary, "revision must be >= 1")
+	assert.Contains(t, env.Summary, "revision must be >= 0")
 
 	// Invalid JSON
 	_, env = tool.Validate(json.RawMessage(`{invalid`))
@@ -321,6 +321,55 @@ func TestListReleasesTool_Execute(t *testing.T) {
 // ── Execute: GetValuesTool Tests ────────────────────────────────────────────
 
 func TestGetValuesTool_Execute(t *testing.T) {
+	t.Run("SuccessWithScrub", func(t *testing.T) {
+		store := newMemStore()
+		r := &helmrelease.Release{
+			Name:      "app",
+			Namespace: "default",
+			Version:   1,
+			Config: map[string]interface{}{
+				"key":      "val1",
+				"password": "super-secret-password-123",
+				"nested": map[string]interface{}{
+					"secret": "my-secret-key",
+					"normal": "hello",
+				},
+				"array": []interface{}{
+					"aws_access_key_id=AKIAIOSFODNN7EXAMPLE",
+					map[string]interface{}{
+						"api_key": "somekey",
+					},
+				},
+			},
+			Info: &helmrelease.Info{Status: helmrelease.StatusDeployed},
+		}
+		require.NoError(t, store.Create(r))
+
+		useStore(t, store)
+		deps := makeHelmDeps(nil)
+		tool := helmtools.GetValuesTool{}
+
+		env, err := tool.Execute(context.Background(), helmtools.GetValuesArgs{Namespace: "default", Release: "app"}, deps)
+		require.NoError(t, err)
+		assert.Equal(t, tools.OutcomeOK, env.Outcome)
+
+		var res map[string]interface{}
+		require.NoError(t, json.Unmarshal(env.Data, &res))
+		assert.Equal(t, "val1", res["key"])
+		assert.Contains(t, res["password"].(string), "[REDACTED")
+		assert.NotContains(t, res["password"].(string), "super-secret-password-123")
+
+		nested := res["nested"].(map[string]interface{})
+		assert.Equal(t, "hello", nested["normal"])
+		assert.Contains(t, nested["secret"].(string), "[REDACTED")
+
+		array := res["array"].([]interface{})
+		assert.Contains(t, array[0].(string), "[REDACTED")
+
+		arrObj := array[1].(map[string]interface{})
+		assert.Contains(t, arrObj["api_key"].(string), "[REDACTED")
+	})
+
 	t.Run("SuccessLatest", func(t *testing.T) {
 		store := newMemStore()
 		r1 := &helmrelease.Release{
@@ -546,4 +595,19 @@ func TestReleaseHistoryTool_Execute(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
 	})
+}
+
+func TestMapHelmError(t *testing.T) {
+	err := fmt.Errorf("injected error")
+	env := helmtools.MapHelmError(err, "my-ns", "")
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+
+	k8sErr := k8serrors.NewNotFound(schema.GroupResource{Resource: "secrets"}, "helm-secrets")
+	env = helmtools.MapHelmError(k8sErr, "my-ns", "")
+	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
+	assert.Equal(t, "release my-ns: secrets \"helm-secrets\" not found", env.Summary)
+
+	env = helmtools.MapHelmError(k8sErr, "my-ns", "my-rel")
+	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
+	assert.Equal(t, "release my-ns/my-rel: secrets \"helm-secrets\" not found", env.Summary)
 }

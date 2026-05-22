@@ -23,10 +23,14 @@ import (
 	"time"
 
 	helmrelease "helm.sh/helm/v3/pkg/release"
-	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/devops-thiago/opsllama/internal/tools"
+)
+
+const (
+	outputTruncatedSuffix = " (output truncated)"
+	errInvalidJSON        = "invalid JSON"
 )
 
 // ReleaseSummary holds structured information for a listed Helm release.
@@ -63,8 +67,9 @@ func (ListReleasesTool) Schema() json.RawMessage {
 		"type":"object",
 		"additionalProperties":false,
 		"properties":{
-			"namespace":{"type":"string","minLength":1,"maxLength":253,"pattern":"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"}
-		}
+			"namespace":{"type":"string","minLength":1,"maxLength":63,"pattern":"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"}
+		},
+		"required":[]
 	}`)
 }
 
@@ -72,7 +77,7 @@ func (ListReleasesTool) Schema() json.RawMessage {
 func (ListReleasesTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	var a ListReleasesArgs
 	if err := json.Unmarshal(raw, &a); err != nil {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "invalid JSON", Error: err.Error()}
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: errInvalidJSON, Error: err.Error()}
 	}
 	if a.Namespace != "" {
 		if errs := validation.IsDNS1123Label(a.Namespace); len(errs) > 0 {
@@ -103,18 +108,21 @@ func (ListReleasesTool) Execute(_ context.Context, args any, deps tools.Deps) (t
 
 	releases, err := store.ListReleases()
 	if err != nil {
-		if k8serrors.IsNotFound(err) {
-			data, _ := json.Marshal([]ReleaseSummary{})
-			return tools.Envelope{
-				Outcome: tools.OutcomeOK,
-				Summary: fmt.Sprintf("No Helm releases found in namespace %q", ns),
-				Data:    json.RawMessage(data),
-			}, nil
-		}
 		return mapHelmError(err, ns, ""), nil
 	}
 
-	// Group releases by name to keep only the latest revision.
+	summaries := buildReleaseSummaries(releases)
+
+	data, truncated := tools.TruncateForModel(summaries, deps.Limits.MaxToolBytes)
+	sum := fmt.Sprintf("%d Helm release(s) found in namespace %q", len(summaries), ns)
+	if truncated {
+		sum += outputTruncatedSuffix
+	}
+
+	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
+}
+
+func buildReleaseSummaries(releases []*helmrelease.Release) []ReleaseSummary {
 	latestMap := make(map[string]*helmrelease.Release)
 	for _, rel := range releases {
 		if rel == nil {
@@ -125,7 +133,6 @@ func (ListReleasesTool) Execute(_ context.Context, args any, deps tools.Deps) (t
 		}
 	}
 
-	// Convert to ReleaseSummary and sort by Name ascending.
 	var summaries []ReleaseSummary
 	for _, rel := range latestMap {
 		chartName := ""
@@ -160,14 +167,7 @@ func (ListReleasesTool) Execute(_ context.Context, args any, deps tools.Deps) (t
 	}
 
 	sort.Slice(summaries, func(i, j int) bool { return summaries[i].Name < summaries[j].Name })
-
-	data, truncated := tools.TruncateForModel(summaries, deps.Limits.MaxToolBytes)
-	sum := fmt.Sprintf("%d Helm release(s) found in namespace %q", len(summaries), ns)
-	if truncated {
-		sum += " (output truncated)"
-	}
-
-	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
+	return summaries
 }
 
 func validateNamespaceAndRelease(namespace, release string) *tools.Envelope {
@@ -216,9 +216,9 @@ func (GetValuesTool) Schema() json.RawMessage {
 		"type":"object",
 		"additionalProperties":false,
 		"properties":{
-			"namespace":{"type":"string","minLength":1,"maxLength":253,"pattern":"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"},
+			"namespace":{"type":"string","minLength":1,"maxLength":63,"pattern":"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"},
 			"release":{"type":"string","minLength":1,"maxLength":253,"pattern":"^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"},
-			"revision":{"type":"integer","minimum":1,"description":"Optional revision number; if omitted, returns values for the latest revision"}
+			"revision":{"type":"integer","minimum":0,"description":"Optional revision number; if omitted or 0, returns values for the latest revision"}
 		},
 		"required":["namespace","release"]
 	}`)
@@ -228,13 +228,13 @@ func (GetValuesTool) Schema() json.RawMessage {
 func (GetValuesTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	var a GetValuesArgs
 	if err := json.Unmarshal(raw, &a); err != nil {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "invalid JSON", Error: err.Error()}
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: errInvalidJSON, Error: err.Error()}
 	}
 	if env := validateNamespaceAndRelease(a.Namespace, a.Release); env != nil {
 		return nil, env
 	}
 	if a.Revision < 0 {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "revision must be >= 1"}
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "revision must be >= 0"}
 	}
 	return a, nil
 }
@@ -262,11 +262,12 @@ func (GetValuesTool) Execute(_ context.Context, args any, deps tools.Deps) (tool
 	if values == nil {
 		values = make(map[string]interface{})
 	}
+	scrubbed := scrubValues(values)
 
-	data, truncated := tools.TruncateForModel(values, deps.Limits.MaxToolBytes)
+	data, truncated := tools.TruncateForModel(scrubbed, deps.Limits.MaxToolBytes)
 	sum := fmt.Sprintf("User-supplied values for release %s/%s revision %d", a.Namespace, a.Release, rel.Version)
 	if truncated {
-		sum += " (output truncated)"
+		sum += outputTruncatedSuffix
 	}
 
 	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
@@ -296,9 +297,9 @@ func (GetManifestTool) Schema() json.RawMessage {
 		"type":"object",
 		"additionalProperties":false,
 		"properties":{
-			"namespace":{"type":"string","minLength":1,"maxLength":253,"pattern":"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"},
+			"namespace":{"type":"string","minLength":1,"maxLength":63,"pattern":"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"},
 			"release":{"type":"string","minLength":1,"maxLength":253,"pattern":"^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"},
-			"revision":{"type":"integer","minimum":1,"description":"Optional revision number; if omitted, returns the manifest for the latest revision"}
+			"revision":{"type":"integer","minimum":0,"description":"Optional revision number; if omitted or 0, returns the manifest for the latest revision"}
 		},
 		"required":["namespace","release"]
 	}`)
@@ -308,13 +309,13 @@ func (GetManifestTool) Schema() json.RawMessage {
 func (GetManifestTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	var a GetManifestArgs
 	if err := json.Unmarshal(raw, &a); err != nil {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "invalid JSON", Error: err.Error()}
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: errInvalidJSON, Error: err.Error()}
 	}
 	if env := validateNamespaceAndRelease(a.Namespace, a.Release); env != nil {
 		return nil, env
 	}
 	if a.Revision < 0 {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "revision must be >= 1"}
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "revision must be >= 0"}
 	}
 	return a, nil
 }
@@ -343,7 +344,7 @@ func (GetManifestTool) Execute(_ context.Context, args any, deps tools.Deps) (to
 
 	sum := fmt.Sprintf("Rendered manifests for release %s/%s revision %d", a.Namespace, a.Release, rel.Version)
 	if truncated {
-		sum += " (output truncated)"
+		sum += outputTruncatedSuffix
 	}
 
 	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
@@ -383,7 +384,7 @@ func (ReleaseHistoryTool) Schema() json.RawMessage {
 		"type":"object",
 		"additionalProperties":false,
 		"properties":{
-			"namespace":{"type":"string","minLength":1,"maxLength":253,"pattern":"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"},
+			"namespace":{"type":"string","minLength":1,"maxLength":63,"pattern":"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"},
 			"release":{"type":"string","minLength":1,"maxLength":253,"pattern":"^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"}
 		},
 		"required":["namespace","release"]
@@ -394,7 +395,7 @@ func (ReleaseHistoryTool) Schema() json.RawMessage {
 func (ReleaseHistoryTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	var a ReleaseHistoryArgs
 	if err := json.Unmarshal(raw, &a); err != nil {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "invalid JSON", Error: err.Error()}
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: errInvalidJSON, Error: err.Error()}
 	}
 	if env := validateNamespaceAndRelease(a.Namespace, a.Release); env != nil {
 		return nil, env
@@ -459,8 +460,70 @@ func (ReleaseHistoryTool) Execute(_ context.Context, args any, deps tools.Deps) 
 	data, truncated := tools.TruncateForModel(summaries, deps.Limits.MaxToolBytes)
 	sum := fmt.Sprintf("%d revision(s) in history for release %s/%s", len(summaries), a.Namespace, a.Release)
 	if truncated {
-		sum += " (output truncated)"
+		sum += outputTruncatedSuffix
 	}
 
 	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
+}
+
+func isSensitiveKey(k string) bool {
+	kl := strings.ToLower(k)
+	return strings.Contains(kl, "password") ||
+		strings.Contains(kl, "secret") ||
+		strings.Contains(kl, "token") ||
+		strings.Contains(kl, "apikey") ||
+		strings.Contains(kl, "api_key") ||
+		strings.Contains(kl, "accesskey") ||
+		strings.Contains(kl, "access_key") ||
+		strings.Contains(kl, "privatekey") ||
+		strings.Contains(kl, "private_key")
+}
+
+func scrubValues(val map[string]interface{}) map[string]interface{} {
+	if val == nil {
+		return nil
+	}
+	res := make(map[string]interface{})
+	for k, v := range val {
+		if isSensitiveKey(k) {
+			if _, ok := v.(string); ok {
+				res[k] = "[REDACTED]"
+				continue
+			}
+		}
+		switch tv := v.(type) {
+		case string:
+			res[k] = tools.ScrubRedact(tv)
+		case map[string]interface{}:
+			res[k] = scrubValues(tv)
+		case []interface{}:
+			res[k] = scrubSlice(tv, isSensitiveKey(k))
+		default:
+			res[k] = v
+		}
+	}
+	return res
+}
+
+func scrubSlice(slice []interface{}, parentSensitive bool) []interface{} {
+	res := make([]interface{}, len(slice))
+	for i, v := range slice {
+		if parentSensitive {
+			if _, ok := v.(string); ok {
+				res[i] = "[REDACTED]"
+				continue
+			}
+		}
+		switch tv := v.(type) {
+		case string:
+			res[i] = tools.ScrubRedact(tv)
+		case map[string]interface{}:
+			res[i] = scrubValues(tv)
+		case []interface{}:
+			res[i] = scrubSlice(tv, parentSensitive)
+		default:
+			res[i] = v
+		}
+	}
+	return res
 }
