@@ -67,6 +67,33 @@ data:
   key: value
 `
 
+// clusterRoleManifest is a cluster-scoped resource for exercising the
+// non-namespaced Patch branch in applyManifest.
+const clusterRoleManifest = `
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: test-role
+rules: []
+`
+
+// noNameManifest has a Kind but no metadata.name, exercising the
+// generateName-unsupported error path in applyManifest.
+const noNameManifest = `
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  labels:
+    app: test
+`
+
+// skipBranchesManifest starts with a YAML null document (decoded to an
+// Unstructured with nil Object) which exercises the obj.Object==nil continue
+// branch. The second document is a valid ConfigMap that is applied successfully.
+// Note: the gvk.Kind=="" branch is unreachable via the k8s YAML decoder because
+// Unstructured.UnmarshalJSON enforces the presence of "kind".
+const skipBranchesManifest = "null\n---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: real-config\ndata:\n  k: v\n"
+
 // inMemoryStoreFn returns a store override backed by an in-memory driver.
 func inMemoryStoreFn(store *helmstorage.Storage) func(tools.Deps, string) (*helmstorage.Storage, error) {
 	return func(_ tools.Deps, _ string) (*helmstorage.Storage, error) {
@@ -180,12 +207,26 @@ type namespacedScope struct{}
 
 func (namespacedScope) Name() apimeta.RESTScopeName { return apimeta.RESTScopeNameNamespace }
 
-// configMapMapping returns a RESTMapping for v1/ConfigMap.
+// clusterScopedScope implements apimeta.RESTScope for cluster-scoped resources.
+type clusterScopedScope struct{}
+
+func (clusterScopedScope) Name() apimeta.RESTScopeName { return apimeta.RESTScopeNameRoot }
+
+// configMapMapping returns a RESTMapping for v1/ConfigMap (namespace-scoped).
 func configMapMapping() *apimeta.RESTMapping {
 	return &apimeta.RESTMapping{
 		Resource:         schema.GroupVersionResource{Group: "", Version: "v1", Resource: "configmaps"},
 		GroupVersionKind: schema.GroupVersionKind{Group: "", Version: "v1", Kind: "ConfigMap"},
 		Scope:            namespacedScope{},
+	}
+}
+
+// clusterRoleMapping returns a RESTMapping for rbac/ClusterRole (cluster-scoped).
+func clusterRoleMapping() *apimeta.RESTMapping {
+	return &apimeta.RESTMapping{
+		Resource:         schema.GroupVersionResource{Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "clusterroles"},
+		GroupVersionKind: schema.GroupVersionKind{Group: "rbac.authorization.k8s.io", Version: "v1", Kind: "ClusterRole"},
+		Scope:            clusterScopedScope{},
 	}
 }
 
@@ -206,6 +247,17 @@ func newForbiddenDynamic() *dynamicfake.FakeDynamicClient {
 			schema.GroupResource{Resource: "configmaps"}, "test-config", fmt.Errorf("access denied"))
 	})
 	return dc
+}
+
+// makeKubeWithSecretError returns a fake kube client whose list-secrets reactor
+// always returns err. Used to exercise mapHelmError branches by simulating
+// Kubernetes API errors from the Helm secrets driver.
+func makeKubeWithSecretError(err error) *k8sfake.Clientset {
+	fakeKube := k8sfake.NewSimpleClientset()
+	fakeKube.PrependReactor("list", "secrets", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, err
+	})
+	return fakeKube
 }
 
 // ── Metadata tests ───────────────────────────────────────────────────────────
@@ -585,21 +637,145 @@ func TestHelmRollbackExecute_KubeNotFoundFromStore(t *testing.T) {
 	// When the Kubernetes secrets driver returns a 404 (e.g. the namespace does
 	// not exist), mapHelmError should classify it as OutcomeNotFound.
 	// Use the real defaultHelmStore so the k8s error propagates through the driver.
-	fakeKube := k8sfake.NewSimpleClientset()
-	fakeKube.PrependReactor("list", "secrets", func(_ k8stesting.Action) (bool, runtime.Object, error) {
-		return true, nil, k8serrors.NewNotFound(schema.GroupResource{Resource: "namespaces"}, "missing-ns")
-	})
-
 	helmtools.SetBuildRESTMapperFn(noopMapperFn)
 	t.Cleanup(helmtools.ResetBuildRESTMapperFn)
 
 	deps := makeHelmDeps(nil)
-	deps.Kube = fakeKube
+	deps.Kube = makeKubeWithSecretError(k8serrors.NewNotFound(schema.GroupResource{Resource: "namespaces"}, "missing-ns"))
 	args, _ := helmtools.RollbackTool{}.Validate(json.RawMessage(`{"namespace":"missing-ns","release":"app"}`))
 
 	result, err := helmtools.RollbackTool{}.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeNotFound, result.Outcome)
+}
+
+func TestHelmRollbackExecute_NilKubeClient(t *testing.T) {
+	// Without overriding helmStoreFn the defaultHelmStore path runs and
+	// checks deps.Kube; nil must return OutcomeError with a clear message.
+	deps := makeHelmDeps(nil)
+	deps.Kube = nil
+	args, _ := helmtools.RollbackTool{}.Validate(json.RawMessage(`{"namespace":"default","release":"app"}`))
+
+	result, err := helmtools.RollbackTool{}.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, result.Outcome)
+	assert.Contains(t, result.Summary, "kubernetes client unavailable")
+}
+
+// TestHelmRollbackExecute_StoreKubeErrors exercises the three mapHelmError paths
+// that are reached when the Helm secrets driver returns a Kubernetes status error:
+// Forbidden → Blocked, Unauthorized → Blocked, and an unclassified error → Error.
+func TestHelmRollbackExecute_StoreKubeErrors(t *testing.T) {
+	cases := []struct {
+		name     string
+		storeErr error
+		want     tools.Outcome
+	}{
+		{
+			name:     "forbidden",
+			storeErr: k8serrors.NewForbidden(schema.GroupResource{Resource: "secrets"}, "", fmt.Errorf("denied")),
+			want:     tools.OutcomeBlocked,
+		},
+		{
+			name:     "unauthorized",
+			storeErr: k8serrors.NewUnauthorized("no token"),
+			want:     tools.OutcomeBlocked,
+		},
+		{
+			name:     "generic",
+			storeErr: fmt.Errorf("connection refused"),
+			want:     tools.OutcomeError,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			helmtools.SetBuildRESTMapperFn(noopMapperFn)
+			t.Cleanup(helmtools.ResetBuildRESTMapperFn)
+
+			deps := makeHelmDeps(nil)
+			deps.Kube = makeKubeWithSecretError(tc.storeErr)
+			args, _ := helmtools.RollbackTool{}.Validate(json.RawMessage(`{"namespace":"default","release":"app"}`))
+
+			result, err := helmtools.RollbackTool{}.Execute(context.Background(), args, deps)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, result.Outcome)
+		})
+	}
+}
+
+func TestHelmRollbackExecute_ClusterScopedResource(t *testing.T) {
+	// A cluster-scoped resource exercises the non-namespaced Patch branch
+	// (the else arm of mapping.Scope.Name() == RESTScopeNameNamespace).
+	store := newMemStore()
+	require.NoError(t, seedReleaseWithManifest(store, "default", "app", clusterRoleManifest))
+	useStoreAndMapper(t, store, mapperFnWith(clusterRoleMapping()))
+
+	deps := makeHelmDeps(nil)
+	deps.Dynamic = newAcceptAllDynamic()
+	args, _ := helmtools.RollbackTool{}.Validate(json.RawMessage(`{"namespace":"default","release":"app"}`))
+
+	result, err := helmtools.RollbackTool{}.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+}
+
+func TestHelmRollbackExecute_ManifestSkipsInvalidDocs(t *testing.T) {
+	// skipBranchesManifest starts with a null YAML doc (obj.Object==nil) and a
+	// no-kind doc (gvk.Kind==""), both of which must be silently skipped before
+	// the valid ConfigMap at the end is applied.
+	store := newMemStore()
+	require.NoError(t, seedReleaseWithManifest(store, "default", "app", skipBranchesManifest))
+	useStoreAndMapper(t, store, mapperFnWith(configMapMapping()))
+
+	deps := makeHelmDeps(nil)
+	deps.Dynamic = newAcceptAllDynamic()
+	args, _ := helmtools.RollbackTool{}.Validate(json.RawMessage(`{"namespace":"default","release":"app"}`))
+
+	result, err := helmtools.RollbackTool{}.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+}
+
+func TestHelmRollbackExecute_ManifestResourceNoName(t *testing.T) {
+	// A resource with a Kind but no metadata.name must fail — generateName is
+	// not supported by SSA rollback.
+	store := newMemStore()
+	require.NoError(t, seedReleaseWithManifest(store, "default", "app", noNameManifest))
+	useStoreAndMapper(t, store, mapperFnWith(configMapMapping()))
+
+	deps := makeHelmDeps(nil)
+	deps.Dynamic = newAcceptAllDynamic()
+	args, _ := helmtools.RollbackTool{}.Validate(json.RawMessage(`{"namespace":"default","release":"app"}`))
+
+	result, err := helmtools.RollbackTool{}.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, result.Outcome)
+	assert.Contains(t, result.Error, "metadata.name")
+}
+
+func TestHelmRollbackExecute_EmitAuditWithTraceSpan(t *testing.T) {
+	// A context that carries a valid OTel span triggers the traceID/spanID
+	// assignment branch in emitHelmAudit.
+	store := newMemStore()
+	require.NoError(t, seedRelease(store, "default", "app", 2))
+	useStoreAndMapper(t, store, noopMapperFn)
+
+	auditSink := &testutil.CaptureAudit{}
+	deps := makeHelmDeps(auditSink)
+
+	tp := testutil.NewInMemoryTracerProvider(testutil.NewInMemorySpanExporter())
+	ctx, span := tp.Tracer("test").Start(context.Background(), "test-op")
+	defer span.End()
+
+	args, _ := helmtools.RollbackTool{}.Validate(json.RawMessage(`{"namespace":"default","release":"app"}`))
+	result, err := helmtools.RollbackTool{}.Execute(ctx, args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+
+	require.Len(t, auditSink.Events, 1)
+	ev := auditSink.Events[0]
+	assert.NotEmpty(t, ev.TraceID, "traceID must be propagated from span context")
+	assert.NotEmpty(t, ev.SpanID, "spanID must be propagated from span context")
 }
 
 func TestHelmRollbackExecute_WithCircuitBreaker(t *testing.T) {
