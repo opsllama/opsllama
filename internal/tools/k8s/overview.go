@@ -1,0 +1,305 @@
+// Copyright 2026 Thiago Gonzaga
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package k8s
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/devops-thiago/opsllama/internal/tools"
+)
+
+// ClusterOverviewArgs holds the arguments for the k8s_cluster_overview tool.
+type ClusterOverviewArgs struct {
+	Namespace string `json:"namespace"`
+}
+
+// ClusterOverviewTool implements tools.Tool for k8s_cluster_overview.
+type ClusterOverviewTool struct{}
+
+// Name returns the tool identifier.
+func (ClusterOverviewTool) Name() string { return "k8s_cluster_overview" }
+
+// Description returns a short summary for the model.
+func (ClusterOverviewTool) Description() string {
+	return "Get a high-level summary of the cluster health (or specific namespace): aggregate status counts and names of degraded nodes, workloads, pods, and warning events."
+}
+
+// Schema returns the JSON Schema for the tool's arguments.
+func (ClusterOverviewTool) Schema() json.RawMessage {
+	return json.RawMessage(schemaClusterOverview)
+}
+
+// Validate parses and validates raw JSON arguments.
+func (ClusterOverviewTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
+	a, env := unmarshalArgs[ClusterOverviewArgs](raw)
+	if env != nil {
+		return nil, env
+	}
+	if env := validateOptionalNamespaceLabel(a.Namespace); env != nil {
+		return nil, env
+	}
+	return a, nil
+}
+
+// ClusterOverview holds high-level aggregated health data for the cluster or namespace.
+type ClusterOverview struct {
+	Namespace string            `json:"namespace,omitempty"`
+	Nodes     NodesOverview     `json:"nodes"`
+	Workloads WorkloadsOverview `json:"workloads"`
+	Pods      PodsOverview      `json:"pods"`
+	Events    EventsOverview    `json:"events"`
+}
+
+// NodesOverview holds summary information about Kubernetes node counts and health.
+type NodesOverview struct {
+	TotalCount     int      `json:"total_count"`
+	ReadyCount     int      `json:"ready_count"`
+	UnhealthyCount int      `json:"unhealthy_count"`
+	UnhealthyNodes []string `json:"unhealthy_nodes,omitempty"`
+}
+
+// WorkloadsOverview holds health aggregates for Deployments, StatefulSets, and DaemonSets.
+type WorkloadsOverview struct {
+	Deployments  WorkloadHealth `json:"deployments"`
+	StatefulSets WorkloadHealth `json:"stateful_sets"`
+	DaemonSets   WorkloadHealth `json:"daemon_sets"`
+}
+
+// WorkloadHealth represents aggregate counts of healthy and degraded replicas of a specific workload kind.
+type WorkloadHealth struct {
+	TotalCount    int      `json:"total_count"`
+	HealthyCount  int      `json:"healthy_count"`
+	DegradedCount int      `json:"degraded_count"`
+	DegradedList  []string `json:"degraded_list,omitempty"`
+}
+
+// PodsOverview holds aggregates of pod status counts and lists of unhealthy pods.
+type PodsOverview struct {
+	TotalCount     int      `json:"total_count"`
+	RunningCount   int      `json:"running_count"`
+	PendingCount   int      `json:"pending_count"`
+	FailedCount    int      `json:"failed_count"`
+	SucceededCount int      `json:"succeeded_count"`
+	UnknownCount   int      `json:"unknown_count"`
+	UnhealthyCount int      `json:"unhealthy_count"`
+	UnhealthyList  []string `json:"unhealthy_list,omitempty"`
+}
+
+// EventsOverview holds warning event aggregates.
+type EventsOverview struct {
+	WarningCount int `json:"warning_count"`
+}
+
+// Execute runs the tool and returns an envelope.
+func (t ClusterOverviewTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
+	a := args.(ClusterOverviewArgs)
+	var overview ClusterOverview
+	overview.Namespace = a.Namespace
+
+	// 1. Gather Nodes health
+	nodesOpts := metav1.ListOptions{Limit: nodePageSize}
+	for {
+		nodesPage, err := deps.Kube.CoreV1().Nodes().List(ctx, nodesOpts)
+		if err != nil {
+			return tools.TryMapKubeError(err)
+		}
+		for i := range nodesPage.Items {
+			n := &nodesPage.Items[i]
+			overview.Nodes.TotalCount++
+			_, ready := nodeConditions(n)
+
+			// check for pressure conditions
+			hasPressure := false
+			for _, cond := range n.Status.Conditions {
+				if cond.Type != corev1.NodeReady && cond.Status == corev1.ConditionTrue {
+					hasPressure = true
+					break
+				}
+			}
+
+			if ready && !hasPressure {
+				overview.Nodes.ReadyCount++
+			} else {
+				overview.Nodes.UnhealthyCount++
+				if len(overview.Nodes.UnhealthyNodes) < 10 {
+					overview.Nodes.UnhealthyNodes = append(overview.Nodes.UnhealthyNodes, n.Name)
+				}
+			}
+		}
+		if nodesPage.Continue == "" {
+			break
+		}
+		nodesOpts.Continue = nodesPage.Continue
+	}
+
+	// 2. Gather Workloads health
+	// 2.1 Deployments
+	deplOpts := metav1.ListOptions{Limit: workloadPageSize}
+	for {
+		deplPage, err := deps.Kube.AppsV1().Deployments(a.Namespace).List(ctx, deplOpts)
+		if err != nil {
+			return tools.TryMapKubeError(err)
+		}
+		for i := range deplPage.Items {
+			d := &deplPage.Items[i]
+			overview.Workloads.Deployments.TotalCount++
+
+			conds := collectConditions(d.Status.Conditions, func(c appsv1.DeploymentCondition) workloadCondition {
+				return mapCondition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime.Time)
+			})
+			_, isFailing := toFailingWorkload("Deployment", d.Namespace, d.Name, derefInt32(d.Spec.Replicas), d.Status.ReadyReplicas, d.Status.UpdatedReplicas, conds)
+			if !isFailing {
+				overview.Workloads.Deployments.HealthyCount++
+			} else {
+				overview.Workloads.Deployments.DegradedCount++
+				if len(overview.Workloads.Deployments.DegradedList) < 10 {
+					overview.Workloads.Deployments.DegradedList = append(overview.Workloads.Deployments.DegradedList, fmt.Sprintf("%s/%s", d.Namespace, d.Name))
+				}
+			}
+		}
+		if deplPage.Continue == "" {
+			break
+		}
+		deplOpts.Continue = deplPage.Continue
+	}
+
+	// 2.2 StatefulSets
+	ssOpts := metav1.ListOptions{Limit: workloadPageSize}
+	for {
+		ssPage, err := deps.Kube.AppsV1().StatefulSets(a.Namespace).List(ctx, ssOpts)
+		if err != nil {
+			return tools.TryMapKubeError(err)
+		}
+		for i := range ssPage.Items {
+			s := &ssPage.Items[i]
+			overview.Workloads.StatefulSets.TotalCount++
+
+			conds := collectConditions(s.Status.Conditions, func(c appsv1.StatefulSetCondition) workloadCondition {
+				return mapCondition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime.Time)
+			})
+			_, isFailing := toFailingWorkload("StatefulSet", s.Namespace, s.Name, derefInt32(s.Spec.Replicas), s.Status.ReadyReplicas, s.Status.UpdatedReplicas, conds)
+			if !isFailing {
+				overview.Workloads.StatefulSets.HealthyCount++
+			} else {
+				overview.Workloads.StatefulSets.DegradedCount++
+				if len(overview.Workloads.StatefulSets.DegradedList) < 10 {
+					overview.Workloads.StatefulSets.DegradedList = append(overview.Workloads.StatefulSets.DegradedList, fmt.Sprintf("%s/%s", s.Namespace, s.Name))
+				}
+			}
+		}
+		if ssPage.Continue == "" {
+			break
+		}
+		ssOpts.Continue = ssPage.Continue
+	}
+
+	// 2.3 DaemonSets
+	dsOpts := metav1.ListOptions{Limit: workloadPageSize}
+	for {
+		dsPage, err := deps.Kube.AppsV1().DaemonSets(a.Namespace).List(ctx, dsOpts)
+		if err != nil {
+			return tools.TryMapKubeError(err)
+		}
+		for i := range dsPage.Items {
+			d := &dsPage.Items[i]
+			overview.Workloads.DaemonSets.TotalCount++
+
+			conds := collectConditions(d.Status.Conditions, func(c appsv1.DaemonSetCondition) workloadCondition {
+				return mapCondition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime.Time)
+			})
+			_, isFailing := toFailingWorkload("DaemonSet", d.Namespace, d.Name, d.Status.DesiredNumberScheduled, d.Status.NumberReady, d.Status.UpdatedNumberScheduled, conds)
+			if !isFailing {
+				overview.Workloads.DaemonSets.HealthyCount++
+			} else {
+				overview.Workloads.DaemonSets.DegradedCount++
+				if len(overview.Workloads.DaemonSets.DegradedList) < 10 {
+					overview.Workloads.DaemonSets.DegradedList = append(overview.Workloads.DaemonSets.DegradedList, fmt.Sprintf("%s/%s", d.Namespace, d.Name))
+				}
+			}
+		}
+		if dsPage.Continue == "" {
+			break
+		}
+		dsOpts.Continue = dsPage.Continue
+	}
+
+	// 3. Gather Pods health
+	podOpts := metav1.ListOptions{Limit: podPageSize}
+	for {
+		podsPage, err := deps.Kube.CoreV1().Pods(a.Namespace).List(ctx, podOpts)
+		if err != nil {
+			return tools.TryMapKubeError(err)
+		}
+		for i := range podsPage.Items {
+			p := &podsPage.Items[i]
+			overview.Pods.TotalCount++
+			switch p.Status.Phase {
+			case corev1.PodRunning:
+				overview.Pods.RunningCount++
+			case corev1.PodPending:
+				overview.Pods.PendingCount++
+			case corev1.PodFailed:
+				overview.Pods.FailedCount++
+			case corev1.PodSucceeded:
+				overview.Pods.SucceededCount++
+			case corev1.PodUnknown:
+				overview.Pods.UnknownCount++
+			}
+
+			if podHealthSummary(p) != nil {
+				overview.Pods.UnhealthyCount++
+				if len(overview.Pods.UnhealthyList) < 10 {
+					overview.Pods.UnhealthyList = append(overview.Pods.UnhealthyList, fmt.Sprintf("%s/%s", p.Namespace, p.Name))
+				}
+			}
+		}
+		if podsPage.Continue == "" {
+			break
+		}
+		podOpts.Continue = podsPage.Continue
+	}
+
+	// 4. Gather Events count
+	eventsOpts := metav1.ListOptions{FieldSelector: "type=Warning", Limit: resourcePageSize}
+	for {
+		eventsPage, err := deps.Kube.CoreV1().Events(a.Namespace).List(ctx, eventsOpts)
+		if err != nil {
+			return tools.TryMapKubeError(err)
+		}
+		overview.Events.WarningCount += len(eventsPage.Items)
+		if eventsPage.Continue == "" {
+			break
+		}
+		eventsOpts.Continue = eventsPage.Continue
+	}
+
+	data, truncated := tools.TruncateForModel(overview, deps.Limits.MaxToolBytes)
+	sum := fmt.Sprintf("Cluster overview for namespace %q: %d node(s), %d workload(s), %d pod(s), %d warning event(s)",
+		coalesceNS(a.Namespace),
+		overview.Nodes.TotalCount,
+		overview.Workloads.Deployments.TotalCount+overview.Workloads.StatefulSets.TotalCount+overview.Workloads.DaemonSets.TotalCount,
+		overview.Pods.TotalCount,
+		overview.Events.WarningCount)
+	if truncated {
+		sum += " (truncated)"
+	}
+	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
+}
