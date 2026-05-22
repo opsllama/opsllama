@@ -401,16 +401,20 @@ func TestListFailingWorkloads_Validate_InvalidJSON(t *testing.T) {
 	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 }
 
-func TestListFailingWorkloads_Execute_KubeError(t *testing.T) {
-	kube := fake.NewSimpleClientset()
-	kube.PrependReactor("list", "deployments", func(_ k8stesting.Action) (bool, runtime.Object, error) {
-		return true, nil, errors.New("connection refused")
-	})
-	tool := k8stools.ListFailingWorkloadsTool{}
-	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
-	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
+func TestListFailingWorkloads_Execute_KubeErrors(t *testing.T) {
+	for _, resource := range []string{"deployments", "statefulsets", "daemonsets"} {
+		t.Run(resource, func(t *testing.T) {
+			kube := fake.NewSimpleClientset()
+			kube.PrependReactor("list", resource, func(_ k8stesting.Action) (bool, runtime.Object, error) {
+				return true, nil, errors.New("list failed")
+			})
+			tool := k8stools.ListFailingWorkloadsTool{}
+			args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
+			env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+			require.NoError(t, err)
+			assert.Equal(t, tools.OutcomeError, env.Outcome)
+		})
+	}
 }
 
 func TestListFailingWorkloads_Truncated(t *testing.T) {
@@ -428,30 +432,6 @@ func TestListFailingWorkloads_Truncated(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, env.Truncated)
 	assert.Contains(t, env.Summary, "truncated")
-}
-
-func TestListFailingWorkloads_Execute_StatefulSetKubeError(t *testing.T) {
-	kube := fake.NewSimpleClientset()
-	kube.PrependReactor("list", "statefulsets", func(_ k8stesting.Action) (bool, runtime.Object, error) {
-		return true, nil, errors.New("statefulset list failed")
-	})
-	tool := k8stools.ListFailingWorkloadsTool{}
-	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
-	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-}
-
-func TestListFailingWorkloads_Execute_DaemonSetKubeError(t *testing.T) {
-	kube := fake.NewSimpleClientset()
-	kube.PrependReactor("list", "daemonsets", func(_ k8stesting.Action) (bool, runtime.Object, error) {
-		return true, nil, errors.New("daemonset list failed")
-	})
-	tool := k8stools.ListFailingWorkloadsTool{}
-	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
-	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
 }
 
 func TestListFailingWorkloads_Pagination(t *testing.T) {

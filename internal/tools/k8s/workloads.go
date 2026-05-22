@@ -275,6 +275,25 @@ func paginateAndCollect[T any](
 	return nil
 }
 
+// toFailingWorkload builds a failingWorkload from common fields and returns false
+// (healthy) when ready >= desired and no conditions are unhealthy.
+func toFailingWorkload(kind, ns, name string, desired, ready, updated int32, conds []workloadCondition) (failingWorkload, bool) {
+	unhealthy := countUnhealthyConditions(conds)
+	if ready >= desired && unhealthy == 0 {
+		return failingWorkload{}, false
+	}
+	return failingWorkload{
+		Kind:                kind,
+		Namespace:           ns,
+		Name:                name,
+		DesiredReplicas:     desired,
+		ReadyReplicas:       ready,
+		UpdatedReplicas:     updated,
+		UnhealthyConditions: unhealthy,
+		Conditions:          conds,
+	}, true
+}
+
 // collectFailingWorkloads lists Deployments, StatefulSets, and DaemonSets that are
 // not at desired replica count or carry an unhealthy condition.
 func collectFailingWorkloads(ctx context.Context, deps tools.Deps, ns string, limit int) ([]failingWorkload, error) {
@@ -289,21 +308,10 @@ func collectFailingWorkloads(ctx context.Context, deps tools.Deps, ns string, li
 			return page.Items, page.Continue, nil
 		},
 		func(d *appsv1.Deployment) (failingWorkload, bool) {
-			desired := derefInt32(d.Spec.Replicas)
-			ready := d.Status.ReadyReplicas
 			conds := collectConditions(d.Status.Conditions, func(c appsv1.DeploymentCondition) workloadCondition {
 				return mapCondition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime.Time)
 			})
-			unhealthy := countUnhealthyConditions(conds)
-			if ready >= desired && unhealthy == 0 {
-				return failingWorkload{}, false
-			}
-			return failingWorkload{
-				Kind: "Deployment", Namespace: d.Namespace, Name: d.Name,
-				DesiredReplicas: desired, ReadyReplicas: ready,
-				UpdatedReplicas:     d.Status.UpdatedReplicas,
-				UnhealthyConditions: unhealthy, Conditions: conds,
-			}, true
+			return toFailingWorkload("Deployment", d.Namespace, d.Name, derefInt32(d.Spec.Replicas), d.Status.ReadyReplicas, d.Status.UpdatedReplicas, conds)
 		},
 	); err != nil {
 		return nil, err
@@ -318,21 +326,10 @@ func collectFailingWorkloads(ctx context.Context, deps tools.Deps, ns string, li
 			return page.Items, page.Continue, nil
 		},
 		func(s *appsv1.StatefulSet) (failingWorkload, bool) {
-			desired := derefInt32(s.Spec.Replicas)
-			ready := s.Status.ReadyReplicas
 			conds := collectConditions(s.Status.Conditions, func(c appsv1.StatefulSetCondition) workloadCondition {
 				return mapCondition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime.Time)
 			})
-			unhealthy := countUnhealthyConditions(conds)
-			if ready >= desired && unhealthy == 0 {
-				return failingWorkload{}, false
-			}
-			return failingWorkload{
-				Kind: "StatefulSet", Namespace: s.Namespace, Name: s.Name,
-				DesiredReplicas: desired, ReadyReplicas: ready,
-				UpdatedReplicas:     s.Status.UpdatedReplicas,
-				UnhealthyConditions: unhealthy, Conditions: conds,
-			}, true
+			return toFailingWorkload("StatefulSet", s.Namespace, s.Name, derefInt32(s.Spec.Replicas), s.Status.ReadyReplicas, s.Status.UpdatedReplicas, conds)
 		},
 	); err != nil {
 		return nil, err
@@ -347,21 +344,10 @@ func collectFailingWorkloads(ctx context.Context, deps tools.Deps, ns string, li
 			return page.Items, page.Continue, nil
 		},
 		func(d *appsv1.DaemonSet) (failingWorkload, bool) {
-			desired := d.Status.DesiredNumberScheduled
-			ready := d.Status.NumberReady
 			conds := collectConditions(d.Status.Conditions, func(c appsv1.DaemonSetCondition) workloadCondition {
 				return mapCondition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime.Time)
 			})
-			unhealthy := countUnhealthyConditions(conds)
-			if ready >= desired && unhealthy == 0 {
-				return failingWorkload{}, false
-			}
-			return failingWorkload{
-				Kind: "DaemonSet", Namespace: d.Namespace, Name: d.Name,
-				DesiredReplicas: desired, ReadyReplicas: ready,
-				UpdatedReplicas:     d.Status.UpdatedNumberScheduled,
-				UnhealthyConditions: unhealthy, Conditions: conds,
-			}, true
+			return toFailingWorkload("DaemonSet", d.Namespace, d.Name, d.Status.DesiredNumberScheduled, d.Status.NumberReady, d.Status.UpdatedNumberScheduled, conds)
 		},
 	); err != nil {
 		return nil, err
