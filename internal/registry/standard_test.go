@@ -132,6 +132,30 @@ func TestRegisterStandard_KEDAToolsEnabled(t *testing.T) {
 	assert.True(t, ok)
 }
 
+func TestRegisterStandard_KarpenterToolsGated(t *testing.T) {
+	reg := tools.NewRegistry()
+	registry.RegisterStandard(reg, registry.StandardOptions{EnableKarpenter: false})
+
+	_, ok := reg.Lookup("karpenter_list_nodepools")
+	assert.False(t, ok, "karpenter_list_nodepools must be absent without EnableKarpenter")
+	_, ok = reg.Lookup("karpenter_list_nodeclaims")
+	assert.False(t, ok, "karpenter_list_nodeclaims must be absent without EnableKarpenter")
+	_, ok = reg.Lookup("karpenter_get_nodepool")
+	assert.False(t, ok, "karpenter_get_nodepool must be absent without EnableKarpenter")
+}
+
+func TestRegisterStandard_KarpenterToolsEnabled(t *testing.T) {
+	reg := tools.NewRegistry()
+	registry.RegisterStandard(reg, registry.StandardOptions{EnableKarpenter: true})
+
+	_, ok := reg.Lookup("karpenter_list_nodepools")
+	assert.True(t, ok)
+	_, ok = reg.Lookup("karpenter_list_nodeclaims")
+	assert.True(t, ok)
+	_, ok = reg.Lookup("karpenter_get_nodepool")
+	assert.True(t, ok)
+}
+
 func TestRegisterStandard_AllGatesEnabled(t *testing.T) {
 	reg := tools.NewRegistry()
 	registry.RegisterStandard(reg, registry.StandardOptions{
@@ -140,6 +164,7 @@ func TestRegisterStandard_AllGatesEnabled(t *testing.T) {
 		EnableArgoCD:         true,
 		EnableFlux:           true,
 		EnableKEDA:           true,
+		EnableKarpenter:      true,
 	})
 	assert.Greater(t, reg.Len(), 14)
 }
