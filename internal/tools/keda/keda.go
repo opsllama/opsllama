@@ -19,11 +19,11 @@ import (
 	"encoding/json"
 	"fmt"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/devops-thiago/opsllama/internal/tools"
+	"github.com/devops-thiago/opsllama/internal/tools/k8s/crd"
 )
 
 var (
@@ -92,19 +92,19 @@ func (ListScaledObjectsTool) Execute(ctx context.Context, args any, deps tools.D
 		Conditions      []condition `json:"conditions,omitempty"`
 	}
 
-	return listAndSummarize(
+	return crd.ListAndSummarize(
 		ctx, deps, scaledObjectGVR, a.Namespace,
 		"KEDA ScaledObject CRD not installed", "KEDA ScaledObject(s)",
 		func(item unstructured.Unstructured) scaledObjectSummary {
-			spec, _ := nestedMap(item.Object, "spec")
-			status, _ := nestedMap(item.Object, "status")
+			spec, _ := crd.NestedMap(item.Object, "spec")
+			status, _ := crd.NestedMap(item.Object, "status")
 			return scaledObjectSummary{
 				Name:            item.GetName(),
 				Namespace:       item.GetNamespace(),
-				MinReplicas:     int64Field(spec, "minReplicaCount"),
-				MaxReplicas:     int64Field(spec, "maxReplicaCount"),
-				CurrentReplicas: int64Field(status, "currentReplicas"),
-				DesiredReplicas: int64Field(status, "desiredReplicas"),
+				MinReplicas:     crd.Int64Field(spec, "minReplicaCount"),
+				MaxReplicas:     crd.Int64Field(spec, "maxReplicaCount"),
+				CurrentReplicas: crd.Int64Field(status, "currentReplicas"),
+				DesiredReplicas: crd.Int64Field(status, "desiredReplicas"),
 				Conditions:      allConditions(status),
 			}
 		},
@@ -159,60 +159,19 @@ func (ListScaledJobsTool) Execute(ctx context.Context, args any, deps tools.Deps
 		Conditions     []condition `json:"conditions,omitempty"`
 	}
 
-	return listAndSummarize(
+	return crd.ListAndSummarize(
 		ctx, deps, scaledJobGVR, a.Namespace,
 		"KEDA ScaledJob CRD not installed", "KEDA ScaledJob(s)",
 		func(item unstructured.Unstructured) scaledJobSummary {
-			status, _ := nestedMap(item.Object, "status")
+			status, _ := crd.NestedMap(item.Object, "status")
 			return scaledJobSummary{
 				Name:           item.GetName(),
 				Namespace:      item.GetNamespace(),
-				LastActiveTime: strField(status, "lastActiveTime"),
+				LastActiveTime: crd.StrField(status, "lastActiveTime"),
 				Conditions:     allConditions(status),
 			}
 		},
 	)
-}
-
-// listAndSummarize is a generic helper to page, fetch, and map dynamic Kubernetes resources.
-func listAndSummarize[T any](
-	ctx context.Context,
-	deps tools.Deps,
-	gvr schema.GroupVersionResource,
-	namespace string,
-	crdAbsentMsg string,
-	noun string,
-	mapItem func(unstructured.Unstructured) T,
-) (tools.Envelope, error) {
-	limit, pageSize := effectiveLimit(deps)
-	var results []T
-	var itemTruncated bool
-	opts := metav1.ListOptions{Limit: pageSize}
-
-	for {
-		list, env, ctxErr := listDynamic(ctx, deps, gvr, namespace, opts, crdAbsentMsg)
-		if ctxErr != nil {
-			return tools.Envelope{}, ctxErr
-		}
-		if env != nil {
-			return *env, nil
-		}
-
-		for _, item := range list.Items {
-			results = append(results, mapItem(item))
-		}
-
-		if list.GetContinue() == "" {
-			break
-		}
-		if len(results) >= limit {
-			itemTruncated = true
-			break
-		}
-		opts.Continue = list.GetContinue()
-	}
-
-	return wrapListResult(results, len(results), noun, deps.Limits.MaxToolBytes, itemTruncated)
 }
 
 // GetScaledObjectTool implements tools.Tool for keda_get_scaledobject.
@@ -261,7 +220,7 @@ func (GetScaledObjectTool) Validate(raw json.RawMessage) (any, *tools.Envelope) 
 func (GetScaledObjectTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(GetScaledObjectArgs)
 
-	obj, env, ctxErr := getDynamic(ctx, deps, scaledObjectGVR, a.Namespace, a.Name, "KEDA ScaledObject CRD not installed")
+	obj, env, ctxErr := crd.GetDynamic(ctx, deps, scaledObjectGVR, a.Namespace, a.Name, "KEDA ScaledObject CRD not installed")
 	if ctxErr != nil {
 		return tools.Envelope{}, ctxErr
 	}
@@ -269,9 +228,9 @@ func (GetScaledObjectTool) Execute(ctx context.Context, args any, deps tools.Dep
 		return *env, nil
 	}
 
-	spec, _ := nestedMap(obj.Object, "spec")
-	status, _ := nestedMap(obj.Object, "status")
-	fallbackSpec, _ := nestedMap(spec, "fallback")
+	spec, _ := crd.NestedMap(obj.Object, "spec")
+	status, _ := crd.NestedMap(obj.Object, "status")
+	fallbackSpec, _ := crd.NestedMap(spec, "fallback")
 
 	type triggerSummary struct {
 		Type     string `json:"type"`
@@ -287,8 +246,8 @@ func (GetScaledObjectTool) Execute(ctx context.Context, args any, deps tools.Dep
 				continue
 			}
 			tr := triggerSummary{
-				Type: strField(tm, "type"),
-				Name: strField(tm, "name"),
+				Type: crd.StrField(tm, "type"),
+				Name: crd.StrField(tm, "name"),
 			}
 			if meta, ok := tm["metadata"].(map[string]any); ok {
 				b, _ := json.Marshal(meta)
@@ -315,13 +274,13 @@ func (GetScaledObjectTool) Execute(ctx context.Context, args any, deps tools.Dep
 	d := detail{
 		Name:             obj.GetName(),
 		Namespace:        obj.GetNamespace(),
-		MinReplicas:      int64Field(spec, "minReplicaCount"),
-		MaxReplicas:      int64Field(spec, "maxReplicaCount"),
-		FallbackReplicas: int64Field(fallbackSpec, "replicas"),
-		PollingInterval:  int64Field(spec, "pollingInterval"),
-		CooldownPeriod:   int64Field(spec, "cooldownPeriod"),
-		CurrentReplicas:  int64Field(status, "currentReplicas"),
-		DesiredReplicas:  int64Field(status, "desiredReplicas"),
+		MinReplicas:      crd.Int64Field(spec, "minReplicaCount"),
+		MaxReplicas:      crd.Int64Field(spec, "maxReplicaCount"),
+		FallbackReplicas: crd.Int64Field(fallbackSpec, "replicas"),
+		PollingInterval:  crd.Int64Field(spec, "pollingInterval"),
+		CooldownPeriod:   crd.Int64Field(spec, "cooldownPeriod"),
+		CurrentReplicas:  crd.Int64Field(status, "currentReplicas"),
+		DesiredReplicas:  crd.Int64Field(status, "desiredReplicas"),
 		Triggers:         triggers,
 		Conditions:       allConditions(status),
 	}
