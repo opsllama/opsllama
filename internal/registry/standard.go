@@ -54,7 +54,7 @@ func RegisterStandard(reg *tools.Registry, opts StandardOptions) {
 		reg.Register(k8stools.RolloutUndoTool{})
 	}
 	if opts.EnableHelmRollback {
-		reg.Register(helmtools.HelmRollbackTool{})
+		reg.Register(helmtools.RollbackTool{})
 	}
 	if opts.EnableArgoCD {
 		reg.Register(gitopstools.ArgoListAppsTool{})

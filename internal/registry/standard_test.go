@@ -156,11 +156,28 @@ func TestRegisterStandard_KarpenterToolsEnabled(t *testing.T) {
 	assert.True(t, ok)
 }
 
+func TestRegisterStandard_HelmRollbackGated(t *testing.T) {
+	reg := tools.NewRegistry()
+	registry.RegisterStandard(reg, registry.StandardOptions{EnableHelmRollback: false})
+
+	_, ok := reg.Lookup("helm_rollback")
+	assert.False(t, ok, "helm_rollback must be absent without EnableHelmRollback")
+}
+
+func TestRegisterStandard_HelmRollbackEnabled(t *testing.T) {
+	reg := tools.NewRegistry()
+	registry.RegisterStandard(reg, registry.StandardOptions{EnableHelmRollback: true})
+
+	_, ok := reg.Lookup("helm_rollback")
+	assert.True(t, ok)
+}
+
 func TestRegisterStandard_AllGatesEnabled(t *testing.T) {
 	reg := tools.NewRegistry()
 	registry.RegisterStandard(reg, registry.StandardOptions{
 		EnableRolloutRestart: true,
 		EnableRolloutUndo:    true,
+		EnableHelmRollback:   true,
 		EnableArgoCD:         true,
 		EnableFlux:           true,
 		EnableKEDA:           true,

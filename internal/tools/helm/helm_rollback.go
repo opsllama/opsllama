@@ -19,7 +19,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"sort"
 	"strings"
 
@@ -34,6 +36,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/client-go/discovery"
 	memorycache "k8s.io/client-go/discovery/cached/memory"
@@ -44,26 +47,26 @@ import (
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
-// HelmRollbackArgs holds the arguments for the helm_rollback tool.
-type HelmRollbackArgs struct {
+// RollbackArgs holds the arguments for the helm_rollback tool.
+type RollbackArgs struct {
 	Namespace string `json:"namespace"`
 	Release   string `json:"release"`
 	Revision  int    `json:"revision,omitempty"`
 }
 
-// HelmRollbackTool implements tools.Tool for helm_rollback.
-type HelmRollbackTool struct{}
+// RollbackTool implements tools.Tool for helm_rollback.
+type RollbackTool struct{}
 
 // Name returns the tool identifier.
-func (HelmRollbackTool) Name() string { return "helm_rollback" }
+func (RollbackTool) Name() string { return "helm_rollback" }
 
 // Description returns a short summary for the model.
-func (HelmRollbackTool) Description() string {
+func (RollbackTool) Description() string {
 	return "Roll back a Helm release to a specified or the previous revision. Use only after confirming the current release is degraded. Requires --enable-helm-rollback."
 }
 
 // Schema returns the JSON Schema for the tool's arguments.
-func (HelmRollbackTool) Schema() json.RawMessage {
+func (RollbackTool) Schema() json.RawMessage {
 	return json.RawMessage(`{
 		"type":"object",
 		"additionalProperties":false,
@@ -77,16 +80,28 @@ func (HelmRollbackTool) Schema() json.RawMessage {
 }
 
 // Validate parses and validates raw JSON arguments.
-func (HelmRollbackTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
-	var a HelmRollbackArgs
+func (RollbackTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
+	var a RollbackArgs
 	if err := json.Unmarshal(raw, &a); err != nil {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "invalid JSON", Error: err.Error()}
 	}
 	if a.Namespace == "" {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "namespace is required"}
 	}
+	if errs := validation.IsDNS1123Label(a.Namespace); len(errs) > 0 {
+		return nil, &tools.Envelope{
+			Outcome: tools.OutcomeInvalidArgs,
+			Summary: "namespace is not a valid RFC 1123 DNS label: " + strings.Join(errs, "; "),
+		}
+	}
 	if a.Release == "" {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "release is required"}
+	}
+	if errs := validation.IsDNS1123Subdomain(a.Release); len(errs) > 0 {
+		return nil, &tools.Envelope{
+			Outcome: tools.OutcomeInvalidArgs,
+			Summary: "release is not a valid RFC 1123 DNS subdomain: " + strings.Join(errs, "; "),
+		}
 	}
 	if a.Revision < 0 {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "revision must be >= 0"}
@@ -95,14 +110,14 @@ func (HelmRollbackTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 }
 
 // Execute runs the tool and returns an envelope.
-func (HelmRollbackTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
-	a := args.(HelmRollbackArgs)
+func (RollbackTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
+	a := args.(RollbackArgs)
 
 	var rollbackErr error
 	var env tools.Envelope
 
 	defer func() {
-		emitHelmAudit(ctx, deps, a.Namespace, a.Release, a.Revision, env.Outcome, rollbackErr)
+		emitHelmAudit(ctx, deps, a.Namespace, a.Release, env.Outcome, rollbackErr)
 	}()
 
 	store, err := helmStoreFn(deps, a.Namespace)
@@ -118,20 +133,31 @@ func (HelmRollbackTool) Execute(ctx context.Context, args any, deps tools.Deps) 
 		return env, nil
 	}
 
-	mapper, err := buildRESTMapper(deps)
-	if err != nil {
-		rollbackErr = err
-		env = tools.Envelope{Outcome: tools.OutcomeError, Summary: fmt.Sprintf("build REST mapper: %s", err), Error: err.Error()}
-		return env, nil
+	if strings.TrimSpace(manifest) != "" {
+		if deps.Dynamic == nil {
+			rollbackErr = fmt.Errorf("kubernetes dynamic client unavailable")
+			env = tools.Envelope{Outcome: tools.OutcomeError, Summary: rollbackErr.Error(), Error: rollbackErr.Error()}
+			return env, nil
+		}
+
+		mapper, mapperErr := buildRESTMapper(deps)
+		if mapperErr != nil {
+			rollbackErr = mapperErr
+			env = tools.Envelope{Outcome: tools.OutcomeError, Summary: fmt.Sprintf("build REST mapper: %s", mapperErr), Error: mapperErr.Error()}
+			return env, nil
+		}
+
+		rollbackErr = applyManifest(ctx, mapper, deps.Dynamic, a.Namespace, manifest)
+		if rollbackErr != nil {
+			var execErr error
+			env, execErr = tools.TryMapKubeError(rollbackErr)
+			if execErr != nil {
+				return tools.Envelope{}, execErr
+			}
+			return env, nil
+		}
 	}
 
-	rollbackErr = applyManifest(ctx, mapper, deps.Dynamic, a.Namespace, manifest)
-	if rollbackErr != nil {
-		env = tools.Envelope{Outcome: tools.OutcomeError, Summary: rollbackErr.Error(), Error: rollbackErr.Error()}
-		return env, nil
-	}
-
-	// Record the rollback in Helm's store so `helm list` shows the correct state.
 	if storeErr := recordRollback(store, a.Release, targetRev); storeErr != nil {
 		// Resources are applied; store update failure is non-fatal.
 		env = tools.Envelope{
@@ -162,7 +188,7 @@ func ResetHelmStoreFn() { helmStoreFn = defaultHelmStore }
 
 func defaultHelmStore(deps tools.Deps, namespace string) (*helmstorage.Storage, error) {
 	if deps.Kube == nil {
-		return nil, fmt.Errorf("Kubernetes client unavailable")
+		return nil, fmt.Errorf("kubernetes client unavailable")
 	}
 	d := helmdriver.NewSecrets(deps.Kube.CoreV1().Secrets(namespace))
 	return helmstorage.Init(d), nil
@@ -182,7 +208,7 @@ func ResetBuildRESTMapperFn() { buildRESTMapper = defaultBuildRESTMapper }
 
 func defaultBuildRESTMapper(deps tools.Deps) (apimeta.RESTMapper, error) {
 	if deps.RESTConfig == nil {
-		return nil, fmt.Errorf("Kubernetes REST config unavailable; ensure cluster connection is established")
+		return nil, fmt.Errorf("kubernetes REST config unavailable; ensure cluster connection is established")
 	}
 	dc, err := discovery.NewDiscoveryClientForConfig(deps.RESTConfig)
 	if err != nil {
@@ -229,7 +255,7 @@ func applyManifest(ctx context.Context, mapper apimeta.RESTMapper, dyn dynamic.I
 	for {
 		var obj unstructured.Unstructured
 		if err := decoder.Decode(&obj); err != nil {
-			if err.Error() == "EOF" {
+			if errors.Is(err, io.EOF) {
 				break
 			}
 			return fmt.Errorf("decode manifest: %w", err)
@@ -320,12 +346,12 @@ func mapHelmError(err error, namespace, release string) tools.Envelope {
 		}
 	}
 	if strings.Contains(lower, "forbidden") || strings.Contains(lower, "unauthorized") {
-		return tools.Envelope{Outcome: tools.OutcomeError, Summary: msg, Error: msg}
+		return tools.Envelope{Outcome: tools.OutcomeBlocked, Summary: msg, Error: msg}
 	}
 	return tools.Envelope{Outcome: tools.OutcomeError, Summary: msg, Error: msg}
 }
 
-func emitHelmAudit(ctx context.Context, deps tools.Deps, namespace, release string, revision int, outcome tools.Outcome, err error) {
+func emitHelmAudit(ctx context.Context, deps tools.Deps, namespace, release string, outcome tools.Outcome, err error) {
 	if deps.Audit == nil {
 		return
 	}

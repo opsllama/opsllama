@@ -18,6 +18,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -28,9 +29,13 @@ import (
 	helmdriver "helm.sh/helm/v3/pkg/storage/driver"
 	helmtime "helm.sh/helm/v3/pkg/time"
 
+	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 	metricsfake "k8s.io/metrics/pkg/client/clientset/versioned/fake"
 
 	"github.com/devops-thiago/opsllama/internal/audit"
@@ -39,6 +44,15 @@ import (
 	helmtools "github.com/devops-thiago/opsllama/internal/tools/helm"
 )
 
+const configMapManifest = `
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: test-config
+data:
+  key: value
+`
+
 // inMemoryStoreFn returns a store override backed by an in-memory driver.
 func inMemoryStoreFn(store *helmstorage.Storage) func(tools.Deps, string) (*helmstorage.Storage, error) {
 	return func(_ tools.Deps, _ string) (*helmstorage.Storage, error) {
@@ -46,10 +60,27 @@ func inMemoryStoreFn(store *helmstorage.Storage) func(tools.Deps, string) (*helm
 	}
 }
 
+// errStoreFn is a store factory that always returns an error.
+func errStoreFn(_ tools.Deps, _ string) (*helmstorage.Storage, error) {
+	return nil, fmt.Errorf("store unavailable")
+}
+
 // noopMapperFn returns a RESTMapper factory that returns a no-op mapper.
 // Only reached when the manifest is non-empty; empty manifests skip the mapper entirely.
 func noopMapperFn(_ tools.Deps) (apimeta.RESTMapper, error) {
 	return &staticRESTMapper{}, nil
+}
+
+// errMapperFn is a REST mapper factory that always errors.
+func errMapperFn(_ tools.Deps) (apimeta.RESTMapper, error) {
+	return nil, fmt.Errorf("mapper unavailable")
+}
+
+// mapperFnWith returns a factory that always returns a mapper pre-loaded with mapping.
+func mapperFnWith(mapping *apimeta.RESTMapping) func(tools.Deps) (apimeta.RESTMapper, error) {
+	return func(_ tools.Deps) (apimeta.RESTMapper, error) {
+		return &staticRESTMapper{mapping: mapping}, nil
+	}
 }
 
 func newMemStore() *helmstorage.Storage {
@@ -93,52 +124,152 @@ func seedRelease(store *helmstorage.Storage, namespace, name string, revisions i
 	return nil
 }
 
+// seedReleaseWithManifest seeds two revisions where revision 1 carries manifest
+// and revision 2 (current, StatusDeployed) has an empty manifest.
+func seedReleaseWithManifest(store *helmstorage.Storage, namespace, name, manifest string) error {
+	prev := &helmrelease.Release{
+		Name:      name,
+		Namespace: namespace,
+		Version:   1,
+		Info:      &helmrelease.Info{Status: helmrelease.StatusSuperseded, FirstDeployed: helmtime.Now()},
+		Manifest:  manifest,
+	}
+	if err := store.Create(prev); err != nil {
+		return fmt.Errorf("seed revision 1: %w", err)
+	}
+	cur := &helmrelease.Release{
+		Name:      name,
+		Namespace: namespace,
+		Version:   2,
+		Info:      &helmrelease.Info{Status: helmrelease.StatusDeployed, FirstDeployed: helmtime.Now()},
+		Manifest:  "",
+	}
+	if err := store.Create(cur); err != nil {
+		return fmt.Errorf("seed revision 2: %w", err)
+	}
+	return nil
+}
+
+// namespacedScope implements apimeta.RESTScope for namespace-scoped resources.
+type namespacedScope struct{}
+
+func (namespacedScope) Name() apimeta.RESTScopeName { return apimeta.RESTScopeNameNamespace }
+
+// configMapMapping returns a RESTMapping for v1/ConfigMap.
+func configMapMapping() *apimeta.RESTMapping {
+	return &apimeta.RESTMapping{
+		Resource:         schema.GroupVersionResource{Group: "", Version: "v1", Resource: "configmaps"},
+		GroupVersionKind: schema.GroupVersionKind{Group: "", Version: "v1", Kind: "ConfigMap"},
+		Scope:            namespacedScope{},
+	}
+}
+
+// newAcceptAllDynamic returns a fake dynamic client whose patch reactor always succeeds.
+func newAcceptAllDynamic() *dynamicfake.FakeDynamicClient {
+	dc := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
+	dc.PrependReactor("patch", "*", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, nil
+	})
+	return dc
+}
+
+// newForbiddenDynamic returns a fake dynamic client whose patch reactor returns Forbidden.
+func newForbiddenDynamic() *dynamicfake.FakeDynamicClient {
+	dc := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
+	dc.PrependReactor("patch", "*", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, k8serrors.NewForbidden(
+			schema.GroupResource{Resource: "configmaps"}, "test-config", fmt.Errorf("access denied"))
+	})
+	return dc
+}
+
+// ── Metadata tests ───────────────────────────────────────────────────────────
+
+func TestRollbackTool_Metadata(t *testing.T) {
+	tool := helmtools.RollbackTool{}
+	assert.Equal(t, "helm_rollback", tool.Name())
+	assert.NotEmpty(t, tool.Description())
+	s := tool.Schema()
+	assert.NotEmpty(t, s)
+	var parsed map[string]any
+	require.NoError(t, json.Unmarshal(s, &parsed))
+}
+
 // ── Validate tests ───────────────────────────────────────────────────────────
 
 func TestHelmRollbackValidate_MissingNamespace(t *testing.T) {
-	_, env := helmtools.HelmRollbackTool{}.Validate(json.RawMessage(`{"release":"myapp"}`))
+	_, env := helmtools.RollbackTool{}.Validate(json.RawMessage(`{"release":"myapp"}`))
+	require.NotNil(t, env)
+	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	assert.Contains(t, env.Summary, "namespace")
+}
+
+func TestHelmRollbackValidate_InvalidNamespace(t *testing.T) {
+	_, env := helmtools.RollbackTool{}.Validate(json.RawMessage(`{"namespace":"UPPER","release":"myapp"}`))
 	require.NotNil(t, env)
 	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 	assert.Contains(t, env.Summary, "namespace")
 }
 
 func TestHelmRollbackValidate_MissingRelease(t *testing.T) {
-	_, env := helmtools.HelmRollbackTool{}.Validate(json.RawMessage(`{"namespace":"default"}`))
+	_, env := helmtools.RollbackTool{}.Validate(json.RawMessage(`{"namespace":"default"}`))
+	require.NotNil(t, env)
+	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	assert.Contains(t, env.Summary, "release")
+}
+
+func TestHelmRollbackValidate_ReleaseTooLong(t *testing.T) {
+	long := strings.Repeat("a", 254)
+	raw := fmt.Sprintf(`{"namespace":"default","release":%q}`, long)
+	_, env := helmtools.RollbackTool{}.Validate(json.RawMessage(raw))
 	require.NotNil(t, env)
 	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 	assert.Contains(t, env.Summary, "release")
 }
 
 func TestHelmRollbackValidate_NegativeRevision(t *testing.T) {
-	_, env := helmtools.HelmRollbackTool{}.Validate(json.RawMessage(`{"namespace":"default","release":"myapp","revision":-1}`))
+	_, env := helmtools.RollbackTool{}.Validate(json.RawMessage(`{"namespace":"default","release":"myapp","revision":-1}`))
 	require.NotNil(t, env)
 	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 	assert.Contains(t, env.Summary, "revision")
 }
 
 func TestHelmRollbackValidate_InvalidJSON(t *testing.T) {
-	_, env := helmtools.HelmRollbackTool{}.Validate(json.RawMessage(`not-json`))
+	_, env := helmtools.RollbackTool{}.Validate(json.RawMessage(`not-json`))
 	require.NotNil(t, env)
 	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 }
 
 func TestHelmRollbackValidate_Valid_DefaultRevision(t *testing.T) {
-	args, env := helmtools.HelmRollbackTool{}.Validate(json.RawMessage(`{"namespace":"prod","release":"api-gateway"}`))
+	args, env := helmtools.RollbackTool{}.Validate(json.RawMessage(`{"namespace":"prod","release":"api-gateway"}`))
 	require.Nil(t, env)
-	a := args.(helmtools.HelmRollbackArgs)
+	a := args.(helmtools.RollbackArgs)
 	assert.Equal(t, "prod", a.Namespace)
 	assert.Equal(t, "api-gateway", a.Release)
 	assert.Equal(t, 0, a.Revision)
 }
 
 func TestHelmRollbackValidate_Valid_ExplicitRevision(t *testing.T) {
-	args, env := helmtools.HelmRollbackTool{}.Validate(json.RawMessage(`{"namespace":"staging","release":"web","revision":3}`))
+	args, env := helmtools.RollbackTool{}.Validate(json.RawMessage(`{"namespace":"staging","release":"web","revision":3}`))
 	require.Nil(t, env)
-	a := args.(helmtools.HelmRollbackArgs)
+	a := args.(helmtools.RollbackArgs)
 	assert.Equal(t, 3, a.Revision)
 }
 
 // ── Execute tests ────────────────────────────────────────────────────────────
+
+func TestHelmRollbackExecute_StoreError(t *testing.T) {
+	helmtools.SetHelmStoreFn(errStoreFn)
+	t.Cleanup(helmtools.ResetHelmStoreFn)
+
+	deps := makeHelmDeps(nil)
+	args, _ := helmtools.RollbackTool{}.Validate(json.RawMessage(`{"namespace":"default","release":"myapp"}`))
+
+	result, err := helmtools.RollbackTool{}.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, result.Outcome)
+	assert.Contains(t, result.Summary, "store unavailable")
+}
 
 func TestHelmRollbackExecute_ReleaseNotFound(t *testing.T) {
 	store := newMemStore()
@@ -148,10 +279,10 @@ func TestHelmRollbackExecute_ReleaseNotFound(t *testing.T) {
 	t.Cleanup(helmtools.ResetBuildRESTMapperFn)
 
 	deps := makeHelmDeps(nil)
-	args, env := helmtools.HelmRollbackTool{}.Validate(json.RawMessage(`{"namespace":"default","release":"ghost"}`))
+	args, env := helmtools.RollbackTool{}.Validate(json.RawMessage(`{"namespace":"default","release":"ghost"}`))
 	require.Nil(t, env)
 
-	result, err := helmtools.HelmRollbackTool{}.Execute(context.Background(), args, deps)
+	result, err := helmtools.RollbackTool{}.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeNotFound, result.Outcome)
 }
@@ -165,9 +296,9 @@ func TestHelmRollbackExecute_NoPreviousRevision(t *testing.T) {
 	t.Cleanup(helmtools.ResetBuildRESTMapperFn)
 
 	deps := makeHelmDeps(nil)
-	args, _ := helmtools.HelmRollbackTool{}.Validate(json.RawMessage(`{"namespace":"default","release":"solo"}`))
+	args, _ := helmtools.RollbackTool{}.Validate(json.RawMessage(`{"namespace":"default","release":"solo"}`))
 
-	result, err := helmtools.HelmRollbackTool{}.Execute(context.Background(), args, deps)
+	result, err := helmtools.RollbackTool{}.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
 	// Only one revision — no previous revision exists.
 	assert.Equal(t, tools.OutcomeNotFound, result.Outcome)
@@ -183,13 +314,105 @@ func TestHelmRollbackExecute_OK_EmptyManifest(t *testing.T) {
 	t.Cleanup(helmtools.ResetBuildRESTMapperFn)
 
 	deps := makeHelmDeps(nil)
-	args, _ := helmtools.HelmRollbackTool{}.Validate(json.RawMessage(`{"namespace":"default","release":"api"}`))
+	args, _ := helmtools.RollbackTool{}.Validate(json.RawMessage(`{"namespace":"default","release":"api"}`))
 
-	result, err := helmtools.HelmRollbackTool{}.Execute(context.Background(), args, deps)
+	result, err := helmtools.RollbackTool{}.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeOK, result.Outcome)
 	assert.Contains(t, result.Summary, "api")
 	assert.Contains(t, result.Summary, "1") // rolled back to revision 1
+}
+
+func TestHelmRollbackExecute_NonEmptyManifest_NilDynamic(t *testing.T) {
+	store := newMemStore()
+	require.NoError(t, seedReleaseWithManifest(store, "default", "app", configMapManifest))
+	helmtools.SetHelmStoreFn(inMemoryStoreFn(store))
+	helmtools.SetBuildRESTMapperFn(noopMapperFn)
+	t.Cleanup(helmtools.ResetHelmStoreFn)
+	t.Cleanup(helmtools.ResetBuildRESTMapperFn)
+
+	deps := makeHelmDeps(nil)
+	deps.Dynamic = nil
+	args, _ := helmtools.RollbackTool{}.Validate(json.RawMessage(`{"namespace":"default","release":"app"}`))
+
+	result, err := helmtools.RollbackTool{}.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, result.Outcome)
+	assert.Contains(t, result.Summary, "dynamic client unavailable")
+}
+
+func TestHelmRollbackExecute_NonEmptyManifest_MapperBuildError(t *testing.T) {
+	store := newMemStore()
+	require.NoError(t, seedReleaseWithManifest(store, "default", "app", configMapManifest))
+	helmtools.SetHelmStoreFn(inMemoryStoreFn(store))
+	helmtools.SetBuildRESTMapperFn(errMapperFn)
+	t.Cleanup(helmtools.ResetHelmStoreFn)
+	t.Cleanup(helmtools.ResetBuildRESTMapperFn)
+
+	deps := makeHelmDeps(nil)
+	deps.Dynamic = newAcceptAllDynamic()
+	args, _ := helmtools.RollbackTool{}.Validate(json.RawMessage(`{"namespace":"default","release":"app"}`))
+
+	result, err := helmtools.RollbackTool{}.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, result.Outcome)
+	assert.Contains(t, result.Summary, "build REST mapper")
+}
+
+func TestHelmRollbackExecute_NonEmptyManifest_MapperResolveError(t *testing.T) {
+	// staticRESTMapper with nil mapping returns "not found" from RESTMapping,
+	// exercising the "resolve GVR" error path in applyManifest.
+	store := newMemStore()
+	require.NoError(t, seedReleaseWithManifest(store, "default", "app", configMapManifest))
+	helmtools.SetHelmStoreFn(inMemoryStoreFn(store))
+	helmtools.SetBuildRESTMapperFn(noopMapperFn)
+	t.Cleanup(helmtools.ResetHelmStoreFn)
+	t.Cleanup(helmtools.ResetBuildRESTMapperFn)
+
+	deps := makeHelmDeps(nil)
+	deps.Dynamic = newAcceptAllDynamic()
+	args, _ := helmtools.RollbackTool{}.Validate(json.RawMessage(`{"namespace":"default","release":"app"}`))
+
+	result, err := helmtools.RollbackTool{}.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, result.Outcome)
+	assert.Contains(t, result.Error, "resolve GVR")
+}
+
+func TestHelmRollbackExecute_NonEmptyManifest_ApplyForbidden(t *testing.T) {
+	store := newMemStore()
+	require.NoError(t, seedReleaseWithManifest(store, "default", "app", configMapManifest))
+	helmtools.SetHelmStoreFn(inMemoryStoreFn(store))
+	helmtools.SetBuildRESTMapperFn(mapperFnWith(configMapMapping()))
+	t.Cleanup(helmtools.ResetHelmStoreFn)
+	t.Cleanup(helmtools.ResetBuildRESTMapperFn)
+
+	deps := makeHelmDeps(nil)
+	deps.Dynamic = newForbiddenDynamic()
+	args, _ := helmtools.RollbackTool{}.Validate(json.RawMessage(`{"namespace":"default","release":"app"}`))
+
+	result, err := helmtools.RollbackTool{}.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeBlocked, result.Outcome)
+}
+
+func TestHelmRollbackExecute_NonEmptyManifest_OK(t *testing.T) {
+	store := newMemStore()
+	require.NoError(t, seedReleaseWithManifest(store, "default", "app", configMapManifest))
+	helmtools.SetHelmStoreFn(inMemoryStoreFn(store))
+	helmtools.SetBuildRESTMapperFn(mapperFnWith(configMapMapping()))
+	t.Cleanup(helmtools.ResetHelmStoreFn)
+	t.Cleanup(helmtools.ResetBuildRESTMapperFn)
+
+	deps := makeHelmDeps(nil)
+	deps.Dynamic = newAcceptAllDynamic()
+	args, _ := helmtools.RollbackTool{}.Validate(json.RawMessage(`{"namespace":"default","release":"app"}`))
+
+	result, err := helmtools.RollbackTool{}.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	assert.Contains(t, result.Summary, "app")
+	assert.Contains(t, result.Summary, "1")
 }
 
 func TestHelmRollbackExecute_AuditEmittedOnError(t *testing.T) {
@@ -201,9 +424,9 @@ func TestHelmRollbackExecute_AuditEmittedOnError(t *testing.T) {
 
 	auditSink := &testutil.CaptureAudit{}
 	deps := makeHelmDeps(auditSink)
-	args, _ := helmtools.HelmRollbackTool{}.Validate(json.RawMessage(`{"namespace":"default","release":"missing"}`))
+	args, _ := helmtools.RollbackTool{}.Validate(json.RawMessage(`{"namespace":"default","release":"missing"}`))
 
-	_, err := helmtools.HelmRollbackTool{}.Execute(context.Background(), args, deps)
+	_, err := helmtools.RollbackTool{}.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
 
 	require.Len(t, auditSink.Events, 1)
@@ -226,9 +449,9 @@ func TestHelmRollbackExecute_AuditEmittedOnSuccess(t *testing.T) {
 
 	auditSink := &testutil.CaptureAudit{}
 	deps := makeHelmDeps(auditSink)
-	args, _ := helmtools.HelmRollbackTool{}.Validate(json.RawMessage(`{"namespace":"default","release":"app"}`))
+	args, _ := helmtools.RollbackTool{}.Validate(json.RawMessage(`{"namespace":"default","release":"app"}`))
 
-	_, err := helmtools.HelmRollbackTool{}.Execute(context.Background(), args, deps)
+	_, err := helmtools.RollbackTool{}.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
 
 	require.Len(t, auditSink.Events, 1)
@@ -236,6 +459,46 @@ func TestHelmRollbackExecute_AuditEmittedOnSuccess(t *testing.T) {
 	assert.Equal(t, "helm_rollback", ev.Action)
 	assert.Equal(t, string(tools.OutcomeOK), ev.Outcome)
 	assert.NotEmpty(t, ev.PromptHash)
+}
+
+func TestHelmRollbackExecute_ContextCancelled(t *testing.T) {
+	store := newMemStore()
+	require.NoError(t, seedReleaseWithManifest(store, "default", "app", configMapManifest))
+	helmtools.SetHelmStoreFn(inMemoryStoreFn(store))
+	helmtools.SetBuildRESTMapperFn(mapperFnWith(configMapMapping()))
+	t.Cleanup(helmtools.ResetHelmStoreFn)
+	t.Cleanup(helmtools.ResetBuildRESTMapperFn)
+
+	dc := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
+	dc.PrependReactor("patch", "*", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, context.Canceled
+	})
+
+	deps := makeHelmDeps(nil)
+	deps.Dynamic = dc
+	args, _ := helmtools.RollbackTool{}.Validate(json.RawMessage(`{"namespace":"default","release":"app"}`))
+
+	_, err := helmtools.RollbackTool{}.Execute(context.Background(), args, deps)
+	require.ErrorIs(t, err, context.Canceled)
+}
+
+func TestHelmRollbackExecute_NonEmptyManifest_BadYAML(t *testing.T) {
+	const badManifest = ":{not valid yaml"
+	store := newMemStore()
+	require.NoError(t, seedReleaseWithManifest(store, "default", "app", badManifest))
+	helmtools.SetHelmStoreFn(inMemoryStoreFn(store))
+	helmtools.SetBuildRESTMapperFn(mapperFnWith(configMapMapping()))
+	t.Cleanup(helmtools.ResetHelmStoreFn)
+	t.Cleanup(helmtools.ResetBuildRESTMapperFn)
+
+	deps := makeHelmDeps(nil)
+	deps.Dynamic = newAcceptAllDynamic()
+	args, _ := helmtools.RollbackTool{}.Validate(json.RawMessage(`{"namespace":"default","release":"app"}`))
+
+	result, err := helmtools.RollbackTool{}.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, result.Outcome)
+	assert.Contains(t, result.Error, "decode manifest")
 }
 
 // staticRESTMapper is a minimal RESTMapper that knows about one resource
