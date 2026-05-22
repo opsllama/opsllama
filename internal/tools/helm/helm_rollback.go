@@ -148,7 +148,7 @@ func (RollbackTool) Execute(ctx context.Context, args any, deps tools.Deps) (too
 		mapper, mapperErr := buildRESTMapper(deps)
 		if mapperErr != nil {
 			rollbackErr = mapperErr
-			env = tools.Envelope{Outcome: tools.OutcomeError, Summary: fmt.Sprintf("build REST mapper: %s", mapperErr), Error: mapperErr.Error()}
+			env = tools.Envelope{Outcome: tools.OutcomeError, Summary: fmt.Sprintf("build REST mapper: %v", mapperErr), Error: mapperErr.Error()}
 			return env, nil
 		}
 
@@ -178,7 +178,7 @@ func (RollbackTool) Execute(ctx context.Context, args any, deps tools.Deps) (too
 		rollbackErr = storeErr
 		env = tools.Envelope{
 			Outcome: tools.OutcomeError,
-			Summary: fmt.Sprintf("applied rollback for %s/%s to revision %d but failed to update Helm store: %s", a.Namespace, a.Release, targetRev, storeErr),
+			Summary: fmt.Sprintf("applied rollback for %s/%s to revision %d but failed to update Helm store: %v", a.Namespace, a.Release, targetRev, storeErr),
 			Error:   storeErr.Error(),
 		}
 		return env, nil

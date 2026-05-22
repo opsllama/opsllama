@@ -720,9 +720,8 @@ func TestHelmRollbackExecute_ClusterScopedResource(t *testing.T) {
 }
 
 func TestHelmRollbackExecute_ManifestSkipsInvalidDocs(t *testing.T) {
-	// skipBranchesManifest starts with a null YAML doc (obj.Object==nil) and a
-	// no-kind doc (gvk.Kind==""), both of which must be silently skipped before
-	// the valid ConfigMap at the end is applied.
+	// skipBranchesManifest starts with a YAML null doc (decoded to nil Object),
+	// which must be silently skipped before the valid ConfigMap is applied.
 	store := newMemStore()
 	require.NoError(t, seedReleaseWithManifest(store, "default", "app", skipBranchesManifest))
 	useStoreAndMapper(t, store, mapperFnWith(configMapMapping()))
