@@ -58,70 +58,70 @@ func (ListMetricsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 
 // Execute runs the tool and returns an envelope.
 func (ListMetricsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
-	if deps.Prometheus == nil {
-		return notConfigured()
-	}
-	a := args.(ListMetricsArgs)
+	return withPrometheus(deps, func() (tools.Envelope, error) {
+		a := args.(ListMetricsArgs)
 
-	// Metadata("", limit) returns all scraped metrics. The limit string is a
-	// maximum number of results; empty string means unlimited — we cap in code.
-	meta, err := deps.Prometheus.Metadata(ctx, "", "")
-	if err != nil {
-		return mapPrometheusError(err)
-	}
+		tctx, cancel := context.WithTimeout(ctx, defaultToolTimeout)
+		defer cancel()
 
-	type metricRow struct {
-		Name string `json:"name"`
-		Type string `json:"type"`
-		Help string `json:"help,omitempty"`
-		Unit string `json:"unit,omitempty"`
-	}
-
-	filter := strings.ToLower(a.Filter)
-	rows := make([]metricRow, 0, len(meta))
-	for name, entries := range meta {
-		if filter != "" && !strings.Contains(strings.ToLower(name), filter) {
-			continue
+		meta, err := deps.Prometheus.Metadata(tctx, "", "")
+		if err != nil {
+			return mapPrometheusError(ctx, err)
 		}
-		if len(entries) == 0 {
-			rows = append(rows, metricRow{Name: name})
-			continue
+
+		type metricRow struct {
+			Name string `json:"name"`
+			Type string `json:"type"`
+			Help string `json:"help,omitempty"`
+			Unit string `json:"unit,omitempty"`
 		}
-		e := entries[0]
-		rows = append(rows, metricRow{
-			Name: name,
-			Type: string(e.Type),
-			Help: e.Help,
-			Unit: e.Unit,
-		})
-	}
 
-	// Stable ordering so the model gets consistent output.
-	sort.Slice(rows, func(i, j int) bool { return rows[i].Name < rows[j].Name })
+		filter := strings.ToLower(a.Filter)
+		rows := make([]metricRow, 0, len(meta))
+		for name, entries := range meta {
+			if filter != "" && !strings.Contains(strings.ToLower(name), filter) {
+				continue
+			}
+			if len(entries) == 0 {
+				rows = append(rows, metricRow{Name: name})
+				continue
+			}
+			e := entries[0]
+			rows = append(rows, metricRow{
+				Name: name,
+				Type: string(e.Type),
+				Help: e.Help,
+				Unit: e.Unit,
+			})
+		}
 
-	// Apply limit after filtering.
-	truncated := false
-	if len(rows) > a.Limit {
-		rows = rows[:a.Limit]
-		truncated = true
-	}
+		// Stable ordering so the model gets consistent output.
+		sort.Slice(rows, func(i, j int) bool { return rows[i].Name < rows[j].Name })
 
-	data, dataTrunc := tools.TruncateForModel(rows, deps.Limits.MaxToolBytes)
-	sumText := fmt.Sprintf("%d metric(s) found", len(rows))
-	if filter != "" {
-		sumText += fmt.Sprintf(" matching %q", a.Filter)
-	}
-	truncated = truncated || dataTrunc
-	if truncated {
-		sumText += fmt.Sprintf(" (limited to %d; use filter or increase limit)", a.Limit)
-	}
+		// Apply limit after filtering.
+		truncated := false
+		if len(rows) > a.Limit {
+			rows = rows[:a.Limit]
+			truncated = true
+		}
 
-	return tools.Envelope{
-		Outcome:   tools.OutcomeOK,
-		Summary:   sumText,
-		Data:      data,
-		Truncated: truncated,
-	}, nil
+		data, dataTrunc := tools.TruncateForModel(rows, deps.Limits.MaxToolBytes)
+		sumText := fmt.Sprintf("%d metric(s) found", len(rows))
+		if filter != "" {
+			sumText += fmt.Sprintf(" matching %q", a.Filter)
+		}
+		truncated = truncated || dataTrunc
+		if truncated {
+			sumText += fmt.Sprintf(" (limited to %d; use filter or increase limit)", a.Limit)
+		}
+
+		return tools.Envelope{
+			Outcome:   tools.OutcomeOK,
+			Summary:   sumText,
+			Data:      data,
+			Truncated: truncated,
+		}, nil
+	})
 }
 
 // ─── prometheus_get_label_names ──────────────────────────────────────────────
@@ -159,48 +159,54 @@ func (GetLabelNamesTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 
 // Execute runs the tool and returns an envelope.
 func (GetLabelNamesTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
-	if deps.Prometheus == nil {
-		return notConfigured()
-	}
-	a := args.(GetLabelNamesArgs)
+	return withPrometheus(deps, func() (tools.Envelope, error) {
+		a := args.(GetLabelNamesArgs)
 
-	now := deps.Clock.Now()
-	start := now.Add(-lookbackWindow)
+		now := deps.Clock.Now()
+		start := now.Add(-lookbackWindow)
 
-	var matches []string
-	if a.Metric != "" {
-		matches = []string{`{__name__="` + a.Metric + `"}`}
-	}
-
-	names, warnings, err := deps.Prometheus.LabelNames(ctx, matches, start, now)
-	if err != nil {
-		return mapPrometheusError(err)
-	}
-
-	// Filter out internal __ labels — the model should not use them in filters.
-	userLabels := make([]string, 0, len(names))
-	for _, n := range names {
-		if !strings.HasPrefix(n, "__") {
-			userLabels = append(userLabels, n)
+		var matches []string
+		if a.Metric != "" {
+			// validateMetricName in Validate ensures a.Metric is safe to embed here.
+			matches = []string{`{__name__="` + a.Metric + `"}`}
 		}
-	}
 
-	data, truncated := tools.TruncateForModel(userLabels, deps.Limits.MaxToolBytes)
-	scope := "all metrics"
-	if a.Metric != "" {
-		scope = fmt.Sprintf("metric %q", a.Metric)
-	}
-	sumText := fmt.Sprintf("%d label name(s) on %s", len(userLabels), scope)
-	if len(warnings) > 0 {
-		sumText += fmt.Sprintf(" (warnings: %s)", strings.Join(warnings, "; "))
-	}
+		tctx, cancel := context.WithTimeout(ctx, defaultToolTimeout)
+		defer cancel()
 
-	return tools.Envelope{
-		Outcome:   tools.OutcomeOK,
-		Summary:   sumText,
-		Data:      data,
-		Truncated: truncated,
-	}, nil
+		names, warnings, err := deps.Prometheus.LabelNames(tctx, matches, start, now)
+		if err != nil {
+			return mapPrometheusError(ctx, err)
+		}
+
+		// Filter out internal __ labels — the model should not use them in filters.
+		userLabels := make([]string, 0, len(names))
+		for _, n := range names {
+			if !strings.HasPrefix(n, "__") {
+				userLabels = append(userLabels, n)
+			}
+		}
+
+		data, truncated := tools.TruncateForModel(userLabels, deps.Limits.MaxToolBytes)
+		scope := "all metrics"
+		if a.Metric != "" {
+			scope = fmt.Sprintf("metric %q", a.Metric)
+		}
+		sumText := fmt.Sprintf("%d label name(s) on %s", len(userLabels), scope)
+		if truncated {
+			sumText += " (output truncated)"
+		}
+		if len(warnings) > 0 {
+			sumText += fmt.Sprintf(" (warnings: %s)", strings.Join(warnings, "; "))
+		}
+
+		return tools.Envelope{
+			Outcome:   tools.OutcomeOK,
+			Summary:   sumText,
+			Data:      data,
+			Truncated: truncated,
+		}, nil
+	})
 }
 
 // ─── prometheus_get_label_values ─────────────────────────────────────────────
@@ -232,7 +238,7 @@ func (GetLabelValuesTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	if env != nil {
 		return nil, env
 	}
-	if env := validateLabelName(a.Label); env != nil {
+	if env := validateLabelName(&a.Label); env != nil {
 		return nil, env
 	}
 	if env := validateMetricName(a.Metric); env != nil {
@@ -244,56 +250,62 @@ func (GetLabelValuesTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 
 // Execute runs the tool and returns an envelope.
 func (GetLabelValuesTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
-	if deps.Prometheus == nil {
-		return notConfigured()
-	}
-	a := args.(GetLabelValuesArgs)
+	return withPrometheus(deps, func() (tools.Envelope, error) {
+		a := args.(GetLabelValuesArgs)
 
-	now := deps.Clock.Now()
-	start := now.Add(-lookbackWindow)
+		now := deps.Clock.Now()
+		start := now.Add(-lookbackWindow)
 
-	var matches []string
-	if a.Metric != "" {
-		matches = []string{`{__name__="` + a.Metric + `"}`}
-	}
+		var matches []string
+		if a.Metric != "" {
+			// validateMetricName in Validate ensures a.Metric is safe to embed here.
+			matches = []string{`{__name__="` + a.Metric + `"}`}
+		}
 
-	vals, warnings, err := deps.Prometheus.LabelValues(ctx, a.Label, matches, start, now)
-	if err != nil {
-		return mapPrometheusError(err)
-	}
+		tctx, cancel := context.WithTimeout(ctx, defaultToolTimeout)
+		defer cancel()
 
-	// Convert model.LabelValues ([]model.LabelValue) to []string.
-	strVals := make([]string, 0, len(vals))
-	for _, v := range vals {
-		strVals = append(strVals, string(v))
-	}
+		vals, warnings, err := deps.Prometheus.LabelValues(tctx, a.Label, matches, start, now)
+		if err != nil {
+			return mapPrometheusError(ctx, err)
+		}
 
-	// Apply limit.
-	truncated := false
-	if len(strVals) > a.Limit {
-		strVals = strVals[:a.Limit]
-		truncated = true
-	}
+		strVals := make([]string, 0, len(vals))
+		for _, v := range vals {
+			s := string(v)
+			if len(s) > 1024 {
+				continue
+			}
+			strVals = append(strVals, tools.ScrubRedact(s))
+		}
 
-	data, dataTrunc := tools.TruncateForModel(strVals, deps.Limits.MaxToolBytes)
-	truncated = truncated || dataTrunc
+		// Apply limit.
+		truncated := false
+		if len(strVals) > a.Limit {
+			strVals = strVals[:a.Limit]
+			truncated = true
+		}
 
-	scope := "all metrics"
-	if a.Metric != "" {
-		scope = fmt.Sprintf("metric %q", a.Metric)
-	}
-	sumText := fmt.Sprintf("%d value(s) for label %q on %s", len(strVals), a.Label, scope)
-	if truncated {
-		sumText += " (output truncated)"
-	}
-	if len(warnings) > 0 {
-		sumText += fmt.Sprintf(" (warnings: %s)", strings.Join(warnings, "; "))
-	}
+		data, dataTrunc := tools.TruncateForModel(strVals, deps.Limits.MaxToolBytes)
+		truncated = truncated || dataTrunc
 
-	return tools.Envelope{
-		Outcome:   tools.OutcomeOK,
-		Summary:   sumText,
-		Data:      data,
-		Truncated: truncated,
-	}, nil
+		scope := "all metrics"
+		if a.Metric != "" {
+			scope = fmt.Sprintf("metric %q", a.Metric)
+		}
+		sumText := fmt.Sprintf("%d value(s) for label %q on %s", len(strVals), a.Label, scope)
+		if truncated {
+			sumText += " (output truncated)"
+		}
+		if len(warnings) > 0 {
+			sumText += fmt.Sprintf(" (warnings: %s)", strings.Join(warnings, "; "))
+		}
+
+		return tools.Envelope{
+			Outcome:   tools.OutcomeOK,
+			Summary:   sumText,
+			Data:      data,
+			Truncated: truncated,
+		}, nil
+	})
 }

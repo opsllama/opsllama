@@ -77,50 +77,52 @@ func (ListAlertsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 
 // Execute runs the tool and returns an envelope.
 func (ListAlertsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
-	if deps.Prometheus == nil {
-		return notConfigured()
-	}
-	a := args.(ListAlertsArgs)
+	return withPrometheus(deps, func() (tools.Envelope, error) {
+		a := args.(ListAlertsArgs)
 
-	res, err := deps.Prometheus.Alerts(ctx)
-	if err != nil {
-		return mapPrometheusError(err)
-	}
+		tctx, cancel := context.WithTimeout(ctx, defaultToolTimeout)
+		defer cancel()
 
-	severityFilter := strings.ToLower(a.Severity)
-	stateFilter := strings.ToLower(a.State)
-
-	rows := make([]alertRow, 0, len(res.Alerts))
-	for _, al := range res.Alerts {
-		if matchesFilter(al, stateFilter, severityFilter) {
-			rows = append(rows, mapAlertToRow(al))
+		res, err := deps.Prometheus.Alerts(tctx)
+		if err != nil {
+			return mapPrometheusError(ctx, err)
 		}
-	}
 
-	data, truncated := tools.TruncateForModel(rows, deps.Limits.MaxToolBytes)
+		severityFilter := strings.ToLower(a.Severity)
+		stateFilter := strings.ToLower(a.State)
 
-	var filterDesc string
-	if a.Severity != "" || a.State != "" {
-		parts := []string{}
-		if a.State != "" {
-			parts = append(parts, "state="+a.State)
+		rows := make([]alertRow, 0, len(res.Alerts))
+		for _, al := range res.Alerts {
+			if matchesFilter(al, stateFilter, severityFilter) {
+				rows = append(rows, mapAlertToRow(al))
+			}
 		}
-		if a.Severity != "" {
-			parts = append(parts, "severity="+a.Severity)
-		}
-		filterDesc = " (" + strings.Join(parts, ", ") + ")"
-	}
-	sumText := fmt.Sprintf("%d active alert(s)%s", len(rows), filterDesc)
-	if truncated {
-		sumText += " (output truncated)"
-	}
 
-	return tools.Envelope{
-		Outcome:   tools.OutcomeOK,
-		Summary:   sumText,
-		Data:      data,
-		Truncated: truncated,
-	}, nil
+		data, truncated := tools.TruncateForModel(rows, deps.Limits.MaxToolBytes)
+
+		var filterDesc string
+		if a.Severity != "" || a.State != "" {
+			parts := []string{}
+			if a.State != "" {
+				parts = append(parts, "state="+a.State)
+			}
+			if a.Severity != "" {
+				parts = append(parts, "severity="+a.Severity)
+			}
+			filterDesc = " (" + strings.Join(parts, ", ") + ")"
+		}
+		sumText := fmt.Sprintf("%d active alert(s)%s", len(rows), filterDesc)
+		if truncated {
+			sumText += " (output truncated)"
+		}
+
+		return tools.Envelope{
+			Outcome:   tools.OutcomeOK,
+			Summary:   sumText,
+			Data:      data,
+			Truncated: truncated,
+		}, nil
+	})
 }
 
 func matchesFilter(al prometheusv1.Alert, stateFilter, severityFilter string) bool {
@@ -139,18 +141,18 @@ func matchesFilter(al prometheusv1.Alert, stateFilter, severityFilter string) bo
 func mapAlertToRow(al prometheusv1.Alert) alertRow {
 	lblMap := make(map[string]string, len(al.Labels))
 	for k, v := range al.Labels {
-		lblMap[string(k)] = string(v)
+		lblMap[tools.ScrubRedact(string(k))] = tools.ScrubRedact(string(v))
 	}
 
 	row := alertRow{
-		Name:        string(al.Labels["alertname"]),
-		State:       string(al.State),
-		Severity:    string(al.Labels["severity"]),
-		Namespace:   string(al.Labels["namespace"]),
-		Summary:     string(al.Annotations["summary"]),
-		Description: string(al.Annotations["description"]),
+		Name:        tools.ScrubRedact(string(al.Labels["alertname"])),
+		State:       tools.ScrubRedact(string(al.State)),
+		Severity:    tools.ScrubRedact(string(al.Labels["severity"])),
+		Namespace:   tools.ScrubRedact(string(al.Labels["namespace"])),
+		Summary:     tools.ScrubRedact(string(al.Annotations["summary"])),
+		Description: tools.ScrubRedact(string(al.Annotations["description"])),
 		Labels:      lblMap,
-		Value:       al.Value,
+		Value:       tools.ScrubRedact(al.Value),
 	}
 	if !al.ActiveAt.IsZero() {
 		row.ActiveSince = al.ActiveAt.UTC().Format(time.RFC3339)
@@ -207,43 +209,45 @@ func (ListRulesTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 
 // Execute runs the tool and returns an envelope.
 func (ListRulesTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
-	if deps.Prometheus == nil {
-		return notConfigured()
-	}
-	a := args.(ListRulesArgs)
+	return withPrometheus(deps, func() (tools.Envelope, error) {
+		a := args.(ListRulesArgs)
 
-	res, err := deps.Prometheus.Rules(ctx)
-	if err != nil {
-		return mapPrometheusError(err)
-	}
+		tctx, cancel := context.WithTimeout(ctx, defaultToolTimeout)
+		defer cancel()
 
-	typeFilter := strings.ToLower(a.Type)
-	nameFilter := strings.ToLower(a.NameFilter)
+		res, err := deps.Prometheus.Rules(tctx)
+		if err != nil {
+			return mapPrometheusError(ctx, err)
+		}
 
-	rows := make([]ruleRow, 0)
-	for _, group := range res.Groups {
-		for _, rule := range group.Rules {
-			if row, ok := mapRuleToRow(group.Name, rule, typeFilter, nameFilter); ok {
-				rows = append(rows, row)
+		typeFilter := strings.ToLower(a.Type)
+		nameFilter := strings.ToLower(a.NameFilter)
+
+		rows := make([]ruleRow, 0)
+		for _, group := range res.Groups {
+			for _, rule := range group.Rules {
+				if row, ok := mapRuleToRow(group.Name, rule, typeFilter, nameFilter); ok {
+					rows = append(rows, row)
+				}
 			}
 		}
-	}
 
-	data, truncated := tools.TruncateForModel(rows, deps.Limits.MaxToolBytes)
-	sumText := fmt.Sprintf("%d rule(s) found", len(rows))
-	if typeFilter != "" {
-		sumText += " (type=" + typeFilter + ")"
-	}
-	if truncated {
-		sumText += " (output truncated)"
-	}
+		data, truncated := tools.TruncateForModel(rows, deps.Limits.MaxToolBytes)
+		sumText := fmt.Sprintf("%d rule(s) found", len(rows))
+		if typeFilter != "" {
+			sumText += " (type=" + typeFilter + ")"
+		}
+		if truncated {
+			sumText += " (output truncated)"
+		}
 
-	return tools.Envelope{
-		Outcome:   tools.OutcomeOK,
-		Summary:   sumText,
-		Data:      data,
-		Truncated: truncated,
-	}, nil
+		return tools.Envelope{
+			Outcome:   tools.OutcomeOK,
+			Summary:   sumText,
+			Data:      data,
+			Truncated: truncated,
+		}, nil
+	})
 }
 
 func mapRuleToRow(groupName string, rule any, typeFilter, nameFilter string) (ruleRow, bool) {
@@ -278,12 +282,12 @@ func mapRuleToRow(groupName string, rule any, typeFilter, nameFilter string) (ru
 	}
 
 	return ruleRow{
-		Group:  groupName,
+		Group:  tools.ScrubRedact(groupName),
 		Type:   rType,
-		Name:   rName,
-		Query:  rQuery,
-		State:  rState,
+		Name:   tools.ScrubRedact(rName),
+		Query:  tools.ScrubRedact(rQuery),
+		State:  tools.ScrubRedact(rState),
 		Health: rHealth,
-		Error:  rError,
+		Error:  tools.ScrubRedact(rError),
 	}, true
 }

@@ -34,6 +34,7 @@ const (
 	maxLabelLen        = 256
 	maxLimitDefault    = 200
 	maxLimitCap        = 500
+	defaultToolTimeout = 30 * time.Second
 )
 
 // unmarshalArgs decodes raw JSON into T, returning an error Envelope on failure.
@@ -53,12 +54,40 @@ func notConfigured() (tools.Envelope, error) {
 	}, nil
 }
 
+// withPrometheus guards an Execute body: if deps.Prometheus is nil it returns
+// the standard notConfigured envelope; otherwise it delegates to fn.
+func withPrometheus(deps tools.Deps, fn func() (tools.Envelope, error)) (tools.Envelope, error) {
+	if deps.Prometheus == nil {
+		return notConfigured()
+	}
+	return fn()
+}
+
 // mapPrometheusError converts a Prometheus API error to an Envelope.
-// Returns (empty, err) for context errors so the agent loop can propagate them;
-// all other errors become a non-nil Envelope with nil error.
-func mapPrometheusError(err error) (tools.Envelope, error) {
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return tools.Envelope{}, err
+// parentCtx is the caller's (un-derived) context: if it is already done the
+// error is propagated so the agent loop can clean up; if the tool's own derived
+// context timed out/was canceled while the parent is still alive a retryable
+// Envelope is returned instead.  All other errors become a non-nil Envelope
+// with nil error.
+func mapPrometheusError(parentCtx context.Context, err error) (tools.Envelope, error) {
+	// Parent context is done → propagate so the agent loop can handle it.
+	if parentCtx.Err() != nil {
+		return tools.Envelope{}, parentCtx.Err()
+	}
+	// Tool-local context expired or was canceled while the parent is still alive.
+	if errors.Is(err, context.DeadlineExceeded) {
+		return tools.Envelope{
+			Outcome:   tools.OutcomeError,
+			Summary:   "Prometheus request timed out",
+			Retryable: true,
+		}, nil
+	}
+	if errors.Is(err, context.Canceled) {
+		return tools.Envelope{
+			Outcome:   tools.OutcomeError,
+			Summary:   "Prometheus request canceled",
+			Retryable: true,
+		}, nil
 	}
 	var pErr *prometheusv1.Error
 	if errors.As(err, &pErr) {
@@ -136,22 +165,33 @@ func validateQueryString(q string) *tools.Envelope {
 	return nil
 }
 
+var labelNameRegex = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
+
 // validateLabelName checks that a Prometheus label name is non-empty, within
-// length limits, and does not start with __ (reserved for internal labels).
-func validateLabelName(label string) *tools.Envelope {
-	if strings.TrimSpace(label) == "" {
+// length limits, matches the standard Prometheus label name pattern, and does
+// not start with __ (reserved for internal labels).
+func validateLabelName(label *string) *tools.Envelope {
+	*label = strings.TrimSpace(*label)
+	l := *label
+	if l == "" {
 		return &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "label is required"}
 	}
-	if len(label) > maxLabelLen {
+	if len(l) > maxLabelLen {
 		return &tools.Envelope{
 			Outcome: tools.OutcomeInvalidArgs,
 			Summary: fmt.Sprintf("label exceeds maximum length of %d chars", maxLabelLen),
 		}
 	}
-	if strings.HasPrefix(label, "__") {
+	if strings.HasPrefix(l, "__") {
 		return &tools.Envelope{
 			Outcome: tools.OutcomeInvalidArgs,
 			Summary: "label names starting with __ are reserved; use a user-defined label",
+		}
+	}
+	if !labelNameRegex.MatchString(l) {
+		return &tools.Envelope{
+			Outcome: tools.OutcomeInvalidArgs,
+			Summary: "label must match pattern ^[a-zA-Z_][a-zA-Z0-9_]*$",
 		}
 	}
 	return nil
@@ -222,28 +262,4 @@ func validateMetricName(metric string) *tools.Envelope {
 		}
 	}
 	return nil
-}
-
-// handleContextError intercepts context timeouts or cancellations when the parent context
-// is not yet canceled, returning a retryable outcome envelope.
-func handleContextError(ctx context.Context, err error) (tools.Envelope, bool) {
-	if ctx.Err() == nil {
-		if errors.Is(err, context.DeadlineExceeded) {
-			return tools.Envelope{
-				Outcome:   tools.OutcomeError,
-				Summary:   "Prometheus query timed out",
-				Error:     err.Error(),
-				Retryable: true,
-			}, true
-		}
-		if errors.Is(err, context.Canceled) {
-			return tools.Envelope{
-				Outcome:   tools.OutcomeError,
-				Summary:   "Prometheus query canceled",
-				Error:     err.Error(),
-				Retryable: true,
-			}, true
-		}
-	}
-	return tools.Envelope{}, false
 }

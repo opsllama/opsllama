@@ -1198,3 +1198,133 @@ func TestListRules_NameFilterAndAPIError(t *testing.T) {
 	assert.Contains(t, string(result.Data), "slo:request_duration_seconds:99quantile")
 	assert.NotContains(t, string(result.Data), "SLORequestLatencyTooHigh")
 }
+
+func TestGetLabelValues_InvalidLabelNameGrammar(t *testing.T) {
+	tool := prometheustools.GetLabelValuesTool{}
+	raw, _ := json.Marshal(map[string]any{"label": "invalid label name!"})
+	_, env := tool.Validate(json.RawMessage(raw))
+	require.NotNil(t, env)
+	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+}
+
+func TestQueryRange_ExecuteTimeParsingErrors(t *testing.T) {
+	tool := prometheustools.QueryRangeTool{}
+
+	args := prometheustools.QueryRangeArgs{
+		Query: "up",
+		Start: "bad-start-date",
+		End:   time.Now().Format(time.RFC3339),
+		Step:  "1m",
+	}
+	result, err := tool.Execute(context.Background(), args, depsWithPrometheus(t, &mockPrometheusAPI{}))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeInvalidArgs, result.Outcome)
+	assert.Contains(t, result.Summary, "start time")
+
+	argsEnd := prometheustools.QueryRangeArgs{
+		Query: "up",
+		Start: time.Now().Format(time.RFC3339),
+		End:   "bad-end-date",
+		Step:  "1m",
+	}
+	resultEnd, err := tool.Execute(context.Background(), argsEnd, depsWithPrometheus(t, &mockPrometheusAPI{}))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeInvalidArgs, resultEnd.Outcome)
+	assert.Contains(t, resultEnd.Summary, "end time")
+
+	argsStep := prometheustools.QueryRangeArgs{
+		Query: "up",
+		Start: time.Now().Format(time.RFC3339),
+		End:   time.Now().Add(5 * time.Minute).Format(time.RFC3339),
+		Step:  "bad-step",
+	}
+	resultStep, err := tool.Execute(context.Background(), argsStep, depsWithPrometheus(t, &mockPrometheusAPI{}))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeInvalidArgs, resultStep.Outcome)
+}
+
+func TestGetLabelValues_ScrubAndDrop(t *testing.T) {
+	_, api := newPromServer(t, map[string][]byte{
+		"/api/v1/label/my_label/values": successJSON([]string{
+			"normal_value",
+			"contains_secret_password=foo",
+			strings.Repeat("a", 1025),
+		}),
+	})
+
+	tool := prometheustools.GetLabelValuesTool{}
+	raw, _ := json.Marshal(map[string]any{"label": "my_label"})
+	args, env := tool.Validate(json.RawMessage(raw))
+	require.Nil(t, env)
+
+	result, err := tool.Execute(context.Background(), args, depsWithPrometheus(t, api))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	assert.Contains(t, string(result.Data), "normal_value")
+	assert.Contains(t, string(result.Data), "contains_secret_password=[REDACTED]")
+	assert.NotContains(t, string(result.Data), strings.Repeat("a", 1025))
+}
+
+func TestListAlerts_ScrubAndRedact(t *testing.T) {
+	_, api := newPromServer(t, map[string][]byte{
+		"/api/v1/alerts": successJSON(map[string]any{
+			"alerts": []map[string]any{
+				{
+					"labels": map[string]any{
+						"alertname": "MyAlert",
+						"severity":  "critical",
+						"secret":    "my-token-1234",
+					},
+					"state": "firing",
+					"annotations": map[string]any{
+						"summary":     "Alert summary with api_key=abcd",
+						"description": "Alert description",
+					},
+					"value": "some-value",
+				},
+			},
+		}),
+	})
+
+	tool := prometheustools.ListAlertsTool{}
+	args, env := tool.Validate(json.RawMessage([]byte("{}")))
+	require.Nil(t, env)
+
+	result, err := tool.Execute(context.Background(), args, depsWithPrometheus(t, api))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	assert.Contains(t, string(result.Data), "MyAlert")
+	assert.Contains(t, string(result.Data), "secret")
+	assert.Contains(t, string(result.Data), "my-token-1234")
+	assert.Contains(t, string(result.Data), "api_key=[REDACTED]")
+}
+
+func TestListRules_ScrubAndRedact(t *testing.T) {
+	_, api := newPromServer(t, map[string][]byte{
+		"/api/v1/rules": successJSON(map[string]any{
+			"groups": []map[string]any{
+				{
+					"name": "my-group-with-token-1234",
+					"rules": []map[string]any{
+						{
+							"name":   "my-rule",
+							"query":  "up{token=\"abcd-efgh\"}",
+							"health": "ok",
+							"type":   "recording",
+						},
+					},
+				},
+			},
+		}),
+	})
+
+	tool := prometheustools.ListRulesTool{}
+	args, env := tool.Validate(json.RawMessage([]byte("{}")))
+	require.Nil(t, env)
+
+	result, err := tool.Execute(context.Background(), args, depsWithPrometheus(t, api))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	assert.Contains(t, string(result.Data), "my-group-with-token-1234")
+	assert.Contains(t, string(result.Data), "token=[REDACTED]")
+}

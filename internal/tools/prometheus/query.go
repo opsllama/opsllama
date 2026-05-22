@@ -84,47 +84,43 @@ func (QueryTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 
 // Execute runs the tool and returns an envelope.
 func (QueryTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
-	if deps.Prometheus == nil {
-		return notConfigured()
-	}
-	a := args.(QueryArgs)
+	return withPrometheus(deps, func() (tools.Envelope, error) {
+		a := args.(QueryArgs)
 
-	timeout := defaultQueryTimeout
-	if a.Timeout != "" {
-		// Already validated in Validate(); ignoring error here.
-		if d, env := parseDuration("timeout", a.Timeout); env == nil {
-			timeout = d
+		timeout := defaultQueryTimeout
+		if a.Timeout != "" {
+			// Already validated in Validate(); ignoring error here.
+			if d, env := parseDuration("timeout", a.Timeout); env == nil {
+				timeout = d
+			}
 		}
-	}
 
-	qctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
+		qctx, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
 
-	val, warnings, err := deps.Prometheus.Query(qctx, a.Query, deps.Clock.Now())
-	if err != nil {
-		if env, handled := handleContextError(ctx, err); handled {
-			return env, nil
+		val, warnings, err := deps.Prometheus.Query(qctx, a.Query, deps.Clock.Now())
+		if err != nil {
+			return mapPrometheusError(ctx, err)
 		}
-		return mapPrometheusError(err)
-	}
 
-	result := formatValue(val)
-	data, truncated := tools.TruncateForModel(result, deps.Limits.MaxToolBytes)
+		result := formatValue(val)
+		data, truncated := tools.TruncateForModel(result, deps.Limits.MaxToolBytes)
 
-	sumText := fmt.Sprintf("query returned %s", val.Type())
-	if truncated {
-		sumText += " (output truncated)"
-	}
-	if len(warnings) > 0 {
-		sumText += " (warnings: " + strings.Join(warnings, "; ") + ")"
-	}
+		sumText := fmt.Sprintf("query returned %s", val.Type())
+		if truncated {
+			sumText += " (output truncated)"
+		}
+		if len(warnings) > 0 {
+			sumText += " (warnings: " + strings.Join(warnings, "; ") + ")"
+		}
 
-	return tools.Envelope{
-		Outcome:   tools.OutcomeOK,
-		Summary:   sumText,
-		Data:      data,
-		Truncated: truncated,
-	}, nil
+		return tools.Envelope{
+			Outcome:   tools.OutcomeOK,
+			Summary:   sumText,
+			Data:      data,
+			Truncated: truncated,
+		}, nil
+	})
 }
 
 // ─── prometheus_query_range ──────────────────────────────────────────────────
@@ -178,7 +174,6 @@ func (QueryRangeTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 		}
 	}
 
-	step := defaultStep
 	if a.Step != "" {
 		d, env := parseDuration("step", a.Step)
 		if env != nil {
@@ -190,61 +185,71 @@ func (QueryRangeTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 				Summary: fmt.Sprintf("step must be >= %s (got %s)", minStep, d),
 			}
 		}
-		step = d
 	}
-	_ = step // stored in validated struct; re-parsed in Execute for simplicity
 	return a, nil
 }
 
 // Execute runs the tool and returns an envelope.
 func (QueryRangeTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
-	if deps.Prometheus == nil {
-		return notConfigured()
-	}
-	a := args.(QueryRangeArgs)
+	return withPrometheus(deps, func() (tools.Envelope, error) {
+		a := args.(QueryRangeArgs)
 
-	startT, _ := time.Parse(time.RFC3339, a.Start)
-	endT, _ := time.Parse(time.RFC3339, a.End)
+		startT, err := time.Parse(time.RFC3339, a.Start)
+		if err != nil {
+			return tools.Envelope{
+				Outcome: tools.OutcomeInvalidArgs,
+				Summary: "start time must be in RFC3339 format",
+				Error:   err.Error(),
+			}, nil
+		}
+		endT, err := time.Parse(time.RFC3339, a.End)
+		if err != nil {
+			return tools.Envelope{
+				Outcome: tools.OutcomeInvalidArgs,
+				Summary: "end time must be in RFC3339 format",
+				Error:   err.Error(),
+			}, nil
+		}
 
-	step := defaultStep
-	if a.Step != "" {
-		if d, env := parseDuration("step", a.Step); env == nil {
+		step := defaultStep
+		if a.Step != "" {
+			d, env := parseDuration("step", a.Step)
+			if env != nil {
+				return *env, nil
+			}
 			step = d
 		}
-	}
 
-	qctx, cancel := context.WithTimeout(ctx, defaultQueryTimeout)
-	defer cancel()
+		qctx, cancel := context.WithTimeout(ctx, defaultQueryTimeout)
+		defer cancel()
 
-	val, warnings, err := deps.Prometheus.QueryRange(qctx, a.Query, prometheusv1.Range{
-		Start: startT,
-		End:   endT,
-		Step:  step,
-	})
-	if err != nil {
-		if env, handled := handleContextError(ctx, err); handled {
-			return env, nil
+		val, warnings, err := deps.Prometheus.QueryRange(qctx, a.Query, prometheusv1.Range{
+			Start: startT,
+			End:   endT,
+			Step:  step,
+		})
+		if err != nil {
+			return mapPrometheusError(ctx, err)
 		}
-		return mapPrometheusError(err)
-	}
 
-	result := formatValue(val)
-	data, truncated := tools.TruncateForModel(result, deps.Limits.MaxToolBytes)
+		result := formatValue(val)
+		data, truncated := tools.TruncateForModel(result, deps.Limits.MaxToolBytes)
 
-	sumText := fmt.Sprintf("range query returned %s", val.Type())
-	if truncated {
-		sumText += " (output truncated)"
-	}
-	if len(warnings) > 0 {
-		sumText += " (warnings: " + strings.Join(warnings, "; ") + ")"
-	}
+		sumText := fmt.Sprintf("range query returned %s", val.Type())
+		if truncated {
+			sumText += " (output truncated)"
+		}
+		if len(warnings) > 0 {
+			sumText += " (warnings: " + strings.Join(warnings, "; ") + ")"
+		}
 
-	return tools.Envelope{
-		Outcome:   tools.OutcomeOK,
-		Summary:   sumText,
-		Data:      data,
-		Truncated: truncated,
-	}, nil
+		return tools.Envelope{
+			Outcome:   tools.OutcomeOK,
+			Summary:   sumText,
+			Data:      data,
+			Truncated: truncated,
+		}, nil
+	})
 }
 
 // ─── value formatting ────────────────────────────────────────────────────────
