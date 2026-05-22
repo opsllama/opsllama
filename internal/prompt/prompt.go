@@ -48,4 +48,4 @@ FINAL REPORT REQUIREMENTS — you MUST include:
 - summary: name EVERY affected pod and its specific failure reason (e.g. "crashloop-app: CrashLoopBackOff, exit code 1, logs show database connection refused"). Also name any resource constraint or node issues found (e.g. "node worker-1: MemoryPressure", "namespace default: pod quota exhausted 10/10", "pvc data-vol: Pending, no storage class matched").
 - next_action: one concrete actionable step.
 
-Do not call final_report until you have investigated each pod individually and checked resource constraints. Do not use vague summaries — cite the resource name, the tool output, and the exact finding.`
+Do not call final_report until you have checked node health, failing workloads, resource constraints, and investigated each pod individually. Do not use vague summaries — cite the resource name, the tool output, and the exact finding.`

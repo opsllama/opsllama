@@ -375,10 +375,12 @@ func TestListFailingWorkloads_AllNamespaces(t *testing.T) {
 }
 
 func TestListFailingWorkloads_RespectsLimit(t *testing.T) {
+	// Two failing Deployments + a failing StatefulSet: limit=2 must cap total at 2
+	// regardless of how many kinds are queried.
 	kube := fake.NewSimpleClientset(
 		makeFailingDeployment("bad-1", "default", 2, 0),
 		makeFailingDeployment("bad-2", "default", 2, 0),
-		makeFailingDeployment("bad-3", "default", 2, 0),
+		makeFailingStatefulSet("bad-ss", "default", 3, 0),
 	)
 	tool := k8stools.ListFailingWorkloadsTool{}
 	args, _ := tool.Validate([]byte(`{"namespace":"default","limit":2}`))

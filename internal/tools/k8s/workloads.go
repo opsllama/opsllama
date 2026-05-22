@@ -251,6 +251,9 @@ func paginateAndCollect[T any](
 	list func(context.Context, metav1.ListOptions) ([]T, string, error),
 	extract func(*T) (failingWorkload, bool),
 ) error {
+	if len(*result) >= limit {
+		return nil
+	}
 	opts := metav1.ListOptions{Limit: workloadPageSize}
 	for {
 		items, cont, err := list(ctx, opts)
