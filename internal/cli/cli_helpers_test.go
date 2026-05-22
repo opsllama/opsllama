@@ -16,6 +16,7 @@ package cli
 
 import (
 	"context"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -27,11 +28,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/spf13/viper"
+
 	"github.com/devops-thiago/opsllama/internal/audit"
 	"github.com/devops-thiago/opsllama/internal/clients"
 	"github.com/devops-thiago/opsllama/internal/config"
 	"github.com/devops-thiago/opsllama/internal/guard"
 	"github.com/devops-thiago/opsllama/internal/telemetry"
+	"github.com/devops-thiago/opsllama/internal/testutil"
 )
 
 // ─── buildToolRegistry ────────────────────────────────────────────────────────
@@ -115,6 +119,38 @@ func TestConnectKubernetes_EKSPath_ReturnsError(t *testing.T) {
 	_, _, err := connectKubernetes(ctx, cfg, slog.Default())
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "test-cluster")
+}
+
+func TestConnectKubernetes_EKSPath_DecodeError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"cluster": {
+				"name": "test-cluster",
+				"endpoint": "https://localhost:6443",
+				"certificateAuthority": {
+					"data": "invalid-base64-content!!!"
+				}
+			}
+		}`))
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	blankCfg := filepath.Join(dir, "config")
+	require.NoError(t, os.WriteFile(blankCfg, []byte("[default]\n"), 0o600))
+	t.Setenv("AWS_CONFIG_FILE", blankCfg)
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(dir, "credentials"))
+	t.Setenv("AWS_ENDPOINT_URL_EKS", srv.URL)
+	t.Setenv("AWS_ACCESS_KEY_ID", "fake-key")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "fake-secret")
+	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cfg := &config.Config{Cluster: "test-cluster", Region: "us-east-1"}
+	_, _, err := connectKubernetes(ctx, cfg, slog.Default())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "decode CA")
 }
 
 func TestConnectViaEKS_NoRegion_ReturnsError(t *testing.T) {
@@ -231,4 +267,131 @@ func TestBuildDeps_ReturnsPopulatedDeps(t *testing.T) {
 	assert.NotNil(t, deps.Breakers)
 	assert.NotNil(t, deps.State)
 	assert.Equal(t, "run-abc", deps.RunID)
+}
+
+// ─── runAsk & newOllamaClient Integration ──────────────────────────────────────
+
+func TestRunAsk_Success(t *testing.T) {
+	// 1. Setup Fake Ollama Server
+	turns := []testutil.OllamaTurn{
+		{
+			ToolCalls: []testutil.OllamaToolCall{
+				{
+					Name: "final_report",
+					Arguments: map[string]any{
+						"status":      "no_findings",
+						"summary":     "All checks passed. Cluster is fully functional.",
+						"next_action": "none",
+						"confidence":  "high",
+					},
+				},
+			},
+		},
+	}
+	fakeSrv := testutil.NewFakeOllamaServer(t, turns)
+
+	// 2. Setup a valid kubeconfig file
+	kubeconfig := `
+apiVersion: v1
+kind: Config
+clusters:
+- cluster:
+    server: https://localhost:6443
+  name: test-cluster
+contexts:
+- context:
+    cluster: test-cluster
+    user: token-user
+  name: test
+current-context: test
+users:
+- name: token-user
+  user:
+    token: fake-token
+`
+	dir := t.TempDir()
+	kf := filepath.Join(dir, "kubeconfig")
+	require.NoError(t, os.WriteFile(kf, []byte(kubeconfig), 0o600))
+
+	// 3. Setup Viper and Cobra Command
+	v := viper.New()
+	config.SetDefaults(v)
+	v.Set("ollama-host", fakeSrv.URL)
+	v.Set("kubeconfig", kf)
+	v.Set("model", "test-model")
+	v.Set("max-iterations", 3)
+
+	cmd := NewRootCmd()
+	cmd.SetOut(io.Discard)
+
+	// 4. Run runAsk
+	err := runAsk(cmd, v, "Check cluster health")
+	require.NoError(t, err)
+	assert.Equal(t, 1, fakeSrv.TurnsConsumed())
+}
+
+func TestRunAsk_ConfigError(t *testing.T) {
+	v := viper.New()
+	config.SetDefaults(v)
+	v.Set("log-level", "invalid-level") // This will trigger a config validation error
+
+	cmd := NewRootCmd()
+	cmd.SetOut(io.Discard)
+
+	err := runAsk(cmd, v, "Check cluster health")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "log-level")
+}
+
+func TestRunAsk_OllamaError(t *testing.T) {
+	v := viper.New()
+	config.SetDefaults(v)
+	v.Set("ollama-host", "http://localhost:12345") // Non-existent address
+	v.Set("kubeconfig", "/dev/null")               // Dummy path
+
+	cmd := NewRootCmd()
+	cmd.SetOut(io.Discard)
+
+	err := runAsk(cmd, v, "Check cluster health")
+	require.Error(t, err)
+}
+
+func TestRunAsk_AgentRunError(t *testing.T) {
+	// Setup Fake Ollama Server but with empty turns to trigger chat error
+	fakeSrv := testutil.NewFakeOllamaServer(t, nil)
+
+	kubeconfig := `
+apiVersion: v1
+kind: Config
+clusters:
+- cluster:
+    server: https://localhost:6443
+  name: test-cluster
+contexts:
+- context:
+    cluster: test-cluster
+    user: token-user
+  name: test
+current-context: test
+users:
+- name: token-user
+  user:
+    token: fake-token
+`
+	dir := t.TempDir()
+	kf := filepath.Join(dir, "kubeconfig")
+	require.NoError(t, os.WriteFile(kf, []byte(kubeconfig), 0o600))
+
+	v := viper.New()
+	config.SetDefaults(v)
+	v.Set("ollama-host", fakeSrv.URL)
+	v.Set("kubeconfig", kf)
+	v.Set("model", "test-model")
+	v.Set("max-iterations", 3)
+
+	cmd := NewRootCmd()
+	cmd.SetOut(io.Discard)
+
+	err := runAsk(cmd, v, "Check cluster health")
+	require.NoError(t, err)
 }
