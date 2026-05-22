@@ -40,6 +40,7 @@ import (
 	metricsfake "k8s.io/metrics/pkg/client/clientset/versioned/fake"
 
 	"github.com/devops-thiago/opsllama/internal/audit"
+	"github.com/devops-thiago/opsllama/internal/guard"
 	"github.com/devops-thiago/opsllama/internal/testutil"
 	"github.com/devops-thiago/opsllama/internal/tools"
 	helmtools "github.com/devops-thiago/opsllama/internal/tools/helm"
@@ -50,6 +51,18 @@ apiVersion: v1
 kind: ConfigMap
 metadata:
   name: test-config
+data:
+  key: value
+`
+
+// crossNamespaceManifest has metadata.namespace set to a different namespace
+// than the one the rollback is requested for, exercising the cross-namespace guard.
+const crossNamespaceManifest = `
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: test-config
+  namespace: other-ns
 data:
   key: value
 `
@@ -549,6 +562,61 @@ func TestHelmRollbackExecute_NonEmptyManifest_BadYAML(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeError, result.Outcome)
 	assert.Contains(t, result.Error, "decode manifest")
+}
+
+func TestHelmRollbackExecute_CrossNamespaceManifest(t *testing.T) {
+	// A manifest whose metadata.namespace differs from the requested namespace
+	// must be rejected — cross-namespace rollback is a security boundary violation.
+	store := newMemStore()
+	require.NoError(t, seedReleaseWithManifest(store, "default", "app", crossNamespaceManifest))
+	useStoreAndMapper(t, store, mapperFnWith(configMapMapping()))
+
+	deps := makeHelmDeps(nil)
+	deps.Dynamic = newAcceptAllDynamic()
+	args, _ := helmtools.RollbackTool{}.Validate(json.RawMessage(`{"namespace":"default","release":"app"}`))
+
+	result, err := helmtools.RollbackTool{}.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, result.Outcome)
+	assert.Contains(t, result.Error, "cross-namespace")
+}
+
+func TestHelmRollbackExecute_KubeNotFoundFromStore(t *testing.T) {
+	// When the Kubernetes secrets driver returns a 404 (e.g. the namespace does
+	// not exist), mapHelmError should classify it as OutcomeNotFound.
+	// Use the real defaultHelmStore so the k8s error propagates through the driver.
+	fakeKube := k8sfake.NewSimpleClientset()
+	fakeKube.PrependReactor("list", "secrets", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, k8serrors.NewNotFound(schema.GroupResource{Resource: "namespaces"}, "missing-ns")
+	})
+
+	helmtools.SetBuildRESTMapperFn(noopMapperFn)
+	t.Cleanup(helmtools.ResetBuildRESTMapperFn)
+
+	deps := makeHelmDeps(nil)
+	deps.Kube = fakeKube
+	args, _ := helmtools.RollbackTool{}.Validate(json.RawMessage(`{"namespace":"missing-ns","release":"app"}`))
+
+	result, err := helmtools.RollbackTool{}.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeNotFound, result.Outcome)
+}
+
+func TestHelmRollbackExecute_WithCircuitBreaker(t *testing.T) {
+	// Passing a real Breakers instance exercises the guard.Execute path in
+	// withKubeBreaker; a successful apply should still return OutcomeOK.
+	store := newMemStore()
+	require.NoError(t, seedReleaseWithManifest(store, "default", "app", configMapManifest))
+	useStoreAndMapper(t, store, mapperFnWith(configMapMapping()))
+
+	deps := makeHelmDeps(nil)
+	deps.Dynamic = newAcceptAllDynamic()
+	deps.Breakers = guard.NewBreakers()
+	args, _ := helmtools.RollbackTool{}.Validate(json.RawMessage(`{"namespace":"default","release":"app"}`))
+
+	result, err := helmtools.RollbackTool{}.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
 }
 
 // staticRESTMapper is a minimal RESTMapper that knows about one resource

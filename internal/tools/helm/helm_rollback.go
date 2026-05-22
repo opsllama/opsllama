@@ -41,10 +41,10 @@ import (
 	"k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/client-go/discovery"
 	memorycache "k8s.io/client-go/discovery/cached/memory"
-	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/restmapper"
 
 	"github.com/devops-thiago/opsllama/internal/audit"
+	"github.com/devops-thiago/opsllama/internal/guard"
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
@@ -152,7 +152,7 @@ func (RollbackTool) Execute(ctx context.Context, args any, deps tools.Deps) (too
 			return env, nil
 		}
 
-		rollbackErr = applyManifest(ctx, mapper, deps.Dynamic, a.Namespace, manifest)
+		rollbackErr = applyManifest(ctx, mapper, deps, a.Namespace, manifest)
 		if rollbackErr != nil {
 			// Context errors propagate to the agent loop unchanged.
 			if errors.Is(rollbackErr, context.Canceled) || errors.Is(rollbackErr, context.DeadlineExceeded) {
@@ -254,9 +254,18 @@ func findTargetManifest(store *helmstorage.Storage, name string, revision int) (
 	return 0, "", fmt.Errorf("revision %d: %w", targetRev, errNoSuchRevision)
 }
 
+// withKubeBreaker wraps fn in the Kubernetes circuit breaker when one is
+// configured in deps. When deps.Breakers is nil the function is called directly.
+func withKubeBreaker(deps tools.Deps, fn func() (any, error)) (any, error) {
+	if deps.Breakers != nil {
+		return guard.Execute(deps.Breakers.Kubernetes, fn)
+	}
+	return fn()
+}
+
 // applyManifest server-side-applies each resource in the YAML multi-document
 // manifest. Empty manifests (no resources) are a no-op.
-func applyManifest(ctx context.Context, mapper apimeta.RESTMapper, dyn dynamic.Interface, namespace, manifest string) error {
+func applyManifest(ctx context.Context, mapper apimeta.RESTMapper, deps tools.Deps, namespace, manifest string) error {
 	if strings.TrimSpace(manifest) == "" {
 		return nil
 	}
@@ -286,6 +295,15 @@ func applyManifest(ctx context.Context, mapper apimeta.RESTMapper, dyn dynamic.I
 			return fmt.Errorf("resolve GVR for %s: %w", gvk.Kind, err)
 		}
 
+		// Reject objects whose metadata.namespace differs from the requested
+		// namespace. Allowing a manifest to target an arbitrary namespace would
+		// silently mutate resources outside the operator's intended scope, which
+		// is a security-boundary violation.
+		if objNS := obj.GetNamespace(); objNS != "" && objNS != namespace {
+			return fmt.Errorf("%s %q targets namespace %q but rollback was requested for %q; cross-namespace rollback is not permitted",
+				gvk.Kind, obj.GetName(), objNS, namespace)
+		}
+
 		ns := obj.GetNamespace()
 		if ns == "" && mapping.Scope.Name() == apimeta.RESTScopeNameNamespace {
 			ns = namespace
@@ -299,13 +317,17 @@ func applyManifest(ctx context.Context, mapper apimeta.RESTMapper, dyn dynamic.I
 		var applyErr error
 		opts := metav1.PatchOptions{FieldManager: "opsllama", Force: &force}
 		if mapping.Scope.Name() == apimeta.RESTScopeNameNamespace {
-			_, applyErr = dyn.Resource(mapping.Resource).Namespace(ns).Patch(
-				ctx, obj.GetName(), types.ApplyPatchType, data, opts,
-			)
+			_, applyErr = withKubeBreaker(deps, func() (any, error) {
+				return deps.Dynamic.Resource(mapping.Resource).Namespace(ns).Patch(
+					ctx, obj.GetName(), types.ApplyPatchType, data, opts,
+				)
+			})
 		} else {
-			_, applyErr = dyn.Resource(mapping.Resource).Patch(
-				ctx, obj.GetName(), types.ApplyPatchType, data, opts,
-			)
+			_, applyErr = withKubeBreaker(deps, func() (any, error) {
+				return deps.Dynamic.Resource(mapping.Resource).Patch(
+					ctx, obj.GetName(), types.ApplyPatchType, data, opts,
+				)
+			})
 		}
 		if applyErr != nil {
 			return fmt.Errorf("apply %s %s: %w", gvk.Kind, obj.GetName(), applyErr)
@@ -357,6 +379,14 @@ func recordRollback(store *helmstorage.Storage, name string, targetRev int) erro
 func mapHelmError(err error, namespace, release string) tools.Envelope {
 	// Type-based checks are preferred over string matching.
 	if errors.Is(err, helmdriver.ErrReleaseNotFound) || errors.Is(err, helmdriver.ErrNoDeployedReleases) || errors.Is(err, errNoSuchRevision) {
+		return tools.Envelope{
+			Outcome: tools.OutcomeNotFound,
+			Summary: fmt.Sprintf("release %s/%s: %s", namespace, release, err.Error()),
+		}
+	}
+	// A Kubernetes 404 from the secrets driver means the namespace or the
+	// secret itself does not exist — treat it as not-found, not an error.
+	if k8serrors.IsNotFound(err) {
 		return tools.Envelope{
 			Outcome: tools.OutcomeNotFound,
 			Summary: fmt.Sprintf("release %s/%s: %s", namespace, release, err.Error()),
