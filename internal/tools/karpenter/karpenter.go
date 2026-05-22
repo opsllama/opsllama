@@ -26,8 +26,8 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/validation"
 
-	"github.com/devops-thiago/opsllama/internal/guard"
 	"github.com/devops-thiago/opsllama/internal/tools"
+	"github.com/devops-thiago/opsllama/internal/tools/k8s/crd"
 )
 
 const errInvalidJSON = "invalid JSON"
@@ -68,11 +68,11 @@ type nodeClaimSummary struct {
 
 // nodePoolRequirements extracts the requirements slice from a NodePool spec.
 func nodePoolRequirements(spec map[string]any) []map[string]any {
-	tmpl, ok := nestedMap(spec, "template")
+	tmpl, ok := crd.NestedMap(spec, "template")
 	if !ok {
 		return nil
 	}
-	tmplSpec, ok := nestedMap(tmpl, "spec")
+	tmplSpec, ok := crd.NestedMap(tmpl, "spec")
 	if !ok {
 		return nil
 	}
@@ -91,8 +91,8 @@ func nodePoolRequirements(spec map[string]any) []map[string]any {
 
 // buildNodePoolSummary converts an unstructured NodePool item to a summary.
 func buildNodePoolSummary(item unstructured.Unstructured) nodePoolSummary {
-	spec, _ := nestedMap(item.Object, "spec")
-	status, _ := nestedMap(item.Object, "status")
+	spec, _ := crd.NestedMap(item.Object, "spec")
+	status, _ := crd.NestedMap(item.Object, "status")
 
 	var lims map[string]any
 	if l, ok := spec["limits"].(map[string]any); ok {
@@ -110,21 +110,21 @@ func buildNodePoolSummary(item unstructured.Unstructured) nodePoolSummary {
 		ReadyMessage: tools.ScrubRedact(readyMsg),
 		Requirements: nodePoolRequirements(spec),
 		Limits:       lims,
-		Weight:       int64Field(spec, "weight"),
+		Weight:       crd.Int64Field(spec, "weight"),
 		Resources:    resources,
 	}
 }
 
 // buildNodeClaimSummary converts an unstructured NodeClaim item to a summary.
 func buildNodeClaimSummary(item unstructured.Unstructured) nodeClaimSummary {
-	status, _ := nestedMap(item.Object, "status")
+	status, _ := crd.NestedMap(item.Object, "status")
 	launchStatus, launchMsg := conditionFields(status, "Launched")
 	readyStatus, readyMsg := conditionFields(status, "Ready")
 	return nodeClaimSummary{
 		Name:          item.GetName(),
 		NodePool:      item.GetLabels()["karpenter.sh/nodepool"],
-		Phase:         strField(status, "phase"),
-		NodeName:      strField(status, "nodeName"),
+		Phase:         crd.StrField(status, "phase"),
+		NodeName:      crd.StrField(status, "nodeName"),
 		LaunchStatus:  launchStatus,
 		LaunchMessage: tools.ScrubRedact(launchMsg),
 		ReadyStatus:   readyStatus,
@@ -169,22 +169,7 @@ func (ListNodePoolsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 
 // Execute lists all Karpenter NodePools with a concise summary of each.
 func (ListNodePoolsTool) Execute(ctx context.Context, _ any, deps tools.Deps) (tools.Envelope, error) {
-	limit, pageSize := effectiveLimit(deps)
-	var results []nodePoolSummary
-	opts := metav1.ListOptions{Limit: pageSize}
-
-	env, truncated, err := paginateList(ctx, deps, nodePoolGVR, opts, "Karpenter NodePool CRD not installed", limit, func(items []unstructured.Unstructured) {
-		for _, item := range items {
-			results = append(results, buildNodePoolSummary(item))
-		}
-	})
-	if err != nil {
-		return tools.Envelope{}, err
-	}
-	if env != nil {
-		return *env, nil
-	}
-	return wrapListResult(results, len(results), "Karpenter NodePool(s)", deps.Limits.MaxToolBytes, truncated)
+	return crd.ListAndSummarize(ctx, deps, nodePoolGVR, "", "Karpenter NodePool CRD not installed", "Karpenter NodePool(s)", buildNodePoolSummary)
 }
 
 // ── karpenter_list_nodeclaims ─────────────────────────────────────────────────
@@ -240,26 +225,40 @@ func (ListNodeClaimsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 // Execute lists Karpenter NodeClaims, optionally filtered by NodePool.
 func (ListNodeClaimsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(ListNodeClaimsArgs)
-	limit, pageSize := effectiveLimit(deps)
+	limit, pageSize := crd.EffectiveLimit(deps)
 	var results []nodeClaimSummary
+	var itemTruncated bool
 
 	opts := metav1.ListOptions{Limit: pageSize}
 	if a.NodePool != "" {
 		opts.LabelSelector = labels.Set{"karpenter.sh/nodepool": a.NodePool}.String()
 	}
 
-	env, truncated, err := paginateList(ctx, deps, nodeClaimGVR, opts, "Karpenter NodeClaim CRD not installed", limit, func(items []unstructured.Unstructured) {
-		for _, item := range items {
+	for {
+		list, env, ctxErr := crd.ListDynamic(ctx, deps, nodeClaimGVR, "", opts, "Karpenter NodeClaim CRD not installed")
+		if ctxErr != nil {
+			return tools.Envelope{}, ctxErr
+		}
+		if env != nil {
+			return *env, nil
+		}
+		for _, item := range list.Items {
+			if len(results) >= limit {
+				itemTruncated = true
+				break
+			}
 			results = append(results, buildNodeClaimSummary(item))
 		}
-	})
-	if err != nil {
-		return tools.Envelope{}, err
+		if itemTruncated {
+			break
+		}
+		if list.GetContinue() == "" {
+			break
+		}
+		opts.Continue = list.GetContinue()
 	}
-	if env != nil {
-		return *env, nil
-	}
-	return wrapListResult(results, len(results), "Karpenter NodeClaim(s)", deps.Limits.MaxToolBytes, truncated)
+
+	return crd.WrapListResult(results, len(results), "Karpenter NodeClaim(s)", deps.Limits.MaxToolBytes, itemTruncated)
 }
 
 // ── karpenter_get_nodepool ────────────────────────────────────────────────────
@@ -314,21 +313,15 @@ func (GetNodePoolTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 func (GetNodePoolTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(GetNodePoolArgs)
 
-	result, err := withKubeBreaker(deps, func() (any, error) {
+	result, err := crd.WithKubeBreaker(deps, func() (any, error) {
 		return deps.Dynamic.Resource(nodePoolGVR).Get(ctx, a.Name, metav1.GetOptions{})
 	})
 	if err != nil {
-		if guard.IsOpenCircuit(err) {
-			return tools.Envelope{Outcome: tools.OutcomeBreakerOpen, Summary: err.Error(), Retryable: false}, nil
-		}
-		env, ctxErr := tools.TryMapKubeError(err)
+		env, ctxErr := crd.MapDynamicError(err, "Karpenter NodePool CRD not installed")
 		if ctxErr != nil {
 			return tools.Envelope{}, ctxErr
 		}
-		if isCRDAbsent(err) {
-			env.Summary = "Karpenter NodePool CRD not installed"
-		}
-		return env, nil
+		return *env, nil
 	}
 
 	obj := result.(*unstructured.Unstructured)
