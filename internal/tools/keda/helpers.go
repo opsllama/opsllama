@@ -49,19 +49,8 @@ func listDynamic(
 		return ri.List(ctx, opts)
 	})
 	if err != nil {
-		if guard.IsOpenCircuit(err) {
-			env := tools.Envelope{Outcome: tools.OutcomeBreakerOpen, Summary: err.Error(), Retryable: false}
-			return nil, &env, nil
-		}
-		if crdAbsentMsg != "" && isCRDAbsent(err) {
-			env := tools.Envelope{Outcome: tools.OutcomeNotFound, Summary: crdAbsentMsg}
-			return nil, &env, nil
-		}
-		env, ctxErr := tools.TryMapKubeError(err)
-		if ctxErr != nil {
-			return nil, nil, ctxErr
-		}
-		return nil, &env, nil
+		env, ctxErr := mapDynamicError(err, crdAbsentMsg)
+		return nil, env, ctxErr
 	}
 	return result.(*unstructured.UnstructuredList), nil, nil
 }
@@ -78,21 +67,31 @@ func getDynamic(
 		return deps.Dynamic.Resource(gvr).Namespace(ns).Get(ctx, name, metav1.GetOptions{})
 	})
 	if err != nil {
-		if guard.IsOpenCircuit(err) {
-			env := tools.Envelope{Outcome: tools.OutcomeBreakerOpen, Summary: err.Error(), Retryable: false}
-			return nil, &env, nil
-		}
-		if crdAbsentMsg != "" && isCRDAbsent(err) {
-			env := tools.Envelope{Outcome: tools.OutcomeNotFound, Summary: crdAbsentMsg}
-			return nil, &env, nil
-		}
-		env, ctxErr := tools.TryMapKubeError(err)
-		if ctxErr != nil {
-			return nil, nil, ctxErr
-		}
-		return nil, &env, nil
+		env, ctxErr := mapDynamicError(err, crdAbsentMsg)
+		return nil, env, ctxErr
 	}
 	return result.(*unstructured.Unstructured), nil, nil
+}
+
+// mapDynamicError processes Kubernetes dynamic client errors, wrapping them in an envelope
+// or propagating context errors as necessary.
+func mapDynamicError(err error, crdAbsentMsg string) (*tools.Envelope, error) {
+	if err == nil {
+		return nil, nil
+	}
+	if guard.IsOpenCircuit(err) {
+		env := tools.Envelope{Outcome: tools.OutcomeBreakerOpen, Summary: err.Error(), Retryable: false}
+		return &env, nil
+	}
+	if crdAbsentMsg != "" && isCRDAbsent(err) {
+		env := tools.Envelope{Outcome: tools.OutcomeNotFound, Summary: crdAbsentMsg}
+		return &env, nil
+	}
+	env, ctxErr := tools.TryMapKubeError(err)
+	if ctxErr != nil {
+		return nil, ctxErr
+	}
+	return &env, nil
 }
 
 // withKubeBreaker calls fn through deps.Breakers.Kubernetes when available.

@@ -20,6 +20,7 @@ import (
 	"fmt"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/devops-thiago/opsllama/internal/tools"
@@ -37,6 +38,8 @@ var (
 		Resource: "scaledjobs",
 	}
 )
+
+const errInvalidJSON = "invalid JSON"
 
 // ListScaledObjectsTool implements tools.Tool for keda_list_scaledobjects.
 type ListScaledObjectsTool struct{}
@@ -70,7 +73,7 @@ type ListScaledObjectsArgs struct {
 func (ListScaledObjectsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	var a ListScaledObjectsArgs
 	if err := json.Unmarshal(raw, &a); err != nil {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "invalid JSON", Error: err.Error()}
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: errInvalidJSON, Error: err.Error()}
 	}
 	return a, nil
 }
@@ -89,25 +92,13 @@ func (ListScaledObjectsTool) Execute(ctx context.Context, args any, deps tools.D
 		Conditions      []condition `json:"conditions,omitempty"`
 	}
 
-	limit, pageSize := effectiveLimit(deps)
-	var results []scaledObjectSummary
-	var itemTruncated bool
-	opts := metav1.ListOptions{Limit: pageSize}
-
-	for {
-		list, env, ctxErr := listDynamic(ctx, deps, scaledObjectGVR, a.Namespace, opts, "KEDA ScaledObject CRD not installed")
-		if ctxErr != nil {
-			return tools.Envelope{}, ctxErr
-		}
-		if env != nil {
-			return *env, nil
-		}
-
-		for _, item := range list.Items {
+	return listAndSummarize(
+		ctx, deps, scaledObjectGVR, a.Namespace,
+		"KEDA ScaledObject CRD not installed", "KEDA ScaledObject(s)",
+		func(item unstructured.Unstructured) scaledObjectSummary {
 			spec, _ := nestedMap(item.Object, "spec")
 			status, _ := nestedMap(item.Object, "status")
-
-			results = append(results, scaledObjectSummary{
+			return scaledObjectSummary{
 				Name:            item.GetName(),
 				Namespace:       item.GetNamespace(),
 				MinReplicas:     int64Field(spec, "minReplicaCount"),
@@ -115,20 +106,9 @@ func (ListScaledObjectsTool) Execute(ctx context.Context, args any, deps tools.D
 				CurrentReplicas: int64Field(status, "currentReplicas"),
 				DesiredReplicas: int64Field(status, "desiredReplicas"),
 				Conditions:      allConditions(status),
-			})
-		}
-
-		if list.GetContinue() == "" {
-			break
-		}
-		if len(results) >= limit {
-			itemTruncated = true
-			break
-		}
-		opts.Continue = list.GetContinue()
-	}
-
-	return wrapListResult(results, len(results), "KEDA ScaledObject(s)", deps.Limits.MaxToolBytes, itemTruncated)
+			}
+		},
+	)
 }
 
 // ListScaledJobsTool implements tools.Tool for keda_list_scaledjobs.
@@ -163,7 +143,7 @@ type ListScaledJobsArgs struct {
 func (ListScaledJobsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	var a ListScaledJobsArgs
 	if err := json.Unmarshal(raw, &a); err != nil {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "invalid JSON", Error: err.Error()}
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: errInvalidJSON, Error: err.Error()}
 	}
 	return a, nil
 }
@@ -179,13 +159,38 @@ func (ListScaledJobsTool) Execute(ctx context.Context, args any, deps tools.Deps
 		Conditions     []condition `json:"conditions,omitempty"`
 	}
 
+	return listAndSummarize(
+		ctx, deps, scaledJobGVR, a.Namespace,
+		"KEDA ScaledJob CRD not installed", "KEDA ScaledJob(s)",
+		func(item unstructured.Unstructured) scaledJobSummary {
+			status, _ := nestedMap(item.Object, "status")
+			return scaledJobSummary{
+				Name:           item.GetName(),
+				Namespace:      item.GetNamespace(),
+				LastActiveTime: strField(status, "lastActiveTime"),
+				Conditions:     allConditions(status),
+			}
+		},
+	)
+}
+
+// listAndSummarize is a generic helper to page, fetch, and map dynamic Kubernetes resources.
+func listAndSummarize[T any](
+	ctx context.Context,
+	deps tools.Deps,
+	gvr schema.GroupVersionResource,
+	namespace string,
+	crdAbsentMsg string,
+	noun string,
+	mapItem func(unstructured.Unstructured) T,
+) (tools.Envelope, error) {
 	limit, pageSize := effectiveLimit(deps)
-	var results []scaledJobSummary
+	var results []T
 	var itemTruncated bool
 	opts := metav1.ListOptions{Limit: pageSize}
 
 	for {
-		list, env, ctxErr := listDynamic(ctx, deps, scaledJobGVR, a.Namespace, opts, "KEDA ScaledJob CRD not installed")
+		list, env, ctxErr := listDynamic(ctx, deps, gvr, namespace, opts, crdAbsentMsg)
 		if ctxErr != nil {
 			return tools.Envelope{}, ctxErr
 		}
@@ -194,14 +199,7 @@ func (ListScaledJobsTool) Execute(ctx context.Context, args any, deps tools.Deps
 		}
 
 		for _, item := range list.Items {
-			status, _ := nestedMap(item.Object, "status")
-
-			results = append(results, scaledJobSummary{
-				Name:           item.GetName(),
-				Namespace:      item.GetNamespace(),
-				LastActiveTime: strField(status, "lastActiveTime"),
-				Conditions:     allConditions(status),
-			})
+			results = append(results, mapItem(item))
 		}
 
 		if list.GetContinue() == "" {
@@ -214,7 +212,7 @@ func (ListScaledJobsTool) Execute(ctx context.Context, args any, deps tools.Deps
 		opts.Continue = list.GetContinue()
 	}
 
-	return wrapListResult(results, len(results), "KEDA ScaledJob(s)", deps.Limits.MaxToolBytes, itemTruncated)
+	return wrapListResult(results, len(results), noun, deps.Limits.MaxToolBytes, itemTruncated)
 }
 
 // GetScaledObjectTool implements tools.Tool for keda_get_scaledobject.
@@ -251,7 +249,7 @@ type GetScaledObjectArgs struct {
 func (GetScaledObjectTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	var a GetScaledObjectArgs
 	if err := json.Unmarshal(raw, &a); err != nil {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "invalid JSON", Error: err.Error()}
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: errInvalidJSON, Error: err.Error()}
 	}
 	if a.Namespace == "" || a.Name == "" {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "namespace and name are required"}
