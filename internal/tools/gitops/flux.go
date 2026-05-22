@@ -18,10 +18,11 @@ import (
 	"context"
 	"encoding/json"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/devops-thiago/opsllama/internal/tools"
+	"github.com/devops-thiago/opsllama/internal/tools/k8s/crd"
 )
 
 var (
@@ -90,25 +91,13 @@ func (FluxListKustomizationsTool) Execute(ctx context.Context, args any, deps to
 		Message             string `json:"message"`
 	}
 
-	limit, pageSize := effectiveLimit(deps)
-
-	var results []kustomizationSummary
-	var itemTruncated bool
-	opts := metav1.ListOptions{Limit: pageSize}
-
-	for {
-		list, env, ctxErr := listDynamic(ctx, deps, fluxKustomizationGVR, a.Namespace, opts, "Flux Kustomization CRD not installed")
-		if ctxErr != nil {
-			return tools.Envelope{}, ctxErr
-		}
-		if env != nil {
-			return *env, nil
-		}
-
-		for _, item := range list.Items {
-			spec, _ := nestedMap(item.Object, "spec")
-			status, _ := nestedMap(item.Object, "status")
-			sourceRef, _ := nestedMap(spec, "sourceRef")
+	return crd.ListAndSummarize(
+		ctx, deps, fluxKustomizationGVR, a.Namespace,
+		"Flux Kustomization CRD not installed", "Flux Kustomization(s)",
+		func(item unstructured.Unstructured) kustomizationSummary {
+			spec, _ := crd.NestedMap(item.Object, "spec")
+			status, _ := crd.NestedMap(item.Object, "status")
+			sourceRef, _ := crd.NestedMap(spec, "sourceRef")
 
 			suspended := false
 			if v, ok := spec["suspend"]; ok {
@@ -116,30 +105,19 @@ func (FluxListKustomizationsTool) Execute(ctx context.Context, args any, deps to
 			}
 
 			ready, msg := readyFields(status)
-			results = append(results, kustomizationSummary{
+			return kustomizationSummary{
 				Name:                item.GetName(),
 				Namespace:           item.GetNamespace(),
 				Ready:               ready,
 				Suspended:           suspended,
-				SourceRefKind:       strField(sourceRef, "kind"),
-				SourceRefName:       strField(sourceRef, "name"),
-				Path:                strField(spec, "path"),
-				LastAppliedRevision: strField(status, "lastAppliedRevision"),
+				SourceRefKind:       crd.StrField(sourceRef, "kind"),
+				SourceRefName:       crd.StrField(sourceRef, "name"),
+				Path:                crd.StrField(spec, "path"),
+				LastAppliedRevision: crd.StrField(status, "lastAppliedRevision"),
 				Message:             msg,
-			})
-		}
-
-		if list.GetContinue() == "" {
-			break
-		}
-		if len(results) >= limit {
-			itemTruncated = true
-			break
-		}
-		opts.Continue = list.GetContinue()
-	}
-
-	return wrapListResult(results, len(results), "Flux Kustomization(s)", deps.Limits.MaxToolBytes, itemTruncated)
+			}
+		},
+	)
 }
 
 // FluxListHelmReleasesTool implements tools.Tool for flux_list_helmreleases.
@@ -195,27 +173,15 @@ func (FluxListHelmReleasesTool) Execute(ctx context.Context, args any, deps tool
 		Message             string `json:"message"`
 	}
 
-	limit, pageSize := effectiveLimit(deps)
-
-	var results []helmReleaseSummary
-	var itemTruncated bool
-	opts := metav1.ListOptions{Limit: pageSize}
-
-	for {
-		list, env, ctxErr := listDynamic(ctx, deps, fluxHelmReleaseGVR, a.Namespace, opts, "Flux HelmRelease CRD not installed")
-		if ctxErr != nil {
-			return tools.Envelope{}, ctxErr
-		}
-		if env != nil {
-			return *env, nil
-		}
-
-		for _, item := range list.Items {
-			spec, _ := nestedMap(item.Object, "spec")
-			status, _ := nestedMap(item.Object, "status")
-			chartSpec, _ := nestedMap(spec, "chart")
-			chartSpecInner, _ := nestedMap(chartSpec, "spec")
-			sourceRef, _ := nestedMap(chartSpecInner, "sourceRef")
+	return crd.ListAndSummarize(
+		ctx, deps, fluxHelmReleaseGVR, a.Namespace,
+		"Flux HelmRelease CRD not installed", "Flux HelmRelease(s)",
+		func(item unstructured.Unstructured) helmReleaseSummary {
+			spec, _ := crd.NestedMap(item.Object, "spec")
+			status, _ := crd.NestedMap(item.Object, "status")
+			chartSpec, _ := crd.NestedMap(spec, "chart")
+			chartSpecInner, _ := crd.NestedMap(chartSpec, "spec")
+			sourceRef, _ := crd.NestedMap(chartSpecInner, "sourceRef")
 
 			suspended := false
 			if v, ok := spec["suspend"]; ok {
@@ -223,28 +189,17 @@ func (FluxListHelmReleasesTool) Execute(ctx context.Context, args any, deps tool
 			}
 
 			ready, msg := readyFields(status)
-			results = append(results, helmReleaseSummary{
+			return helmReleaseSummary{
 				Name:                item.GetName(),
 				Namespace:           item.GetNamespace(),
 				Ready:               ready,
 				Suspended:           suspended,
-				Chart:               strField(chartSpecInner, "chart"),
-				SourceRefKind:       strField(sourceRef, "kind"),
-				SourceRefName:       strField(sourceRef, "name"),
-				LastAppliedRevision: strField(status, "lastAppliedRevision"),
+				Chart:               crd.StrField(chartSpecInner, "chart"),
+				SourceRefKind:       crd.StrField(sourceRef, "kind"),
+				SourceRefName:       crd.StrField(sourceRef, "name"),
+				LastAppliedRevision: crd.StrField(status, "lastAppliedRevision"),
 				Message:             msg,
-			})
-		}
-
-		if list.GetContinue() == "" {
-			break
-		}
-		if len(results) >= limit {
-			itemTruncated = true
-			break
-		}
-		opts.Continue = list.GetContinue()
-	}
-
-	return wrapListResult(results, len(results), "Flux HelmRelease(s)", deps.Limits.MaxToolBytes, itemTruncated)
+			}
+		},
+	)
 }

@@ -19,12 +19,11 @@ import (
 	"encoding/json"
 	"fmt"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
-	"github.com/devops-thiago/opsllama/internal/guard"
 	"github.com/devops-thiago/opsllama/internal/tools"
+	"github.com/devops-thiago/opsllama/internal/tools/k8s/crd"
 )
 
 var argoAppGVR = schema.GroupVersionResource{
@@ -84,50 +83,27 @@ func (ArgoListAppsTool) Execute(ctx context.Context, args any, deps tools.Deps) 
 		DestNamespace string `json:"dest_namespace"`
 	}
 
-	limit, pageSize := effectiveLimit(deps)
+	return crd.ListAndSummarize(
+		ctx, deps, argoAppGVR, a.Namespace,
+		"Argo CD Application CRD not installed", "Argo CD application(s)",
+		func(item unstructured.Unstructured) appSummary {
+			spec, _ := crd.NestedMap(item.Object, "spec")
+			status, _ := crd.NestedMap(item.Object, "status")
+			sync, _ := crd.NestedMap(status, "sync")
+			health, _ := crd.NestedMap(status, "health")
+			dest, _ := crd.NestedMap(spec, "destination")
 
-	var results []appSummary
-	var itemTruncated bool
-	opts := metav1.ListOptions{Limit: pageSize}
-
-	for {
-		list, env, ctxErr := listDynamic(ctx, deps, argoAppGVR, a.Namespace, opts, "Argo CD Application CRD not installed")
-		if ctxErr != nil {
-			return tools.Envelope{}, ctxErr
-		}
-		if env != nil {
-			return *env, nil
-		}
-
-		for _, item := range list.Items {
-			spec, _ := nestedMap(item.Object, "spec")
-			status, _ := nestedMap(item.Object, "status")
-			sync, _ := nestedMap(status, "sync")
-			health, _ := nestedMap(status, "health")
-			dest, _ := nestedMap(spec, "destination")
-
-			results = append(results, appSummary{
+			return appSummary{
 				Name:          item.GetName(),
 				Namespace:     item.GetNamespace(),
-				Project:       strField(spec, "project"),
-				SyncStatus:    strField(sync, "status"),
-				HealthStatus:  strField(health, "status"),
-				DestServer:    strField(dest, "server"),
-				DestNamespace: strField(dest, "namespace"),
-			})
-		}
-
-		if list.GetContinue() == "" {
-			break
-		}
-		if len(results) >= limit {
-			itemTruncated = true
-			break
-		}
-		opts.Continue = list.GetContinue()
-	}
-
-	return wrapListResult(results, len(results), "Argo CD application(s)", deps.Limits.MaxToolBytes, itemTruncated)
+				Project:       crd.StrField(spec, "project"),
+				SyncStatus:    crd.StrField(sync, "status"),
+				HealthStatus:  crd.StrField(health, "status"),
+				DestServer:    crd.StrField(dest, "server"),
+				DestNamespace: crd.StrField(dest, "namespace"),
+			}
+		},
+	)
 }
 
 // ArgoGetAppTool implements tools.Tool for argo_get_app.
@@ -176,24 +152,14 @@ func (ArgoGetAppTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 func (ArgoGetAppTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(ArgoGetAppArgs)
 
-	result, err := withKubeBreaker(deps, func() (any, error) {
-		return deps.Dynamic.Resource(argoAppGVR).Namespace(a.Namespace).Get(ctx, a.Name, metav1.GetOptions{})
-	})
-	if err != nil {
-		if guard.IsOpenCircuit(err) {
-			return tools.Envelope{Outcome: tools.OutcomeBreakerOpen, Summary: err.Error(), Retryable: false}, nil
-		}
-		env, ctxErr := tools.TryMapKubeError(err)
-		if ctxErr != nil {
-			return tools.Envelope{}, ctxErr
-		}
-		if isCRDAbsent(err) {
-			env.Summary = "Argo CD Application CRD not installed"
-		}
-		return env, nil
+	obj, env, ctxErr := crd.GetDynamic(ctx, deps, argoAppGVR, a.Namespace, a.Name, "Argo CD Application CRD not installed")
+	if ctxErr != nil {
+		return tools.Envelope{}, ctxErr
+	}
+	if env != nil {
+		return *env, nil
 	}
 
-	obj := result.(*unstructured.Unstructured)
 	raw, marshalErr := json.Marshal(obj.Object)
 	if marshalErr != nil {
 		return tools.Envelope{Outcome: tools.OutcomeError, Summary: "failed to marshal app", Error: marshalErr.Error()}, nil

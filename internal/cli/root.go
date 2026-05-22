@@ -103,6 +103,7 @@ func registerFlags(root *cobra.Command) {
 	f.Bool("enable-rollout-undo", false, "Enable the k8s_rollout_undo tool (off by default)")
 	f.Bool("enable-argocd", false, "Enable argo_list_apps and argo_get_app tools (off by default)")
 	f.Bool("enable-flux", false, "Enable flux_list_kustomizations and flux_list_helmreleases tools (off by default)")
+	f.Bool("enable-keda", false, "Enable keda_list_scaledobjects, keda_list_scaledjobs, and keda_get_scaledobject tools (off by default)")
 
 	f.Bool("json", false, "Output final report as JSON")
 	f.String("audit-file", "", "Optional JSONL audit file path (also written to stderr)")
@@ -229,6 +230,7 @@ func buildToolRegistry(cfg *config.Config, logger *slog.Logger) *tools.Registry 
 		EnableRolloutUndo:    cfg.EnableRolloutUndo,
 		EnableArgoCD:         cfg.EnableArgoCD,
 		EnableFlux:           cfg.EnableFlux,
+		EnableKEDA:           cfg.EnableKEDA,
 	})
 	if cfg.EnableRolloutRestart {
 		logger.Info("rollout-restart capability enabled")
@@ -241,6 +243,9 @@ func buildToolRegistry(cfg *config.Config, logger *slog.Logger) *tools.Registry 
 	}
 	if cfg.EnableFlux {
 		logger.Info("flux capability enabled")
+	}
+	if cfg.EnableKEDA {
+		logger.Info("keda capability enabled")
 	}
 	return reg
 }
