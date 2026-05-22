@@ -87,6 +87,17 @@ func newMemStore() *helmstorage.Storage {
 	return helmstorage.Init(helmdriver.NewMemory())
 }
 
+// useStoreAndMapper installs store as the Helm backend and mapperFn as the REST
+// mapper factory, then registers t.Cleanup to restore both defaults. This avoids
+// repeating four identical boilerplate lines in every Execute test.
+func useStoreAndMapper(t *testing.T, store *helmstorage.Storage, mapperFn func(tools.Deps) (apimeta.RESTMapper, error)) {
+	t.Helper()
+	helmtools.SetHelmStoreFn(inMemoryStoreFn(store))
+	helmtools.SetBuildRESTMapperFn(mapperFn)
+	t.Cleanup(helmtools.ResetHelmStoreFn)
+	t.Cleanup(helmtools.ResetBuildRESTMapperFn)
+}
+
 func makeHelmDeps(auditSink audit.Emitter) tools.Deps {
 	logger, _ := testutil.NewCaptureLogger()
 	return tools.Deps{
@@ -273,10 +284,7 @@ func TestHelmRollbackExecute_StoreError(t *testing.T) {
 
 func TestHelmRollbackExecute_ReleaseNotFound(t *testing.T) {
 	store := newMemStore()
-	helmtools.SetHelmStoreFn(inMemoryStoreFn(store))
-	helmtools.SetBuildRESTMapperFn(noopMapperFn)
-	t.Cleanup(helmtools.ResetHelmStoreFn)
-	t.Cleanup(helmtools.ResetBuildRESTMapperFn)
+	useStoreAndMapper(t, store, noopMapperFn)
 
 	deps := makeHelmDeps(nil)
 	args, env := helmtools.RollbackTool{}.Validate(json.RawMessage(`{"namespace":"default","release":"ghost"}`))
@@ -290,10 +298,7 @@ func TestHelmRollbackExecute_ReleaseNotFound(t *testing.T) {
 func TestHelmRollbackExecute_NoPreviousRevision(t *testing.T) {
 	store := newMemStore()
 	require.NoError(t, seedRelease(store, "default", "solo", 1))
-	helmtools.SetHelmStoreFn(inMemoryStoreFn(store))
-	helmtools.SetBuildRESTMapperFn(noopMapperFn)
-	t.Cleanup(helmtools.ResetHelmStoreFn)
-	t.Cleanup(helmtools.ResetBuildRESTMapperFn)
+	useStoreAndMapper(t, store, noopMapperFn)
 
 	deps := makeHelmDeps(nil)
 	args, _ := helmtools.RollbackTool{}.Validate(json.RawMessage(`{"namespace":"default","release":"solo"}`))
@@ -308,10 +313,7 @@ func TestHelmRollbackExecute_OK_EmptyManifest(t *testing.T) {
 	// Empty manifests skip apply entirely → happy path without a real API server.
 	store := newMemStore()
 	require.NoError(t, seedRelease(store, "default", "api", 2))
-	helmtools.SetHelmStoreFn(inMemoryStoreFn(store))
-	helmtools.SetBuildRESTMapperFn(noopMapperFn)
-	t.Cleanup(helmtools.ResetHelmStoreFn)
-	t.Cleanup(helmtools.ResetBuildRESTMapperFn)
+	useStoreAndMapper(t, store, noopMapperFn)
 
 	deps := makeHelmDeps(nil)
 	args, _ := helmtools.RollbackTool{}.Validate(json.RawMessage(`{"namespace":"default","release":"api"}`))
@@ -326,10 +328,7 @@ func TestHelmRollbackExecute_OK_EmptyManifest(t *testing.T) {
 func TestHelmRollbackExecute_NonEmptyManifest_NilDynamic(t *testing.T) {
 	store := newMemStore()
 	require.NoError(t, seedReleaseWithManifest(store, "default", "app", configMapManifest))
-	helmtools.SetHelmStoreFn(inMemoryStoreFn(store))
-	helmtools.SetBuildRESTMapperFn(noopMapperFn)
-	t.Cleanup(helmtools.ResetHelmStoreFn)
-	t.Cleanup(helmtools.ResetBuildRESTMapperFn)
+	useStoreAndMapper(t, store, noopMapperFn)
 
 	deps := makeHelmDeps(nil)
 	deps.Dynamic = nil
@@ -344,10 +343,7 @@ func TestHelmRollbackExecute_NonEmptyManifest_NilDynamic(t *testing.T) {
 func TestHelmRollbackExecute_NonEmptyManifest_MapperBuildError(t *testing.T) {
 	store := newMemStore()
 	require.NoError(t, seedReleaseWithManifest(store, "default", "app", configMapManifest))
-	helmtools.SetHelmStoreFn(inMemoryStoreFn(store))
-	helmtools.SetBuildRESTMapperFn(errMapperFn)
-	t.Cleanup(helmtools.ResetHelmStoreFn)
-	t.Cleanup(helmtools.ResetBuildRESTMapperFn)
+	useStoreAndMapper(t, store, errMapperFn)
 
 	deps := makeHelmDeps(nil)
 	deps.Dynamic = newAcceptAllDynamic()
@@ -364,10 +360,7 @@ func TestHelmRollbackExecute_NonEmptyManifest_MapperResolveError(t *testing.T) {
 	// exercising the "resolve GVR" error path in applyManifest.
 	store := newMemStore()
 	require.NoError(t, seedReleaseWithManifest(store, "default", "app", configMapManifest))
-	helmtools.SetHelmStoreFn(inMemoryStoreFn(store))
-	helmtools.SetBuildRESTMapperFn(noopMapperFn)
-	t.Cleanup(helmtools.ResetHelmStoreFn)
-	t.Cleanup(helmtools.ResetBuildRESTMapperFn)
+	useStoreAndMapper(t, store, noopMapperFn)
 
 	deps := makeHelmDeps(nil)
 	deps.Dynamic = newAcceptAllDynamic()
@@ -382,10 +375,7 @@ func TestHelmRollbackExecute_NonEmptyManifest_MapperResolveError(t *testing.T) {
 func TestHelmRollbackExecute_NonEmptyManifest_ApplyForbidden(t *testing.T) {
 	store := newMemStore()
 	require.NoError(t, seedReleaseWithManifest(store, "default", "app", configMapManifest))
-	helmtools.SetHelmStoreFn(inMemoryStoreFn(store))
-	helmtools.SetBuildRESTMapperFn(mapperFnWith(configMapMapping()))
-	t.Cleanup(helmtools.ResetHelmStoreFn)
-	t.Cleanup(helmtools.ResetBuildRESTMapperFn)
+	useStoreAndMapper(t, store, mapperFnWith(configMapMapping()))
 
 	deps := makeHelmDeps(nil)
 	deps.Dynamic = newForbiddenDynamic()
@@ -399,10 +389,7 @@ func TestHelmRollbackExecute_NonEmptyManifest_ApplyForbidden(t *testing.T) {
 func TestHelmRollbackExecute_NonEmptyManifest_OK(t *testing.T) {
 	store := newMemStore()
 	require.NoError(t, seedReleaseWithManifest(store, "default", "app", configMapManifest))
-	helmtools.SetHelmStoreFn(inMemoryStoreFn(store))
-	helmtools.SetBuildRESTMapperFn(mapperFnWith(configMapMapping()))
-	t.Cleanup(helmtools.ResetHelmStoreFn)
-	t.Cleanup(helmtools.ResetBuildRESTMapperFn)
+	useStoreAndMapper(t, store, mapperFnWith(configMapMapping()))
 
 	deps := makeHelmDeps(nil)
 	deps.Dynamic = newAcceptAllDynamic()
@@ -417,10 +404,7 @@ func TestHelmRollbackExecute_NonEmptyManifest_OK(t *testing.T) {
 
 func TestHelmRollbackExecute_AuditEmittedOnError(t *testing.T) {
 	store := newMemStore()
-	helmtools.SetHelmStoreFn(inMemoryStoreFn(store))
-	helmtools.SetBuildRESTMapperFn(noopMapperFn)
-	t.Cleanup(helmtools.ResetHelmStoreFn)
-	t.Cleanup(helmtools.ResetBuildRESTMapperFn)
+	useStoreAndMapper(t, store, noopMapperFn)
 
 	auditSink := &testutil.CaptureAudit{}
 	deps := makeHelmDeps(auditSink)
@@ -442,10 +426,7 @@ func TestHelmRollbackExecute_AuditEmittedOnError(t *testing.T) {
 func TestHelmRollbackExecute_AuditEmittedOnSuccess(t *testing.T) {
 	store := newMemStore()
 	require.NoError(t, seedRelease(store, "default", "app", 2))
-	helmtools.SetHelmStoreFn(inMemoryStoreFn(store))
-	helmtools.SetBuildRESTMapperFn(noopMapperFn)
-	t.Cleanup(helmtools.ResetHelmStoreFn)
-	t.Cleanup(helmtools.ResetBuildRESTMapperFn)
+	useStoreAndMapper(t, store, noopMapperFn)
 
 	auditSink := &testutil.CaptureAudit{}
 	deps := makeHelmDeps(auditSink)
@@ -464,10 +445,7 @@ func TestHelmRollbackExecute_AuditEmittedOnSuccess(t *testing.T) {
 func TestHelmRollbackExecute_ContextCancelled(t *testing.T) {
 	store := newMemStore()
 	require.NoError(t, seedReleaseWithManifest(store, "default", "app", configMapManifest))
-	helmtools.SetHelmStoreFn(inMemoryStoreFn(store))
-	helmtools.SetBuildRESTMapperFn(mapperFnWith(configMapMapping()))
-	t.Cleanup(helmtools.ResetHelmStoreFn)
-	t.Cleanup(helmtools.ResetBuildRESTMapperFn)
+	useStoreAndMapper(t, store, mapperFnWith(configMapMapping()))
 
 	dc := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
 	dc.PrependReactor("patch", "*", func(_ k8stesting.Action) (bool, runtime.Object, error) {
@@ -486,10 +464,7 @@ func TestHelmRollbackExecute_NonEmptyManifest_BadYAML(t *testing.T) {
 	const badManifest = ":{not valid yaml"
 	store := newMemStore()
 	require.NoError(t, seedReleaseWithManifest(store, "default", "app", badManifest))
-	helmtools.SetHelmStoreFn(inMemoryStoreFn(store))
-	helmtools.SetBuildRESTMapperFn(mapperFnWith(configMapMapping()))
-	t.Cleanup(helmtools.ResetHelmStoreFn)
-	t.Cleanup(helmtools.ResetBuildRESTMapperFn)
+	useStoreAndMapper(t, store, mapperFnWith(configMapMapping()))
 
 	deps := makeHelmDeps(nil)
 	deps.Dynamic = newAcceptAllDynamic()
