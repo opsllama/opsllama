@@ -142,50 +142,65 @@ func Load(v *viper.Viper) (*Config, error) {
 
 func (c *Config) validate() error {
 	var errs []string
-	if c.Budget.MaxIterations < 1 {
-		errs = append(errs, "max-iterations must be >= 1")
-	}
-	if c.Budget.MaxToolCalls < 1 {
-		errs = append(errs, "max-tool-calls must be >= 1")
-	}
-	if c.Budget.MaxRepeatedKey < 1 {
-		errs = append(errs, "max-repeated-calls must be >= 1")
-	}
-	if c.Budget.MaxWallClock <= 0 {
-		errs = append(errs, "max-duration must be > 0")
-	}
-	if c.Budget.MaxToolBytes < 1 {
-		errs = append(errs, "max-tool-bytes must be >= 1")
-	}
-	if c.Budget.MaxContextTokens < 1 {
-		errs = append(errs, "max-context-tokens must be >= 1")
-	}
-	switch strings.ToLower(c.LogLevel) {
-	case "", "debug", "info", "warn", "error":
-	default:
-		errs = append(errs, fmt.Sprintf("log-level must be one of debug, info, warn, error; got %q", c.LogLevel))
-	}
-	switch strings.ToLower(c.LogFormat) {
-	case "", "json", "text":
-	default:
-		errs = append(errs, fmt.Sprintf("log-format must be json or text; got %q", c.LogFormat))
-	}
-	if c.EnablePrometheus {
-		if strings.TrimSpace(c.PrometheusURL) == "" {
-			errs = append(errs, "--prometheus-url is required when --enable-prometheus is set")
-		} else {
-			u, err := url.Parse(c.PrometheusURL)
-			if err != nil {
-				errs = append(errs, fmt.Sprintf("invalid --prometheus-url: %s", err))
-			} else if u.Scheme != "http" && u.Scheme != "https" {
-				errs = append(errs, fmt.Sprintf("--prometheus-url must use http or https scheme (got %q)", u.Scheme))
-			}
-		}
-	}
+	c.validateBudget(&errs)
+	c.validateLogging(&errs)
+	c.validatePrometheus(&errs)
+
 	if len(errs) > 0 {
 		return fmt.Errorf("config: %s", strings.Join(errs, "; "))
 	}
 	return nil
+}
+
+func (c *Config) validateBudget(errs *[]string) {
+	if c.Budget.MaxIterations < 1 {
+		*errs = append(*errs, "max-iterations must be >= 1")
+	}
+	if c.Budget.MaxToolCalls < 1 {
+		*errs = append(*errs, "max-tool-calls must be >= 1")
+	}
+	if c.Budget.MaxRepeatedKey < 1 {
+		*errs = append(*errs, "max-repeated-calls must be >= 1")
+	}
+	if c.Budget.MaxWallClock <= 0 {
+		*errs = append(*errs, "max-duration must be > 0")
+	}
+	if c.Budget.MaxToolBytes < 1 {
+		*errs = append(*errs, "max-tool-bytes must be >= 1")
+	}
+	if c.Budget.MaxContextTokens < 1 {
+		*errs = append(*errs, "max-context-tokens must be >= 1")
+	}
+}
+
+func (c *Config) validateLogging(errs *[]string) {
+	switch strings.ToLower(c.LogLevel) {
+	case "", "debug", "info", "warn", "error":
+	default:
+		*errs = append(*errs, fmt.Sprintf("log-level must be one of debug, info, warn, error; got %q", c.LogLevel))
+	}
+	switch strings.ToLower(c.LogFormat) {
+	case "", "json", "text":
+	default:
+		*errs = append(*errs, fmt.Sprintf("log-format must be json or text; got %q", c.LogFormat))
+	}
+}
+
+func (c *Config) validatePrometheus(errs *[]string) {
+	if c.EnablePrometheus {
+		if strings.TrimSpace(c.PrometheusURL) == "" {
+			*errs = append(*errs, "--prometheus-url is required when --enable-prometheus is set")
+		} else {
+			u, err := url.Parse(c.PrometheusURL)
+			if err != nil {
+				*errs = append(*errs, fmt.Sprintf("invalid --prometheus-url: %s", err))
+			} else if u.Scheme != "http" && u.Scheme != "https" {
+				*errs = append(*errs, fmt.Sprintf("--prometheus-url must use http or https scheme (got %q)", u.Scheme))
+			} else if u.Host == "" {
+				*errs = append(*errs, fmt.Sprintf("invalid --prometheus-url: missing host (got %q)", c.PrometheusURL))
+			}
+		}
+	}
 }
 
 // SetDefaults registers viper defaults. Call before binding flags.

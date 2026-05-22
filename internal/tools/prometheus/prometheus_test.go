@@ -880,6 +880,25 @@ func TestQuery_ScalarResult(t *testing.T) {
 	assert.Contains(t, string(result.Data), "42")
 }
 
+func TestQuery_StringResult(t *testing.T) {
+	api := &mockPrometheusAPI{
+		queryVal: &model.String{
+			Value:     "hello world",
+			Timestamp: model.TimeFromUnix(1716372000),
+		},
+	}
+
+	tool := prometheustools.QueryTool{}
+	raw, _ := json.Marshal(map[string]any{"query": "some_string_query"})
+	args, env := tool.Validate(json.RawMessage(raw))
+	require.Nil(t, env)
+
+	result, err := tool.Execute(context.Background(), args, depsWithPrometheus(t, api))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	assert.Contains(t, string(result.Data), "hello world")
+}
+
 func TestQuery_VectorWithInternalLabels(t *testing.T) {
 	// A metric with only __ labels → labelSetToMap returns nil (all filtered out).
 	_, api := newPromServer(t, map[string][]byte{
@@ -949,6 +968,7 @@ func TestPrometheusToolsEnabled(t *testing.T) {
 
 type mockPrometheusAPI struct {
 	prometheusv1.API
+	queryVal      model.Value
 	queryErr      error
 	queryRangeErr error
 	alertsErr     error
@@ -958,6 +978,9 @@ type mockPrometheusAPI struct {
 func (m *mockPrometheusAPI) Query(ctx context.Context, query string, ts time.Time, opts ...prometheusv1.Option) (model.Value, prometheusv1.Warnings, error) {
 	if m.queryErr != nil {
 		return nil, nil, m.queryErr
+	}
+	if m.queryVal != nil {
+		return m.queryVal, nil, nil
 	}
 	return m.API.Query(ctx, query, ts, opts...)
 }

@@ -52,7 +52,7 @@ func (ListMetricsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	if env != nil {
 		return nil, env
 	}
-	a.Limit = clampLimit(a.Limit, 200, maxLimitCap)
+	a.Limit = clampLimit(a.Limit, maxLimitDefault, maxLimitCap)
 	return a, nil
 }
 
@@ -238,7 +238,7 @@ func (GetLabelValuesTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	if env := validateMetricName(a.Metric); env != nil {
 		return nil, env
 	}
-	a.Limit = clampLimit(a.Limit, 200, maxLimitCap)
+	a.Limit = clampLimit(a.Limit, maxLimitDefault, maxLimitCap)
 	return a, nil
 }
 

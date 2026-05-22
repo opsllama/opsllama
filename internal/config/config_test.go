@@ -228,4 +228,12 @@ func TestLoad_PrometheusURLValidation(t *testing.T) {
 	_, err = config.Load(v3)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "invalid --prometheus-url")
+
+	// 4. Missing Host in URL
+	v4 := newViper()
+	v4.Set("enable-prometheus", true)
+	v4.Set("prometheus-url", "http://")
+	_, err = config.Load(v4)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "missing host")
 }

@@ -299,6 +299,12 @@ func formatValue(val prometheusmodel.Value) any {
 			Time:  v.Timestamp.Time().UTC().Format(time.RFC3339),
 		}
 
+	case *prometheusmodel.String:
+		return sampleRow{
+			Value: v.Value,
+			Time:  v.Timestamp.Time().UTC().Format(time.RFC3339),
+		}
+
 	default:
 		return fmt.Sprintf("unsupported result type: %T", val)
 	}
