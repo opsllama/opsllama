@@ -200,6 +200,21 @@ func makeNodeClaimDepsFiltered(objs ...runtime.Object) (tools.Deps, []*unstructu
 	return deps, us
 }
 
+// listNodePoolsWithNP runs ListNodePoolsTool against a single NodePool object
+// and returns the unmarshalled pool summaries (exactly 1 item required).
+func listNodePoolsWithNP(t *testing.T, np runtime.Object) []map[string]any {
+	t.Helper()
+	deps := makeNodePoolDeps(np)
+	tool := karpenter.ListNodePoolsTool{}
+	args, _ := tool.Validate([]byte(`{}`))
+	result, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	var pools []map[string]any
+	require.NoError(t, json.Unmarshal(result.Data, &pools))
+	require.Len(t, pools, 1)
+	return pools
+}
+
 // ── karpenter_list_nodepools tests ────────────────────────────────────────────
 
 func TestListNodePools_HappyPath(t *testing.T) {
@@ -666,14 +681,7 @@ func TestListNodePools_TemplateNoSpec(t *testing.T) {
 		},
 		"status": map[string]any{},
 	})
-	deps := makeNodePoolDeps(np)
-	tool := karpenter.ListNodePoolsTool{}
-	args, _ := tool.Validate([]byte(`{}`))
-	result, err := tool.Execute(context.Background(), args, deps)
-	require.NoError(t, err)
-	var pools []map[string]any
-	require.NoError(t, json.Unmarshal(result.Data, &pools))
-	require.Len(t, pools, 1)
+	pools := listNodePoolsWithNP(t, np)
 	assert.Nil(t, pools[0]["requirements"])
 }
 
@@ -691,14 +699,7 @@ func TestListNodePools_RequirementsNotSlice(t *testing.T) {
 		},
 		"status": map[string]any{},
 	})
-	deps := makeNodePoolDeps(np)
-	tool := karpenter.ListNodePoolsTool{}
-	args, _ := tool.Validate([]byte(`{}`))
-	result, err := tool.Execute(context.Background(), args, deps)
-	require.NoError(t, err)
-	var pools []map[string]any
-	require.NoError(t, json.Unmarshal(result.Data, &pools))
-	require.Len(t, pools, 1)
+	pools := listNodePoolsWithNP(t, np)
 	assert.Nil(t, pools[0]["requirements"])
 }
 
@@ -728,14 +729,7 @@ func TestListNodePools_WeightAsFloat(t *testing.T) {
 		"spec":       map[string]any{"weight": float64(20)},
 		"status":     map[string]any{},
 	})
-	deps := makeNodePoolDeps(np)
-	tool := karpenter.ListNodePoolsTool{}
-	args, _ := tool.Validate([]byte(`{}`))
-	result, err := tool.Execute(context.Background(), args, deps)
-	require.NoError(t, err)
-	var pools []map[string]any
-	require.NoError(t, json.Unmarshal(result.Data, &pools))
-	require.Len(t, pools, 1)
+	pools := listNodePoolsWithNP(t, np)
 	assert.EqualValues(t, 20, pools[0]["weight"])
 }
 
