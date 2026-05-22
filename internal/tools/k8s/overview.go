@@ -41,7 +41,7 @@ func (ClusterOverviewTool) Name() string { return "k8s_cluster_overview" }
 
 // Description returns a short summary for the model.
 func (ClusterOverviewTool) Description() string {
-	return "Get a high-level summary of the cluster health (or specific namespace): aggregate status counts and names of degraded nodes, workloads, pods, and warning events."
+	return "Get a high-level summary of the cluster health (or specific namespace): aggregate status counts and names of degraded nodes, workloads, and pods, plus warning event counts."
 }
 
 // Schema returns the JSON Schema for the tool's arguments.
@@ -85,7 +85,7 @@ type WorkloadsOverview struct {
 	DaemonSets   WorkloadHealth `json:"daemon_sets"`
 }
 
-// WorkloadHealth represents aggregate counts of healthy and degraded replicas of a specific workload kind.
+// WorkloadHealth represents aggregate counts of healthy and degraded workloads of a specific workload kind.
 type WorkloadHealth struct {
 	TotalCount    int      `json:"total_count"`
 	HealthyCount  int      `json:"healthy_count"`
