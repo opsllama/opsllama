@@ -184,8 +184,14 @@ func paginateList(
 		if env != nil {
 			return env, false, nil
 		}
-		processPage(list.Items)
-		total += len(list.Items)
+		items := list.Items
+		remaining := limit - total
+		if len(items) > remaining {
+			processPage(items[:remaining])
+			return nil, true, nil
+		}
+		processPage(items)
+		total += len(items)
 		if list.GetContinue() == "" {
 			break
 		}

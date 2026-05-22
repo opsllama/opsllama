@@ -383,6 +383,24 @@ func TestListNodeClaims_ValidateInvalidNodePool(t *testing.T) {
 	assert.Contains(t, env.Summary, "node_pool")
 }
 
+func TestListNodeClaims_ValidateNodePoolUpperCase(t *testing.T) {
+	tool := karpenter.ListNodeClaimsTool{}
+	_, env := tool.Validate([]byte(`{"node_pool":"MyPool"}`))
+	require.NotNil(t, env)
+	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	assert.Contains(t, env.Summary, "node_pool")
+}
+
+func TestListNodeClaims_ValidateNodePoolTooLong(t *testing.T) {
+	tool := karpenter.ListNodeClaimsTool{}
+	// 64 lowercase letters — valid DNS chars but over the 63-char schema limit
+	name64 := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	_, env := tool.Validate([]byte(`{"node_pool":"` + name64 + `"}`))
+	require.NotNil(t, env)
+	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	assert.Contains(t, env.Summary, "node_pool")
+}
+
 // ── karpenter_get_nodepool tests ──────────────────────────────────────────────
 
 func TestGetNodePool_HappyPath(t *testing.T) {
@@ -591,6 +609,24 @@ func TestListNodePools_ItemTruncated(t *testing.T) {
 			*np1.(*unstructured.Unstructured),
 			*np2.(*unstructured.Unstructured),
 		}
+		out.SetContinue("page2")
+		return true, out, nil
+	})
+	tool := karpenter.ListNodePoolsTool{}
+	args, _ := tool.Validate([]byte(`{}`))
+	result, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	assert.True(t, result.Truncated)
+}
+
+func TestListNodePools_ItemTruncatedExactPage(t *testing.T) {
+	np1 := makeNodePool("pool-1", true)
+	deps := makeDeps(npGVR, "NodePoolList", 1)
+	dc := deps.Dynamic.(*dynamicfake.FakeDynamicClient)
+	dc.PrependReactor("list", "nodepools", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		out := &unstructured.UnstructuredList{}
+		out.Items = []unstructured.Unstructured{*np1.(*unstructured.Unstructured)}
 		out.SetContinue("page2")
 		return true, out, nil
 	})

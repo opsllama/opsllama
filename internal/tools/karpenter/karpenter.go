@@ -224,7 +224,10 @@ func (ListNodeClaimsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: errInvalidJSON, Error: err.Error()}
 	}
 	if a.NodePool != "" {
-		if errs := validation.IsValidLabelValue(a.NodePool); len(errs) > 0 {
+		if len(a.NodePool) > 63 {
+			return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "node_pool: must be 63 characters or fewer"}
+		}
+		if errs := validation.IsDNS1123Subdomain(a.NodePool); len(errs) > 0 {
 			return nil, &tools.Envelope{
 				Outcome: tools.OutcomeInvalidArgs,
 				Summary: "node_pool: " + strings.Join(errs, "; "),
