@@ -1,0 +1,201 @@
+// Copyright 2026 Thiago Gonzaga
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package prometheus
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	prometheusv1 "github.com/prometheus/client_golang/api/prometheus/v1"
+
+	"github.com/devops-thiago/opsllama/internal/tools"
+)
+
+const (
+	invalidJSONSummary = "invalid JSON arguments"
+	maxQueryLen        = 2000
+	maxLabelLen        = 256
+	maxLimitDefault    = 200
+	maxLimitCap        = 500
+)
+
+// unmarshalArgs decodes raw JSON into T, returning an error Envelope on failure.
+func unmarshalArgs[T any](raw json.RawMessage) (T, *tools.Envelope) {
+	var a T
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return a, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: invalidJSONSummary, Error: err.Error()}
+	}
+	return a, nil
+}
+
+// notConfigured returns the standard "enable-prometheus not set" envelope.
+func notConfigured() (tools.Envelope, error) {
+	return tools.Envelope{
+		Outcome: tools.OutcomeError,
+		Summary: "Prometheus not configured; start opsllama with --enable-prometheus --prometheus-url <url>",
+	}, nil
+}
+
+// mapPrometheusError converts a Prometheus API error to an Envelope.
+// Returns (empty, err) for context errors so the agent loop can propagate them;
+// all other errors become a non-nil Envelope with nil error.
+func mapPrometheusError(err error) (tools.Envelope, error) {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return tools.Envelope{}, err
+	}
+	var pErr *prometheusv1.Error
+	if errors.As(err, &pErr) {
+		switch pErr.Type {
+		case prometheusv1.ErrBadData:
+			// Bad PromQL or bad input — tell the model what's wrong so it can retry.
+			detail := pErr.Detail
+			if detail == "" {
+				detail = pErr.Msg
+			}
+			return tools.Envelope{
+				Outcome: tools.OutcomeError,
+				Summary: "invalid query or bad input: " + detail,
+				Error:   pErr.Error(),
+				Retryable: true,
+			}, nil
+		case prometheusv1.ErrTimeout:
+			return tools.Envelope{
+				Outcome:   tools.OutcomeError,
+				Summary:   "Prometheus query timed out",
+				Error:     pErr.Error(),
+				Retryable: true,
+			}, nil
+		case prometheusv1.ErrServer:
+			return tools.Envelope{
+				Outcome:   tools.OutcomeError,
+				Summary:   "Prometheus server error",
+				Error:     pErr.Error(),
+				Retryable: true,
+			}, nil
+		case prometheusv1.ErrClient:
+			// 4xx — check for auth errors.
+			if strings.Contains(pErr.Msg, "401") || strings.Contains(pErr.Msg, "403") {
+				return tools.Envelope{
+					Outcome: tools.OutcomeBlocked,
+					Summary: "access denied",
+					Error:   pErr.Error(),
+					Retryable: false,
+				}, nil
+			}
+			return tools.Envelope{
+				Outcome: tools.OutcomeError,
+				Summary: "Prometheus client error: " + pErr.Msg,
+				Error:   pErr.Error(),
+				Retryable: false,
+			}, nil
+		default:
+			return tools.Envelope{
+				Outcome: tools.OutcomeError,
+				Summary: "Prometheus error",
+				Error:   pErr.Error(),
+				Retryable: false,
+			}, nil
+		}
+	}
+	return tools.Envelope{
+		Outcome: tools.OutcomeError,
+		Summary: "Prometheus error",
+		Error:   err.Error(),
+		Retryable: false,
+	}, nil
+}
+
+// validateQueryString checks a PromQL query for basic structural validity.
+func validateQueryString(q string) *tools.Envelope {
+	if strings.TrimSpace(q) == "" {
+		return &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "query is required"}
+	}
+	if len(q) > maxQueryLen {
+		return &tools.Envelope{
+			Outcome: tools.OutcomeInvalidArgs,
+			Summary: fmt.Sprintf("query exceeds maximum length of %d chars (%d)", maxQueryLen, len(q)),
+		}
+	}
+	return nil
+}
+
+// validateLabelName checks that a Prometheus label name is non-empty, within
+// length limits, and does not start with __ (reserved for internal labels).
+func validateLabelName(label string) *tools.Envelope {
+	if strings.TrimSpace(label) == "" {
+		return &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "label is required"}
+	}
+	if len(label) > maxLabelLen {
+		return &tools.Envelope{
+			Outcome: tools.OutcomeInvalidArgs,
+			Summary: fmt.Sprintf("label exceeds maximum length of %d chars", maxLabelLen),
+		}
+	}
+	if strings.HasPrefix(label, "__") {
+		return &tools.Envelope{
+			Outcome: tools.OutcomeInvalidArgs,
+			Summary: "label names starting with __ are reserved; use a user-defined label",
+		}
+	}
+	return nil
+}
+
+// clampLimit returns limit clamped to [1, cap], defaulting to def when limit <= 0.
+func clampLimit(limit, def, cap int) int {
+	if limit <= 0 {
+		return def
+	}
+	if limit > cap {
+		return cap
+	}
+	return limit
+}
+
+// parseRFC3339 parses an RFC3339 timestamp, returning an error Envelope on failure.
+func parseRFC3339(field, s string) (time.Time, *tools.Envelope) {
+	t, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		return time.Time{}, &tools.Envelope{
+			Outcome: tools.OutcomeInvalidArgs,
+			Summary: fmt.Sprintf("%s must be RFC3339 (e.g. 2006-01-02T15:04:05Z): %s", field, err.Error()),
+		}
+	}
+	return t, nil
+}
+
+// parseDuration parses a Go duration string (e.g. "30s", "1m"), returning an
+// error Envelope on failure.
+func parseDuration(field, s string) (time.Duration, *tools.Envelope) {
+	if s == "" {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(s)
+	if err != nil {
+		return 0, &tools.Envelope{
+			Outcome: tools.OutcomeInvalidArgs,
+			Summary: fmt.Sprintf("%s must be a valid Go duration (e.g. 30s, 1m, 5m): %s", field, err.Error()),
+		}
+	}
+	return d, nil
+}
+
+// lookbackWindow is the time range sent to discovery endpoints when no explicit
+// window is provided by the caller. 1 hour covers recent scrapes without being
+// so wide that it returns stale series from decommissioned services.
+const lookbackWindow = time.Hour

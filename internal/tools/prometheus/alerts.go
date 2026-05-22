@@ -1,0 +1,258 @@
+// Copyright 2026 Thiago Gonzaga
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package prometheus
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	prometheusv1 "github.com/prometheus/client_golang/api/prometheus/v1"
+
+	"github.com/devops-thiago/opsllama/internal/tools"
+)
+
+// ─── prometheus_list_alerts ──────────────────────────────────────────────────
+
+// ListAlertsArgs holds arguments for prometheus_list_alerts.
+type ListAlertsArgs struct {
+	Severity string `json:"severity,omitempty"`
+	State    string `json:"state,omitempty"`
+}
+
+// alertRow is the model-facing representation of an active alert.
+type alertRow struct {
+	Name        string            `json:"name"`
+	State       string            `json:"state"`
+	Severity    string            `json:"severity,omitempty"`
+	Namespace   string            `json:"namespace,omitempty"`
+	Summary     string            `json:"summary,omitempty"`
+	Description string            `json:"description,omitempty"`
+	Labels      map[string]string `json:"labels,omitempty"`
+	ActiveSince string            `json:"active_since,omitempty"`
+	Value       string            `json:"value,omitempty"`
+}
+
+// ListAlertsTool implements tools.Tool for prometheus_list_alerts.
+type ListAlertsTool struct{}
+
+func (ListAlertsTool) Name() string { return "prometheus_list_alerts" }
+
+func (ListAlertsTool) Description() string {
+	return "List active Prometheus alerts (firing and pending). Optionally filter by severity or state. Provides cross-service visibility into what is currently alerting. Requires --enable-prometheus."
+}
+
+func (ListAlertsTool) Schema() json.RawMessage { return json.RawMessage(schemaListAlerts) }
+
+func (ListAlertsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
+	a, env := unmarshalArgs[ListAlertsArgs](raw)
+	if env != nil {
+		return nil, env
+	}
+	switch a.State {
+	case "", "firing", "pending":
+	default:
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "state must be 'firing', 'pending', or empty"}
+	}
+	return a, nil
+}
+
+func (ListAlertsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
+	if deps.Prometheus == nil {
+		return notConfigured()
+	}
+	a := args.(ListAlertsArgs)
+
+	res, err := deps.Prometheus.Alerts(ctx)
+	if err != nil {
+		return mapPrometheusError(err)
+	}
+
+	severityFilter := strings.ToLower(a.Severity)
+	stateFilter := strings.ToLower(a.State)
+
+	rows := make([]alertRow, 0, len(res.Alerts))
+	for _, al := range res.Alerts {
+		state := strings.ToLower(string(al.State))
+		severity := strings.ToLower(string(al.Labels["severity"]))
+
+		if stateFilter != "" && state != stateFilter {
+			continue
+		}
+		if severityFilter != "" && severity != severityFilter {
+			continue
+		}
+
+		lblMap := make(map[string]string, len(al.Labels))
+		for k, v := range al.Labels {
+			lblMap[string(k)] = string(v)
+		}
+
+		row := alertRow{
+			Name:      string(al.Labels["alertname"]),
+			State:     string(al.State),
+			Severity:  string(al.Labels["severity"]),
+			Namespace: string(al.Labels["namespace"]),
+			Summary:   string(al.Annotations["summary"]),
+			Description: string(al.Annotations["description"]),
+			Labels:    lblMap,
+			Value:     al.Value,
+		}
+		if !al.ActiveAt.IsZero() {
+			row.ActiveSince = al.ActiveAt.UTC().Format(time.RFC3339)
+		}
+		rows = append(rows, row)
+	}
+
+	data, truncated := tools.TruncateForModel(rows, deps.Limits.MaxToolBytes)
+
+	var filterDesc string
+	if a.Severity != "" || a.State != "" {
+		parts := []string{}
+		if a.State != "" {
+			parts = append(parts, "state="+a.State)
+		}
+		if a.Severity != "" {
+			parts = append(parts, "severity="+a.Severity)
+		}
+		filterDesc = " (" + strings.Join(parts, ", ") + ")"
+	}
+	sumText := fmt.Sprintf("%d active alert(s)%s", len(rows), filterDesc)
+	if truncated {
+		sumText += " (output truncated)"
+	}
+
+	return tools.Envelope{
+		Outcome:   tools.OutcomeOK,
+		Summary:   sumText,
+		Data:      data,
+		Truncated: truncated,
+	}, nil
+}
+
+// ─── prometheus_list_rules ───────────────────────────────────────────────────
+
+// ListRulesArgs holds arguments for prometheus_list_rules.
+type ListRulesArgs struct {
+	Type       string `json:"type,omitempty"`
+	NameFilter string `json:"name_filter,omitempty"`
+}
+
+// ruleRow is the model-facing representation of an alerting or recording rule.
+type ruleRow struct {
+	Group  string `json:"group"`
+	Type   string `json:"type"`
+	Name   string `json:"name"`
+	Query  string `json:"query"`
+	State  string `json:"state,omitempty"`  // alerting rules only
+	Health string `json:"health,omitempty"`
+	Error  string `json:"error,omitempty"`
+}
+
+// ListRulesTool implements tools.Tool for prometheus_list_rules.
+type ListRulesTool struct{}
+
+func (ListRulesTool) Name() string { return "prometheus_list_rules" }
+
+func (ListRulesTool) Description() string {
+	return "List alerting and recording rules currently loaded in Prometheus. Useful for understanding what is being monitored and discovering recording rule metric names. Requires --enable-prometheus."
+}
+
+func (ListRulesTool) Schema() json.RawMessage { return json.RawMessage(schemaListRules) }
+
+func (ListRulesTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
+	a, env := unmarshalArgs[ListRulesArgs](raw)
+	if env != nil {
+		return nil, env
+	}
+	switch a.Type {
+	case "", "alerting", "recording":
+	default:
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "type must be 'alerting', 'recording', or empty"}
+	}
+	return a, nil
+}
+
+func (ListRulesTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
+	if deps.Prometheus == nil {
+		return notConfigured()
+	}
+	a := args.(ListRulesArgs)
+
+	res, err := deps.Prometheus.Rules(ctx)
+	if err != nil {
+		return mapPrometheusError(err)
+	}
+
+	typeFilter := strings.ToLower(a.Type)
+	nameFilter := strings.ToLower(a.NameFilter)
+
+	rows := make([]ruleRow, 0)
+	for _, group := range res.Groups {
+		for _, rule := range group.Rules {
+			switch r := rule.(type) {
+			case prometheusv1.AlertingRule:
+				if typeFilter == "recording" {
+					continue
+				}
+				if nameFilter != "" && !strings.Contains(strings.ToLower(r.Name), nameFilter) {
+					continue
+				}
+				rows = append(rows, ruleRow{
+					Group:  group.Name,
+					Type:   "alerting",
+					Name:   r.Name,
+					Query:  r.Query,
+					State:  r.State,
+					Health: string(r.Health),
+					Error:  r.LastError,
+				})
+			case prometheusv1.RecordingRule:
+				if typeFilter == "alerting" {
+					continue
+				}
+				if nameFilter != "" && !strings.Contains(strings.ToLower(r.Name), nameFilter) {
+					continue
+				}
+				rows = append(rows, ruleRow{
+					Group:  group.Name,
+					Type:   "recording",
+					Name:   r.Name,
+					Query:  r.Query,
+					Health: string(r.Health),
+					Error:  r.LastError,
+				})
+			}
+		}
+	}
+
+	data, truncated := tools.TruncateForModel(rows, deps.Limits.MaxToolBytes)
+	sumText := fmt.Sprintf("%d rule(s) found", len(rows))
+	if typeFilter != "" {
+		sumText += " (type=" + typeFilter + ")"
+	}
+	if truncated {
+		sumText += " (output truncated)"
+	}
+
+	return tools.Envelope{
+		Outcome:   tools.OutcomeOK,
+		Summary:   sumText,
+		Data:      data,
+		Truncated: truncated,
+	}, nil
+}

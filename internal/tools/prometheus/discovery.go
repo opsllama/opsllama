@@ -1,0 +1,283 @@
+// Copyright 2026 Thiago Gonzaga
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package prometheus
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
+
+	"github.com/devops-thiago/opsllama/internal/tools"
+)
+
+// ─── prometheus_list_metrics ─────────────────────────────────────────────────
+
+// ListMetricsArgs holds arguments for prometheus_list_metrics.
+type ListMetricsArgs struct {
+	Filter string `json:"filter,omitempty"`
+	Limit  int    `json:"limit,omitempty"`
+}
+
+// ListMetricsTool implements tools.Tool for prometheus_list_metrics.
+type ListMetricsTool struct{}
+
+func (ListMetricsTool) Name() string { return "prometheus_list_metrics" }
+
+func (ListMetricsTool) Description() string {
+	return "Discover available Prometheus metric names with their type (counter/gauge/histogram/summary) and help text. Use this before writing PromQL to find the correct metric name. Requires --enable-prometheus."
+}
+
+func (ListMetricsTool) Schema() json.RawMessage { return json.RawMessage(schemaListMetrics) }
+
+func (ListMetricsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
+	a, env := unmarshalArgs[ListMetricsArgs](raw)
+	if env != nil {
+		return nil, env
+	}
+	a.Limit = clampLimit(a.Limit, 200, maxLimitCap)
+	return a, nil
+}
+
+func (ListMetricsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
+	if deps.Prometheus == nil {
+		return notConfigured()
+	}
+	a := args.(ListMetricsArgs)
+
+	// Metadata("", limit) returns all scraped metrics. The limit string is a
+	// maximum number of results; empty string means unlimited — we cap in code.
+	meta, err := deps.Prometheus.Metadata(ctx, "", "")
+	if err != nil {
+		return mapPrometheusError(err)
+	}
+
+	type metricRow struct {
+		Name string `json:"name"`
+		Type string `json:"type"`
+		Help string `json:"help,omitempty"`
+		Unit string `json:"unit,omitempty"`
+	}
+
+	filter := strings.ToLower(a.Filter)
+	rows := make([]metricRow, 0, len(meta))
+	for name, entries := range meta {
+		if filter != "" && !strings.Contains(strings.ToLower(name), filter) {
+			continue
+		}
+		if len(entries) == 0 {
+			rows = append(rows, metricRow{Name: name})
+			continue
+		}
+		e := entries[0]
+		rows = append(rows, metricRow{
+			Name: name,
+			Type: string(e.Type),
+			Help: e.Help,
+			Unit: e.Unit,
+		})
+	}
+
+	// Stable ordering so the model gets consistent output.
+	sort.Slice(rows, func(i, j int) bool { return rows[i].Name < rows[j].Name })
+
+	// Apply limit after filtering.
+	truncated := false
+	if len(rows) > a.Limit {
+		rows = rows[:a.Limit]
+		truncated = true
+	}
+
+	data, _ := tools.TruncateForModel(rows, deps.Limits.MaxToolBytes)
+	sumText := fmt.Sprintf("%d metric(s) found", len(rows))
+	if filter != "" {
+		sumText += fmt.Sprintf(" matching %q", a.Filter)
+	}
+	if truncated {
+		sumText += fmt.Sprintf(" (limited to %d; use filter or increase limit)", a.Limit)
+	}
+
+	return tools.Envelope{
+		Outcome:   tools.OutcomeOK,
+		Summary:   sumText,
+		Data:      data,
+		Truncated: truncated,
+	}, nil
+}
+
+// ─── prometheus_get_label_names ──────────────────────────────────────────────
+
+// GetLabelNamesArgs holds arguments for prometheus_get_label_names.
+type GetLabelNamesArgs struct {
+	Metric string `json:"metric,omitempty"`
+}
+
+// GetLabelNamesTool implements tools.Tool for prometheus_get_label_names.
+type GetLabelNamesTool struct{}
+
+func (GetLabelNamesTool) Name() string { return "prometheus_get_label_names" }
+
+func (GetLabelNamesTool) Description() string {
+	return "Discover which label names are attached to a metric (e.g. namespace, pod, status_code). Use this after prometheus_list_metrics to learn the correct label names before building a PromQL filter. Requires --enable-prometheus."
+}
+
+func (GetLabelNamesTool) Schema() json.RawMessage { return json.RawMessage(schemaGetLabelNames) }
+
+func (GetLabelNamesTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
+	a, env := unmarshalArgs[GetLabelNamesArgs](raw)
+	if env != nil {
+		return nil, env
+	}
+	if len(a.Metric) > 256 {
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "metric exceeds 256 chars"}
+	}
+	return a, nil
+}
+
+func (GetLabelNamesTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
+	if deps.Prometheus == nil {
+		return notConfigured()
+	}
+	a := args.(GetLabelNamesArgs)
+
+	now := deps.Clock.Now()
+	start := now.Add(-lookbackWindow)
+
+	var matches []string
+	if a.Metric != "" {
+		matches = []string{`{__name__="` + a.Metric + `"}`}
+	}
+
+	names, warnings, err := deps.Prometheus.LabelNames(ctx, matches, start, now)
+	if err != nil {
+		return mapPrometheusError(err)
+	}
+
+	// Filter out internal __ labels — the model should not use them in filters.
+	userLabels := make([]string, 0, len(names))
+	for _, n := range names {
+		if !strings.HasPrefix(n, "__") {
+			userLabels = append(userLabels, n)
+		}
+	}
+
+	data, truncated := tools.TruncateForModel(userLabels, deps.Limits.MaxToolBytes)
+	scope := "all metrics"
+	if a.Metric != "" {
+		scope = fmt.Sprintf("metric %q", a.Metric)
+	}
+	sumText := fmt.Sprintf("%d label name(s) on %s", len(userLabels), scope)
+	if len(warnings) > 0 {
+		sumText += fmt.Sprintf(" (warnings: %s)", strings.Join(warnings, "; "))
+	}
+
+	return tools.Envelope{
+		Outcome:   tools.OutcomeOK,
+		Summary:   sumText,
+		Data:      data,
+		Truncated: truncated,
+	}, nil
+}
+
+// ─── prometheus_get_label_values ─────────────────────────────────────────────
+
+// GetLabelValuesArgs holds arguments for prometheus_get_label_values.
+type GetLabelValuesArgs struct {
+	Label  string `json:"label"`
+	Metric string `json:"metric,omitempty"`
+	Limit  int    `json:"limit,omitempty"`
+}
+
+// GetLabelValuesTool implements tools.Tool for prometheus_get_label_values.
+type GetLabelValuesTool struct{}
+
+func (GetLabelValuesTool) Name() string { return "prometheus_get_label_values" }
+
+func (GetLabelValuesTool) Description() string {
+	return "Fetch the actual values a label takes on a given metric (e.g. which namespaces or pods exist). Use this to ensure your PromQL filter uses correct label values. Requires --enable-prometheus."
+}
+
+func (GetLabelValuesTool) Schema() json.RawMessage { return json.RawMessage(schemaGetLabelValues) }
+
+func (GetLabelValuesTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
+	a, env := unmarshalArgs[GetLabelValuesArgs](raw)
+	if env != nil {
+		return nil, env
+	}
+	if env := validateLabelName(a.Label); env != nil {
+		return nil, env
+	}
+	if len(a.Metric) > 256 {
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "metric exceeds 256 chars"}
+	}
+	a.Limit = clampLimit(a.Limit, 200, maxLimitCap)
+	return a, nil
+}
+
+func (GetLabelValuesTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
+	if deps.Prometheus == nil {
+		return notConfigured()
+	}
+	a := args.(GetLabelValuesArgs)
+
+	now := deps.Clock.Now()
+	start := now.Add(-lookbackWindow)
+
+	var matches []string
+	if a.Metric != "" {
+		matches = []string{`{__name__="` + a.Metric + `"}`}
+	}
+
+	vals, warnings, err := deps.Prometheus.LabelValues(ctx, a.Label, matches, start, now)
+	if err != nil {
+		return mapPrometheusError(err)
+	}
+
+	// Convert model.LabelValues ([]model.LabelValue) to []string.
+	strVals := make([]string, 0, len(vals))
+	for _, v := range vals {
+		strVals = append(strVals, string(v))
+	}
+
+	// Apply limit.
+	truncated := false
+	if len(strVals) > a.Limit {
+		strVals = strVals[:a.Limit]
+		truncated = true
+	}
+
+	data, dataTrunc := tools.TruncateForModel(strVals, deps.Limits.MaxToolBytes)
+	truncated = truncated || dataTrunc
+
+	scope := "all metrics"
+	if a.Metric != "" {
+		scope = fmt.Sprintf("metric %q", a.Metric)
+	}
+	sumText := fmt.Sprintf("%d value(s) for label %q on %s", len(strVals), a.Label, scope)
+	if truncated {
+		sumText += " (output truncated)"
+	}
+	if len(warnings) > 0 {
+		sumText += fmt.Sprintf(" (warnings: %s)", strings.Join(warnings, "; "))
+	}
+
+	return tools.Envelope{
+		Outcome:   tools.OutcomeOK,
+		Summary:   sumText,
+		Data:      data,
+		Truncated: truncated,
+	}, nil
+}

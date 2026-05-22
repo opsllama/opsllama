@@ -20,6 +20,8 @@ import (
 	"log/slog"
 	"time"
 
+	prometheusv1 "github.com/prometheus/client_golang/api/prometheus/v1"
+
 	metricsv1beta1 "k8s.io/metrics/pkg/client/clientset/versioned"
 
 	"k8s.io/client-go/dynamic"
@@ -88,6 +90,10 @@ type Deps struct {
 	// Breakers holds dependency-level circuit breakers. May be nil; callers
 	// that want breaker protection must nil-check before using.
 	Breakers *guard.Breakers
+
+	// Prometheus is the Prometheus v1 HTTP API client. Nil when
+	// --enable-prometheus is not set; tools must nil-check before using.
+	Prometheus prometheusv1.API
 
 	// Observability — all may be nil; tools must nil-check before using.
 	Tracer trace.Tracer

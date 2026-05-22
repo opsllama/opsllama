@@ -10,6 +10,7 @@ import (
 	k8stools "github.com/devops-thiago/opsllama/internal/tools/k8s"
 	karpentertools "github.com/devops-thiago/opsllama/internal/tools/karpenter"
 	kedatools "github.com/devops-thiago/opsllama/internal/tools/keda"
+	prometheustools "github.com/devops-thiago/opsllama/internal/tools/prometheus"
 	"github.com/devops-thiago/opsllama/internal/tools/preflight"
 )
 
@@ -22,6 +23,7 @@ type StandardOptions struct {
 	EnableFlux           bool
 	EnableKEDA           bool
 	EnableKarpenter      bool
+	EnablePrometheus     bool
 }
 
 // RegisterStandard registers the baseline opsllama tool set on reg.
@@ -74,6 +76,15 @@ func RegisterStandard(reg *tools.Registry, opts StandardOptions) {
 		reg.Register(karpentertools.ListNodePoolsTool{})
 		reg.Register(karpentertools.ListNodeClaimsTool{})
 		reg.Register(karpentertools.GetNodePoolTool{})
+	}
+	if opts.EnablePrometheus {
+		reg.Register(prometheustools.ListMetricsTool{})
+		reg.Register(prometheustools.GetLabelNamesTool{})
+		reg.Register(prometheustools.GetLabelValuesTool{})
+		reg.Register(prometheustools.ListAlertsTool{})
+		reg.Register(prometheustools.ListRulesTool{})
+		reg.Register(prometheustools.QueryTool{})
+		reg.Register(prometheustools.QueryRangeTool{})
 	}
 	reg.Register(agentpkg.FinalReportTool{})
 }

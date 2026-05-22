@@ -53,6 +53,8 @@ type Config struct {
 	EnableFlux           bool
 	EnableKEDA           bool
 	EnableKarpenter      bool
+	EnablePrometheus     bool
+	PrometheusURL        string
 
 	JSONOutput    bool
 	AuditFile     string
@@ -90,6 +92,8 @@ func Load(v *viper.Viper) (*Config, error) {
 		EnableFlux:           v.GetBool("enable-flux"),
 		EnableKEDA:           v.GetBool("enable-keda"),
 		EnableKarpenter:      v.GetBool("enable-karpenter"),
+		EnablePrometheus:     v.GetBool("enable-prometheus"),
+		PrometheusURL:        v.GetString("prometheus-url"),
 
 		JSONOutput:    v.GetBool("json"),
 		AuditFile:     v.GetString("audit-file"),
@@ -165,6 +169,9 @@ func (c *Config) validate() error {
 	default:
 		errs = append(errs, fmt.Sprintf("log-format must be json or text; got %q", c.LogFormat))
 	}
+	if c.EnablePrometheus && strings.TrimSpace(c.PrometheusURL) == "" {
+		errs = append(errs, "--prometheus-url is required when --enable-prometheus is set")
+	}
 	if len(errs) > 0 {
 		return fmt.Errorf("config: %s", strings.Join(errs, "; "))
 	}
@@ -185,6 +192,8 @@ func SetDefaults(v *viper.Viper) {
 	v.SetDefault("enable-flux", false)
 	v.SetDefault("enable-keda", false)
 	v.SetDefault("enable-karpenter", false)
+	v.SetDefault("enable-prometheus", false)
+	v.SetDefault("prometheus-url", "")
 	v.SetDefault("json", false)
 	v.SetDefault("audit-file", "")
 	v.SetDefault("log-format", "json")
