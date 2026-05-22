@@ -1,0 +1,466 @@
+// Copyright 2026 Thiago Gonzaga
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package helm
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	helmrelease "helm.sh/helm/v3/pkg/release"
+	k8serrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/util/validation"
+
+	"github.com/devops-thiago/opsllama/internal/tools"
+)
+
+// ReleaseSummary holds structured information for a listed Helm release.
+type ReleaseSummary struct {
+	Name         string `json:"name"`
+	Namespace    string `json:"namespace"`
+	Revision     int    `json:"revision"`
+	Status       string `json:"status"`
+	Chart        string `json:"chart"`
+	ChartVersion string `json:"chart_version"`
+	AppVersion   string `json:"app_version"`
+	LastDeployed string `json:"last_deployed"`
+}
+
+// ListReleasesArgs holds the arguments for the helm_list_releases tool.
+type ListReleasesArgs struct {
+	Namespace string `json:"namespace,omitempty"`
+}
+
+// ListReleasesTool implements tools.Tool for helm_list_releases.
+type ListReleasesTool struct{}
+
+// Name returns the tool identifier.
+func (ListReleasesTool) Name() string { return "helm_list_releases" }
+
+// Description returns a short summary for the model.
+func (ListReleasesTool) Description() string {
+	return "List Helm releases in a namespace (name, chart, version, status, last deployed)."
+}
+
+// Schema returns the JSON Schema for the tool's arguments.
+func (ListReleasesTool) Schema() json.RawMessage {
+	return json.RawMessage(`{
+		"type":"object",
+		"additionalProperties":false,
+		"properties":{
+			"namespace":{"type":"string","minLength":1,"maxLength":253,"pattern":"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"}
+		}
+	}`)
+}
+
+// Validate parses and validates raw JSON arguments.
+func (ListReleasesTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
+	var a ListReleasesArgs
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "invalid JSON", Error: err.Error()}
+	}
+	if a.Namespace != "" {
+		if errs := validation.IsDNS1123Label(a.Namespace); len(errs) > 0 {
+			return nil, &tools.Envelope{
+				Outcome: tools.OutcomeInvalidArgs,
+				Summary: "namespace is not a valid RFC 1123 DNS label: " + strings.Join(errs, "; "),
+			}
+		}
+	}
+	return a, nil
+}
+
+// Execute runs the tool and returns an envelope.
+func (ListReleasesTool) Execute(_ context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
+	a := args.(ListReleasesArgs)
+	ns := a.Namespace
+	if ns == "" {
+		ns = deps.Target.Namespace
+	}
+	if ns == "" {
+		ns = "default"
+	}
+
+	store, err := helmStoreFn(deps, ns)
+	if err != nil {
+		return tools.Envelope{Outcome: tools.OutcomeError, Summary: err.Error(), Error: err.Error()}, nil
+	}
+
+	releases, err := store.ListReleases()
+	if err != nil {
+		if k8serrors.IsNotFound(err) {
+			data, _ := json.Marshal([]ReleaseSummary{})
+			return tools.Envelope{
+				Outcome: tools.OutcomeOK,
+				Summary: fmt.Sprintf("No Helm releases found in namespace %q", ns),
+				Data:    json.RawMessage(data),
+			}, nil
+		}
+		return mapHelmError(err, ns, ""), nil
+	}
+
+	// Group releases by name to keep only the latest revision.
+	latestMap := make(map[string]*helmrelease.Release)
+	for _, rel := range releases {
+		if rel == nil {
+			continue
+		}
+		if current, ok := latestMap[rel.Name]; !ok || rel.Version > current.Version {
+			latestMap[rel.Name] = rel
+		}
+	}
+
+	// Convert to ReleaseSummary and sort by Name ascending.
+	var summaries []ReleaseSummary
+	for _, rel := range latestMap {
+		chartName := ""
+		chartVersion := ""
+		appVersion := ""
+		if rel.Chart != nil && rel.Chart.Metadata != nil {
+			chartName = rel.Chart.Metadata.Name
+			chartVersion = rel.Chart.Metadata.Version
+			appVersion = rel.Chart.Metadata.AppVersion
+		}
+
+		lastDeployedStr := ""
+		if rel.Info != nil && !rel.Info.LastDeployed.IsZero() {
+			lastDeployedStr = rel.Info.LastDeployed.Format(time.RFC3339)
+		}
+
+		statusStr := ""
+		if rel.Info != nil {
+			statusStr = string(rel.Info.Status)
+		}
+
+		summaries = append(summaries, ReleaseSummary{
+			Name:         rel.Name,
+			Namespace:    rel.Namespace,
+			Revision:     rel.Version,
+			Status:       statusStr,
+			Chart:        chartName,
+			ChartVersion: chartVersion,
+			AppVersion:   appVersion,
+			LastDeployed: lastDeployedStr,
+		})
+	}
+
+	sort.Slice(summaries, func(i, j int) bool { return summaries[i].Name < summaries[j].Name })
+
+	data, truncated := tools.TruncateForModel(summaries, deps.Limits.MaxToolBytes)
+	sum := fmt.Sprintf("%d Helm release(s) found in namespace %q", len(summaries), ns)
+	if truncated {
+		sum += " (output truncated)"
+	}
+
+	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
+}
+
+func validateNamespaceAndRelease(namespace, release string) *tools.Envelope {
+	if namespace == "" {
+		return &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "namespace is required"}
+	}
+	if errs := validation.IsDNS1123Label(namespace); len(errs) > 0 {
+		return &tools.Envelope{
+			Outcome: tools.OutcomeInvalidArgs,
+			Summary: "namespace is not a valid RFC 1123 DNS label: " + strings.Join(errs, "; "),
+		}
+	}
+	if release == "" {
+		return &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "release is required"}
+	}
+	if errs := validation.IsDNS1123Subdomain(release); len(errs) > 0 {
+		return &tools.Envelope{
+			Outcome: tools.OutcomeInvalidArgs,
+			Summary: "release is not a valid RFC 1123 DNS subdomain: " + strings.Join(errs, "; "),
+		}
+	}
+	return nil
+}
+
+// GetValuesArgs holds the arguments for the helm_get_values tool.
+type GetValuesArgs struct {
+	Namespace string `json:"namespace"`
+	Release   string `json:"release"`
+	Revision  int    `json:"revision,omitempty"`
+}
+
+// GetValuesTool implements tools.Tool for helm_get_values.
+type GetValuesTool struct{}
+
+// Name returns the tool identifier.
+func (GetValuesTool) Name() string { return "helm_get_values" }
+
+// Description returns a short summary for the model.
+func (GetValuesTool) Description() string {
+	return "Return the user-supplied values for a release."
+}
+
+// Schema returns the JSON Schema for the tool's arguments.
+func (GetValuesTool) Schema() json.RawMessage {
+	return json.RawMessage(`{
+		"type":"object",
+		"additionalProperties":false,
+		"properties":{
+			"namespace":{"type":"string","minLength":1,"maxLength":253,"pattern":"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"},
+			"release":{"type":"string","minLength":1,"maxLength":253,"pattern":"^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"},
+			"revision":{"type":"integer","minimum":1,"description":"Optional revision number; if omitted, returns values for the latest revision"}
+		},
+		"required":["namespace","release"]
+	}`)
+}
+
+// Validate parses and validates raw JSON arguments.
+func (GetValuesTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
+	var a GetValuesArgs
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "invalid JSON", Error: err.Error()}
+	}
+	if env := validateNamespaceAndRelease(a.Namespace, a.Release); env != nil {
+		return nil, env
+	}
+	if a.Revision < 0 {
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "revision must be >= 1"}
+	}
+	return a, nil
+}
+
+// Execute runs the tool and returns an envelope.
+func (GetValuesTool) Execute(_ context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
+	a := args.(GetValuesArgs)
+
+	store, err := helmStoreFn(deps, a.Namespace)
+	if err != nil {
+		return tools.Envelope{Outcome: tools.OutcomeError, Summary: err.Error(), Error: err.Error()}, nil
+	}
+
+	var rel *helmrelease.Release
+	if a.Revision == 0 {
+		rel, err = store.Last(a.Release)
+	} else {
+		rel, err = store.Get(a.Release, a.Revision)
+	}
+	if err != nil {
+		return mapHelmError(err, a.Namespace, a.Release), nil
+	}
+
+	values := rel.Config
+	if values == nil {
+		values = make(map[string]interface{})
+	}
+
+	data, truncated := tools.TruncateForModel(values, deps.Limits.MaxToolBytes)
+	sum := fmt.Sprintf("User-supplied values for release %s/%s revision %d", a.Namespace, a.Release, rel.Version)
+	if truncated {
+		sum += " (output truncated)"
+	}
+
+	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
+}
+
+// GetManifestArgs holds the arguments for the helm_get_manifest tool.
+type GetManifestArgs struct {
+	Namespace string `json:"namespace"`
+	Release   string `json:"release"`
+	Revision  int    `json:"revision,omitempty"`
+}
+
+// GetManifestTool implements tools.Tool for helm_get_manifest.
+type GetManifestTool struct{}
+
+// Name returns the tool identifier.
+func (GetManifestTool) Name() string { return "helm_get_manifest" }
+
+// Description returns a short summary for the model.
+func (GetManifestTool) Description() string {
+	return "Return the rendered manifests for a release."
+}
+
+// Schema returns the JSON Schema for the tool's arguments.
+func (GetManifestTool) Schema() json.RawMessage {
+	return json.RawMessage(`{
+		"type":"object",
+		"additionalProperties":false,
+		"properties":{
+			"namespace":{"type":"string","minLength":1,"maxLength":253,"pattern":"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"},
+			"release":{"type":"string","minLength":1,"maxLength":253,"pattern":"^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"},
+			"revision":{"type":"integer","minimum":1,"description":"Optional revision number; if omitted, returns the manifest for the latest revision"}
+		},
+		"required":["namespace","release"]
+	}`)
+}
+
+// Validate parses and validates raw JSON arguments.
+func (GetManifestTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
+	var a GetManifestArgs
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "invalid JSON", Error: err.Error()}
+	}
+	if env := validateNamespaceAndRelease(a.Namespace, a.Release); env != nil {
+		return nil, env
+	}
+	if a.Revision < 0 {
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "revision must be >= 1"}
+	}
+	return a, nil
+}
+
+// Execute runs the tool and returns an envelope.
+func (GetManifestTool) Execute(_ context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
+	a := args.(GetManifestArgs)
+
+	store, err := helmStoreFn(deps, a.Namespace)
+	if err != nil {
+		return tools.Envelope{Outcome: tools.OutcomeError, Summary: err.Error(), Error: err.Error()}, nil
+	}
+
+	var rel *helmrelease.Release
+	if a.Revision == 0 {
+		rel, err = store.Last(a.Release)
+	} else {
+		rel, err = store.Get(a.Release, a.Revision)
+	}
+	if err != nil {
+		return mapHelmError(err, a.Namespace, a.Release), nil
+	}
+
+	scrubbedManifest := tools.ScrubRedact(rel.Manifest)
+	data, truncated := tools.TruncateForModel(scrubbedManifest, deps.Limits.MaxToolBytes)
+
+	sum := fmt.Sprintf("Rendered manifests for release %s/%s revision %d", a.Namespace, a.Release, rel.Version)
+	if truncated {
+		sum += " (output truncated)"
+	}
+
+	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
+}
+
+// ReleaseHistoryArgs holds the arguments for the helm_release_history tool.
+type ReleaseHistoryArgs struct {
+	Namespace string `json:"namespace"`
+	Release   string `json:"release"`
+}
+
+// HistorySummary holds structured information for a release revision.
+type HistorySummary struct {
+	Revision     int    `json:"revision"`
+	Updated      string `json:"updated"`
+	Status       string `json:"status"`
+	Chart        string `json:"chart"`
+	ChartVersion string `json:"chart_version"`
+	AppVersion   string `json:"app_version"`
+	Description  string `json:"description"`
+}
+
+// ReleaseHistoryTool implements tools.Tool for helm_release_history.
+type ReleaseHistoryTool struct{}
+
+// Name returns the tool identifier.
+func (ReleaseHistoryTool) Name() string { return "helm_release_history" }
+
+// Description returns a short summary for the model.
+func (ReleaseHistoryTool) Description() string {
+	return "Return the revision history for a Helm release."
+}
+
+// Schema returns the JSON Schema for the tool's arguments.
+func (ReleaseHistoryTool) Schema() json.RawMessage {
+	return json.RawMessage(`{
+		"type":"object",
+		"additionalProperties":false,
+		"properties":{
+			"namespace":{"type":"string","minLength":1,"maxLength":253,"pattern":"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"},
+			"release":{"type":"string","minLength":1,"maxLength":253,"pattern":"^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"}
+		},
+		"required":["namespace","release"]
+	}`)
+}
+
+// Validate parses and validates raw JSON arguments.
+func (ReleaseHistoryTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
+	var a ReleaseHistoryArgs
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "invalid JSON", Error: err.Error()}
+	}
+	if env := validateNamespaceAndRelease(a.Namespace, a.Release); env != nil {
+		return nil, env
+	}
+	return a, nil
+}
+
+// Execute runs the tool and returns an envelope.
+func (ReleaseHistoryTool) Execute(_ context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
+	a := args.(ReleaseHistoryArgs)
+
+	store, err := helmStoreFn(deps, a.Namespace)
+	if err != nil {
+		return tools.Envelope{Outcome: tools.OutcomeError, Summary: err.Error(), Error: err.Error()}, nil
+	}
+
+	hist, err := store.History(a.Release)
+	if err != nil {
+		return mapHelmError(err, a.Namespace, a.Release), nil
+	}
+
+	sort.Slice(hist, func(i, j int) bool { return hist[i].Version < hist[j].Version })
+
+	var summaries []HistorySummary
+	for _, rel := range hist {
+		if rel == nil {
+			continue
+		}
+
+		chartName := ""
+		chartVersion := ""
+		appVersion := ""
+		if rel.Chart != nil && rel.Chart.Metadata != nil {
+			chartName = rel.Chart.Metadata.Name
+			chartVersion = rel.Chart.Metadata.Version
+			appVersion = rel.Chart.Metadata.AppVersion
+		}
+
+		lastDeployedStr := ""
+		if rel.Info != nil && !rel.Info.LastDeployed.IsZero() {
+			lastDeployedStr = rel.Info.LastDeployed.Format(time.RFC3339)
+		}
+
+		statusStr := ""
+		descStr := ""
+		if rel.Info != nil {
+			statusStr = string(rel.Info.Status)
+			descStr = rel.Info.Description
+		}
+
+		summaries = append(summaries, HistorySummary{
+			Revision:     rel.Version,
+			Updated:      lastDeployedStr,
+			Status:       statusStr,
+			Chart:        chartName,
+			ChartVersion: chartVersion,
+			AppVersion:   appVersion,
+			Description:  descStr,
+		})
+	}
+
+	data, truncated := tools.TruncateForModel(summaries, deps.Limits.MaxToolBytes)
+	sum := fmt.Sprintf("%d revision(s) in history for release %s/%s", len(summaries), a.Namespace, a.Release)
+	if truncated {
+		sum += " (output truncated)"
+	}
+
+	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
+}

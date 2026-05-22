@@ -34,6 +34,10 @@ func TestRegisterStandard_BaselineTools(t *testing.T) {
 		"k8s_check_endpoints",
 		"eks_list_clusters",
 		"eks_describe_cluster",
+		"helm_list_releases",
+		"helm_get_values",
+		"helm_get_manifest",
+		"helm_release_history",
 		"final_report",
 	}
 	for _, name := range alwaysPresent {

@@ -49,6 +49,10 @@ func RegisterStandard(reg *tools.Registry, opts StandardOptions) {
 	reg.Register(k8stools.CheckEndpointsTool{})
 	reg.Register(ekstools.ListClustersTool{})
 	reg.Register(ekstools.DescribeClusterTool{})
+	reg.Register(helmtools.ListReleasesTool{})
+	reg.Register(helmtools.GetValuesTool{})
+	reg.Register(helmtools.GetManifestTool{})
+	reg.Register(helmtools.ReleaseHistoryTool{})
 	if opts.EnableRolloutRestart {
 		reg.Register(k8stools.RolloutRestartTool{})
 		reg.Register(k8stools.WatchRolloutStatusTool{})
