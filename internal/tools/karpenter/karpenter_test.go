@@ -32,6 +32,7 @@ import (
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	k8stesting "k8s.io/client-go/testing"
 
+	"github.com/devops-thiago/opsllama/internal/guard"
 	"github.com/devops-thiago/opsllama/internal/tools"
 	"github.com/devops-thiago/opsllama/internal/tools/karpenter"
 )
@@ -471,4 +472,426 @@ func TestToolMetadata(t *testing.T) {
 		var schemaObj map[string]any
 		require.NoError(t, json.Unmarshal(raw, &schemaObj), "tool %s schema must be valid JSON", name)
 	}
+}
+
+// ── karpenter_list_nodepools additional coverage ──────────────────────────────
+
+func TestListNodePools_DefaultMaxItems(t *testing.T) {
+	deps := makeDeps(npGVR, "NodePoolList", 0, makeNodePool("default", true))
+	tool := karpenter.ListNodePoolsTool{}
+	args, _ := tool.Validate([]byte(`{}`))
+	result, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+}
+
+func TestListNodePools_ByteTruncated(t *testing.T) {
+	deps := makeDeps(npGVR, "NodePoolList", 100, makeNodePool("default", true))
+	deps.Limits.MaxToolBytes = 1
+	tool := karpenter.ListNodePoolsTool{}
+	args, _ := tool.Validate([]byte(`{}`))
+	result, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	assert.True(t, result.Truncated)
+	assert.Contains(t, result.Summary, "truncated")
+}
+
+func TestListNodePools_Forbidden(t *testing.T) {
+	deps := makeNodePoolDeps()
+	dc := deps.Dynamic.(*dynamicfake.FakeDynamicClient)
+	dc.PrependReactor("list", "nodepools", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, &k8serrors.StatusError{
+			ErrStatus: metav1.Status{
+				Status: metav1.StatusFailure,
+				Code:   http.StatusForbidden,
+				Reason: metav1.StatusReasonForbidden,
+			},
+		}
+	})
+	tool := karpenter.ListNodePoolsTool{}
+	args, _ := tool.Validate([]byte(`{}`))
+	result, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeBlocked, result.Outcome)
+}
+
+func TestListNodePools_ContextCanceled(t *testing.T) {
+	deps := makeNodePoolDeps()
+	dc := deps.Dynamic.(*dynamicfake.FakeDynamicClient)
+	dc.PrependReactor("list", "nodepools", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, context.Canceled
+	})
+	tool := karpenter.ListNodePoolsTool{}
+	args, _ := tool.Validate([]byte(`{}`))
+	_, err := tool.Execute(context.Background(), args, deps)
+	assert.ErrorIs(t, err, context.Canceled)
+}
+
+func TestListNodePools_WithBreaker(t *testing.T) {
+	deps := makeNodePoolDeps(makeNodePool("default", true))
+	deps.Breakers = guard.NewBreakers()
+	tool := karpenter.ListNodePoolsTool{}
+	args, _ := tool.Validate([]byte(`{}`))
+	result, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+}
+
+func TestListNodePools_BreakerOpen(t *testing.T) {
+	deps := makeNodePoolDeps(makeNodePool("default", true))
+	deps.Breakers = guard.NewBreakers()
+	for i := 0; i < 5; i++ {
+		_, _ = deps.Breakers.Kubernetes.Execute(func() (any, error) { return nil, assert.AnError })
+	}
+	tool := karpenter.ListNodePoolsTool{}
+	args, _ := tool.Validate([]byte(`{}`))
+	result, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeBreakerOpen, result.Outcome)
+}
+
+func TestListNodePools_ResourcesInStatus(t *testing.T) {
+	np := makeUnstructured(map[string]any{
+		"apiVersion": "karpenter.sh/v1",
+		"kind":       "NodePool",
+		"metadata":   map[string]any{"name": "with-resources"},
+		"spec": map[string]any{
+			"limits": map[string]any{"cpu": "1000"},
+		},
+		"status": map[string]any{
+			"resources": map[string]any{
+				"cpu":    "450",
+				"memory": "800Gi",
+			},
+			"conditions": []any{
+				map[string]any{"type": "Ready", "status": "True", "message": ""},
+			},
+		},
+	})
+	deps := makeNodePoolDeps(np)
+	tool := karpenter.ListNodePoolsTool{}
+	args, _ := tool.Validate([]byte(`{}`))
+	result, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	var pools []map[string]any
+	require.NoError(t, json.Unmarshal(result.Data, &pools))
+	require.Len(t, pools, 1)
+	assert.NotNil(t, pools[0]["resources"])
+}
+
+func TestListNodePools_ItemTruncated(t *testing.T) {
+	np1 := makeNodePool("pool-1", true)
+	np2 := makeNodePool("pool-2", true)
+	deps := makeDeps(npGVR, "NodePoolList", 1)
+	dc := deps.Dynamic.(*dynamicfake.FakeDynamicClient)
+	dc.PrependReactor("list", "nodepools", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		out := &unstructured.UnstructuredList{}
+		out.Items = []unstructured.Unstructured{
+			*np1.(*unstructured.Unstructured),
+			*np2.(*unstructured.Unstructured),
+		}
+		out.SetContinue("page2")
+		return true, out, nil
+	})
+	tool := karpenter.ListNodePoolsTool{}
+	args, _ := tool.Validate([]byte(`{}`))
+	result, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	assert.True(t, result.Truncated)
+}
+
+func TestListNodePools_MinimalSpec(t *testing.T) {
+	np := makeUnstructured(map[string]any{
+		"apiVersion": "karpenter.sh/v1",
+		"kind":       "NodePool",
+		"metadata":   map[string]any{"name": "minimal"},
+	})
+	deps := makeNodePoolDeps(np)
+	tool := karpenter.ListNodePoolsTool{}
+	args, _ := tool.Validate([]byte(`{}`))
+	result, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	var pools []map[string]any
+	require.NoError(t, json.Unmarshal(result.Data, &pools))
+	require.Len(t, pools, 1)
+	assert.Nil(t, pools[0]["requirements"])
+}
+
+func TestListNodePools_NonSliceConditions(t *testing.T) {
+	np := makeUnstructured(map[string]any{
+		"apiVersion": "karpenter.sh/v1",
+		"kind":       "NodePool",
+		"metadata":   map[string]any{"name": "bad-conds"},
+		"spec":       map[string]any{},
+		"status": map[string]any{
+			"conditions": "not-a-slice",
+		},
+	})
+	deps := makeNodePoolDeps(np)
+	tool := karpenter.ListNodePoolsTool{}
+	args, _ := tool.Validate([]byte(`{}`))
+	result, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+}
+
+func TestListNodePools_WeightAsFloat(t *testing.T) {
+	np := makeUnstructured(map[string]any{
+		"apiVersion": "karpenter.sh/v1",
+		"kind":       "NodePool",
+		"metadata":   map[string]any{"name": "float-weight"},
+		"spec":       map[string]any{"weight": float64(20)},
+		"status":     map[string]any{},
+	})
+	deps := makeNodePoolDeps(np)
+	tool := karpenter.ListNodePoolsTool{}
+	args, _ := tool.Validate([]byte(`{}`))
+	result, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	var pools []map[string]any
+	require.NoError(t, json.Unmarshal(result.Data, &pools))
+	require.Len(t, pools, 1)
+	assert.EqualValues(t, 20, pools[0]["weight"])
+}
+
+func TestListNodePools_WeightAsInt(t *testing.T) {
+	deps := makeDeps(npGVR, "NodePoolList", 100)
+	dc := deps.Dynamic.(*dynamicfake.FakeDynamicClient)
+	dc.PrependReactor("list", "nodepools", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		out := &unstructured.UnstructuredList{}
+		out.Items = []unstructured.Unstructured{
+			{Object: map[string]any{
+				"apiVersion": "karpenter.sh/v1",
+				"kind":       "NodePool",
+				"metadata":   map[string]any{"name": "int-weight"},
+				"spec":       map[string]any{"weight": 15},
+				"status":     map[string]any{},
+			}},
+		}
+		return true, out, nil
+	})
+	tool := karpenter.ListNodePoolsTool{}
+	args, _ := tool.Validate([]byte(`{}`))
+	result, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	var pools []map[string]any
+	require.NoError(t, json.Unmarshal(result.Data, &pools))
+	require.Len(t, pools, 1)
+	assert.EqualValues(t, 15, pools[0]["weight"])
+}
+
+func TestListNodePools_WeightUnsupportedType(t *testing.T) {
+	deps := makeDeps(npGVR, "NodePoolList", 100)
+	dc := deps.Dynamic.(*dynamicfake.FakeDynamicClient)
+	dc.PrependReactor("list", "nodepools", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		out := &unstructured.UnstructuredList{}
+		out.Items = []unstructured.Unstructured{
+			{Object: map[string]any{
+				"apiVersion": "karpenter.sh/v1",
+				"kind":       "NodePool",
+				"metadata":   map[string]any{"name": "str-weight"},
+				"spec":       map[string]any{"weight": "heavy"},
+				"status":     map[string]any{},
+			}},
+		}
+		return true, out, nil
+	})
+	tool := karpenter.ListNodePoolsTool{}
+	args, _ := tool.Validate([]byte(`{}`))
+	result, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+}
+
+func TestListNodePools_MultiPage(t *testing.T) {
+	deps := makeDeps(npGVR, "NodePoolList", 10)
+	dc := deps.Dynamic.(*dynamicfake.FakeDynamicClient)
+	callNum := 0
+	dc.PrependReactor("list", "nodepools", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		callNum++
+		out := &unstructured.UnstructuredList{}
+		if callNum == 1 {
+			out.Items = []unstructured.Unstructured{
+				*makeNodePool("pool-page1", true).(*unstructured.Unstructured),
+			}
+			out.SetContinue("page2")
+		} else {
+			out.Items = []unstructured.Unstructured{
+				*makeNodePool("pool-page2", false).(*unstructured.Unstructured),
+			}
+		}
+		return true, out, nil
+	})
+	tool := karpenter.ListNodePoolsTool{}
+	args, _ := tool.Validate([]byte(`{}`))
+	result, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	var pools []map[string]any
+	require.NoError(t, json.Unmarshal(result.Data, &pools))
+	assert.Len(t, pools, 2)
+}
+
+// ── karpenter_list_nodeclaims additional coverage ─────────────────────────────
+
+func TestListNodeClaims_ContextCanceled(t *testing.T) {
+	deps := makeNodeClaimDeps()
+	dc := deps.Dynamic.(*dynamicfake.FakeDynamicClient)
+	dc.PrependReactor("list", "nodeclaims", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, context.Canceled
+	})
+	tool := karpenter.ListNodeClaimsTool{}
+	args, _ := tool.Validate([]byte(`{}`))
+	_, err := tool.Execute(context.Background(), args, deps)
+	assert.ErrorIs(t, err, context.Canceled)
+}
+
+func TestListNodeClaims_ItemTruncated(t *testing.T) {
+	nc1 := makeNodeClaim("nc-1", "default", "Bound", "node-1", false)
+	nc2 := makeNodeClaim("nc-2", "default", "Bound", "node-2", false)
+	deps := makeDeps(ncGVR, "NodeClaimList", 1)
+	dc := deps.Dynamic.(*dynamicfake.FakeDynamicClient)
+	dc.PrependReactor("list", "nodeclaims", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		out := &unstructured.UnstructuredList{}
+		out.Items = []unstructured.Unstructured{
+			*nc1.(*unstructured.Unstructured),
+			*nc2.(*unstructured.Unstructured),
+		}
+		out.SetContinue("page2")
+		return true, out, nil
+	})
+	tool := karpenter.ListNodeClaimsTool{}
+	args, _ := tool.Validate([]byte(`{}`))
+	result, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	assert.True(t, result.Truncated)
+}
+
+func TestListNodeClaims_NilStatus(t *testing.T) {
+	nc := makeUnstructured(map[string]any{
+		"apiVersion": "karpenter.sh/v1",
+		"kind":       "NodeClaim",
+		"metadata":   map[string]any{"name": "nc-minimal"},
+	})
+	deps := makeNodeClaimDeps(nc)
+	tool := karpenter.ListNodeClaimsTool{}
+	args, _ := tool.Validate([]byte(`{}`))
+	result, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	var claims []map[string]any
+	require.NoError(t, json.Unmarshal(result.Data, &claims))
+	require.Len(t, claims, 1)
+	assert.Equal(t, "", claims[0]["phase"])
+}
+
+func TestListNodeClaims_MultiPage(t *testing.T) {
+	deps := makeDeps(ncGVR, "NodeClaimList", 10)
+	dc := deps.Dynamic.(*dynamicfake.FakeDynamicClient)
+	callNum := 0
+	dc.PrependReactor("list", "nodeclaims", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		callNum++
+		out := &unstructured.UnstructuredList{}
+		if callNum == 1 {
+			out.Items = []unstructured.Unstructured{
+				*makeNodeClaim("nc-page1", "default", "Bound", "node-1", false).(*unstructured.Unstructured),
+			}
+			out.SetContinue("page2")
+		} else {
+			out.Items = []unstructured.Unstructured{
+				*makeNodeClaim("nc-page2", "default", "Bound", "node-2", false).(*unstructured.Unstructured),
+			}
+		}
+		return true, out, nil
+	})
+	tool := karpenter.ListNodeClaimsTool{}
+	args, _ := tool.Validate([]byte(`{}`))
+	result, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	var claims []map[string]any
+	require.NoError(t, json.Unmarshal(result.Data, &claims))
+	assert.Len(t, claims, 2)
+}
+
+func TestListNodeClaims_NonMapConditionEntry(t *testing.T) {
+	nc := makeUnstructured(map[string]any{
+		"apiVersion": "karpenter.sh/v1",
+		"kind":       "NodeClaim",
+		"metadata":   map[string]any{"name": "nc-bad-cond"},
+		"status": map[string]any{
+			"phase":    "Pending",
+			"nodeName": "",
+			"conditions": []any{
+				"not-a-map",
+				map[string]any{"type": "Ready", "status": "True"},
+			},
+		},
+	})
+	deps := makeNodeClaimDeps(nc)
+	tool := karpenter.ListNodeClaimsTool{}
+	args, _ := tool.Validate([]byte(`{}`))
+	result, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+}
+
+// ── karpenter_get_nodepool additional coverage ────────────────────────────────
+
+func TestGetNodePool_ContextCanceled(t *testing.T) {
+	deps := makeNodePoolDeps()
+	dc := deps.Dynamic.(*dynamicfake.FakeDynamicClient)
+	dc.PrependReactor("get", "nodepools", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, context.Canceled
+	})
+	tool := karpenter.GetNodePoolTool{}
+	args, _ := tool.Validate([]byte(`{"name":"default"}`))
+	_, err := tool.Execute(context.Background(), args, deps)
+	assert.ErrorIs(t, err, context.Canceled)
+}
+
+func TestGetNodePool_BreakerOpen(t *testing.T) {
+	deps := makeNodePoolDeps(makeNodePool("default", true))
+	deps.Breakers = guard.NewBreakers()
+	for i := 0; i < 5; i++ {
+		_, _ = deps.Breakers.Kubernetes.Execute(func() (any, error) { return nil, assert.AnError })
+	}
+	tool := karpenter.GetNodePoolTool{}
+	args, _ := tool.Validate([]byte(`{"name":"default"}`))
+	result, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeBreakerOpen, result.Outcome)
+}
+
+func TestGetNodePool_ByteTruncated(t *testing.T) {
+	deps := makeNodePoolDeps(makeNodePool("default", true))
+	deps.Limits.MaxToolBytes = 1
+	tool := karpenter.GetNodePoolTool{}
+	args, _ := tool.Validate([]byte(`{"name":"default"}`))
+	result, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	assert.True(t, result.Truncated)
+	assert.Contains(t, result.Summary, "truncated")
+}
+
+func TestGetNodePool_MarshalError(t *testing.T) {
+	deps := makeDeps(npGVR, "NodePoolList", 100)
+	dc := deps.Dynamic.(*dynamicfake.FakeDynamicClient)
+	dc.PrependReactor("get", "nodepools", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		u := &unstructured.Unstructured{}
+		u.SetName("default")
+		u.Object["spec"] = make(chan int)
+		return true, u, nil
+	})
+	tool := karpenter.GetNodePoolTool{}
+	args, _ := tool.Validate([]byte(`{"name":"default"}`))
+	result, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, result.Outcome)
+	assert.Contains(t, result.Summary, "failed to marshal")
 }
