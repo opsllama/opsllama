@@ -126,16 +126,16 @@ func (t ClusterOverviewTool) Execute(ctx context.Context, args any, deps tools.D
 			overview.Nodes.TotalCount++
 			_, ready := nodeConditions(n)
 
-			// check for pressure conditions
-			hasPressure := false
+			// Check for active failure or pressure conditions (e.g., DiskPressure, MemoryPressure, PIDPressure, NetworkUnavailable)
+			hasFailureCondition := false
 			for _, cond := range n.Status.Conditions {
 				if cond.Type != corev1.NodeReady && cond.Status == corev1.ConditionTrue {
-					hasPressure = true
+					hasFailureCondition = true
 					break
 				}
 			}
 
-			if ready && !hasPressure {
+			if ready && !hasFailureCondition {
 				overview.Nodes.ReadyCount++
 			} else {
 				overview.Nodes.UnhealthyCount++

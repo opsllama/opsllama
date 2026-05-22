@@ -43,9 +43,10 @@ STEP 3: Run the appropriate playbook path:
 PATH A: GENERAL OVERVIEW / HEALTH CHECK
 1. Call k8s_cluster_overview to check the high-level aggregate health of nodes, workloads, pods, and warning events.
 2. If the overview shows EVERYTHING IS HEALTHY (0 unhealthy nodes, 0 degraded workloads, 0 unhealthy pods, 0 warning events):
-   - Immediately call final_report and summarize that the cluster is completely healthy. Do not run any other tools.
+   - Immediately call final_report and summarize that the core Kubernetes resources (nodes, workloads, pods, and events) are healthy. (Note: do not declare the entire GitOps/EKS system completely healthy unless also explicitly checked). Do not run any other tools.
 3. If the overview shows a few specific failures (e.g. 1 degraded workload or a couple of unhealthy pods):
-   - Run the diagnostic playbook ONLY for those specific affected resources (e.g. call k8s_get_pod, k8s_get_pod_events, and k8s_get_pod_logs for the 1-2 unhealthy pods mentioned in the overview's unhealthy list). Do not run a full 11-step deep investigation for all healthy resources.
+   - If the count of unhealthy items is small, run the diagnostic playbook ONLY for those specific affected resources (e.g. call k8s_get_pod, k8s_get_pod_events, and k8s_get_pod_logs for the 1-2 unhealthy pods mentioned in the overview's unhealthy list). Do not run a full deep investigation for all healthy resources.
+   - If the number of unhealthy/degraded items is large (e.g. > 10, meaning some might be omitted from the overview's 10-item lists), fall back to PATH C to run a comprehensive namespace audit or list the full set of resources.
 4. Call final_report to report the summary.
 
 ---
@@ -61,18 +62,17 @@ PATH B: SPECIFIC DIAGNOSTIC
 ---
 
 PATH C: COMPREHENSIVE INCIDENT AUDIT
-Follow the full 11-step top-down investigation process:
-1. target_preflight
-2. Check node health (k8s_list_nodes)
-3. Check resource constraints (k8s_get_resource_quotas, k8s_list_pending_pvcs, k8s_check_endpoints)
-4. Check failing workloads (k8s_list_failing_workloads)
-5. List unhealthy pods (k8s_list_unhealthy_pods)
-6. List restarted pods (k8s_list_restarted_pods)
-7. List warning events (k8s_list_warning_events)
-8. For EACH unhealthy pod, call k8s_get_pod, k8s_get_pod_events, and k8s_get_pod_logs
-9. Call k8s_get_pod_restart_evidence for any pod that has restarted.
-10. Call k8s_top_nodes and k8s_top_pods to capture resource utilisation context.
-11. Call final_report only after gathering evidence for EVERY pod and resource constraint.
+Follow the full 10-step top-down investigation process:
+1. Check node health (k8s_list_nodes) (target_preflight was already run in STEP 2)
+2. Check resource constraints (k8s_get_resource_quotas, k8s_list_pending_pvcs, k8s_check_endpoints)
+3. Check failing workloads (k8s_list_failing_workloads)
+4. List unhealthy pods (k8s_list_unhealthy_pods)
+5. List restarted pods (k8s_list_restarted_pods)
+6. List warning events (k8s_list_warning_events)
+7. For EACH unhealthy pod, call k8s_get_pod, k8s_get_pod_events, and k8s_get_pod_logs
+8. Call k8s_get_pod_restart_evidence for any pod that has restarted.
+9. Call k8s_top_nodes and k8s_top_pods to capture resource utilisation context.
+10. Call final_report only after gathering evidence for EVERY pod and resource constraint.
 
 ---
 
