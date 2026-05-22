@@ -30,6 +30,8 @@ import (
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
+const errInvalidJSON = "invalid JSON"
+
 var (
 	nodePoolGVR = schema.GroupVersionResource{
 		Group:    "karpenter.sh",
@@ -42,6 +44,93 @@ var (
 		Resource: "nodeclaims",
 	}
 )
+
+type nodePoolSummary struct {
+	Name         string           `json:"name"`
+	ReadyStatus  string           `json:"ready_status"`
+	ReadyMessage string           `json:"ready_message,omitempty"`
+	Requirements []map[string]any `json:"requirements,omitempty"`
+	Limits       map[string]any   `json:"limits,omitempty"`
+	Weight       int64            `json:"weight,omitempty"`
+	Resources    map[string]any   `json:"resources,omitempty"`
+}
+
+type nodeClaimSummary struct {
+	Name          string `json:"name"`
+	NodePool      string `json:"node_pool,omitempty"`
+	Phase         string `json:"phase"`
+	NodeName      string `json:"node_name,omitempty"`
+	LaunchStatus  string `json:"launch_status,omitempty"`
+	LaunchMessage string `json:"launch_message,omitempty"`
+	ReadyStatus   string `json:"ready_status,omitempty"`
+	ReadyMessage  string `json:"ready_message,omitempty"`
+}
+
+// nodePoolRequirements extracts the requirements slice from a NodePool spec.
+func nodePoolRequirements(spec map[string]any) []map[string]any {
+	tmpl, ok := nestedMap(spec, "template")
+	if !ok {
+		return nil
+	}
+	tmplSpec, ok := nestedMap(tmpl, "spec")
+	if !ok {
+		return nil
+	}
+	rawReqs, ok := tmplSpec["requirements"].([]any)
+	if !ok {
+		return nil
+	}
+	var reqs []map[string]any
+	for _, r := range rawReqs {
+		if m, ok := r.(map[string]any); ok {
+			reqs = append(reqs, m)
+		}
+	}
+	return reqs
+}
+
+// buildNodePoolSummary converts an unstructured NodePool item to a summary.
+func buildNodePoolSummary(item unstructured.Unstructured) nodePoolSummary {
+	spec, _ := nestedMap(item.Object, "spec")
+	status, _ := nestedMap(item.Object, "status")
+
+	var lims map[string]any
+	if l, ok := spec["limits"].(map[string]any); ok {
+		lims = l
+	}
+	var resources map[string]any
+	if r, ok := status["resources"].(map[string]any); ok {
+		resources = r
+	}
+
+	readyStatus, readyMsg := conditionFields(status, "Ready")
+	return nodePoolSummary{
+		Name:         item.GetName(),
+		ReadyStatus:  readyStatus,
+		ReadyMessage: tools.ScrubRedact(readyMsg),
+		Requirements: nodePoolRequirements(spec),
+		Limits:       lims,
+		Weight:       int64Field(spec, "weight"),
+		Resources:    resources,
+	}
+}
+
+// buildNodeClaimSummary converts an unstructured NodeClaim item to a summary.
+func buildNodeClaimSummary(item unstructured.Unstructured) nodeClaimSummary {
+	status, _ := nestedMap(item.Object, "status")
+	launchStatus, launchMsg := conditionFields(status, "Launched")
+	readyStatus, readyMsg := conditionFields(status, "Ready")
+	return nodeClaimSummary{
+		Name:          item.GetName(),
+		NodePool:      item.GetLabels()["karpenter.sh/nodepool"],
+		Phase:         strField(status, "phase"),
+		NodeName:      strField(status, "nodeName"),
+		LaunchStatus:  launchStatus,
+		LaunchMessage: tools.ScrubRedact(launchMsg),
+		ReadyStatus:   readyStatus,
+		ReadyMessage:  tools.ScrubRedact(readyMsg),
+	}
+}
 
 // ── karpenter_list_nodepools ──────────────────────────────────────────────────
 
@@ -73,87 +162,29 @@ type ListNodePoolsArgs struct{}
 func (ListNodePoolsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	var a ListNodePoolsArgs
 	if err := json.Unmarshal(raw, &a); err != nil {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "invalid JSON", Error: err.Error()}
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: errInvalidJSON, Error: err.Error()}
 	}
 	return a, nil
 }
 
 // Execute lists all Karpenter NodePools with a concise summary of each.
 func (ListNodePoolsTool) Execute(ctx context.Context, _ any, deps tools.Deps) (tools.Envelope, error) {
-	type nodePoolSummary struct {
-		Name         string           `json:"name"`
-		ReadyStatus  string           `json:"ready_status"`
-		ReadyMessage string           `json:"ready_message,omitempty"`
-		Requirements []map[string]any `json:"requirements,omitempty"`
-		Limits       map[string]any   `json:"limits,omitempty"`
-		Weight       int64            `json:"weight,omitempty"`
-		Resources    map[string]any   `json:"resources,omitempty"`
-	}
-
 	limit, pageSize := effectiveLimit(deps)
 	var results []nodePoolSummary
-	var itemTruncated bool
 	opts := metav1.ListOptions{Limit: pageSize}
 
-	for {
-		list, env, ctxErr := listDynamic(ctx, deps, nodePoolGVR, "", opts, "Karpenter NodePool CRD not installed")
-		if ctxErr != nil {
-			return tools.Envelope{}, ctxErr
+	env, truncated, err := paginateList(ctx, deps, nodePoolGVR, opts, "Karpenter NodePool CRD not installed", limit, func(items []unstructured.Unstructured) {
+		for _, item := range items {
+			results = append(results, buildNodePoolSummary(item))
 		}
-		if env != nil {
-			return *env, nil
-		}
-
-		for _, item := range list.Items {
-			spec, _ := nestedMap(item.Object, "spec")
-			status, _ := nestedMap(item.Object, "status")
-
-			var reqs []map[string]any
-			if tmpl, ok := nestedMap(spec, "template"); ok {
-				if tmplSpec, ok := nestedMap(tmpl, "spec"); ok {
-					if rawReqs, ok := tmplSpec["requirements"].([]any); ok {
-						for _, r := range rawReqs {
-							if m, ok := r.(map[string]any); ok {
-								reqs = append(reqs, m)
-							}
-						}
-					}
-				}
-			}
-
-			var lims map[string]any
-			if l, ok := spec["limits"].(map[string]any); ok {
-				lims = l
-			}
-
-			var resources map[string]any
-			if r, ok := status["resources"].(map[string]any); ok {
-				resources = r
-			}
-
-			readyStatus, readyMsg := conditionFields(status, "Ready")
-			results = append(results, nodePoolSummary{
-				Name:         item.GetName(),
-				ReadyStatus:  readyStatus,
-				ReadyMessage: tools.ScrubRedact(readyMsg),
-				Requirements: reqs,
-				Limits:       lims,
-				Weight:       int64Field(spec, "weight"),
-				Resources:    resources,
-			})
-		}
-
-		if list.GetContinue() == "" {
-			break
-		}
-		if len(results) >= limit {
-			itemTruncated = true
-			break
-		}
-		opts.Continue = list.GetContinue()
+	})
+	if err != nil {
+		return tools.Envelope{}, err
 	}
-
-	return wrapListResult(results, len(results), "Karpenter NodePool(s)", deps.Limits.MaxToolBytes, itemTruncated)
+	if env != nil {
+		return *env, nil
+	}
+	return wrapListResult(results, len(results), "Karpenter NodePool(s)", deps.Limits.MaxToolBytes, truncated)
 }
 
 // ── karpenter_list_nodeclaims ─────────────────────────────────────────────────
@@ -190,7 +221,7 @@ type ListNodeClaimsArgs struct {
 func (ListNodeClaimsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	var a ListNodeClaimsArgs
 	if err := json.Unmarshal(raw, &a); err != nil {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "invalid JSON", Error: err.Error()}
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: errInvalidJSON, Error: err.Error()}
 	}
 	if a.NodePool != "" {
 		if errs := validation.IsValidLabelValue(a.NodePool); len(errs) > 0 {
@@ -206,64 +237,26 @@ func (ListNodeClaimsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 // Execute lists Karpenter NodeClaims, optionally filtered by NodePool.
 func (ListNodeClaimsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(ListNodeClaimsArgs)
-
-	type nodeClaimSummary struct {
-		Name          string `json:"name"`
-		NodePool      string `json:"node_pool,omitempty"`
-		Phase         string `json:"phase"`
-		NodeName      string `json:"node_name,omitempty"`
-		LaunchStatus  string `json:"launch_status,omitempty"`
-		LaunchMessage string `json:"launch_message,omitempty"`
-		ReadyStatus   string `json:"ready_status,omitempty"`
-		ReadyMessage  string `json:"ready_message,omitempty"`
-	}
-
 	limit, pageSize := effectiveLimit(deps)
 	var results []nodeClaimSummary
-	var itemTruncated bool
 
 	opts := metav1.ListOptions{Limit: pageSize}
 	if a.NodePool != "" {
 		opts.LabelSelector = labels.Set{"karpenter.sh/nodepool": a.NodePool}.String()
 	}
 
-	for {
-		list, env, ctxErr := listDynamic(ctx, deps, nodeClaimGVR, "", opts, "Karpenter NodeClaim CRD not installed")
-		if ctxErr != nil {
-			return tools.Envelope{}, ctxErr
+	env, truncated, err := paginateList(ctx, deps, nodeClaimGVR, opts, "Karpenter NodeClaim CRD not installed", limit, func(items []unstructured.Unstructured) {
+		for _, item := range items {
+			results = append(results, buildNodeClaimSummary(item))
 		}
-		if env != nil {
-			return *env, nil
-		}
-
-		for _, item := range list.Items {
-			status, _ := nestedMap(item.Object, "status")
-			launchStatus, launchMsg := conditionFields(status, "Launched")
-			readyStatus, readyMsg := conditionFields(status, "Ready")
-
-			results = append(results, nodeClaimSummary{
-				Name:          item.GetName(),
-				NodePool:      item.GetLabels()["karpenter.sh/nodepool"],
-				Phase:         strField(status, "phase"),
-				NodeName:      strField(status, "nodeName"),
-				LaunchStatus:  launchStatus,
-				LaunchMessage: tools.ScrubRedact(launchMsg),
-				ReadyStatus:   readyStatus,
-				ReadyMessage:  tools.ScrubRedact(readyMsg),
-			})
-		}
-
-		if list.GetContinue() == "" {
-			break
-		}
-		if len(results) >= limit {
-			itemTruncated = true
-			break
-		}
-		opts.Continue = list.GetContinue()
+	})
+	if err != nil {
+		return tools.Envelope{}, err
 	}
-
-	return wrapListResult(results, len(results), "Karpenter NodeClaim(s)", deps.Limits.MaxToolBytes, itemTruncated)
+	if env != nil {
+		return *env, nil
+	}
+	return wrapListResult(results, len(results), "Karpenter NodeClaim(s)", deps.Limits.MaxToolBytes, truncated)
 }
 
 // ── karpenter_get_nodepool ────────────────────────────────────────────────────
@@ -300,7 +293,7 @@ type GetNodePoolArgs struct {
 func (GetNodePoolTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	var a GetNodePoolArgs
 	if err := json.Unmarshal(raw, &a); err != nil {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "invalid JSON", Error: err.Error()}
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: errInvalidJSON, Error: err.Error()}
 	}
 	if a.Name == "" {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "name is required"}

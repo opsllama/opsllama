@@ -620,6 +620,52 @@ func TestListNodePools_MinimalSpec(t *testing.T) {
 	assert.Nil(t, pools[0]["requirements"])
 }
 
+func TestListNodePools_TemplateNoSpec(t *testing.T) {
+	np := makeUnstructured(map[string]any{
+		"apiVersion": "karpenter.sh/v1",
+		"kind":       "NodePool",
+		"metadata":   map[string]any{"name": "no-tmpl-spec"},
+		"spec": map[string]any{
+			"template": map[string]any{},
+		},
+		"status": map[string]any{},
+	})
+	deps := makeNodePoolDeps(np)
+	tool := karpenter.ListNodePoolsTool{}
+	args, _ := tool.Validate([]byte(`{}`))
+	result, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	var pools []map[string]any
+	require.NoError(t, json.Unmarshal(result.Data, &pools))
+	require.Len(t, pools, 1)
+	assert.Nil(t, pools[0]["requirements"])
+}
+
+func TestListNodePools_RequirementsNotSlice(t *testing.T) {
+	np := makeUnstructured(map[string]any{
+		"apiVersion": "karpenter.sh/v1",
+		"kind":       "NodePool",
+		"metadata":   map[string]any{"name": "req-not-slice"},
+		"spec": map[string]any{
+			"template": map[string]any{
+				"spec": map[string]any{
+					"requirements": "not-a-slice",
+				},
+			},
+		},
+		"status": map[string]any{},
+	})
+	deps := makeNodePoolDeps(np)
+	tool := karpenter.ListNodePoolsTool{}
+	args, _ := tool.Validate([]byte(`{}`))
+	result, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	var pools []map[string]any
+	require.NoError(t, json.Unmarshal(result.Data, &pools))
+	require.Len(t, pools, 1)
+	assert.Nil(t, pools[0]["requirements"])
+}
+
 func TestListNodePools_NonSliceConditions(t *testing.T) {
 	np := makeUnstructured(map[string]any{
 		"apiVersion": "karpenter.sh/v1",

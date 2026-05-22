@@ -162,6 +162,41 @@ func effectiveLimit(deps tools.Deps) (int, int64) {
 	return n, int64(n)
 }
 
+// paginateList iterates through all pages of a CRD resource, calling processPage
+// for each page's items until the list is exhausted or the accumulated item count
+// reaches limit. It returns the first error envelope, whether results were
+// item-truncated, and any context error.
+func paginateList(
+	ctx context.Context,
+	deps tools.Deps,
+	gvr schema.GroupVersionResource,
+	opts metav1.ListOptions,
+	crdAbsentMsg string,
+	limit int,
+	processPage func([]unstructured.Unstructured),
+) (*tools.Envelope, bool, error) {
+	var total int
+	for {
+		list, env, ctxErr := listDynamic(ctx, deps, gvr, "", opts, crdAbsentMsg)
+		if ctxErr != nil {
+			return nil, false, ctxErr
+		}
+		if env != nil {
+			return env, false, nil
+		}
+		processPage(list.Items)
+		total += len(list.Items)
+		if list.GetContinue() == "" {
+			break
+		}
+		if total >= limit {
+			return nil, true, nil
+		}
+		opts.Continue = list.GetContinue()
+	}
+	return nil, false, nil
+}
+
 // wrapListResult marshals results to JSON with byte-level truncation and builds
 // an OutcomeOK envelope. noun is the human-readable resource name used in Summary.
 func wrapListResult(results any, count int, noun string, maxBytes int, itemTruncated bool) (tools.Envelope, error) {
