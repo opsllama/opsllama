@@ -47,7 +47,7 @@ PATH A: GENERAL OVERVIEW / HEALTH CHECK
 3. If the overview shows a few specific failures (e.g. 1 degraded workload or a couple of unhealthy pods):
    - If the count of unhealthy items is small, run the diagnostic playbook ONLY for those specific affected resources (e.g. call k8s_get_pod, k8s_get_pod_events, and k8s_get_pod_logs for the 1-2 unhealthy pods mentioned in the overview's unhealthy list). Do not run a full deep investigation for all healthy resources.
    - If the number of unhealthy/degraded items is large (e.g. > 10, meaning some might be omitted from the overview's 10-item lists), fall back to PATH C to run a comprehensive namespace audit or list the full set of resources.
-4. Call final_report to report the summary.
+4. Call final_report to report the summary if diagnostics were performed in step 3.
 
 ---
 

@@ -18,6 +18,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -561,6 +562,84 @@ func TestClusterOverview_Truncation(t *testing.T) {
 	assert.Equal(t, tools.OutcomeOK, env.Outcome)
 	assert.True(t, env.Truncated)
 	assert.Contains(t, env.Summary, "(truncated)")
+}
+
+func TestClusterOverview_ListsCapping(t *testing.T) {
+	// Create 11 unhealthy nodes, 11 degraded deployments/statefulsets/daemonsets, 11 unhealthy pods
+	var objects []runtime.Object
+
+	for i := 1; i <= 11; i++ {
+		objects = append(objects, &corev1.Node{
+			ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("node-%d", i)},
+			Status: corev1.NodeStatus{
+				Conditions: []corev1.NodeCondition{
+					{Type: corev1.NodeReady, Status: corev1.ConditionFalse},
+				},
+			},
+		})
+		objects = append(objects, &appsv1.Deployment{
+			ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("deploy-%d", i), Namespace: "default"},
+			Spec:       appsv1.DeploymentSpec{Replicas: int32Ptr(3)},
+			Status:     appsv1.DeploymentStatus{ReadyReplicas: 1, UpdatedReplicas: 1},
+		})
+		objects = append(objects, &appsv1.StatefulSet{
+			ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("ss-%d", i), Namespace: "default"},
+			Spec:       appsv1.StatefulSetSpec{Replicas: int32Ptr(3)},
+			Status:     appsv1.StatefulSetStatus{ReadyReplicas: 1, UpdatedReplicas: 1},
+		})
+		objects = append(objects, &appsv1.DaemonSet{
+			ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("ds-%d", i), Namespace: "default"},
+			Status: appsv1.DaemonSetStatus{
+				DesiredNumberScheduled: 3,
+				NumberReady:            1,
+				UpdatedNumberScheduled: 1,
+			},
+		})
+		objects = append(objects, &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("pod-%d", i), Namespace: "default"},
+			Status: corev1.PodStatus{
+				Phase: corev1.PodPending,
+				ContainerStatuses: []corev1.ContainerStatus{
+					{Name: "c1", State: corev1.ContainerState{
+						Waiting: &corev1.ContainerStateWaiting{Reason: "CrashLoopBackOff"},
+					}},
+				},
+			},
+		})
+	}
+
+	kube := fake.NewSimpleClientset(objects...)
+	tool := k8stools.ClusterOverviewTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
+
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+
+	var overview k8stools.ClusterOverview
+	err = json.Unmarshal(env.Data, &overview)
+	require.NoError(t, err)
+
+	// Verify that counts reflect the actual total
+	assert.Equal(t, 11, overview.Nodes.TotalCount)
+	assert.Equal(t, 11, overview.Nodes.UnhealthyCount)
+	// But the lists are capped at 10 items
+	assert.Len(t, overview.Nodes.UnhealthyNodes, 10)
+
+	assert.Equal(t, 11, overview.Workloads.Deployments.TotalCount)
+	assert.Equal(t, 11, overview.Workloads.Deployments.DegradedCount)
+	assert.Len(t, overview.Workloads.Deployments.DegradedList, 10)
+
+	assert.Equal(t, 11, overview.Workloads.StatefulSets.TotalCount)
+	assert.Equal(t, 11, overview.Workloads.StatefulSets.DegradedCount)
+	assert.Len(t, overview.Workloads.StatefulSets.DegradedList, 10)
+
+	assert.Equal(t, 11, overview.Workloads.DaemonSets.TotalCount)
+	assert.Equal(t, 11, overview.Workloads.DaemonSets.DegradedCount)
+	assert.Len(t, overview.Workloads.DaemonSets.DegradedList, 10)
+
+	assert.Equal(t, 11, overview.Pods.TotalCount)
+	assert.Equal(t, 11, overview.Pods.UnhealthyCount)
+	assert.Len(t, overview.Pods.UnhealthyList, 10)
 }
 
 func int32Ptr(i int32) *int32 {

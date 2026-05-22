@@ -115,180 +115,181 @@ func (t ClusterOverviewTool) Execute(ctx context.Context, args any, deps tools.D
 	overview.Namespace = a.Namespace
 
 	// 1. Gather Nodes health
-	nodesOpts := metav1.ListOptions{Limit: nodePageSize}
-	for {
-		nodesPage, err := deps.Kube.CoreV1().Nodes().List(ctx, nodesOpts)
-		if err != nil {
-			return tools.TryMapKubeError(err)
-		}
-		for i := range nodesPage.Items {
-			n := &nodesPage.Items[i]
-			overview.Nodes.TotalCount++
-			_, ready := nodeConditions(n)
+	err := paginateList(
+		func(opts metav1.ListOptions) (*corev1.NodeList, error) {
+			return deps.Kube.CoreV1().Nodes().List(ctx, opts)
+		},
+		func(l *corev1.NodeList) string { return l.Continue },
+		func(l *corev1.NodeList) {
+			for i := range l.Items {
+				n := &l.Items[i]
+				overview.Nodes.TotalCount++
+				_, ready := nodeConditions(n)
 
-			// Check for active failure or pressure conditions (e.g., DiskPressure, MemoryPressure, PIDPressure, NetworkUnavailable)
-			hasFailureCondition := false
-			for _, cond := range n.Status.Conditions {
-				if cond.Type != corev1.NodeReady && cond.Status == corev1.ConditionTrue {
-					hasFailureCondition = true
-					break
+				// Check for active failure or pressure conditions (e.g., DiskPressure, MemoryPressure, PIDPressure, NetworkUnavailable)
+				hasFailureCondition := false
+				for _, cond := range n.Status.Conditions {
+					if cond.Type != corev1.NodeReady && cond.Status == corev1.ConditionTrue {
+						hasFailureCondition = true
+						break
+					}
+				}
+
+				if ready && !hasFailureCondition {
+					overview.Nodes.ReadyCount++
+				} else {
+					overview.Nodes.UnhealthyCount++
+					if len(overview.Nodes.UnhealthyNodes) < 10 {
+						overview.Nodes.UnhealthyNodes = append(overview.Nodes.UnhealthyNodes, n.Name)
+					}
 				}
 			}
-
-			if ready && !hasFailureCondition {
-				overview.Nodes.ReadyCount++
-			} else {
-				overview.Nodes.UnhealthyCount++
-				if len(overview.Nodes.UnhealthyNodes) < 10 {
-					overview.Nodes.UnhealthyNodes = append(overview.Nodes.UnhealthyNodes, n.Name)
-				}
-			}
-		}
-		if nodesPage.Continue == "" {
-			break
-		}
-		nodesOpts.Continue = nodesPage.Continue
+		},
+	)
+	if err != nil {
+		return tools.TryMapKubeError(err)
 	}
 
 	// 2. Gather Workloads health
 	// 2.1 Deployments
-	deplOpts := metav1.ListOptions{Limit: workloadPageSize}
-	for {
-		deplPage, err := deps.Kube.AppsV1().Deployments(a.Namespace).List(ctx, deplOpts)
-		if err != nil {
-			return tools.TryMapKubeError(err)
-		}
-		for i := range deplPage.Items {
-			d := &deplPage.Items[i]
-			overview.Workloads.Deployments.TotalCount++
+	err = paginateList(
+		func(opts metav1.ListOptions) (*appsv1.DeploymentList, error) {
+			return deps.Kube.AppsV1().Deployments(a.Namespace).List(ctx, opts)
+		},
+		func(l *appsv1.DeploymentList) string { return l.Continue },
+		func(l *appsv1.DeploymentList) {
+			for i := range l.Items {
+				d := &l.Items[i]
+				overview.Workloads.Deployments.TotalCount++
 
-			conds := collectConditions(d.Status.Conditions, func(c appsv1.DeploymentCondition) workloadCondition {
-				return mapCondition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime.Time)
-			})
-			_, isFailing := toFailingWorkload("Deployment", d.Namespace, d.Name, derefInt32(d.Spec.Replicas), d.Status.ReadyReplicas, d.Status.UpdatedReplicas, conds)
-			if !isFailing {
-				overview.Workloads.Deployments.HealthyCount++
-			} else {
-				overview.Workloads.Deployments.DegradedCount++
-				if len(overview.Workloads.Deployments.DegradedList) < 10 {
-					overview.Workloads.Deployments.DegradedList = append(overview.Workloads.Deployments.DegradedList, fmt.Sprintf("%s/%s", d.Namespace, d.Name))
+				conds := collectConditions(d.Status.Conditions, func(c appsv1.DeploymentCondition) workloadCondition {
+					return mapCondition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime.Time)
+				})
+				_, isFailing := toFailingWorkload("Deployment", d.Namespace, d.Name, derefInt32(d.Spec.Replicas), d.Status.ReadyReplicas, d.Status.UpdatedReplicas, conds)
+				if !isFailing {
+					overview.Workloads.Deployments.HealthyCount++
+				} else {
+					overview.Workloads.Deployments.DegradedCount++
+					if len(overview.Workloads.Deployments.DegradedList) < 10 {
+						overview.Workloads.Deployments.DegradedList = append(overview.Workloads.Deployments.DegradedList, fmt.Sprintf("%s/%s", d.Namespace, d.Name))
+					}
 				}
 			}
-		}
-		if deplPage.Continue == "" {
-			break
-		}
-		deplOpts.Continue = deplPage.Continue
+		},
+	)
+	if err != nil {
+		return tools.TryMapKubeError(err)
 	}
 
 	// 2.2 StatefulSets
-	ssOpts := metav1.ListOptions{Limit: workloadPageSize}
-	for {
-		ssPage, err := deps.Kube.AppsV1().StatefulSets(a.Namespace).List(ctx, ssOpts)
-		if err != nil {
-			return tools.TryMapKubeError(err)
-		}
-		for i := range ssPage.Items {
-			s := &ssPage.Items[i]
-			overview.Workloads.StatefulSets.TotalCount++
+	err = paginateList(
+		func(opts metav1.ListOptions) (*appsv1.StatefulSetList, error) {
+			return deps.Kube.AppsV1().StatefulSets(a.Namespace).List(ctx, opts)
+		},
+		func(l *appsv1.StatefulSetList) string { return l.Continue },
+		func(l *appsv1.StatefulSetList) {
+			for i := range l.Items {
+				s := &l.Items[i]
+				overview.Workloads.StatefulSets.TotalCount++
 
-			conds := collectConditions(s.Status.Conditions, func(c appsv1.StatefulSetCondition) workloadCondition {
-				return mapCondition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime.Time)
-			})
-			_, isFailing := toFailingWorkload("StatefulSet", s.Namespace, s.Name, derefInt32(s.Spec.Replicas), s.Status.ReadyReplicas, s.Status.UpdatedReplicas, conds)
-			if !isFailing {
-				overview.Workloads.StatefulSets.HealthyCount++
-			} else {
-				overview.Workloads.StatefulSets.DegradedCount++
-				if len(overview.Workloads.StatefulSets.DegradedList) < 10 {
-					overview.Workloads.StatefulSets.DegradedList = append(overview.Workloads.StatefulSets.DegradedList, fmt.Sprintf("%s/%s", s.Namespace, s.Name))
+				conds := collectConditions(s.Status.Conditions, func(c appsv1.StatefulSetCondition) workloadCondition {
+					return mapCondition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime.Time)
+				})
+				_, isFailing := toFailingWorkload("StatefulSet", s.Namespace, s.Name, derefInt32(s.Spec.Replicas), s.Status.ReadyReplicas, s.Status.UpdatedReplicas, conds)
+				if !isFailing {
+					overview.Workloads.StatefulSets.HealthyCount++
+				} else {
+					overview.Workloads.StatefulSets.DegradedCount++
+					if len(overview.Workloads.StatefulSets.DegradedList) < 10 {
+						overview.Workloads.StatefulSets.DegradedList = append(overview.Workloads.StatefulSets.DegradedList, fmt.Sprintf("%s/%s", s.Namespace, s.Name))
+					}
 				}
 			}
-		}
-		if ssPage.Continue == "" {
-			break
-		}
-		ssOpts.Continue = ssPage.Continue
+		},
+	)
+	if err != nil {
+		return tools.TryMapKubeError(err)
 	}
 
 	// 2.3 DaemonSets
-	dsOpts := metav1.ListOptions{Limit: workloadPageSize}
-	for {
-		dsPage, err := deps.Kube.AppsV1().DaemonSets(a.Namespace).List(ctx, dsOpts)
-		if err != nil {
-			return tools.TryMapKubeError(err)
-		}
-		for i := range dsPage.Items {
-			d := &dsPage.Items[i]
-			overview.Workloads.DaemonSets.TotalCount++
+	err = paginateList(
+		func(opts metav1.ListOptions) (*appsv1.DaemonSetList, error) {
+			return deps.Kube.AppsV1().DaemonSets(a.Namespace).List(ctx, opts)
+		},
+		func(l *appsv1.DaemonSetList) string { return l.Continue },
+		func(l *appsv1.DaemonSetList) {
+			for i := range l.Items {
+				d := &l.Items[i]
+				overview.Workloads.DaemonSets.TotalCount++
 
-			conds := collectConditions(d.Status.Conditions, func(c appsv1.DaemonSetCondition) workloadCondition {
-				return mapCondition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime.Time)
-			})
-			_, isFailing := toFailingWorkload("DaemonSet", d.Namespace, d.Name, d.Status.DesiredNumberScheduled, d.Status.NumberReady, d.Status.UpdatedNumberScheduled, conds)
-			if !isFailing {
-				overview.Workloads.DaemonSets.HealthyCount++
-			} else {
-				overview.Workloads.DaemonSets.DegradedCount++
-				if len(overview.Workloads.DaemonSets.DegradedList) < 10 {
-					overview.Workloads.DaemonSets.DegradedList = append(overview.Workloads.DaemonSets.DegradedList, fmt.Sprintf("%s/%s", d.Namespace, d.Name))
+				conds := collectConditions(d.Status.Conditions, func(c appsv1.DaemonSetCondition) workloadCondition {
+					return mapCondition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime.Time)
+				})
+				_, isFailing := toFailingWorkload("DaemonSet", d.Namespace, d.Name, d.Status.DesiredNumberScheduled, d.Status.NumberReady, d.Status.UpdatedNumberScheduled, conds)
+				if !isFailing {
+					overview.Workloads.DaemonSets.HealthyCount++
+				} else {
+					overview.Workloads.DaemonSets.DegradedCount++
+					if len(overview.Workloads.DaemonSets.DegradedList) < 10 {
+						overview.Workloads.DaemonSets.DegradedList = append(overview.Workloads.DaemonSets.DegradedList, fmt.Sprintf("%s/%s", d.Namespace, d.Name))
+					}
 				}
 			}
-		}
-		if dsPage.Continue == "" {
-			break
-		}
-		dsOpts.Continue = dsPage.Continue
+		},
+	)
+	if err != nil {
+		return tools.TryMapKubeError(err)
 	}
 
 	// 3. Gather Pods health
-	podOpts := metav1.ListOptions{Limit: podPageSize}
-	for {
-		podsPage, err := deps.Kube.CoreV1().Pods(a.Namespace).List(ctx, podOpts)
-		if err != nil {
-			return tools.TryMapKubeError(err)
-		}
-		for i := range podsPage.Items {
-			p := &podsPage.Items[i]
-			overview.Pods.TotalCount++
-			switch p.Status.Phase {
-			case corev1.PodRunning:
-				overview.Pods.RunningCount++
-			case corev1.PodPending:
-				overview.Pods.PendingCount++
-			case corev1.PodFailed:
-				overview.Pods.FailedCount++
-			case corev1.PodSucceeded:
-				overview.Pods.SucceededCount++
-			case corev1.PodUnknown:
-				overview.Pods.UnknownCount++
-			}
+	err = paginateList(
+		func(opts metav1.ListOptions) (*corev1.PodList, error) {
+			return deps.Kube.CoreV1().Pods(a.Namespace).List(ctx, opts)
+		},
+		func(l *corev1.PodList) string { return l.Continue },
+		func(l *corev1.PodList) {
+			for i := range l.Items {
+				p := &l.Items[i]
+				overview.Pods.TotalCount++
+				switch p.Status.Phase {
+				case corev1.PodRunning:
+					overview.Pods.RunningCount++
+				case corev1.PodPending:
+					overview.Pods.PendingCount++
+				case corev1.PodFailed:
+					overview.Pods.FailedCount++
+				case corev1.PodSucceeded:
+					overview.Pods.SucceededCount++
+				case corev1.PodUnknown:
+					overview.Pods.UnknownCount++
+				}
 
-			if podHealthSummary(p) != nil {
-				overview.Pods.UnhealthyCount++
-				if len(overview.Pods.UnhealthyList) < 10 {
-					overview.Pods.UnhealthyList = append(overview.Pods.UnhealthyList, fmt.Sprintf("%s/%s", p.Namespace, p.Name))
+				if podHealthSummary(p) != nil {
+					overview.Pods.UnhealthyCount++
+					if len(overview.Pods.UnhealthyList) < 10 {
+						overview.Pods.UnhealthyList = append(overview.Pods.UnhealthyList, fmt.Sprintf("%s/%s", p.Namespace, p.Name))
+					}
 				}
 			}
-		}
-		if podsPage.Continue == "" {
-			break
-		}
-		podOpts.Continue = podsPage.Continue
+		},
+	)
+	if err != nil {
+		return tools.TryMapKubeError(err)
 	}
 
 	// 4. Gather Events count
-	eventsOpts := metav1.ListOptions{FieldSelector: "type=Warning", Limit: resourcePageSize}
-	for {
-		eventsPage, err := deps.Kube.CoreV1().Events(a.Namespace).List(ctx, eventsOpts)
-		if err != nil {
-			return tools.TryMapKubeError(err)
-		}
-		overview.Events.WarningCount += len(eventsPage.Items)
-		if eventsPage.Continue == "" {
-			break
-		}
-		eventsOpts.Continue = eventsPage.Continue
+	err = paginateList(
+		func(opts metav1.ListOptions) (*corev1.EventList, error) {
+			opts.FieldSelector = "type=Warning"
+			return deps.Kube.CoreV1().Events(a.Namespace).List(ctx, opts)
+		},
+		func(l *corev1.EventList) string { return l.Continue },
+		func(l *corev1.EventList) {
+			overview.Events.WarningCount += len(l.Items)
+		},
+	)
+	if err != nil {
+		return tools.TryMapKubeError(err)
 	}
 
 	sum := fmt.Sprintf("Cluster overview for namespace %q: %d node(s), %d workload(s), %d pod(s), %d warning event(s)",
