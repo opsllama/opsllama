@@ -40,3 +40,14 @@ func SetBuildRESTMapperFn(fn func(tools.Deps) (apimeta.RESTMapper, error)) {
 
 // ResetBuildRESTMapperFn restores the default REST mapper factory. Tests only.
 func ResetBuildRESTMapperFn() { buildRESTMapper = defaultBuildRESTMapper }
+
+// SetRecordRollbackFn overrides the recordRollback implementation. Tests only.
+func SetRecordRollbackFn(fn func(*helmstorage.Storage, string, int) error) {
+	recordRollbackFn = fn
+}
+
+// ResetRecordRollbackFn restores the default recordRollback implementation. Tests only.
+func ResetRecordRollbackFn() { recordRollbackFn = recordRollback }
+
+// DefaultBuildRESTMapper exposes defaultBuildRESTMapper for direct unit testing.
+var DefaultBuildRESTMapper = defaultBuildRESTMapper

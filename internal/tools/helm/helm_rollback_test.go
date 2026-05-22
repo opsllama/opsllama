@@ -35,6 +35,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/rest"
 	k8stesting "k8s.io/client-go/testing"
 	metricsfake "k8s.io/metrics/pkg/client/clientset/versioned/fake"
 
@@ -400,6 +401,80 @@ func TestHelmRollbackExecute_NonEmptyManifest_OK(t *testing.T) {
 	assert.Equal(t, tools.OutcomeOK, result.Outcome)
 	assert.Contains(t, result.Summary, "app")
 	assert.Contains(t, result.Summary, "1")
+}
+
+func TestHelmRollbackExecute_ExplicitRevisionNotFound(t *testing.T) {
+	// Roll back to an explicit revision that does not exist in history.
+	store := newMemStore()
+	require.NoError(t, seedRelease(store, "default", "app", 2))
+	useStoreAndMapper(t, store, noopMapperFn)
+
+	deps := makeHelmDeps(nil)
+	// Revision 99 does not exist; only 1 and 2 do.
+	args, _ := helmtools.RollbackTool{}.Validate(json.RawMessage(`{"namespace":"default","release":"app","revision":99}`))
+
+	result, err := helmtools.RollbackTool{}.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeNotFound, result.Outcome)
+	assert.Contains(t, result.Summary, "99")
+}
+
+func TestHelmRollbackExecute_RecordRollbackFailure(t *testing.T) {
+	// After a successful apply the store record step fails; outcome must be Error.
+	store := newMemStore()
+	require.NoError(t, seedRelease(store, "default", "app", 2))
+	helmtools.SetHelmStoreFn(inMemoryStoreFn(store))
+	helmtools.SetBuildRESTMapperFn(noopMapperFn)
+	helmtools.SetRecordRollbackFn(func(_ *helmstorage.Storage, _ string, _ int) error {
+		return fmt.Errorf("injected store failure")
+	})
+	t.Cleanup(helmtools.ResetHelmStoreFn)
+	t.Cleanup(helmtools.ResetBuildRESTMapperFn)
+	t.Cleanup(helmtools.ResetRecordRollbackFn)
+
+	deps := makeHelmDeps(nil)
+	args, _ := helmtools.RollbackTool{}.Validate(json.RawMessage(`{"namespace":"default","release":"app"}`))
+
+	result, err := helmtools.RollbackTool{}.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, result.Outcome)
+	assert.Contains(t, result.Error, "injected store failure")
+}
+
+// ── defaultBuildRESTMapper unit tests ───────────────────────────────────────
+// These test defaultBuildRESTMapper directly (via the exported alias in
+// export_test.go) to cover the three switch branches without going through
+// Execute, which would trigger a blocking fake-discovery HTTP call.
+
+func TestDefaultBuildRESTMapper_RESTConfigPath(t *testing.T) {
+	// When RESTConfig is set, a discovery client is created from it.
+	// NewDiscoveryClientForConfig succeeds immediately even with a dummy host
+	// (no connection is made until the mapper is actually invoked).
+	deps := makeHelmDeps(nil)
+	deps.RESTConfig = &rest.Config{Host: "https://127.0.0.1:9999"}
+
+	mapper, err := helmtools.DefaultBuildRESTMapper(deps)
+	require.NoError(t, err)
+	assert.NotNil(t, mapper)
+}
+
+func TestDefaultBuildRESTMapper_KubeFallback(t *testing.T) {
+	// When RESTConfig is nil but Kube is set, deps.Kube.Discovery() is used.
+	deps := makeHelmDeps(nil)
+	// deps.RESTConfig is nil (makeHelmDeps does not set it)
+
+	mapper, err := helmtools.DefaultBuildRESTMapper(deps)
+	require.NoError(t, err)
+	assert.NotNil(t, mapper)
+}
+
+func TestDefaultBuildRESTMapper_BothNil(t *testing.T) {
+	// When both RESTConfig and Kube are nil, the function returns an error.
+	deps := tools.Deps{} // zero value — no RESTConfig, no Kube
+
+	_, err := helmtools.DefaultBuildRESTMapper(deps)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "kubernetes client unavailable")
 }
 
 func TestHelmRollbackExecute_AuditEmittedOnError(t *testing.T) {

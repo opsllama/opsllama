@@ -164,7 +164,7 @@ func (RollbackTool) Execute(ctx context.Context, args any, deps tools.Deps) (too
 		}
 	}
 
-	if storeErr := recordRollback(store, a.Release, targetRev); storeErr != nil {
+	if storeErr := recordRollbackFn(store, a.Release, targetRev); storeErr != nil {
 		// Resources were applied but the Helm store record failed — the cluster is in
 		// the rolled-back state but `helm list` will not reflect it. Expose this as an
 		// error so callers know the operation is incomplete.
@@ -306,6 +306,9 @@ func applyManifest(ctx context.Context, mapper apimeta.RESTMapper, dyn dynamic.I
 	}
 	return nil
 }
+
+// recordRollbackFn is the live implementation; overridden in tests via export_test.go.
+var recordRollbackFn = recordRollback
 
 // recordRollback stores the newly rolled-back release version in Helm's secret
 // store so `helm list` reflects the post-rollback state.
