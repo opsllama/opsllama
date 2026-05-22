@@ -15,6 +15,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"log/slog"
@@ -350,9 +351,14 @@ func TestRunAsk_AgentRunError(t *testing.T) {
 	v.Set("model", "test-model")
 	v.Set("max-iterations", 3)
 
+	var buf bytes.Buffer
 	cmd := NewRootCmd()
-	cmd.SetOut(io.Discard)
+	cmd.SetOut(&buf)
 
 	err := runAsk(cmd, v, "Check cluster health")
 	require.NoError(t, err)
+
+	output := buf.String()
+	assert.Contains(t, output, "blocked")
+	assert.Contains(t, output, "Ollama returned an error")
 }
