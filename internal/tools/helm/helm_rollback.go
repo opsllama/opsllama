@@ -34,7 +34,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/client-go/discovery"
 	memorycache "k8s.io/client-go/discovery/cached/memory"
@@ -87,23 +86,8 @@ func (RollbackTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	if err := json.Unmarshal(raw, &a); err != nil {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "invalid JSON", Error: err.Error()}
 	}
-	if a.Namespace == "" {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "namespace is required"}
-	}
-	if errs := validation.IsDNS1123Label(a.Namespace); len(errs) > 0 {
-		return nil, &tools.Envelope{
-			Outcome: tools.OutcomeInvalidArgs,
-			Summary: "namespace is not a valid RFC 1123 DNS label: " + strings.Join(errs, "; "),
-		}
-	}
-	if a.Release == "" {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "release is required"}
-	}
-	if errs := validation.IsDNS1123Subdomain(a.Release); len(errs) > 0 {
-		return nil, &tools.Envelope{
-			Outcome: tools.OutcomeInvalidArgs,
-			Summary: "release is not a valid RFC 1123 DNS subdomain: " + strings.Join(errs, "; "),
-		}
+	if env := validateNamespaceAndRelease(a.Namespace, a.Release); env != nil {
+		return nil, env
 	}
 	if a.Revision < 0 {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "revision must be >= 0"}

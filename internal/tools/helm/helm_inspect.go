@@ -192,6 +192,26 @@ func validateNamespaceAndRelease(namespace, release string) *tools.Envelope {
 	return nil
 }
 
+// fetchRelease retrieves a Helm release revision from the configured store.
+func fetchRelease(deps tools.Deps, namespace, release string, revision int) (*helmrelease.Release, *tools.Envelope, error) {
+	store, err := helmStoreFn(deps, namespace)
+	if err != nil {
+		return nil, &tools.Envelope{Outcome: tools.OutcomeError, Summary: err.Error(), Error: err.Error()}, nil
+	}
+
+	var rel *helmrelease.Release
+	if revision == 0 {
+		rel, err = store.Last(release)
+	} else {
+		rel, err = store.Get(release, revision)
+	}
+	if err != nil {
+		env := mapHelmError(err, namespace, release)
+		return nil, &env, nil
+	}
+	return rel, nil, nil
+}
+
 // GetValuesArgs holds the arguments for the helm_get_values tool.
 type GetValuesArgs struct {
 	Namespace string `json:"namespace"`
@@ -242,20 +262,12 @@ func (GetValuesTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 // Execute runs the tool and returns an envelope.
 func (GetValuesTool) Execute(_ context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(GetValuesArgs)
-
-	store, err := helmStoreFn(deps, a.Namespace)
-	if err != nil {
-		return tools.Envelope{Outcome: tools.OutcomeError, Summary: err.Error(), Error: err.Error()}, nil
-	}
-
-	var rel *helmrelease.Release
-	if a.Revision == 0 {
-		rel, err = store.Last(a.Release)
-	} else {
-		rel, err = store.Get(a.Release, a.Revision)
-	}
-	if err != nil {
-		return mapHelmError(err, a.Namespace, a.Release), nil
+	rel, env, err := fetchRelease(deps, a.Namespace, a.Release, a.Revision)
+	if env != nil || err != nil {
+		if env != nil {
+			return *env, nil
+		}
+		return tools.Envelope{}, err
 	}
 
 	values := rel.Config
@@ -323,20 +335,12 @@ func (GetManifestTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 // Execute runs the tool and returns an envelope.
 func (GetManifestTool) Execute(_ context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(GetManifestArgs)
-
-	store, err := helmStoreFn(deps, a.Namespace)
-	if err != nil {
-		return tools.Envelope{Outcome: tools.OutcomeError, Summary: err.Error(), Error: err.Error()}, nil
-	}
-
-	var rel *helmrelease.Release
-	if a.Revision == 0 {
-		rel, err = store.Last(a.Release)
-	} else {
-		rel, err = store.Get(a.Release, a.Revision)
-	}
-	if err != nil {
-		return mapHelmError(err, a.Namespace, a.Release), nil
+	rel, env, err := fetchRelease(deps, a.Namespace, a.Release, a.Revision)
+	if env != nil || err != nil {
+		if env != nil {
+			return *env, nil
+		}
+		return tools.Envelope{}, err
 	}
 
 	scrubbedManifest := tools.ScrubRedact(rel.Manifest)
