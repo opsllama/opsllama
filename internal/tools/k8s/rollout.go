@@ -16,12 +16,10 @@ package k8s
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"time"
 
-	"go.opentelemetry.io/otel/trace"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
@@ -223,21 +221,7 @@ func emitRolloutAudit(ctx context.Context, deps tools.Deps, p auditParams) {
 	if deps.Audit == nil {
 		return
 	}
-	errStr := ""
-	if p.err != nil {
-		errStr = p.err.Error()
-	}
-	ph := ""
-	if deps.RunID != "" {
-		sum := sha256.Sum256([]byte(deps.RunID))
-		ph = fmt.Sprintf("%x", sum[:8])
-	}
-	sc := trace.SpanFromContext(ctx).SpanContext()
-	traceID, spanID := "", ""
-	if sc.IsValid() {
-		traceID = sc.TraceID().String()
-		spanID = sc.SpanID().String()
-	}
+	errStr, ph, traceID, spanID := deps.ParseAuditParams(ctx, p.err)
 	deps.Audit.Emit(audit.Event{
 		Action:     p.action,
 		Cluster:    deps.Target.Cluster,

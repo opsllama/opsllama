@@ -17,7 +17,6 @@ package helm
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,8 +28,6 @@ import (
 	helmstorage "helm.sh/helm/v3/pkg/storage"
 	helmdriver "helm.sh/helm/v3/pkg/storage/driver"
 	helmtime "helm.sh/helm/v3/pkg/time"
-
-	"go.opentelemetry.io/otel/trace"
 
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
@@ -429,21 +426,7 @@ func emitHelmAudit(ctx context.Context, deps tools.Deps, namespace, release stri
 	if deps.Audit == nil {
 		return
 	}
-	errStr := ""
-	if err != nil {
-		errStr = tools.ScrubRedact(err.Error())
-	}
-	ph := ""
-	if deps.RunID != "" {
-		sum := sha256.Sum256([]byte(deps.RunID))
-		ph = fmt.Sprintf("%x", sum[:8])
-	}
-	sc := trace.SpanFromContext(ctx).SpanContext()
-	traceID, spanID := "", ""
-	if sc.IsValid() {
-		traceID = sc.TraceID().String()
-		spanID = sc.SpanID().String()
-	}
+	errStr, ph, traceID, spanID := deps.ParseAuditParams(ctx, err)
 	deps.Audit.Emit(audit.Event{
 		Action:     "helm_rollback",
 		Cluster:    deps.Target.Cluster,

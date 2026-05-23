@@ -17,6 +17,7 @@ package agent_test
 import (
 	"bytes"
 	"context"
+	"log/slog"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -24,10 +25,12 @@ import (
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/devops-thiago/opsllama/internal/agent"
 	"github.com/devops-thiago/opsllama/internal/ollama"
@@ -36,6 +39,21 @@ import (
 	"github.com/devops-thiago/opsllama/internal/testutil"
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
+
+func testDeps(logger *slog.Logger, tracer trace.Tracer, meter metric.Meter) tools.Deps {
+	return tools.Deps{
+		Kube:    buildDeps().Kube,
+		Metrics: buildDeps().Metrics,
+		Target:  tools.Target{Cluster: "test-cluster", Region: "us-east-1", Namespace: "default"},
+		Limits:  tools.Limits{MaxToolBytes: 64 * 1024, MaxLogBytes: 64 * 1024, MaxItems: 50},
+		Clock:   tools.RealClocker{},
+		State:   &tools.ToolState{},
+		Audit:   &testutil.CaptureAudit{},
+		Logger:  logger,
+		Tracer:  tracer,
+		Meter:   meter,
+	}
+}
 
 // runAgentWithTelemetry executes the agent with fully configured in-memory trace and metric providers.
 func runAgentWithTelemetry(
@@ -73,18 +91,7 @@ func runAgentWithTelemetry(
 		}
 	}
 
-	deps := tools.Deps{
-		Kube:    buildDeps().Kube,
-		Metrics: buildDeps().Metrics,
-		Target:  tools.Target{Cluster: "test-cluster", Region: "us-east-1", Namespace: "default"},
-		Limits:  tools.Limits{MaxToolBytes: 64 * 1024, MaxLogBytes: 64 * 1024, MaxItems: 50},
-		Clock:   tools.RealClocker{},
-		State:   &tools.ToolState{},
-		Audit:   &testutil.CaptureAudit{},
-		Logger:  logger,
-		Tracer:  tp.Tracer("opsllama"),
-		Meter:   meter,
-	}
+	deps := testDeps(logger, tp.Tracer("opsllama"), meter)
 
 	cfg := agent.RunConfig{
 		Task:         "test telemetry task",
@@ -232,21 +239,10 @@ func TestTelemetryContract_MetricNamesAndLabels(t *testing.T) {
 	})
 
 	logger, _ := testutil.NewCaptureLogger()
-	deps := tools.Deps{
-		Kube:    buildDeps().Kube,
-		Metrics: buildDeps().Metrics,
-		Target:  tools.Target{Cluster: "test-cluster", Region: "us-east-1", Namespace: "default"},
-		Limits:  tools.Limits{MaxToolBytes: 64 * 1024, MaxLogBytes: 64 * 1024, MaxItems: 50},
-		Clock:   tools.RealClocker{},
-		State:   &tools.ToolState{},
-		Audit:   &testutil.CaptureAudit{},
-		Logger:  logger,
-		Tracer:  tp.Tracer("opsllama"),
-		Meter: &collectingMeter{
-			Meter:        mp.Meter("opsllama"),
-			onUnregister: onUnregister,
-		},
-	}
+	deps := testDeps(logger, tp.Tracer("opsllama"), &collectingMeter{
+		Meter:        mp.Meter("opsllama"),
+		onUnregister: onUnregister,
+	})
 
 	cfg := agent.RunConfig{
 		Task:         "test telemetry task",
