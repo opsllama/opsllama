@@ -378,6 +378,20 @@ func (s *runState) executeToolBatch(
 	return FinalReport{}, false, nil
 }
 
+const (
+	attrToolOutcome    = "tool.outcome"
+	attrToolDurationMs = "tool.duration_ms"
+)
+
+func setToolSpanAttrs(span trace.Span, outcome string, durMs int64) {
+	if span != nil {
+		span.SetAttributes(
+			attribute.String(attrToolOutcome, outcome),
+			attribute.Int64(attrToolDurationMs, durMs),
+		)
+	}
+}
+
 func (s *runState) runOneToolCall(
 	ctx context.Context,
 	tc ollamaapi.ToolCall,
@@ -396,22 +410,18 @@ func (s *runState) runOneToolCall(
 
 	var span trace.Span
 	if deps.Tracer != nil {
-		ctx, span = deps.Tracer.Start(ctx, "tool_call."+tc.Function.Name)
+		ctx, span = deps.Tracer.Start(ctx, "tool_call."+toolLabel)
 		defer span.End()
 		span.SetAttributes(
-			attribute.String("tool.name", tc.Function.Name),
+			attribute.String("tool.name", toolLabel),
+			attribute.String("tool.raw_name", tools.ScrubRedact(tc.Function.Name)),
 		)
 	}
 
 	if err := budget.CheckToolCall(); err != nil {
 		s.am.addBudgetExhausted(ctx, "tool_calls")
 		r := forceReport(StatusBudgetExhausted, err.Error(), s.scope)
-		if span != nil {
-			span.SetAttributes(
-				attribute.String("tool.outcome", string(tools.OutcomeBreakerOpen)),
-				attribute.Int64("tool.duration_ms", 0),
-			)
-		}
+		setToolSpanAttrs(span, "budget_exhausted", 0)
 		return tools.Envelope{}, &r, nil
 	}
 
@@ -426,12 +436,7 @@ func (s *runState) runOneToolCall(
 	env, execErr := executeTool(ctx, tc.Function.Name, rawArgs, reg, deps)
 	toolDur := time.Since(toolStart)
 	if execErr != nil {
-		if span != nil {
-			span.SetAttributes(
-				attribute.String("tool.outcome", string(tools.OutcomeError)),
-				attribute.Int64("tool.duration_ms", toolDur.Milliseconds()),
-			)
-		}
+		setToolSpanAttrs(span, string(tools.OutcomeError), toolDur.Milliseconds())
 		return tools.Envelope{}, nil, execErr
 	}
 	if cfg.LogToolBodies && logger.Enabled(ctx, slog.LevelDebug) {
@@ -445,12 +450,7 @@ func (s *runState) runOneToolCall(
 
 	preBreakerOutcome := env.Outcome
 	env = applyRepeatedCallBreaker(env, tc, rawArgs, cfg, deps, budget)
-	if span != nil {
-		span.SetAttributes(
-			attribute.String("tool.outcome", string(env.Outcome)),
-			attribute.Int64("tool.duration_ms", toolDur.Milliseconds()),
-		)
-	}
+	setToolSpanAttrs(span, string(env.Outcome), toolDur.Milliseconds())
 
 	if env.Outcome == tools.OutcomeBreakerOpen {
 		kind := "repeated-call"

@@ -302,6 +302,7 @@ func TestTelemetryContract_MetricNamesAndLabels(t *testing.T) {
 	}
 
 	// Allowed label keys assertions to prevent cardinality explosion
+	require.NotEmpty(t, toolCallSum.DataPoints, "opsllama.tool_calls metric must have data points")
 	for _, dp := range toolCallSum.DataPoints {
 		keys := make(map[string]bool)
 		for _, attr := range dp.Attributes.ToSlice() {
@@ -312,6 +313,7 @@ func TestTelemetryContract_MetricNamesAndLabels(t *testing.T) {
 		}
 	}
 
+	require.NotEmpty(t, llmCallSum.DataPoints, "opsllama.llm_calls metric must have data points")
 	for _, dp := range llmCallSum.DataPoints {
 		keys := make(map[string]bool)
 		for _, attr := range dp.Attributes.ToSlice() {
@@ -352,6 +354,9 @@ func TestTelemetryContract_Scrubber(t *testing.T) {
 func TestTelemetryContract_NoopPath(t *testing.T) {
 	// 6. No-op path: Assert that with no --otel-endpoint, zero exporter goroutines start and zero outbound calls are made.
 	ctx := context.Background()
+	oldTP := otel.GetTracerProvider()
+	oldMP := otel.GetMeterProvider()
+
 	telProviders := telemetry.Setup(ctx, telemetry.Config{
 		ServiceName:  "test-noop",
 		OTelEndpoint: "", // empty
@@ -362,6 +367,7 @@ func TestTelemetryContract_NoopPath(t *testing.T) {
 	assert.NotNil(t, telProviders.Tracer)
 	assert.NotNil(t, telProviders.Meter)
 
-	// Assert tracer is a valid tracer from the global / package level tracer provider
-	assert.NotNil(t, otel.GetTracerProvider().Tracer("test-noop"))
+	// Direct and stable assertions: global providers must be entirely unchanged
+	assert.Equal(t, oldTP, otel.GetTracerProvider(), "global TracerProvider must not change when OTelEndpoint is empty")
+	assert.Equal(t, oldMP, otel.GetMeterProvider(), "global MeterProvider must not change when OTelEndpoint is empty")
 }

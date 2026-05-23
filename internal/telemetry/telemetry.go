@@ -494,8 +494,9 @@ func scrubVal(val slog.Value) slog.Value {
 }
 
 func scrubAttr(a slog.Attr) slog.Attr {
-	if a.Value.Kind() == slog.KindGroup {
-		attrs := a.Value.Group()
+	resolved := a.Value.Resolve()
+	if resolved.Kind() == slog.KindGroup {
+		attrs := resolved.Group()
 		scrubbed := make([]slog.Attr, len(attrs))
 		for i, attr := range attrs {
 			scrubbed[i] = scrubAttr(attr)
@@ -504,6 +505,6 @@ func scrubAttr(a slog.Attr) slog.Attr {
 	}
 	return slog.Attr{
 		Key:   a.Key,
-		Value: scrubVal(a.Value),
+		Value: scrubVal(resolved),
 	}
 }

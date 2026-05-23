@@ -127,6 +127,34 @@ type clusterOverviewGatherer struct {
 	overview *ClusterOverview
 }
 
+func isNodeHealthy(n *corev1.Node) bool {
+	for _, c := range n.Status.Conditions {
+		if c.Type == corev1.NodeReady {
+			if c.Status != corev1.ConditionTrue {
+				return false
+			}
+		} else {
+			// Pressure/failure conditions (OutOfDisk, MemoryPressure, DiskPressure, PIDPressure, NetworkUnavailable)
+			if c.Status == corev1.ConditionTrue {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func (g *clusterOverviewGatherer) handleNode(n *corev1.Node) {
+	g.overview.Nodes.TotalCount++
+	if isNodeHealthy(n) {
+		g.overview.Nodes.HealthyCount++
+	} else {
+		g.overview.Nodes.UnhealthyCount++
+		if len(g.overview.Nodes.UnhealthyNodes) < maxSampleNames {
+			g.overview.Nodes.UnhealthyNodes = append(g.overview.Nodes.UnhealthyNodes, n.Name)
+		}
+	}
+}
+
 func (g *clusterOverviewGatherer) gatherNodes() error {
 	var nodesLimitReached bool
 	err := paginateListWithPageSize(
@@ -145,31 +173,7 @@ func (g *clusterOverviewGatherer) gatherNodes() error {
 					g.overview.Nodes.Truncated = true
 					break
 				}
-				n := &l.Items[i]
-				g.overview.Nodes.TotalCount++
-
-				isHealthy := true
-				for _, c := range n.Status.Conditions {
-					if c.Type == corev1.NodeReady {
-						if c.Status != corev1.ConditionTrue {
-							isHealthy = false
-						}
-					} else {
-						// Pressure/failure conditions (OutOfDisk, MemoryPressure, DiskPressure, PIDPressure, NetworkUnavailable)
-						if c.Status == corev1.ConditionTrue {
-							isHealthy = false
-						}
-					}
-				}
-
-				if isHealthy {
-					g.overview.Nodes.HealthyCount++
-				} else {
-					g.overview.Nodes.UnhealthyCount++
-					if len(g.overview.Nodes.UnhealthyNodes) < maxSampleNames {
-						g.overview.Nodes.UnhealthyNodes = append(g.overview.Nodes.UnhealthyNodes, n.Name)
-					}
-				}
+				g.handleNode(&l.Items[i])
 			}
 		},
 	)
@@ -177,6 +181,22 @@ func (g *clusterOverviewGatherer) gatherNodes() error {
 		return err
 	}
 	return nil
+}
+
+func (g *clusterOverviewGatherer) handleDeployment(d *appsv1.Deployment) {
+	g.overview.Workloads.Deployments.TotalCount++
+	conds := collectConditions(d.Status.Conditions, func(c appsv1.DeploymentCondition) workloadCondition {
+		return mapCondition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime.Time)
+	})
+	_, isFailing := toFailingWorkload("Deployment", d.Namespace, d.Name, derefInt32(d.Spec.Replicas), d.Status.ReadyReplicas, d.Status.UpdatedReplicas, conds)
+	if !isFailing {
+		g.overview.Workloads.Deployments.HealthyCount++
+	} else {
+		g.overview.Workloads.Deployments.DegradedCount++
+		if len(g.overview.Workloads.Deployments.DegradedList) < maxSampleNames {
+			g.overview.Workloads.Deployments.DegradedList = append(g.overview.Workloads.Deployments.DegradedList, fmt.Sprintf("%s/%s", d.Namespace, d.Name))
+		}
+	}
 }
 
 func (g *clusterOverviewGatherer) gatherDeployments() error {
@@ -197,21 +217,7 @@ func (g *clusterOverviewGatherer) gatherDeployments() error {
 					g.overview.Workloads.Deployments.Truncated = true
 					break
 				}
-				d := &l.Items[i]
-				g.overview.Workloads.Deployments.TotalCount++
-
-				conds := collectConditions(d.Status.Conditions, func(c appsv1.DeploymentCondition) workloadCondition {
-					return mapCondition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime.Time)
-				})
-				_, isFailing := toFailingWorkload("Deployment", d.Namespace, d.Name, derefInt32(d.Spec.Replicas), d.Status.ReadyReplicas, d.Status.UpdatedReplicas, conds)
-				if !isFailing {
-					g.overview.Workloads.Deployments.HealthyCount++
-				} else {
-					g.overview.Workloads.Deployments.DegradedCount++
-					if len(g.overview.Workloads.Deployments.DegradedList) < maxSampleNames {
-						g.overview.Workloads.Deployments.DegradedList = append(g.overview.Workloads.Deployments.DegradedList, fmt.Sprintf("%s/%s", d.Namespace, d.Name))
-					}
-				}
+				g.handleDeployment(&l.Items[i])
 			}
 		},
 	)
@@ -219,6 +225,22 @@ func (g *clusterOverviewGatherer) gatherDeployments() error {
 		return err
 	}
 	return nil
+}
+
+func (g *clusterOverviewGatherer) handleStatefulSet(s *appsv1.StatefulSet) {
+	g.overview.Workloads.StatefulSets.TotalCount++
+	conds := collectConditions(s.Status.Conditions, func(c appsv1.StatefulSetCondition) workloadCondition {
+		return mapCondition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime.Time)
+	})
+	_, isFailing := toFailingWorkload("StatefulSet", s.Namespace, s.Name, derefInt32(s.Spec.Replicas), s.Status.ReadyReplicas, s.Status.UpdatedReplicas, conds)
+	if !isFailing {
+		g.overview.Workloads.StatefulSets.HealthyCount++
+	} else {
+		g.overview.Workloads.StatefulSets.DegradedCount++
+		if len(g.overview.Workloads.StatefulSets.DegradedList) < maxSampleNames {
+			g.overview.Workloads.StatefulSets.DegradedList = append(g.overview.Workloads.StatefulSets.DegradedList, fmt.Sprintf("%s/%s", s.Namespace, s.Name))
+		}
+	}
 }
 
 func (g *clusterOverviewGatherer) gatherStatefulSets() error {
@@ -239,21 +261,7 @@ func (g *clusterOverviewGatherer) gatherStatefulSets() error {
 					g.overview.Workloads.StatefulSets.Truncated = true
 					break
 				}
-				s := &l.Items[i]
-				g.overview.Workloads.StatefulSets.TotalCount++
-
-				conds := collectConditions(s.Status.Conditions, func(c appsv1.StatefulSetCondition) workloadCondition {
-					return mapCondition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime.Time)
-				})
-				_, isFailing := toFailingWorkload("StatefulSet", s.Namespace, s.Name, derefInt32(s.Spec.Replicas), s.Status.ReadyReplicas, s.Status.UpdatedReplicas, conds)
-				if !isFailing {
-					g.overview.Workloads.StatefulSets.HealthyCount++
-				} else {
-					g.overview.Workloads.StatefulSets.DegradedCount++
-					if len(g.overview.Workloads.StatefulSets.DegradedList) < maxSampleNames {
-						g.overview.Workloads.StatefulSets.DegradedList = append(g.overview.Workloads.StatefulSets.DegradedList, fmt.Sprintf("%s/%s", s.Namespace, s.Name))
-					}
-				}
+				g.handleStatefulSet(&l.Items[i])
 			}
 		},
 	)
@@ -261,6 +269,22 @@ func (g *clusterOverviewGatherer) gatherStatefulSets() error {
 		return err
 	}
 	return nil
+}
+
+func (g *clusterOverviewGatherer) handleDaemonSet(d *appsv1.DaemonSet) {
+	g.overview.Workloads.DaemonSets.TotalCount++
+	conds := collectConditions(d.Status.Conditions, func(c appsv1.DaemonSetCondition) workloadCondition {
+		return mapCondition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime.Time)
+	})
+	_, isFailing := toFailingWorkload("DaemonSet", d.Namespace, d.Name, d.Status.DesiredNumberScheduled, d.Status.NumberReady, d.Status.UpdatedNumberScheduled, conds)
+	if !isFailing {
+		g.overview.Workloads.DaemonSets.HealthyCount++
+	} else {
+		g.overview.Workloads.DaemonSets.DegradedCount++
+		if len(g.overview.Workloads.DaemonSets.DegradedList) < maxSampleNames {
+			g.overview.Workloads.DaemonSets.DegradedList = append(g.overview.Workloads.DaemonSets.DegradedList, fmt.Sprintf("%s/%s", d.Namespace, d.Name))
+		}
+	}
 }
 
 func (g *clusterOverviewGatherer) gatherDaemonSets() error {
@@ -281,21 +305,7 @@ func (g *clusterOverviewGatherer) gatherDaemonSets() error {
 					g.overview.Workloads.DaemonSets.Truncated = true
 					break
 				}
-				d := &l.Items[i]
-				g.overview.Workloads.DaemonSets.TotalCount++
-
-				conds := collectConditions(d.Status.Conditions, func(c appsv1.DaemonSetCondition) workloadCondition {
-					return mapCondition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime.Time)
-				})
-				_, isFailing := toFailingWorkload("DaemonSet", d.Namespace, d.Name, d.Status.DesiredNumberScheduled, d.Status.NumberReady, d.Status.UpdatedNumberScheduled, conds)
-				if !isFailing {
-					g.overview.Workloads.DaemonSets.HealthyCount++
-				} else {
-					g.overview.Workloads.DaemonSets.DegradedCount++
-					if len(g.overview.Workloads.DaemonSets.DegradedList) < maxSampleNames {
-						g.overview.Workloads.DaemonSets.DegradedList = append(g.overview.Workloads.DaemonSets.DegradedList, fmt.Sprintf("%s/%s", d.Namespace, d.Name))
-					}
-				}
+				g.handleDaemonSet(&l.Items[i])
 			}
 		},
 	)
@@ -303,6 +313,29 @@ func (g *clusterOverviewGatherer) gatherDaemonSets() error {
 		return err
 	}
 	return nil
+}
+
+func (g *clusterOverviewGatherer) handlePod(p *corev1.Pod) {
+	g.overview.Pods.TotalCount++
+	switch p.Status.Phase {
+	case corev1.PodRunning:
+		g.overview.Pods.RunningCount++
+	case corev1.PodPending:
+		g.overview.Pods.PendingCount++
+	case corev1.PodFailed:
+		g.overview.Pods.FailedCount++
+	case corev1.PodSucceeded:
+		g.overview.Pods.SucceededCount++
+	case corev1.PodUnknown:
+		g.overview.Pods.UnknownCount++
+	}
+
+	if podHealthSummary(p) != nil {
+		g.overview.Pods.UnhealthyCount++
+		if len(g.overview.Pods.UnhealthyList) < maxSampleNames {
+			g.overview.Pods.UnhealthyList = append(g.overview.Pods.UnhealthyList, fmt.Sprintf("%s/%s", p.Namespace, p.Name))
+		}
+	}
 }
 
 func (g *clusterOverviewGatherer) gatherPods() error {
@@ -323,27 +356,7 @@ func (g *clusterOverviewGatherer) gatherPods() error {
 					g.overview.Pods.Truncated = true
 					break
 				}
-				p := &l.Items[i]
-				g.overview.Pods.TotalCount++
-				switch p.Status.Phase {
-				case corev1.PodRunning:
-					g.overview.Pods.RunningCount++
-				case corev1.PodPending:
-					g.overview.Pods.PendingCount++
-				case corev1.PodFailed:
-					g.overview.Pods.FailedCount++
-				case corev1.PodSucceeded:
-					g.overview.Pods.SucceededCount++
-				case corev1.PodUnknown:
-					g.overview.Pods.UnknownCount++
-				}
-
-				if podHealthSummary(p) != nil {
-					g.overview.Pods.UnhealthyCount++
-					if len(g.overview.Pods.UnhealthyList) < maxSampleNames {
-						g.overview.Pods.UnhealthyList = append(g.overview.Pods.UnhealthyList, fmt.Sprintf("%s/%s", p.Namespace, p.Name))
-					}
-				}
+				g.handlePod(&l.Items[i])
 			}
 		},
 	)
@@ -366,13 +379,19 @@ func (g *clusterOverviewGatherer) gatherEvents() error {
 		},
 		func(l *corev1.EventList) string { return l.Continue },
 		func(l *corev1.EventList) {
-			for range l.Items {
-				if g.overview.Events.WarningCount >= g.limit {
-					eventsLimitReached = true
-					g.overview.Events.Truncated = true
-					break
-				}
-				g.overview.Events.WarningCount++
+			needed := g.limit - g.overview.Events.WarningCount
+			if needed <= 0 {
+				eventsLimitReached = true
+				g.overview.Events.Truncated = true
+				return
+			}
+			n := len(l.Items)
+			if n >= needed {
+				g.overview.Events.WarningCount += needed
+				eventsLimitReached = true
+				g.overview.Events.Truncated = true
+			} else {
+				g.overview.Events.WarningCount += n
 			}
 		},
 	)
