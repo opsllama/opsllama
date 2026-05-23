@@ -99,27 +99,7 @@ func (QueryTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.
 		defer cancel()
 
 		val, warnings, err := deps.Prometheus.Query(qctx, a.Query, deps.Clock.Now())
-		if err != nil {
-			return mapPrometheusError(ctx, err)
-		}
-
-		result := formatValue(val)
-		data, truncated := tools.TruncateForModel(result, deps.Limits.MaxToolBytes)
-
-		sumText := fmt.Sprintf("query returned %s", val.Type())
-		if truncated {
-			sumText += " (output truncated)"
-		}
-		if len(warnings) > 0 {
-			sumText += " (warnings: " + strings.Join(warnings, "; ") + ")"
-		}
-
-		return tools.Envelope{
-			Outcome:   tools.OutcomeOK,
-			Summary:   sumText,
-			Data:      data,
-			Truncated: truncated,
-		}, nil
+		return buildQueryEnvelope(ctx, val, warnings, err, "query returned", deps.Limits.MaxToolBytes)
 	})
 }
 
@@ -228,28 +208,33 @@ func (QueryRangeTool) Execute(ctx context.Context, args any, deps tools.Deps) (t
 			End:   endT,
 			Step:  step,
 		})
-		if err != nil {
-			return mapPrometheusError(ctx, err)
-		}
-
-		result := formatValue(val)
-		data, truncated := tools.TruncateForModel(result, deps.Limits.MaxToolBytes)
-
-		sumText := fmt.Sprintf("range query returned %s", val.Type())
-		if truncated {
-			sumText += " (output truncated)"
-		}
-		if len(warnings) > 0 {
-			sumText += " (warnings: " + strings.Join(warnings, "; ") + ")"
-		}
-
-		return tools.Envelope{
-			Outcome:   tools.OutcomeOK,
-			Summary:   sumText,
-			Data:      data,
-			Truncated: truncated,
-		}, nil
+		return buildQueryEnvelope(ctx, val, warnings, err, "range query returned", deps.Limits.MaxToolBytes)
 	})
+}
+
+// ─── shared result builder ───────────────────────────────────────────────────
+
+// buildQueryEnvelope maps an error (if any) or formats a successful Prometheus
+// result value into a tool Envelope, applying truncation and summary text.
+func buildQueryEnvelope(ctx context.Context, val prometheusmodel.Value, warnings []string, err error, sumPrefix string, maxBytes int) (tools.Envelope, error) {
+	if err != nil {
+		return mapPrometheusError(ctx, err)
+	}
+	result := formatValue(val)
+	data, truncated := tools.TruncateForModel(result, maxBytes)
+	sumText := fmt.Sprintf("%s %s", sumPrefix, val.Type())
+	if truncated {
+		sumText += " (output truncated)"
+	}
+	if len(warnings) > 0 {
+		sumText += " (warnings: " + strings.Join(warnings, "; ") + ")"
+	}
+	return tools.Envelope{
+		Outcome:   tools.OutcomeOK,
+		Summary:   sumText,
+		Data:      data,
+		Truncated: truncated,
+	}, nil
 }
 
 // ─── value formatting ────────────────────────────────────────────────────────

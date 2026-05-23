@@ -91,6 +91,42 @@ func depsWithPrometheus(t *testing.T, api prometheusv1.API) tools.Deps {
 	return d
 }
 
+// runTool validates rawArgs and executes tool against deps.
+// The test fails immediately if Validate returns an error envelope or Execute
+// returns a Go error. Use this to replace the repeated validate+execute scaffold.
+func runTool(t *testing.T, tool tools.Tool, rawArgs map[string]any, deps tools.Deps) tools.Envelope {
+	t.Helper()
+	raw, _ := json.Marshal(rawArgs)
+	args, env := tool.Validate(json.RawMessage(raw))
+	require.Nil(t, env)
+	result, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	return result
+}
+
+// rulesFixtureAPI returns an API backed by a server that serves one alerting
+// rule ("Alert1") and one recording rule ("rec1") inside a single rule group.
+// Both TestListRules_FilterByType and TestListRules_RecordingTypeFilter use
+// this same fixture.
+func rulesFixtureAPI(t *testing.T) prometheusv1.API {
+	t.Helper()
+	_, api := newPromServer(t, map[string][]byte{
+		"/api/v1/rules": successJSON(map[string]any{
+			"groups": []map[string]any{
+				{
+					"name":     "g",
+					"interval": 60,
+					"rules": []map[string]any{
+						{"type": "alerting", "name": "Alert1", "query": "up == 0", "duration": 60, "labels": map[string]string{}, "annotations": map[string]string{}, "alerts": []any{}, "health": "ok", "evaluationTime": 0.001, "lastEvaluation": "2026-05-22T10:00:00Z", "state": "inactive"},
+						{"type": "recording", "name": "rec1", "query": "rate(x[5m])", "labels": map[string]string{}, "health": "ok", "evaluationTime": 0.001, "lastEvaluation": "2026-05-22T10:00:00Z"},
+					},
+				},
+			},
+		}),
+	})
+	return api
+}
+
 // ─── prometheus_list_metrics ─────────────────────────────────────────────────
 
 func TestListMetrics_All(t *testing.T) {
@@ -105,13 +141,7 @@ func TestListMetrics_All(t *testing.T) {
 		}),
 	})
 
-	tool := prometheustools.ListMetricsTool{}
-	raw, _ := json.Marshal(map[string]any{})
-	args, env := tool.Validate(json.RawMessage(raw))
-	require.Nil(t, env)
-
-	result, err := tool.Execute(context.Background(), args, depsWithPrometheus(t, api))
-	require.NoError(t, err)
+	result := runTool(t, prometheustools.ListMetricsTool{}, map[string]any{}, depsWithPrometheus(t, api))
 	assert.Equal(t, tools.OutcomeOK, result.Outcome)
 	assert.Contains(t, result.Summary, "2 metric(s)")
 	assert.Contains(t, string(result.Data), "http_requests_total")
@@ -127,13 +157,7 @@ func TestListMetrics_FilteredBySubstring(t *testing.T) {
 		}),
 	})
 
-	tool := prometheustools.ListMetricsTool{}
-	raw, _ := json.Marshal(map[string]any{"filter": "http"})
-	args, env := tool.Validate(json.RawMessage(raw))
-	require.Nil(t, env)
-
-	result, err := tool.Execute(context.Background(), args, depsWithPrometheus(t, api))
-	require.NoError(t, err)
+	result := runTool(t, prometheustools.ListMetricsTool{}, map[string]any{"filter": "http"}, depsWithPrometheus(t, api))
 	assert.Equal(t, tools.OutcomeOK, result.Outcome)
 	assert.Contains(t, result.Summary, "2 metric(s)")
 	assert.NotContains(t, string(result.Data), "process_cpu_total")
@@ -159,13 +183,7 @@ func TestGetLabelNames_AllMetrics(t *testing.T) {
 		"/api/v1/labels": successJSON([]string{"job", "namespace", "pod", "__name__"}),
 	})
 
-	tool := prometheustools.GetLabelNamesTool{}
-	raw, _ := json.Marshal(map[string]any{})
-	args, env := tool.Validate(json.RawMessage(raw))
-	require.Nil(t, env)
-
-	result, err := tool.Execute(context.Background(), args, depsWithPrometheus(t, api))
-	require.NoError(t, err)
+	result := runTool(t, prometheustools.GetLabelNamesTool{}, map[string]any{}, depsWithPrometheus(t, api))
 	assert.Equal(t, tools.OutcomeOK, result.Outcome)
 	// __name__ is an internal label and must be filtered out
 	assert.NotContains(t, string(result.Data), "__name__")
@@ -181,13 +199,7 @@ func TestGetLabelNames_ScopedToMetric(t *testing.T) {
 		"/api/v1/labels": successJSON([]string{"namespace", "handler", "method", "status_code"}),
 	})
 
-	tool := prometheustools.GetLabelNamesTool{}
-	raw, _ := json.Marshal(map[string]any{"metric": "http_requests_total"})
-	args, env := tool.Validate(json.RawMessage(raw))
-	require.Nil(t, env)
-
-	result, err := tool.Execute(context.Background(), args, depsWithPrometheus(t, api))
-	require.NoError(t, err)
+	result := runTool(t, prometheustools.GetLabelNamesTool{}, map[string]any{"metric": "http_requests_total"}, depsWithPrometheus(t, api))
 	assert.Equal(t, tools.OutcomeOK, result.Outcome)
 	assert.Contains(t, result.Summary, `metric "http_requests_total"`)
 }
@@ -199,13 +211,7 @@ func TestGetLabelValues_Success(t *testing.T) {
 		"/api/v1/label/namespace/values": successJSON([]string{"default", "kube-system", "monitoring"}),
 	})
 
-	tool := prometheustools.GetLabelValuesTool{}
-	raw, _ := json.Marshal(map[string]any{"label": "namespace"})
-	args, env := tool.Validate(json.RawMessage(raw))
-	require.Nil(t, env)
-
-	result, err := tool.Execute(context.Background(), args, depsWithPrometheus(t, api))
-	require.NoError(t, err)
+	result := runTool(t, prometheustools.GetLabelValuesTool{}, map[string]any{"label": "namespace"}, depsWithPrometheus(t, api))
 	assert.Equal(t, tools.OutcomeOK, result.Outcome)
 	assert.Contains(t, string(result.Data), "monitoring")
 	assert.Contains(t, result.Summary, `label "namespace"`)
@@ -235,13 +241,7 @@ func TestListAlerts_NoAlerts(t *testing.T) {
 		"/api/v1/alerts": successJSON(map[string]any{"alerts": []any{}}),
 	})
 
-	tool := prometheustools.ListAlertsTool{}
-	raw, _ := json.Marshal(map[string]any{})
-	args, env := tool.Validate(json.RawMessage(raw))
-	require.Nil(t, env)
-
-	result, err := tool.Execute(context.Background(), args, depsWithPrometheus(t, api))
-	require.NoError(t, err)
+	result := runTool(t, prometheustools.ListAlertsTool{}, map[string]any{}, depsWithPrometheus(t, api))
 	assert.Equal(t, tools.OutcomeOK, result.Outcome)
 	assert.Contains(t, result.Summary, "0 active alert(s)")
 }
@@ -268,13 +268,7 @@ func TestListAlerts_FiringAlerts(t *testing.T) {
 		}),
 	})
 
-	tool := prometheustools.ListAlertsTool{}
-	raw, _ := json.Marshal(map[string]any{})
-	args, env := tool.Validate(json.RawMessage(raw))
-	require.Nil(t, env)
-
-	result, err := tool.Execute(context.Background(), args, depsWithPrometheus(t, api))
-	require.NoError(t, err)
+	result := runTool(t, prometheustools.ListAlertsTool{}, map[string]any{}, depsWithPrometheus(t, api))
 	assert.Equal(t, tools.OutcomeOK, result.Outcome)
 	assert.Contains(t, result.Summary, "2 active alert(s)")
 	assert.Contains(t, string(result.Data), "HighErrorRate")
@@ -297,13 +291,7 @@ func TestListAlerts_SeverityFilter(t *testing.T) {
 		}),
 	})
 
-	tool := prometheustools.ListAlertsTool{}
-	raw, _ := json.Marshal(map[string]any{"severity": "critical"})
-	args, env := tool.Validate(json.RawMessage(raw))
-	require.Nil(t, env)
-
-	result, err := tool.Execute(context.Background(), args, depsWithPrometheus(t, api))
-	require.NoError(t, err)
+	result := runTool(t, prometheustools.ListAlertsTool{}, map[string]any{"severity": "critical"}, depsWithPrometheus(t, api))
 	assert.Equal(t, tools.OutcomeOK, result.Outcome)
 	assert.Contains(t, result.Summary, "1 active alert(s)")
 	assert.Contains(t, string(result.Data), "CritAlert")
@@ -357,45 +345,32 @@ func TestListRules_AllTypes(t *testing.T) {
 		}),
 	})
 
-	tool := prometheustools.ListRulesTool{}
-	raw, _ := json.Marshal(map[string]any{})
-	args, env := tool.Validate(json.RawMessage(raw))
-	require.Nil(t, env)
-
-	result, err := tool.Execute(context.Background(), args, depsWithPrometheus(t, api))
-	require.NoError(t, err)
+	result := runTool(t, prometheustools.ListRulesTool{}, map[string]any{}, depsWithPrometheus(t, api))
 	assert.Equal(t, tools.OutcomeOK, result.Outcome)
 	assert.Contains(t, result.Summary, "2 rule(s)")
 	assert.Contains(t, string(result.Data), "HighLatency")
 	assert.Contains(t, string(result.Data), "job:http_requests_total:rate5m")
 }
 
-func TestListRules_FilterByType(t *testing.T) {
-	_, api := newPromServer(t, map[string][]byte{
-		"/api/v1/rules": successJSON(map[string]any{
-			"groups": []map[string]any{
-				{
-					"name":     "g",
-					"interval": 60,
-					"rules": []map[string]any{
-						{"type": "alerting", "name": "Alert1", "query": "up == 0", "duration": 60, "labels": map[string]string{}, "annotations": map[string]string{}, "alerts": []any{}, "health": "ok", "evaluationTime": 0.001, "lastEvaluation": "2026-05-22T10:00:00Z", "state": "inactive"},
-						{"type": "recording", "name": "rec1", "query": "rate(x[5m])", "labels": map[string]string{}, "health": "ok", "evaluationTime": 0.001, "lastEvaluation": "2026-05-22T10:00:00Z"},
-					},
-				},
-			},
-		}),
-	})
-
-	tool := prometheustools.ListRulesTool{}
-	raw, _ := json.Marshal(map[string]any{"type": "alerting"})
-	args, env := tool.Validate(json.RawMessage(raw))
-	require.Nil(t, env)
-
-	result, err := tool.Execute(context.Background(), args, depsWithPrometheus(t, api))
-	require.NoError(t, err)
-	assert.Contains(t, result.Summary, "1 rule(s)")
-	assert.Contains(t, string(result.Data), "Alert1")
-	assert.NotContains(t, string(result.Data), "rec1")
+func TestListRules_TypeFilters(t *testing.T) {
+	api := rulesFixtureAPI(t)
+	tests := []struct {
+		name    string
+		filter  string
+		want    string
+		wantNot string
+	}{
+		{"alerting filter", "alerting", "Alert1", "rec1"},
+		{"recording filter", "recording", "rec1", "Alert1"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			result := runTool(t, prometheustools.ListRulesTool{}, map[string]any{"type": tc.filter}, depsWithPrometheus(t, api))
+			assert.Contains(t, result.Summary, "1 rule(s)")
+			assert.Contains(t, string(result.Data), tc.want)
+			assert.NotContains(t, string(result.Data), tc.wantNot)
+		})
+	}
 }
 
 // ─── prometheus_query ────────────────────────────────────────────────────────
@@ -413,13 +388,7 @@ func TestQuery_VectorResult(t *testing.T) {
 		}),
 	})
 
-	tool := prometheustools.QueryTool{}
-	raw, _ := json.Marshal(map[string]any{"query": "up"})
-	args, env := tool.Validate(json.RawMessage(raw))
-	require.Nil(t, env)
-
-	result, err := tool.Execute(context.Background(), args, depsWithPrometheus(t, api))
-	require.NoError(t, err)
+	result := runTool(t, prometheustools.QueryTool{}, map[string]any{"query": "up"}, depsWithPrometheus(t, api))
 	assert.Equal(t, tools.OutcomeOK, result.Outcome)
 	assert.Contains(t, result.Summary, "vector")
 	assert.Contains(t, string(result.Data), "monitoring")
@@ -455,13 +424,8 @@ func TestQuery_ServerError(t *testing.T) {
 		"/api/v1/query": errorJSON("bad_data", "parse error at char 1: unexpected end of expression"),
 	})
 
-	tool := prometheustools.QueryTool{}
-	raw, _ := json.Marshal(map[string]any{"query": "{"})
-	args, env := tool.Validate(json.RawMessage(raw))
-	require.Nil(t, env) // Validate accepts the string; server catches the syntax error
-
-	result, err := tool.Execute(context.Background(), args, depsWithPrometheus(t, api))
-	require.NoError(t, err) // context error not propagated
+	// Validate accepts "{"; the server catches the PromQL syntax error.
+	result := runTool(t, prometheustools.QueryTool{}, map[string]any{"query": "{"}, depsWithPrometheus(t, api))
 	assert.Equal(t, tools.OutcomeError, result.Outcome)
 	assert.Contains(t, result.Summary, "invalid query")
 }
@@ -488,18 +452,12 @@ func TestQueryRange_Success(t *testing.T) {
 	start := now.Add(-5 * time.Minute).Format(time.RFC3339)
 	end := now.Format(time.RFC3339)
 
-	tool := prometheustools.QueryRangeTool{}
-	raw, _ := json.Marshal(map[string]any{
+	result := runTool(t, prometheustools.QueryRangeTool{}, map[string]any{
 		"query": "rate(http_requests_total[1m])",
 		"start": start,
 		"end":   end,
 		"step":  "1m",
-	})
-	args, env := tool.Validate(json.RawMessage(raw))
-	require.Nil(t, env)
-
-	result, err := tool.Execute(context.Background(), args, depsWithPrometheus(t, api))
-	require.NoError(t, err)
+	}, depsWithPrometheus(t, api))
 	assert.Equal(t, tools.OutcomeOK, result.Outcome)
 	assert.Contains(t, result.Summary, "matrix")
 }
@@ -626,13 +584,7 @@ func newFixedPromServer(t *testing.T, expectedPath string, statusCode int, body 
 func TestQuery_ErrServer(t *testing.T) {
 	// HTTP 500 → the client wraps it as ErrServer.
 	api := newFixedPromServer(t, "/api/v1/query", http.StatusInternalServerError, []byte("internal error"))
-	tool := prometheustools.QueryTool{}
-	raw, _ := json.Marshal(map[string]any{"query": "up"})
-	args, env := tool.Validate(json.RawMessage(raw))
-	require.Nil(t, env)
-
-	result, err := tool.Execute(context.Background(), args, depsWithPrometheus(t, api))
-	require.NoError(t, err)
+	result := runTool(t, prometheustools.QueryTool{}, map[string]any{"query": "up"}, depsWithPrometheus(t, api))
 	assert.Equal(t, tools.OutcomeError, result.Outcome)
 	assert.True(t, result.Retryable)
 	assert.Contains(t, result.Summary, "server error")
@@ -724,13 +676,7 @@ func TestListMetrics_LimitAboveCap(t *testing.T) {
 	_, api := newPromServer(t, map[string][]byte{
 		"/api/v1/metadata": successJSON(map[string]any{}),
 	})
-	tool := prometheustools.ListMetricsTool{}
-	raw, _ := json.Marshal(map[string]any{"limit": 9999})
-	args, env := tool.Validate(json.RawMessage(raw))
-	require.Nil(t, env)
-
-	result, err := tool.Execute(context.Background(), args, depsWithPrometheus(t, api))
-	require.NoError(t, err)
+	result := runTool(t, prometheustools.ListMetricsTool{}, map[string]any{"limit": 9999}, depsWithPrometheus(t, api))
 	assert.Equal(t, tools.OutcomeOK, result.Outcome)
 }
 
@@ -795,35 +741,6 @@ func TestQueryRange_InvalidStepDuration(t *testing.T) {
 	assert.Contains(t, env.Summary, "step")
 }
 
-func TestListRules_RecordingTypeFilter(t *testing.T) {
-	// Exercises the "recording" branch in Validate + Execute.
-	_, api := newPromServer(t, map[string][]byte{
-		"/api/v1/rules": successJSON(map[string]any{
-			"groups": []map[string]any{
-				{
-					"name":     "g",
-					"interval": 60,
-					"rules": []map[string]any{
-						{"type": "alerting", "name": "Alert1", "query": "up == 0", "duration": 60, "labels": map[string]string{}, "annotations": map[string]string{}, "alerts": []any{}, "health": "ok", "evaluationTime": 0.001, "lastEvaluation": "2026-05-22T10:00:00Z", "state": "inactive"},
-						{"type": "recording", "name": "rec1", "query": "rate(x[5m])", "labels": map[string]string{}, "health": "ok", "evaluationTime": 0.001, "lastEvaluation": "2026-05-22T10:00:00Z"},
-					},
-				},
-			},
-		}),
-	})
-
-	tool := prometheustools.ListRulesTool{}
-	raw, _ := json.Marshal(map[string]any{"type": "recording"})
-	args, env := tool.Validate(json.RawMessage(raw))
-	require.Nil(t, env)
-
-	result, err := tool.Execute(context.Background(), args, depsWithPrometheus(t, api))
-	require.NoError(t, err)
-	assert.Contains(t, result.Summary, "1 rule(s)")
-	assert.NotContains(t, string(result.Data), "Alert1")
-	assert.Contains(t, string(result.Data), "rec1")
-}
-
 func TestListRules_InvalidType(t *testing.T) {
 	tool := prometheustools.ListRulesTool{}
 	raw, _ := json.Marshal(map[string]any{"type": "invalid"})
@@ -846,13 +763,7 @@ func TestListAlerts_ZeroActiveAt(t *testing.T) {
 		}),
 	})
 
-	tool := prometheustools.ListAlertsTool{}
-	raw, _ := json.Marshal(map[string]any{})
-	args, env := tool.Validate(json.RawMessage(raw))
-	require.Nil(t, env)
-
-	result, err := tool.Execute(context.Background(), args, depsWithPrometheus(t, api))
-	require.NoError(t, err)
+	result := runTool(t, prometheustools.ListAlertsTool{}, map[string]any{}, depsWithPrometheus(t, api))
 	assert.Equal(t, tools.OutcomeOK, result.Outcome)
 	assert.Contains(t, string(result.Data), "NoTime")
 }
@@ -868,13 +779,7 @@ func TestQuery_ScalarResult(t *testing.T) {
 		}),
 	})
 
-	tool := prometheustools.QueryTool{}
-	raw, _ := json.Marshal(map[string]any{"query": "scalar(up)"})
-	args, env := tool.Validate(json.RawMessage(raw))
-	require.Nil(t, env)
-
-	result, err := tool.Execute(context.Background(), args, depsWithPrometheus(t, api))
-	require.NoError(t, err)
+	result := runTool(t, prometheustools.QueryTool{}, map[string]any{"query": "scalar(up)"}, depsWithPrometheus(t, api))
 	assert.Equal(t, tools.OutcomeOK, result.Outcome)
 	assert.Contains(t, result.Summary, "scalar")
 	assert.Contains(t, string(result.Data), "42")
@@ -888,13 +793,7 @@ func TestQuery_StringResult(t *testing.T) {
 		},
 	}
 
-	tool := prometheustools.QueryTool{}
-	raw, _ := json.Marshal(map[string]any{"query": "some_string_query"})
-	args, env := tool.Validate(json.RawMessage(raw))
-	require.Nil(t, env)
-
-	result, err := tool.Execute(context.Background(), args, depsWithPrometheus(t, api))
-	require.NoError(t, err)
+	result := runTool(t, prometheustools.QueryTool{}, map[string]any{"query": "some_string_query"}, depsWithPrometheus(t, api))
 	assert.Equal(t, tools.OutcomeOK, result.Outcome)
 	assert.Contains(t, string(result.Data), "hello world")
 }
@@ -913,12 +812,7 @@ func TestQuery_VectorWithInternalLabels(t *testing.T) {
 		}),
 	})
 
-	tool := prometheustools.QueryTool{}
-	raw, _ := json.Marshal(map[string]any{"query": "up"})
-	args, _ := tool.Validate(json.RawMessage(raw))
-
-	result, err := tool.Execute(context.Background(), args, depsWithPrometheus(t, api))
-	require.NoError(t, err)
+	result := runTool(t, prometheustools.QueryTool{}, map[string]any{"query": "up"}, depsWithPrometheus(t, api))
 	assert.Equal(t, tools.OutcomeOK, result.Outcome)
 	// The metric map in the result should be null (all internal labels stripped)
 	assert.NotContains(t, string(result.Data), "__name__")
@@ -1006,76 +900,49 @@ func (m *mockPrometheusAPI) Rules(ctx context.Context) (prometheusv1.RulesResult
 	return m.API.Rules(ctx)
 }
 
-func TestQuery_ContextDeadlineExceeded(t *testing.T) {
-	api := &mockPrometheusAPI{
-		queryErr: context.DeadlineExceeded,
+func TestQuery_ContextErrors(t *testing.T) {
+	tests := []struct {
+		name        string
+		err         error
+		wantSummary string
+	}{
+		{"deadline exceeded", context.DeadlineExceeded, "timed out"},
+		{"canceled", context.Canceled, "canceled"},
 	}
-	tool := prometheustools.QueryTool{}
-	raw, _ := json.Marshal(map[string]any{"query": "up"})
-	args, env := tool.Validate(json.RawMessage(raw))
-	require.Nil(t, env)
-
-	result, err := tool.Execute(context.Background(), args, depsWithPrometheus(t, api))
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, result.Outcome)
-	assert.True(t, result.Retryable)
-	assert.Contains(t, result.Summary, "timed out")
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			api := &mockPrometheusAPI{queryErr: tc.err}
+			result := runTool(t, prometheustools.QueryTool{}, map[string]any{"query": "up"}, depsWithPrometheus(t, api))
+			assert.Equal(t, tools.OutcomeError, result.Outcome)
+			assert.True(t, result.Retryable)
+			assert.Contains(t, result.Summary, tc.wantSummary)
+		})
+	}
 }
 
-func TestQuery_ContextCanceled(t *testing.T) {
-	api := &mockPrometheusAPI{
-		queryErr: context.Canceled,
-	}
-	tool := prometheustools.QueryTool{}
-	raw, _ := json.Marshal(map[string]any{"query": "up"})
-	args, env := tool.Validate(json.RawMessage(raw))
-	require.Nil(t, env)
-
-	result, err := tool.Execute(context.Background(), args, depsWithPrometheus(t, api))
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, result.Outcome)
-	assert.True(t, result.Retryable)
-	assert.Contains(t, result.Summary, "canceled")
-}
-
-func TestQueryRange_ContextDeadlineExceeded(t *testing.T) {
-	api := &mockPrometheusAPI{
-		queryRangeErr: context.DeadlineExceeded,
-	}
-	tool := prometheustools.QueryRangeTool{}
-	raw, _ := json.Marshal(map[string]any{
+func TestQueryRange_ContextErrors(t *testing.T) {
+	rangeArgs := map[string]any{
 		"query": "up",
 		"start": "2026-05-22T10:00:00Z",
 		"end":   "2026-05-22T10:05:00Z",
-	})
-	args, env := tool.Validate(json.RawMessage(raw))
-	require.Nil(t, env)
-
-	result, err := tool.Execute(context.Background(), args, depsWithPrometheus(t, api))
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, result.Outcome)
-	assert.True(t, result.Retryable)
-	assert.Contains(t, result.Summary, "timed out")
-}
-
-func TestQueryRange_ContextCanceled(t *testing.T) {
-	api := &mockPrometheusAPI{
-		queryRangeErr: context.Canceled,
 	}
-	tool := prometheustools.QueryRangeTool{}
-	raw, _ := json.Marshal(map[string]any{
-		"query": "up",
-		"start": "2026-05-22T10:00:00Z",
-		"end":   "2026-05-22T10:05:00Z",
-	})
-	args, env := tool.Validate(json.RawMessage(raw))
-	require.Nil(t, env)
-
-	result, err := tool.Execute(context.Background(), args, depsWithPrometheus(t, api))
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, result.Outcome)
-	assert.True(t, result.Retryable)
-	assert.Contains(t, result.Summary, "canceled")
+	tests := []struct {
+		name        string
+		err         error
+		wantSummary string
+	}{
+		{"deadline exceeded", context.DeadlineExceeded, "timed out"},
+		{"canceled", context.Canceled, "canceled"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			api := &mockPrometheusAPI{queryRangeErr: tc.err}
+			result := runTool(t, prometheustools.QueryRangeTool{}, rangeArgs, depsWithPrometheus(t, api))
+			assert.Equal(t, tools.OutcomeError, result.Outcome)
+			assert.True(t, result.Retryable)
+			assert.Contains(t, result.Summary, tc.wantSummary)
+		})
+	}
 }
 
 func TestGetLabelNames_InvalidMetric(t *testing.T) {
