@@ -90,8 +90,8 @@ func (ListMetricsTool) Execute(ctx context.Context, args any, deps tools.Deps) (
 			rows = append(rows, metricRow{
 				Name: name,
 				Type: string(e.Type),
-				Help: e.Help,
-				Unit: e.Unit,
+				Help: tools.ScrubRedact(e.Help),
+				Unit: tools.ScrubRedact(e.Unit),
 			})
 		}
 

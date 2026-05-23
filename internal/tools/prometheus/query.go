@@ -307,7 +307,10 @@ func formatValue(val prometheusmodel.Value) any {
 }
 
 // labelSetToMap converts a model.Metric (or any map[LabelName]LabelValue) to a
-// plain string map, excluding internal __ labels.
+// plain string map, excluding internal __ labels. Both keys and values are
+// passed through scrubLabelValue so that externally-supplied label data is
+// redacted before it reaches the model (e.g. a label key "token" causes its
+// value to be fully replaced with "[REDACTED]").
 func labelSetToMap(ls prometheusmodel.Metric) map[string]string {
 	if len(ls) == 0 {
 		return nil
@@ -315,7 +318,7 @@ func labelSetToMap(ls prometheusmodel.Metric) map[string]string {
 	m := make(map[string]string, len(ls))
 	for k, v := range ls {
 		if !strings.HasPrefix(string(k), "__") {
-			m[string(k)] = string(v)
+			m[tools.ScrubRedact(string(k))] = scrubLabelValue(string(k), string(v))
 		}
 	}
 	if len(m) == 0 {

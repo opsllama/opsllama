@@ -94,51 +94,53 @@ func mapPrometheusError(parentCtx context.Context, err error) (tools.Envelope, e
 		switch pErr.Type {
 		case prometheusv1.ErrBadData:
 			// Bad PromQL or bad input — tell the model what's wrong so it can retry.
-			detail := pErr.Detail
+			// Scrub before returning: the detail can echo the submitted query which may
+			// contain secret-like label matchers (e.g. {token="secret123"}).
+			detail := tools.ScrubRedact(pErr.Detail)
 			if detail == "" {
-				detail = pErr.Msg
+				detail = tools.ScrubRedact(pErr.Msg)
 			}
 			return tools.Envelope{
 				Outcome:   tools.OutcomeError,
 				Summary:   "invalid query or bad input: " + detail,
-				Error:     pErr.Error(),
+				Error:     tools.ScrubRedact(pErr.Error()),
 				Retryable: true,
 			}, nil
 		case prometheusv1.ErrTimeout:
 			return tools.Envelope{
 				Outcome:   tools.OutcomeError,
 				Summary:   "Prometheus query timed out",
-				Error:     pErr.Error(),
+				Error:     tools.ScrubRedact(pErr.Error()),
 				Retryable: true,
 			}, nil
 		case prometheusv1.ErrServer:
 			return tools.Envelope{
 				Outcome:   tools.OutcomeError,
 				Summary:   "Prometheus server error",
-				Error:     pErr.Error(),
+				Error:     tools.ScrubRedact(pErr.Error()),
 				Retryable: true,
 			}, nil
 		case prometheusv1.ErrClient:
-			// 4xx — check for auth errors.
+			// 4xx — check for auth errors on the raw message before scrubbing.
 			if strings.Contains(pErr.Msg, "401") || strings.Contains(pErr.Msg, "403") {
 				return tools.Envelope{
 					Outcome:   tools.OutcomeBlocked,
 					Summary:   "access denied",
-					Error:     pErr.Error(),
+					Error:     tools.ScrubRedact(pErr.Error()),
 					Retryable: false,
 				}, nil
 			}
 			return tools.Envelope{
 				Outcome:   tools.OutcomeError,
-				Summary:   "Prometheus client error: " + pErr.Msg,
-				Error:     pErr.Error(),
+				Summary:   "Prometheus client error: " + tools.ScrubRedact(pErr.Msg),
+				Error:     tools.ScrubRedact(pErr.Error()),
 				Retryable: false,
 			}, nil
 		default:
 			return tools.Envelope{
 				Outcome:   tools.OutcomeError,
 				Summary:   "Prometheus error",
-				Error:     pErr.Error(),
+				Error:     tools.ScrubRedact(pErr.Error()),
 				Retryable: false,
 			}, nil
 		}
@@ -146,7 +148,7 @@ func mapPrometheusError(parentCtx context.Context, err error) (tools.Envelope, e
 	return tools.Envelope{
 		Outcome:   tools.OutcomeError,
 		Summary:   "Prometheus error",
-		Error:     err.Error(),
+		Error:     tools.ScrubRedact(err.Error()),
 		Retryable: false,
 	}, nil
 }
