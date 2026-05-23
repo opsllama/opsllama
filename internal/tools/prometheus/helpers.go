@@ -221,11 +221,9 @@ func parseRFC3339(field, s string) (time.Time, *tools.Envelope) {
 }
 
 // parseDuration parses a Go duration string (e.g. "30s", "1m"), returning an
-// error Envelope on failure.
+// error Envelope on failure. Callers are responsible for not passing an empty
+// string (all call sites guard with `if s != ""`).
 func parseDuration(field, s string) (time.Duration, *tools.Envelope) {
-	if s == "" {
-		return 0, nil
-	}
 	d, err := time.ParseDuration(s)
 	if err != nil {
 		return 0, &tools.Envelope{

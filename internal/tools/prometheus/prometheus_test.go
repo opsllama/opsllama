@@ -17,6 +17,7 @@ package prometheus_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -867,6 +868,7 @@ type mockPrometheusAPI struct {
 	queryRangeErr error
 	alertsErr     error
 	rulesErr      error
+	rulesResult   *prometheusv1.RulesResult // inject a custom result to cover mapRuleToRow branches
 }
 
 func (m *mockPrometheusAPI) Query(ctx context.Context, query string, ts time.Time, opts ...prometheusv1.Option) (model.Value, prometheusv1.Warnings, error) {
@@ -896,6 +898,9 @@ func (m *mockPrometheusAPI) Alerts(ctx context.Context) (prometheusv1.AlertsResu
 func (m *mockPrometheusAPI) Rules(ctx context.Context) (prometheusv1.RulesResult, error) {
 	if m.rulesErr != nil {
 		return prometheusv1.RulesResult{}, m.rulesErr
+	}
+	if m.rulesResult != nil {
+		return *m.rulesResult, nil
 	}
 	return m.API.Rules(ctx)
 }
@@ -1194,4 +1199,375 @@ func TestListRules_ScrubAndRedact(t *testing.T) {
 	assert.Equal(t, tools.OutcomeOK, result.Outcome)
 	assert.Contains(t, string(result.Data), "my-group-with-token-1234")
 	assert.Contains(t, string(result.Data), "token=[REDACTED]")
+}
+
+// ─── successJSONWithWarnings — response helper including a warnings field ─────
+
+// successJSONWithWarnings wraps data and warnings in a Prometheus success envelope.
+func successJSONWithWarnings(data any, warnings []string) []byte {
+	raw, _ := json.Marshal(data)
+	resp := struct {
+		Status   string          `json:"status"`
+		Data     json.RawMessage `json:"data,omitempty"`
+		Warnings []string        `json:"warnings,omitempty"`
+	}{Status: "success", Data: json.RawMessage(raw), Warnings: warnings}
+	b, _ := json.Marshal(resp)
+	return b
+}
+
+// ─── unmarshalArgs error branches (Validate invalid JSON) ────────────────────
+
+func TestListMetrics_ValidateInvalidJSON(t *testing.T) {
+	// Covers discovery.go: unmarshalArgs error branch in ListMetrics.Validate.
+	tool := prometheustools.ListMetricsTool{}
+	_, env := tool.Validate(json.RawMessage(`{not valid json`))
+	require.NotNil(t, env)
+	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+}
+
+func TestGetLabelNames_ValidateInvalidJSON(t *testing.T) {
+	// Covers discovery.go: unmarshalArgs error branch in GetLabelNames.Validate.
+	tool := prometheustools.GetLabelNamesTool{}
+	_, env := tool.Validate(json.RawMessage(`{not valid json`))
+	require.NotNil(t, env)
+	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+}
+
+func TestGetLabelValues_ValidateInvalidJSON(t *testing.T) {
+	// Covers discovery.go: unmarshalArgs error branch in GetLabelValues.Validate.
+	tool := prometheustools.GetLabelValuesTool{}
+	_, env := tool.Validate(json.RawMessage(`{not valid json`))
+	require.NotNil(t, env)
+	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+}
+
+func TestListRules_ValidateInvalidJSON(t *testing.T) {
+	// Covers alerts.go: unmarshalArgs error branch in ListRules.Validate.
+	tool := prometheustools.ListRulesTool{}
+	_, env := tool.Validate(json.RawMessage(`{not valid json`))
+	require.NotNil(t, env)
+	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+}
+
+func TestQuery_ValidateInvalidJSON(t *testing.T) {
+	// Covers query.go: unmarshalArgs error branch in QueryTool.Validate.
+	tool := prometheustools.QueryTool{}
+	_, env := tool.Validate(json.RawMessage(`{not valid json`))
+	require.NotNil(t, env)
+	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+}
+
+func TestQuery_TimeoutParseError(t *testing.T) {
+	// Covers query.go: parseDuration error in QueryTool.Validate.
+	tool := prometheustools.QueryTool{}
+	raw, _ := json.Marshal(map[string]any{"query": "up", "timeout": "not-a-duration"})
+	_, env := tool.Validate(json.RawMessage(raw))
+	require.NotNil(t, env)
+	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	assert.Contains(t, env.Summary, "timeout")
+}
+
+func TestQueryRange_ValidateInvalidJSON(t *testing.T) {
+	// Covers query.go: unmarshalArgs error branch in QueryRange.Validate.
+	tool := prometheustools.QueryRangeTool{}
+	_, env := tool.Validate(json.RawMessage(`{not valid json`))
+	require.NotNil(t, env)
+	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+}
+
+func TestQueryRange_EmptyQuery(t *testing.T) {
+	// Covers query.go: validateQueryString error branch in QueryRange.Validate.
+	now := time.Now().UTC()
+	tool := prometheustools.QueryRangeTool{}
+	raw, _ := json.Marshal(map[string]any{
+		"query": "",
+		"start": now.Add(-5 * time.Minute).Format(time.RFC3339),
+		"end":   now.Format(time.RFC3339),
+	})
+	_, env := tool.Validate(json.RawMessage(raw))
+	require.NotNil(t, env)
+	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+}
+
+// ─── Execute error paths ──────────────────────────────────────────────────────
+
+func TestListMetrics_ServerError(t *testing.T) {
+	// Covers discovery.go: error path in ListMetrics.Execute (mapPrometheusError).
+	_, api := newPromServer(t, map[string][]byte{
+		"/api/v1/metadata": errorJSON("bad_data", "unexpected metadata error"),
+	})
+	tool := prometheustools.ListMetricsTool{}
+	raw, _ := json.Marshal(map[string]any{})
+	args, env := tool.Validate(json.RawMessage(raw))
+	require.Nil(t, env)
+	result, err := tool.Execute(context.Background(), args, depsWithPrometheus(t, api))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, result.Outcome)
+}
+
+func TestGetLabelNames_ServerError(t *testing.T) {
+	// Covers discovery.go: error path in GetLabelNames.Execute (mapPrometheusError).
+	_, api := newPromServer(t, map[string][]byte{
+		"/api/v1/labels": errorJSON("bad_data", "label names error"),
+	})
+	tool := prometheustools.GetLabelNamesTool{}
+	raw, _ := json.Marshal(map[string]any{})
+	args, env := tool.Validate(json.RawMessage(raw))
+	require.Nil(t, env)
+	result, err := tool.Execute(context.Background(), args, depsWithPrometheus(t, api))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, result.Outcome)
+}
+
+func TestGetLabelValues_ServerError(t *testing.T) {
+	// Covers discovery.go: error path in GetLabelValues.Execute (mapPrometheusError).
+	_, api := newPromServer(t, map[string][]byte{
+		"/api/v1/label/namespace/values": errorJSON("bad_data", "label values error"),
+	})
+	tool := prometheustools.GetLabelValuesTool{}
+	raw, _ := json.Marshal(map[string]any{"label": "namespace"})
+	args, env := tool.Validate(json.RawMessage(raw))
+	require.Nil(t, env)
+	result, err := tool.Execute(context.Background(), args, depsWithPrometheus(t, api))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, result.Outcome)
+}
+
+// ─── truncation coverage ──────────────────────────────────────────────────────
+
+// TestListMetrics_EmptyEntries covers the len(entries)==0 branch in ListMetrics.Execute
+// where a metric exists in metadata but has no type/help entries.
+func TestListMetrics_EmptyEntries(t *testing.T) {
+	_, api := newPromServer(t, map[string][]byte{
+		"/api/v1/metadata": successJSON(map[string]any{
+			"bare_metric": []map[string]string{}, // present but no entries
+		}),
+	})
+	result := runTool(t, prometheustools.ListMetricsTool{}, map[string]any{}, depsWithPrometheus(t, api))
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	assert.Contains(t, string(result.Data), "bare_metric")
+}
+
+// TestListMetrics_TruncatedByLimit covers the limit-based truncation path in
+// ListMetrics.Execute and the helpers.go clampLimit "return limit" branch
+// (limit=2 is positive and within the 500 cap).
+func TestListMetrics_TruncatedByLimit(t *testing.T) {
+	_, api := newPromServer(t, map[string][]byte{
+		"/api/v1/metadata": successJSON(map[string]any{
+			"metric_a": []map[string]string{{"type": "counter", "help": "A", "unit": ""}},
+			"metric_b": []map[string]string{{"type": "counter", "help": "B", "unit": ""}},
+			"metric_c": []map[string]string{{"type": "counter", "help": "C", "unit": ""}},
+		}),
+	})
+	result := runTool(t, prometheustools.ListMetricsTool{}, map[string]any{"limit": 2}, depsWithPrometheus(t, api))
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	assert.True(t, result.Truncated)
+	assert.Contains(t, result.Summary, "limited to 2")
+}
+
+func TestGetLabelNames_Truncated(t *testing.T) {
+	// Covers discovery.go: truncated path in GetLabelNames.Execute.
+	_, api := newPromServer(t, map[string][]byte{
+		"/api/v1/labels": successJSON([]string{"job", "namespace", "pod"}),
+	})
+	tool := prometheustools.GetLabelNamesTool{}
+	raw, _ := json.Marshal(map[string]any{})
+	args, env := tool.Validate(json.RawMessage(raw))
+	require.Nil(t, env)
+	deps := depsWithPrometheus(t, api)
+	deps.Limits.MaxToolBytes = 10 // tiny → TruncateForModel truncates
+	result, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	assert.True(t, result.Truncated)
+	assert.Contains(t, result.Summary, "output truncated")
+}
+
+// TestGetLabelValues_TruncatedByLimit covers the limit-based truncation path in
+// GetLabelValues.Execute (also hits clampLimit "return limit" branch for limit=2).
+func TestGetLabelValues_TruncatedByLimit(t *testing.T) {
+	_, api := newPromServer(t, map[string][]byte{
+		"/api/v1/label/namespace/values": successJSON([]string{"default", "kube-system", "monitoring"}),
+	})
+	result := runTool(t, prometheustools.GetLabelValuesTool{}, map[string]any{"label": "namespace", "limit": 2}, depsWithPrometheus(t, api))
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	assert.True(t, result.Truncated)
+	assert.Contains(t, result.Summary, "output truncated")
+}
+
+func TestListRules_Truncated(t *testing.T) {
+	// Covers alerts.go: truncated path in ListRules.Execute.
+	api := rulesFixtureAPI(t)
+	tool := prometheustools.ListRulesTool{}
+	raw, _ := json.Marshal(map[string]any{})
+	args, env := tool.Validate(json.RawMessage(raw))
+	require.Nil(t, env)
+	deps := depsWithPrometheus(t, api)
+	deps.Limits.MaxToolBytes = 10 // tiny → TruncateForModel truncates
+	result, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	assert.True(t, result.Truncated)
+	assert.Contains(t, result.Summary, "output truncated")
+}
+
+func TestQuery_TruncatedResult(t *testing.T) {
+	// Covers query.go: truncated path in buildQueryEnvelope.
+	_, api := newPromServer(t, map[string][]byte{
+		"/api/v1/query": successJSON(map[string]any{
+			"resultType": "vector",
+			"result": []map[string]any{
+				{"metric": map[string]string{"job": "api"}, "value": []any{1716372000, "1"}},
+			},
+		}),
+	})
+	tool := prometheustools.QueryTool{}
+	raw, _ := json.Marshal(map[string]any{"query": "up"})
+	args, _ := tool.Validate(json.RawMessage(raw))
+	deps := depsWithPrometheus(t, api)
+	deps.Limits.MaxToolBytes = 5 // tiny → forces truncation
+	result, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	assert.True(t, result.Truncated)
+	assert.Contains(t, result.Summary, "output truncated")
+}
+
+// ─── warnings coverage ────────────────────────────────────────────────────────
+
+func TestGetLabelNames_Warnings(t *testing.T) {
+	// Covers discovery.go: warnings path in GetLabelNames.Execute.
+	_, api := newPromServer(t, map[string][]byte{
+		"/api/v1/labels": successJSONWithWarnings([]string{"namespace", "pod"}, []string{"partial results"}),
+	})
+	result := runTool(t, prometheustools.GetLabelNamesTool{}, map[string]any{}, depsWithPrometheus(t, api))
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	assert.Contains(t, result.Summary, "warnings")
+}
+
+func TestGetLabelValues_Warnings(t *testing.T) {
+	// Covers discovery.go: warnings path in GetLabelValues.Execute.
+	_, api := newPromServer(t, map[string][]byte{
+		"/api/v1/label/namespace/values": successJSONWithWarnings([]string{"default"}, []string{"slow query"}),
+	})
+	result := runTool(t, prometheustools.GetLabelValuesTool{}, map[string]any{"label": "namespace"}, depsWithPrometheus(t, api))
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	assert.Contains(t, result.Summary, "warnings")
+}
+
+func TestQuery_WithWarnings(t *testing.T) {
+	// Covers query.go: warnings path in buildQueryEnvelope.
+	_, api := newPromServer(t, map[string][]byte{
+		"/api/v1/query": successJSONWithWarnings(map[string]any{
+			"resultType": "vector",
+			"result":     []any{},
+		}, []string{"query was truncated at limit"}),
+	})
+	result := runTool(t, prometheustools.QueryTool{}, map[string]any{"query": "up"}, depsWithPrometheus(t, api))
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	assert.Contains(t, result.Summary, "warnings")
+}
+
+// ─── scoping / metric-filter coverage ────────────────────────────────────────
+
+// TestGetLabelValues_WithMetric covers the metric match filter branch and the
+// "scope with metric" summary branch in GetLabelValues.Execute.
+func TestGetLabelValues_WithMetric(t *testing.T) {
+	_, api := newPromServer(t, map[string][]byte{
+		"/api/v1/label/namespace/values": successJSON([]string{"default", "production"}),
+	})
+	result := runTool(t, prometheustools.GetLabelValuesTool{}, map[string]any{
+		"label":  "namespace",
+		"metric": "http_requests_total",
+	}, depsWithPrometheus(t, api))
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	assert.Contains(t, result.Summary, `metric "http_requests_total"`)
+}
+
+// TestListRules_NameFilterNoMatch covers the nameFilter-not-matching branch in
+// mapRuleToRow (alerts.go): a rule exists but its name doesn't contain the filter.
+func TestListRules_NameFilterNoMatch(t *testing.T) {
+	api := rulesFixtureAPI(t) // has Alert1 and rec1
+	result := runTool(t, prometheustools.ListRulesTool{}, map[string]any{"name_filter": "xyz_no_match"}, depsWithPrometheus(t, api))
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	assert.Contains(t, result.Summary, "0 rule(s)")
+}
+
+// TestListRules_UnknownRuleType covers the default branch of the type switch in
+// mapRuleToRow (alerts.go): injects a rule value that is neither AlertingRule nor
+// RecordingRule, which is not reachable through the real Prometheus API but ensures
+// the defensive branch is exercised.
+func TestListRules_UnknownRuleType(t *testing.T) {
+	api := &mockPrometheusAPI{
+		rulesResult: &prometheusv1.RulesResult{
+			Groups: []prometheusv1.RuleGroup{
+				{Name: "g", Rules: []interface{}{"not-a-rule-struct"}},
+			},
+		},
+	}
+	result := runTool(t, prometheustools.ListRulesTool{}, map[string]any{}, depsWithPrometheus(t, api))
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	assert.Contains(t, result.Summary, "0 rule(s)")
+}
+
+// ─── query Execute edge cases ─────────────────────────────────────────────────
+
+// TestQuery_WithCustomTimeout covers the custom-timeout branch in QueryTool.Execute.
+func TestQuery_WithCustomTimeout(t *testing.T) {
+	_, api := newPromServer(t, map[string][]byte{
+		"/api/v1/query": successJSON(map[string]any{
+			"resultType": "vector",
+			"result":     []any{},
+		}),
+	})
+	result := runTool(t, prometheustools.QueryTool{}, map[string]any{"query": "up", "timeout": "5s"}, depsWithPrometheus(t, api))
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+}
+
+// TestQuery_ParentContextCanceled covers helpers.go 74-76: when the parent context
+// is already done, mapPrometheusError propagates it as a Go error (not wrapped in an
+// Envelope) so the agent loop can handle the cancellation.
+func TestQuery_ParentContextCanceled(t *testing.T) {
+	api := &mockPrometheusAPI{queryErr: context.DeadlineExceeded}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // cancel before Execute is called
+
+	tool := prometheustools.QueryTool{}
+	raw, _ := json.Marshal(map[string]any{"query": "up"})
+	args, _ := tool.Validate(json.RawMessage(raw))
+
+	_, err := tool.Execute(ctx, args, depsWithPrometheus(t, api))
+	require.Error(t, err, "canceled parent ctx must propagate as a Go error, not an Envelope")
+	assert.True(t, errors.Is(err, context.Canceled))
+}
+
+// TestQuery_EmptyMetricLabelSet covers query.go 306-308: labelSetToMap returns nil
+// when the sample's metric map is completely empty (no labels at all).
+func TestQuery_EmptyMetricLabelSet(t *testing.T) {
+	_, api := newPromServer(t, map[string][]byte{
+		"/api/v1/query": successJSON(map[string]any{
+			"resultType": "vector",
+			"result": []map[string]any{
+				{"metric": map[string]string{}, "value": []any{1716372000, "1"}},
+			},
+		}),
+	})
+	result := runTool(t, prometheustools.QueryTool{}, map[string]any{"query": "up"}, depsWithPrometheus(t, api))
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+}
+
+// unknownModelValue implements model.Value to exercise the default branch of
+// formatValue in query.go — this type is not returned by the real Prometheus API.
+type unknownModelValue struct{}
+
+func (unknownModelValue) Type() model.ValueType { return model.ValNone }
+func (unknownModelValue) String() string        { return "" }
+
+// TestQuery_UnknownResultType covers the default branch in formatValue (query.go)
+// by injecting a model.Value whose concrete type is not one of the four known types.
+func TestQuery_UnknownResultType(t *testing.T) {
+	api := &mockPrometheusAPI{queryVal: unknownModelValue{}}
+	result := runTool(t, prometheustools.QueryTool{}, map[string]any{"query": "up"}, depsWithPrometheus(t, api))
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
 }
