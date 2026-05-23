@@ -605,7 +605,7 @@ func TestMapHelmError(t *testing.T) {
 	k8sErr := k8serrors.NewNotFound(schema.GroupResource{Resource: "secrets"}, "helm-secrets")
 	env = helmtools.MapHelmError(k8sErr, "my-ns", "")
 	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
-	assert.Equal(t, "release my-ns: secrets \"helm-secrets\" not found", env.Summary)
+	assert.Equal(t, "helm releases in namespace \"my-ns\": secrets \"helm-secrets\" not found", env.Summary)
 
 	env = helmtools.MapHelmError(k8sErr, "my-ns", "my-rel")
 	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
@@ -614,7 +614,7 @@ func TestMapHelmError(t *testing.T) {
 
 func TestScrubValues(t *testing.T) {
 	t.Run("NilValues", func(t *testing.T) {
-		assert.Nil(t, helmtools.ScrubValues(nil))
+		assert.Nil(t, helmtools.ScrubValues(nil, false))
 	})
 
 	t.Run("ComprehensiveScrub", func(t *testing.T) {
@@ -640,9 +640,15 @@ func TestScrubValues(t *testing.T) {
 				"pass2",
 				999, // default value in sensitive slice
 			},
+			"password_object": map[string]interface{}{
+				"value": "rawsecret",
+				"nested_list": []interface{}{
+					"nestedsecret",
+				},
+			},
 		}
 
-		res := helmtools.ScrubValues(input)
+		res := helmtools.ScrubValues(input, false)
 		require.NotNil(t, res)
 
 		// Assertions
@@ -667,5 +673,11 @@ func TestScrubValues(t *testing.T) {
 		assert.Equal(t, "[REDACTED]", passList[0])
 		assert.Equal(t, "[REDACTED]", passList[1])
 		assert.Equal(t, 999, passList[2])
+
+		passObj := res["password_object"].(map[string]interface{})
+		assert.Equal(t, "[REDACTED]", passObj["value"])
+
+		nestedSecrets := passObj["nested_list"].([]interface{})
+		assert.Equal(t, "[REDACTED]", nestedSecrets[0])
 	})
 }

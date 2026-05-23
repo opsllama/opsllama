@@ -67,7 +67,7 @@ func (ListReleasesTool) Schema() json.RawMessage {
 		"type":"object",
 		"additionalProperties":false,
 		"properties":{
-			"namespace":{"type":"string","minLength":1,"maxLength":63,"pattern":"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"}
+			"namespace":{"type":"string","maxLength":63,"pattern":"^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$"}
 		},
 		"required":[]
 	}`)
@@ -274,7 +274,7 @@ func (GetValuesTool) Execute(_ context.Context, args any, deps tools.Deps) (tool
 	if values == nil {
 		values = make(map[string]interface{})
 	}
-	scrubbed := scrubValues(values)
+	scrubbed := scrubValues(values, false)
 
 	data, truncated := tools.TruncateForModel(scrubbed, deps.Limits.MaxToolBytes)
 	sum := fmt.Sprintf("User-supplied values for release %s/%s revision %d", a.Namespace, a.Release, rel.Version)
@@ -483,13 +483,14 @@ func isSensitiveKey(k string) bool {
 		strings.Contains(kl, "private_key")
 }
 
-func scrubValues(val map[string]interface{}) map[string]interface{} {
+func scrubValues(val map[string]interface{}, parentSensitive bool) map[string]interface{} {
 	if val == nil {
 		return nil
 	}
 	res := make(map[string]interface{})
 	for k, v := range val {
-		if isSensitiveKey(k) {
+		sensitive := parentSensitive || isSensitiveKey(k)
+		if sensitive {
 			if _, ok := v.(string); ok {
 				res[k] = "[REDACTED]"
 				continue
@@ -499,9 +500,9 @@ func scrubValues(val map[string]interface{}) map[string]interface{} {
 		case string:
 			res[k] = tools.ScrubRedact(tv)
 		case map[string]interface{}:
-			res[k] = scrubValues(tv)
+			res[k] = scrubValues(tv, sensitive)
 		case []interface{}:
-			res[k] = scrubSlice(tv, isSensitiveKey(k))
+			res[k] = scrubSlice(tv, sensitive)
 		default:
 			res[k] = v
 		}
@@ -522,7 +523,7 @@ func scrubSlice(slice []interface{}, parentSensitive bool) []interface{} {
 		case string:
 			res[i] = tools.ScrubRedact(tv)
 		case map[string]interface{}:
-			res[i] = scrubValues(tv)
+			res[i] = scrubValues(tv, parentSensitive)
 		case []interface{}:
 			res[i] = scrubSlice(tv, parentSensitive)
 		default:
