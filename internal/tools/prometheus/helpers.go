@@ -241,6 +241,28 @@ const lookbackWindow = time.Hour
 
 var metricNameRegex = regexp.MustCompile(`^[a-zA-Z_:][a-zA-Z0-9_:]*$`)
 
+// sensitiveKeySubstrings lists label-name substrings that signal the associated
+// value should be fully redacted regardless of its format. For example a label
+// whose key is "token" or "db_password" is sensitive even if its raw value does
+// not match a key=value pattern that ScrubRedact normally looks for.
+var sensitiveKeySubstrings = []string{
+	"secret", "password", "passwd", "credential",
+	"token", "apikey", "api_key",
+}
+
+// scrubLabelValue returns a redacted placeholder when labelKey indicates the
+// value is intrinsically sensitive; otherwise it delegates to tools.ScrubRedact
+// for pattern-based detection (e.g. key=value, Bearer tokens, JWTs).
+func scrubLabelValue(labelKey, value string) string {
+	lower := strings.ToLower(labelKey)
+	for _, s := range sensitiveKeySubstrings {
+		if strings.Contains(lower, s) {
+			return "[REDACTED]"
+		}
+	}
+	return tools.ScrubRedact(value)
+}
+
 // validateMetricName checks that a metric name is non-empty, within length
 // limits, and matches the standard Prometheus metric-name regex.
 func validateMetricName(metric string) *tools.Envelope {

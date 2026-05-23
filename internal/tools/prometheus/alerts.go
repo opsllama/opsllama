@@ -141,7 +141,9 @@ func matchesFilter(al prometheusv1.Alert, stateFilter, severityFilter string) bo
 func mapAlertToRow(al prometheusv1.Alert) alertRow {
 	lblMap := make(map[string]string, len(al.Labels))
 	for k, v := range al.Labels {
-		lblMap[tools.ScrubRedact(string(k))] = tools.ScrubRedact(string(v))
+		// Redact by key name first (e.g. "secret", "token"); fall back to
+		// pattern-based ScrubRedact for values whose key is not inherently sensitive.
+		lblMap[tools.ScrubRedact(string(k))] = scrubLabelValue(string(k), string(v))
 	}
 
 	row := alertRow{

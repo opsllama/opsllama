@@ -72,6 +72,12 @@ func (QueryTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 		if env != nil {
 			return nil, env
 		}
+		if d <= 0 {
+			return nil, &tools.Envelope{
+				Outcome: tools.OutcomeInvalidArgs,
+				Summary: "timeout must be positive (e.g. 5s, 30s)",
+			}
+		}
 		if d > maxQueryTimeout {
 			return nil, &tools.Envelope{
 				Outcome: tools.OutcomeInvalidArgs,

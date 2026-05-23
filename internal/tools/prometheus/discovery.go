@@ -276,7 +276,10 @@ func (GetLabelValuesTool) Execute(ctx context.Context, args any, deps tools.Deps
 			if len(s) > 1024 {
 				continue
 			}
-			strVals = append(strVals, tools.ScrubRedact(s))
+			// Redact by label name context first: a label whose key is "token" or
+			// "secret" implies all its values are sensitive, even if the value
+			// itself doesn't match a key=value pattern that ScrubRedact looks for.
+			strVals = append(strVals, scrubLabelValue(a.Label, s))
 		}
 
 		// Apply limit.

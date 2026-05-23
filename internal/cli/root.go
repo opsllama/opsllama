@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"os/signal"
 	"strings"
@@ -266,7 +267,14 @@ func buildToolRegistry(cfg *config.Config, logger *slog.Logger) *tools.Registry 
 		logger.Info("karpenter capability enabled")
 	}
 	if cfg.EnablePrometheus {
-		logger.Info("prometheus capability enabled", "url", tools.ScrubRedact(cfg.PrometheusURL))
+		// Log only the scheme/host to avoid leaking any user:password@ credentials
+		// that may be embedded in the URL; url.Parse+clear User is the safest strip.
+		logURL := cfg.PrometheusURL
+		if u, err := url.Parse(cfg.PrometheusURL); err == nil {
+			u.User = nil
+			logURL = u.String()
+		}
+		logger.Info("prometheus capability enabled", "url", logURL)
 	}
 	return reg
 }

@@ -1166,8 +1166,11 @@ func TestListAlerts_ScrubAndRedact(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeOK, result.Outcome)
 	assert.Contains(t, string(result.Data), "MyAlert")
+	// "secret" key is retained; its value is redacted because the key name signals sensitivity.
 	assert.Contains(t, string(result.Data), "secret")
-	assert.Contains(t, string(result.Data), "my-token-1234")
+	assert.NotContains(t, string(result.Data), "my-token-1234")
+	assert.Contains(t, string(result.Data), "[REDACTED]")
+	// Pattern-based redaction (api_key=value in free text) still applies.
 	assert.Contains(t, string(result.Data), "api_key=[REDACTED]")
 }
 
@@ -1570,4 +1573,67 @@ func TestQuery_UnknownResultType(t *testing.T) {
 	api := &mockPrometheusAPI{queryVal: unknownModelValue{}}
 	result := runTool(t, prometheustools.QueryTool{}, map[string]any{"query": "up"}, depsWithPrometheus(t, api))
 	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+}
+
+// ─── security: key-based label redaction (review thread fixes) ───────────────
+
+// TestListAlerts_SensitiveLabelKeyRedacted verifies that a label whose KEY signals
+// sensitivity (secret/token/password/…) has its VALUE redacted even if the raw
+// value does not match a key=value pattern that ScrubRedact would catch.
+func TestListAlerts_SensitiveLabelKeyRedacted(t *testing.T) {
+	_, api := newPromServer(t, map[string][]byte{
+		"/api/v1/alerts": successJSON(map[string]any{
+			"alerts": []map[string]any{
+				{
+					"labels": map[string]string{
+						"alertname":   "Alert1",
+						"db_password": "hunter2",    // key contains "password"
+						"auth_token":  "eyABC.123",  // key contains "token"
+						"environment": "production", // non-sensitive
+					},
+					"state": "firing",
+				},
+			},
+		}),
+	})
+	result := runTool(t, prometheustools.ListAlertsTool{}, map[string]any{}, depsWithPrometheus(t, api))
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	assert.NotContains(t, string(result.Data), "hunter2")
+	assert.NotContains(t, string(result.Data), "eyABC.123")
+	assert.Contains(t, string(result.Data), "production") // non-sensitive passed through
+}
+
+// TestGetLabelValues_SensitiveLabelRedacted verifies that when the requested label
+// name is itself sensitive (e.g. "token"), all returned values are redacted.
+func TestGetLabelValues_SensitiveLabelRedacted(t *testing.T) {
+	_, api := newPromServer(t, map[string][]byte{
+		"/api/v1/label/token/values": successJSON([]string{"plaintext-secret", "another-secret"}),
+	})
+	result := runTool(t, prometheustools.GetLabelValuesTool{}, map[string]any{"label": "token"}, depsWithPrometheus(t, api))
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	assert.NotContains(t, string(result.Data), "plaintext-secret")
+	assert.NotContains(t, string(result.Data), "another-secret")
+	assert.Contains(t, string(result.Data), "[REDACTED]")
+}
+
+// ─── security: timeout must be positive ─────────────────────────────────────
+
+func TestQuery_ZeroTimeout(t *testing.T) {
+	// timeout="0s" must be rejected — it creates an immediately-expired context.
+	tool := prometheustools.QueryTool{}
+	raw, _ := json.Marshal(map[string]any{"query": "up", "timeout": "0s"})
+	_, env := tool.Validate(json.RawMessage(raw))
+	require.NotNil(t, env)
+	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	assert.Contains(t, env.Summary, "positive")
+}
+
+func TestQuery_NegativeTimeout(t *testing.T) {
+	// timeout="-1s" must be rejected — negative timeouts behave like 0.
+	tool := prometheustools.QueryTool{}
+	raw, _ := json.Marshal(map[string]any{"query": "up", "timeout": "-1s"})
+	_, env := tool.Validate(json.RawMessage(raw))
+	require.NotNil(t, env)
+	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	assert.Contains(t, env.Summary, "positive")
 }
