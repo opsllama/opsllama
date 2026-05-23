@@ -252,6 +252,17 @@ var sensitiveKeySubstrings = []string{
 	"token", "apikey", "api_key",
 }
 
+// scrubWarnings returns a copy of warnings with every entry passed through
+// tools.ScrubRedact. Warnings from Prometheus are server-supplied strings that
+// can echo query text or label matchers containing sensitive values.
+func scrubWarnings(warnings []string) []string {
+	out := make([]string, len(warnings))
+	for i, w := range warnings {
+		out[i] = tools.ScrubRedact(w)
+	}
+	return out
+}
+
 // scrubLabelValue returns a redacted placeholder when labelKey indicates the
 // value is intrinsically sensitive; otherwise it delegates to tools.ScrubRedact
 // for pattern-based detection (e.g. key=value, Bearer tokens, JWTs).

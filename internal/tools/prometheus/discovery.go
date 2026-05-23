@@ -197,7 +197,7 @@ func (GetLabelNamesTool) Execute(ctx context.Context, args any, deps tools.Deps)
 			sumText += " (output truncated)"
 		}
 		if len(warnings) > 0 {
-			sumText += fmt.Sprintf(" (warnings: %s)", strings.Join(warnings, "; "))
+			sumText += fmt.Sprintf(" (warnings: %s)", strings.Join(scrubWarnings(warnings), "; "))
 		}
 
 		return tools.Envelope{
@@ -301,7 +301,7 @@ func (GetLabelValuesTool) Execute(ctx context.Context, args any, deps tools.Deps
 			sumText += " (output truncated)"
 		}
 		if len(warnings) > 0 {
-			sumText += fmt.Sprintf(" (warnings: %s)", strings.Join(warnings, "; "))
+			sumText += fmt.Sprintf(" (warnings: %s)", strings.Join(scrubWarnings(warnings), "; "))
 		}
 
 		return tools.Envelope{

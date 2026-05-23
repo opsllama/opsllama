@@ -233,7 +233,7 @@ func buildQueryEnvelope(ctx context.Context, val prometheusmodel.Value, warnings
 		sumText += " (output truncated)"
 	}
 	if len(warnings) > 0 {
-		sumText += " (warnings: " + strings.Join(warnings, "; ") + ")"
+		sumText += " (warnings: " + strings.Join(scrubWarnings(warnings), "; ") + ")"
 	}
 	return tools.Envelope{
 		Outcome:   tools.OutcomeOK,
@@ -297,7 +297,7 @@ func formatValue(val prometheusmodel.Value) any {
 
 	case *prometheusmodel.String:
 		return sampleRow{
-			Value: v.Value,
+			Value: tools.ScrubRedact(v.Value),
 			Time:  v.Timestamp.Time().UTC().Format(time.RFC3339),
 		}
 
