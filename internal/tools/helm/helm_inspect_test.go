@@ -611,3 +611,61 @@ func TestMapHelmError(t *testing.T) {
 	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
 	assert.Equal(t, "release my-ns/my-rel: secrets \"helm-secrets\" not found", env.Summary)
 }
+
+func TestScrubValues(t *testing.T) {
+	t.Run("NilValues", func(t *testing.T) {
+		assert.Nil(t, helmtools.ScrubValues(nil))
+	})
+
+	t.Run("ComprehensiveScrub", func(t *testing.T) {
+		input := map[string]interface{}{
+			"normal_key": "normal_value",
+			"password":   "secret-pass",
+			"secret":     12345, // sensitive key name but non-string value
+			"nested_map": map[string]interface{}{
+				"aws_key": "aws_access_key_id=AKIAIOSFODNN7EXAMPLE",
+			},
+			"normal_array": []interface{}{
+				"aws_access_key_id=AKIAIOSFODNN7EXAMPLE",
+				123,
+				map[string]interface{}{
+					"token": "sensitive-token",
+				},
+				[]interface{}{
+					"aws_access_key_id=AKIAIOSFODNN7EXAMPLE",
+				},
+			},
+			"password_list": []interface{}{
+				"pass1",
+				"pass2",
+				999, // default value in sensitive slice
+			},
+		}
+
+		res := helmtools.ScrubValues(input)
+		require.NotNil(t, res)
+
+		// Assertions
+		assert.Equal(t, "normal_value", res["normal_key"])
+		assert.Equal(t, "[REDACTED]", res["password"])
+		assert.Equal(t, 12345, res["secret"]) // non-string value not redacted by string check
+
+		nested := res["nested_map"].(map[string]interface{})
+		assert.Contains(t, nested["aws_key"].(string), "[REDACTED]")
+
+		normArr := res["normal_array"].([]interface{})
+		assert.Contains(t, normArr[0].(string), "[REDACTED]")
+		assert.Equal(t, 123, normArr[1])
+
+		arrMap := normArr[2].(map[string]interface{})
+		assert.Equal(t, "[REDACTED]", arrMap["token"])
+
+		nestedArr := normArr[3].([]interface{})
+		assert.Contains(t, nestedArr[0].(string), "[REDACTED]")
+
+		passList := res["password_list"].([]interface{})
+		assert.Equal(t, "[REDACTED]", passList[0])
+		assert.Equal(t, "[REDACTED]", passList[1])
+		assert.Equal(t, 999, passList[2])
+	})
+}

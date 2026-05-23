@@ -54,3 +54,9 @@ var DefaultBuildRESTMapper = defaultBuildRESTMapper
 
 // MapHelmError exposes mapHelmError for direct unit testing.
 var MapHelmError = mapHelmError
+
+// ScrubValues exposes scrubValues for direct unit testing.
+var ScrubValues = scrubValues
+
+// RecordRollback exposes recordRollback for direct unit testing.
+var RecordRollback = recordRollback
