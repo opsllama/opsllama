@@ -110,23 +110,32 @@ func runLoopWithMeter(
 	return report, collectedRM
 }
 
-// attributeValues returns the string values of attribute key across all
-// data points of an Int64 sum metric named metricName within rm.
 func attributeValues(rm metricdata.ResourceMetrics, metricName, key string) []string {
 	var vals []string
 	for _, scope := range rm.ScopeMetrics {
-		for _, m := range scope.Metrics {
-			if m.Name != metricName {
-				continue
-			}
+		vals = append(vals, attributeValuesForScope(scope.Metrics, metricName, key)...)
+	}
+	return vals
+}
+
+func attributeValuesForScope(metrics []metricdata.Metrics, metricName, key string) []string {
+	var vals []string
+	for _, m := range metrics {
+		if m.Name == metricName {
 			if d, ok := m.Data.(metricdata.Sum[int64]); ok {
-				for _, dp := range d.DataPoints {
-					for _, attr := range dp.Attributes.ToSlice() {
-						if string(attr.Key) == key {
-							vals = append(vals, attr.Value.AsString())
-						}
-					}
-				}
+				vals = append(vals, extractAttrValues(d.DataPoints, key)...)
+			}
+		}
+	}
+	return vals
+}
+
+func extractAttrValues(points []metricdata.DataPoint[int64], key string) []string {
+	var vals []string
+	for _, dp := range points {
+		for _, attr := range dp.Attributes.ToSlice() {
+			if string(attr.Key) == key {
+				vals = append(vals, attr.Value.AsString())
 			}
 		}
 	}

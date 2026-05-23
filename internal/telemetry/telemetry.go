@@ -42,6 +42,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/devops-thiago/opsllama/internal/build"
+	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
 const (
@@ -103,7 +104,7 @@ func Setup(ctx context.Context, cfg Config) Providers {
 			logger.Handler(),
 			otelslog.NewHandler(cfg.ServiceName, otelslog.WithLoggerProvider(lp)),
 		}}
-		logger = slog.New(bridged)
+		logger = slog.New(scrubbingHandler{next: bridged})
 		slog.SetDefault(logger)
 	}
 
@@ -215,7 +216,7 @@ func newLogger(cfg Config) (*slog.Logger, func()) {
 	var fileOpenErr, chmodErr error
 	w, cleanup, fileOpenErr, chmodErr = openLogFileWriter(cfg, w, cleanup)
 
-	logger := slog.New(buildSlogHandler(cfg.LogFormat, w, opts))
+	logger := slog.New(scrubbingHandler{next: buildSlogHandler(cfg.LogFormat, w, opts)})
 	slog.SetDefault(logger)
 	if fileOpenErr != nil {
 		logger.Error("log-file: failed to open; logging to stderr only",
@@ -440,5 +441,69 @@ func makeShutdown(shutdowns []func(context.Context) error, logger *slog.Logger) 
 				logger.Warn("otel: shutdown error", "error", err)
 			}
 		}
+	}
+}
+
+type scrubbingHandler struct {
+	next slog.Handler
+}
+
+func (h scrubbingHandler) Enabled(ctx context.Context, l slog.Level) bool {
+	return h.next.Enabled(ctx, l)
+}
+
+func (h scrubbingHandler) Handle(ctx context.Context, r slog.Record) error {
+	r.Message = tools.ScrubRedact(r.Message)
+
+	newRecord := slog.NewRecord(r.Time, r.Level, r.Message, r.PC)
+	r.Attrs(func(a slog.Attr) bool {
+		newRecord.AddAttrs(scrubAttr(a))
+		return true
+	})
+	return h.next.Handle(ctx, newRecord)
+}
+
+func (h scrubbingHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	scrubbed := make([]slog.Attr, len(attrs))
+	for i, a := range attrs {
+		scrubbed[i] = scrubAttr(a)
+	}
+	return scrubbingHandler{next: h.next.WithAttrs(scrubbed)}
+}
+
+func (h scrubbingHandler) WithGroup(name string) slog.Handler {
+	return scrubbingHandler{next: h.next.WithGroup(name)}
+}
+
+func scrubVal(val slog.Value) slog.Value {
+	val = val.Resolve()
+	switch val.Kind() {
+	case slog.KindString:
+		return slog.StringValue(tools.ScrubRedact(val.String()))
+	case slog.KindAny:
+		if err, ok := val.Any().(error); ok {
+			return slog.StringValue(tools.ScrubRedact(err.Error()))
+		}
+		if s, ok := val.Any().(string); ok {
+			return slog.StringValue(tools.ScrubRedact(s))
+		}
+		return val
+	default:
+		return val
+	}
+}
+
+func scrubAttr(a slog.Attr) slog.Attr {
+	if a.Value.Kind() == slog.KindGroup {
+		attrs := a.Value.Group()
+		scrubbed := make([]slog.Attr, len(attrs))
+		for i, attr := range attrs {
+			scrubbed[i] = scrubAttr(attr)
+		}
+		return slog.Attr{Key: a.Key, Value: slog.GroupValue(scrubbed...)}
+	}
+	return slog.Attr{
+		Key:   a.Key,
+		Value: scrubVal(a.Value),
 	}
 }

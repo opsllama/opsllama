@@ -27,6 +27,9 @@ import (
 
 	ollamaapi "github.com/ollama/ollama/api"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/devops-thiago/opsllama/internal/guard"
 	"github.com/devops-thiago/opsllama/internal/ollama"
 	"github.com/devops-thiago/opsllama/internal/tools"
@@ -79,6 +82,12 @@ func Run(
 		}
 	}
 
+	var runSpan trace.Span
+	if deps.Tracer != nil {
+		ctx, runSpan = deps.Tracer.Start(ctx, "agent_run")
+		defer runSpan.End()
+	}
+
 	budget := guard.NewBudget(cfg.Budget)
 
 	am, err := newAgentMetrics(deps.Meter, client.Model())
@@ -122,7 +131,14 @@ func (s *runState) iterate(
 		return r, true, nil
 	}
 
-	turn, terminal, err := s.callModel(ctx, client, reg, budget, logger)
+	iterNum := budget.Iterations - 1
+	var iterSpan trace.Span
+	if deps.Tracer != nil {
+		ctx, iterSpan = deps.Tracer.Start(ctx, fmt.Sprintf("iteration.%d", iterNum))
+		defer iterSpan.End()
+	}
+
+	turn, terminal, err := s.callModel(ctx, client, reg, deps, budget, logger)
 	if err != nil {
 		return FinalReport{}, true, err
 	}
@@ -170,11 +186,22 @@ func (s *runState) callModel(
 	ctx context.Context,
 	client *ollama.Client,
 	reg *tools.Registry,
+	deps tools.Deps,
 	budget *guard.Budget,
 	logger *slog.Logger,
 ) (ollama.TurnResult, *FinalReport, error) {
 	isFinalTurn := s.needsFinalTurn
 	s.needsFinalTurn = false
+
+	var span trace.Span
+	if deps.Tracer != nil {
+		ctx, span = deps.Tracer.Start(ctx, "llm_call")
+		defer span.End()
+		span.SetAttributes(
+			attribute.String("gen_ai.system", "ollama"),
+			attribute.String("gen_ai.request.model", client.Model()),
+		)
+	}
 
 	llmStart := time.Now()
 	turn, err := client.Chat(ctx, s.msgs, reg, isFinalTurn)
@@ -190,6 +217,13 @@ func (s *runState) callModel(
 		return ollama.TurnResult{}, &r, nil
 	}
 	s.am.recordLLMCall(ctx, llmDur, "success", turn.Usage.EvalCount)
+
+	if span != nil {
+		span.SetAttributes(
+			attribute.Int("gen_ai.usage.input_tokens", turn.Usage.PromptEvalCount),
+			attribute.Int("gen_ai.usage.output_tokens", turn.Usage.EvalCount),
+		)
+	}
 
 	tokenErr := budget.AddTokens(turn.Usage.PromptEvalCount, turn.Usage.EvalCount)
 	s.am.setGauges(ctx, budget)
@@ -360,9 +394,24 @@ func (s *runState) runOneToolCall(
 		toolLabel = "__unknown__"
 	}
 
+	var span trace.Span
+	if deps.Tracer != nil {
+		ctx, span = deps.Tracer.Start(ctx, "tool_call."+tc.Function.Name)
+		defer span.End()
+		span.SetAttributes(
+			attribute.String("tool.name", tc.Function.Name),
+		)
+	}
+
 	if err := budget.CheckToolCall(); err != nil {
 		s.am.addBudgetExhausted(ctx, "tool_calls")
 		r := forceReport(StatusBudgetExhausted, err.Error(), s.scope)
+		if span != nil {
+			span.SetAttributes(
+				attribute.String("tool.outcome", string(tools.OutcomeBreakerOpen)),
+				attribute.Int64("tool.duration_ms", 0),
+			)
+		}
 		return tools.Envelope{}, &r, nil
 	}
 
@@ -377,6 +426,12 @@ func (s *runState) runOneToolCall(
 	env, execErr := executeTool(ctx, tc.Function.Name, rawArgs, reg, deps)
 	toolDur := time.Since(toolStart)
 	if execErr != nil {
+		if span != nil {
+			span.SetAttributes(
+				attribute.String("tool.outcome", string(tools.OutcomeError)),
+				attribute.Int64("tool.duration_ms", toolDur.Milliseconds()),
+			)
+		}
 		return tools.Envelope{}, nil, execErr
 	}
 	if cfg.LogToolBodies && logger.Enabled(ctx, slog.LevelDebug) {
@@ -390,6 +445,13 @@ func (s *runState) runOneToolCall(
 
 	preBreakerOutcome := env.Outcome
 	env = applyRepeatedCallBreaker(env, tc, rawArgs, cfg, deps, budget)
+	if span != nil {
+		span.SetAttributes(
+			attribute.String("tool.outcome", string(env.Outcome)),
+			attribute.Int64("tool.duration_ms", toolDur.Milliseconds()),
+		)
+	}
+
 	if env.Outcome == tools.OutcomeBreakerOpen {
 		kind := "repeated-call"
 		if preBreakerOutcome == tools.OutcomeBreakerOpen {
