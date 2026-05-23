@@ -105,6 +105,43 @@ func runTool(t *testing.T, tool tools.Tool, rawArgs map[string]any, deps tools.D
 	return result
 }
 
+// runVectorQuery creates a test Prometheus server returning a single vector
+// sample with the given metric labels, runs prometheus_query with "up", and
+// returns the envelope. It fails the test immediately if the outcome is not OK.
+func runVectorQuery(t *testing.T, metric map[string]string) tools.Envelope {
+	t.Helper()
+	_, api := newPromServer(t, map[string][]byte{
+		"/api/v1/query": successJSON(map[string]any{
+			"resultType": "vector",
+			"result": []map[string]any{
+				{
+					"metric": metric,
+					"value":  []any{1716372000, "1"},
+				},
+			},
+		}),
+	})
+	result := runTool(t, prometheustools.QueryTool{}, map[string]any{"query": "up"}, depsWithPrometheus(t, api))
+	require.Equal(t, tools.OutcomeOK, result.Outcome)
+	return result
+}
+
+// assertTruncated validates that tool returns OutcomeOK with Truncated=true when
+// MaxToolBytes is set to a tiny value (10), exercising the truncation path.
+func assertTruncated(t *testing.T, tool tools.Tool, api prometheusv1.API) {
+	t.Helper()
+	raw, _ := json.Marshal(map[string]any{})
+	args, env := tool.Validate(json.RawMessage(raw))
+	require.Nil(t, env)
+	deps := depsWithPrometheus(t, api)
+	deps.Limits.MaxToolBytes = 10 // tiny → TruncateForModel truncates
+	result, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	assert.True(t, result.Truncated)
+	assert.Contains(t, result.Summary, "output truncated")
+}
+
 // rulesFixtureAPI returns an API backed by a server that serves one alerting
 // rule ("Alert1") and one recording rule ("rec1") inside a single rule group.
 // Both TestListRules_FilterByType and TestListRules_RecordingTypeFilter use
@@ -377,20 +414,7 @@ func TestListRules_TypeFilters(t *testing.T) {
 // ─── prometheus_query ────────────────────────────────────────────────────────
 
 func TestQuery_VectorResult(t *testing.T) {
-	_, api := newPromServer(t, map[string][]byte{
-		"/api/v1/query": successJSON(map[string]any{
-			"resultType": "vector",
-			"result": []map[string]any{
-				{
-					"metric": map[string]string{"job": "prometheus", "namespace": "monitoring"},
-					"value":  []any{1716372000, "1"},
-				},
-			},
-		}),
-	})
-
-	result := runTool(t, prometheustools.QueryTool{}, map[string]any{"query": "up"}, depsWithPrometheus(t, api))
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	result := runVectorQuery(t, map[string]string{"job": "prometheus", "namespace": "monitoring"})
 	assert.Contains(t, result.Summary, "vector")
 	assert.Contains(t, string(result.Data), "monitoring")
 }
@@ -801,20 +825,7 @@ func TestQuery_StringResult(t *testing.T) {
 
 func TestQuery_VectorWithInternalLabels(t *testing.T) {
 	// A metric with only __ labels → labelSetToMap returns nil (all filtered out).
-	_, api := newPromServer(t, map[string][]byte{
-		"/api/v1/query": successJSON(map[string]any{
-			"resultType": "vector",
-			"result": []map[string]any{
-				{
-					"metric": map[string]string{"__name__": "up", "__scheme__": "http"},
-					"value":  []any{1716372000, "1"},
-				},
-			},
-		}),
-	})
-
-	result := runTool(t, prometheustools.QueryTool{}, map[string]any{"query": "up"}, depsWithPrometheus(t, api))
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	result := runVectorQuery(t, map[string]string{"__name__": "up", "__scheme__": "http"})
 	// The metric map in the result should be null (all internal labels stripped)
 	assert.NotContains(t, string(result.Data), "__name__")
 }
@@ -1373,17 +1384,7 @@ func TestGetLabelNames_Truncated(t *testing.T) {
 	_, api := newPromServer(t, map[string][]byte{
 		"/api/v1/labels": successJSON([]string{"job", "namespace", "pod"}),
 	})
-	tool := prometheustools.GetLabelNamesTool{}
-	raw, _ := json.Marshal(map[string]any{})
-	args, env := tool.Validate(json.RawMessage(raw))
-	require.Nil(t, env)
-	deps := depsWithPrometheus(t, api)
-	deps.Limits.MaxToolBytes = 10 // tiny → TruncateForModel truncates
-	result, err := tool.Execute(context.Background(), args, deps)
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
-	assert.True(t, result.Truncated)
-	assert.Contains(t, result.Summary, "output truncated")
+	assertTruncated(t, prometheustools.GetLabelNamesTool{}, api)
 }
 
 // TestGetLabelValues_TruncatedByLimit covers the limit-based truncation path in
@@ -1400,18 +1401,7 @@ func TestGetLabelValues_TruncatedByLimit(t *testing.T) {
 
 func TestListRules_Truncated(t *testing.T) {
 	// Covers alerts.go: truncated path in ListRules.Execute.
-	api := rulesFixtureAPI(t)
-	tool := prometheustools.ListRulesTool{}
-	raw, _ := json.Marshal(map[string]any{})
-	args, env := tool.Validate(json.RawMessage(raw))
-	require.Nil(t, env)
-	deps := depsWithPrometheus(t, api)
-	deps.Limits.MaxToolBytes = 10 // tiny → TruncateForModel truncates
-	result, err := tool.Execute(context.Background(), args, deps)
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
-	assert.True(t, result.Truncated)
-	assert.Contains(t, result.Summary, "output truncated")
+	assertTruncated(t, prometheustools.ListRulesTool{}, rulesFixtureAPI(t))
 }
 
 func TestQuery_TruncatedResult(t *testing.T) {

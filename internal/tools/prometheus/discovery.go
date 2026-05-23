@@ -21,8 +21,19 @@ import (
 	"sort"
 	"strings"
 
+	prometheusv1 "github.com/prometheus/client_golang/api/prometheus/v1"
+	prometheusmodel "github.com/prometheus/common/model"
+
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
+
+// metricRow is the model-facing representation of a discovered metric.
+type metricRow struct {
+	Name string `json:"name"`
+	Type string `json:"type"`
+	Help string `json:"help,omitempty"`
+	Unit string `json:"unit,omitempty"`
+}
 
 // ─── prometheus_list_metrics ─────────────────────────────────────────────────
 
@@ -69,30 +80,12 @@ func (ListMetricsTool) Execute(ctx context.Context, args any, deps tools.Deps) (
 			return mapPrometheusError(ctx, err)
 		}
 
-		type metricRow struct {
-			Name string `json:"name"`
-			Type string `json:"type"`
-			Help string `json:"help,omitempty"`
-			Unit string `json:"unit,omitempty"`
-		}
-
 		filter := strings.ToLower(a.Filter)
 		rows := make([]metricRow, 0, len(meta))
 		for name, entries := range meta {
-			if filter != "" && !strings.Contains(strings.ToLower(name), filter) {
-				continue
+			if row, ok := buildMetricRow(filter, name, entries); ok {
+				rows = append(rows, row)
 			}
-			if len(entries) == 0 {
-				rows = append(rows, metricRow{Name: name})
-				continue
-			}
-			e := entries[0]
-			rows = append(rows, metricRow{
-				Name: name,
-				Type: string(e.Type),
-				Help: tools.ScrubRedact(e.Help),
-				Unit: tools.ScrubRedact(e.Unit),
-			})
 		}
 
 		// Stable ordering so the model gets consistent output.
@@ -270,17 +263,7 @@ func (GetLabelValuesTool) Execute(ctx context.Context, args any, deps tools.Deps
 			return mapPrometheusError(ctx, err)
 		}
 
-		strVals := make([]string, 0, len(vals))
-		for _, v := range vals {
-			s := string(v)
-			if len(s) > 1024 {
-				continue
-			}
-			// Redact by label name context first: a label whose key is "token" or
-			// "secret" implies all its values are sensitive, even if the value
-			// itself doesn't match a key=value pattern that ScrubRedact looks for.
-			strVals = append(strVals, scrubLabelValue(a.Label, s))
-		}
+		strVals := filterLabelValues(vals, a.Label)
 
 		// Apply limit.
 		truncated := false
@@ -311,4 +294,39 @@ func (GetLabelValuesTool) Execute(ctx context.Context, args any, deps tools.Deps
 			Truncated: truncated,
 		}, nil
 	})
+}
+
+// buildMetricRow constructs a metricRow for the given metric name and metadata
+// entries, applying the filter and redacting help/unit text. Returns (row, false)
+// when the metric is excluded by the filter.
+func buildMetricRow(filter, name string, entries []prometheusv1.Metadata) (metricRow, bool) {
+	if filter != "" && !strings.Contains(strings.ToLower(name), filter) {
+		return metricRow{}, false
+	}
+	if len(entries) == 0 {
+		return metricRow{Name: name}, true
+	}
+	e := entries[0]
+	return metricRow{
+		Name: name,
+		Type: string(e.Type),
+		Help: tools.ScrubRedact(e.Help),
+		Unit: tools.ScrubRedact(e.Unit),
+	}, true
+}
+
+// filterLabelValues converts a raw slice of label values into scrubbed strings,
+// skipping any values longer than 1024 bytes to avoid bloating the context window.
+// Values are redacted via scrubLabelValue with the given label key context so that
+// sensitive labels (e.g. "token", "password") are fully replaced with [REDACTED].
+func filterLabelValues(vals []prometheusmodel.LabelValue, label string) []string {
+	result := make([]string, 0, len(vals))
+	for _, v := range vals {
+		s := string(v)
+		if len(s) > 1024 {
+			continue
+		}
+		result = append(result, scrubLabelValue(label, s))
+	}
+	return result
 }

@@ -100,18 +100,7 @@ func (ListAlertsTool) Execute(ctx context.Context, args any, deps tools.Deps) (t
 
 		data, truncated := tools.TruncateForModel(rows, deps.Limits.MaxToolBytes)
 
-		var filterDesc string
-		if a.Severity != "" || a.State != "" {
-			parts := []string{}
-			if a.State != "" {
-				parts = append(parts, "state="+a.State)
-			}
-			if a.Severity != "" {
-				parts = append(parts, "severity="+a.Severity)
-			}
-			filterDesc = " (" + strings.Join(parts, ", ") + ")"
-		}
-		sumText := fmt.Sprintf("%d active alert(s)%s", len(rows), filterDesc)
+		sumText := fmt.Sprintf("%d active alert(s)%s", len(rows), buildAlertFilterDesc(a.Severity, a.State))
 		if truncated {
 			sumText += " (output truncated)"
 		}
@@ -123,6 +112,23 @@ func (ListAlertsTool) Execute(ctx context.Context, args any, deps tools.Deps) (t
 			Truncated: truncated,
 		}, nil
 	})
+}
+
+// buildAlertFilterDesc builds the parenthesised filter description appended to
+// the summary string, e.g. " (state=firing, severity=critical)". Returns an
+// empty string when both filters are unset.
+func buildAlertFilterDesc(severity, state string) string {
+	if severity == "" && state == "" {
+		return ""
+	}
+	parts := make([]string, 0, 2)
+	if state != "" {
+		parts = append(parts, "state="+state)
+	}
+	if severity != "" {
+		parts = append(parts, "severity="+severity)
+	}
+	return " (" + strings.Join(parts, ", ") + ")"
 }
 
 func matchesFilter(al prometheusv1.Alert, stateFilter, severityFilter string) bool {
