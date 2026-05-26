@@ -89,21 +89,59 @@ func (GetResourceQuotasTool) Validate(raw json.RawMessage) (any, *tools.Envelope
 	return validateNamespaceOnly(raw, func(a *GetResourceQuotasArgs) string { return a.Namespace })
 }
 
+type quotaResource struct {
+	Name    string `json:"name"`
+	Hard    string `json:"hard"`
+	Used    string `json:"used"`
+	PctUsed string `json:"pct_used,omitempty"`
+}
+
+type quotaEntry struct {
+	Name      string          `json:"name"`
+	Namespace string          `json:"namespace"`
+	Resources []quotaResource `json:"resources"`
+}
+
+func buildQuotaEntry(q corev1.ResourceQuota) quotaEntry {
+	resourceNames := make(map[corev1.ResourceName]struct{})
+	for resName := range q.Spec.Hard {
+		resourceNames[resName] = struct{}{}
+	}
+	for resName := range q.Status.Hard {
+		resourceNames[resName] = struct{}{}
+	}
+	for resName := range q.Status.Used {
+		resourceNames[resName] = struct{}{}
+	}
+
+	resources := make([]quotaResource, 0, len(resourceNames))
+	for resName := range resourceNames {
+		hardQty, ok := q.Spec.Hard[resName]
+		if !ok {
+			hardQty = q.Status.Hard[resName]
+		}
+		usedQty := q.Status.Used[resName]
+		r := quotaResource{
+			Name: string(resName),
+			Hard: hardQty.String(),
+			Used: usedQty.String(),
+		}
+		if hardMillis := hardQty.MilliValue(); hardMillis > 0 {
+			r.PctUsed = fmt.Sprintf("%.0f%%", float64(usedQty.MilliValue())*100/float64(hardMillis))
+		}
+		resources = append(resources, r)
+	}
+	slices.SortFunc(resources, func(a, b quotaResource) int { return cmp.Compare(a.Name, b.Name) })
+	return quotaEntry{
+		Name:      q.Name,
+		Namespace: q.Namespace,
+		Resources: resources,
+	}
+}
+
 // Execute runs the tool and returns an envelope.
 func (GetResourceQuotasTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(GetResourceQuotasArgs)
-
-	type quotaResource struct {
-		Name    string `json:"name"`
-		Hard    string `json:"hard"`
-		Used    string `json:"used"`
-		PctUsed string `json:"pct_used,omitempty"`
-	}
-	type quotaEntry struct {
-		Name      string          `json:"name"`
-		Namespace string          `json:"namespace"`
-		Resources []quotaResource `json:"resources"`
-	}
 
 	var entries []quotaEntry
 	err := paginateList(
@@ -113,40 +151,7 @@ func (GetResourceQuotasTool) Execute(ctx context.Context, args any, deps tools.D
 		func(l *corev1.ResourceQuotaList) string { return l.Continue },
 		func(l *corev1.ResourceQuotaList) {
 			for _, q := range l.Items {
-				resourceNames := make(map[corev1.ResourceName]struct{})
-				for resName := range q.Spec.Hard {
-					resourceNames[resName] = struct{}{}
-				}
-				for resName := range q.Status.Hard {
-					resourceNames[resName] = struct{}{}
-				}
-				for resName := range q.Status.Used {
-					resourceNames[resName] = struct{}{}
-				}
-
-				resources := make([]quotaResource, 0, len(resourceNames))
-				for resName := range resourceNames {
-					hardQty, ok := q.Spec.Hard[resName]
-					if !ok {
-						hardQty = q.Status.Hard[resName]
-					}
-					usedQty := q.Status.Used[resName]
-					r := quotaResource{
-						Name: string(resName),
-						Hard: hardQty.String(),
-						Used: usedQty.String(),
-					}
-					if hardMillis := hardQty.MilliValue(); hardMillis > 0 {
-						r.PctUsed = fmt.Sprintf("%.0f%%", float64(usedQty.MilliValue())*100/float64(hardMillis))
-					}
-					resources = append(resources, r)
-				}
-				slices.SortFunc(resources, func(a, b quotaResource) int { return cmp.Compare(a.Name, b.Name) })
-				entries = append(entries, quotaEntry{
-					Name:      q.Name,
-					Namespace: q.Namespace,
-					Resources: resources,
-				})
+				entries = append(entries, buildQuotaEntry(q))
 			}
 		},
 	)

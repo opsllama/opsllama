@@ -16,7 +16,9 @@ package tools
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -120,3 +122,20 @@ type RealClocker struct{}
 
 // Now returns the current system time.
 func (RealClocker) Now() time.Time { return time.Now() }
+
+// ParseAuditParams extracts the scrubbed error string, short run hash, trace ID, and span ID.
+func (d Deps) ParseAuditParams(ctx context.Context, err error) (errStr, runHash, traceID, spanID string) {
+	if err != nil {
+		errStr = ScrubRedact(err.Error())
+	}
+	if d.RunID != "" {
+		sum := sha256.Sum256([]byte(d.RunID))
+		runHash = fmt.Sprintf("%x", sum[:8])
+	}
+	sc := trace.SpanFromContext(ctx).SpanContext()
+	if sc.IsValid() {
+		traceID = sc.TraceID().String()
+		spanID = sc.SpanID().String()
+	}
+	return
+}

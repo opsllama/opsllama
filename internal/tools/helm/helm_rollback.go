@@ -17,7 +17,6 @@ package helm
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,8 +28,6 @@ import (
 	helmstorage "helm.sh/helm/v3/pkg/storage"
 	helmdriver "helm.sh/helm/v3/pkg/storage/driver"
 	helmtime "helm.sh/helm/v3/pkg/time"
-
-	"go.opentelemetry.io/otel/trace"
 
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
@@ -115,7 +112,42 @@ func (RollbackTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 }
 
 // Execute runs the tool and returns an envelope.
-func (RollbackTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
+func (RollbackTool) applyManifestIfNotEmpty(ctx context.Context, manifest string, deps tools.Deps, namespace string) (tools.Envelope, error) {
+	if strings.TrimSpace(manifest) == "" {
+		return tools.Envelope{}, nil
+	}
+
+	if deps.Dynamic == nil {
+		err := fmt.Errorf("kubernetes dynamic client unavailable")
+		return tools.Envelope{Outcome: tools.OutcomeError, Summary: err.Error(), Error: err.Error()}, err
+	}
+
+	mapper, mapperErr := buildRESTMapper(deps)
+	if mapperErr != nil {
+		return tools.Envelope{Outcome: tools.OutcomeError, Summary: fmt.Sprintf("build REST mapper: %v", mapperErr), Error: mapperErr.Error()}, mapperErr
+	}
+
+	rollbackErr := applyManifest(ctx, mapper, deps, namespace, manifest)
+	if rollbackErr != nil {
+		// Context errors propagate to the agent loop unchanged.
+		if errors.Is(rollbackErr, context.Canceled) || errors.Is(rollbackErr, context.DeadlineExceeded) {
+			return tools.Envelope{Outcome: tools.OutcomeError}, rollbackErr
+		}
+		// Only real Kubernetes API StatusErrors are classified via TryMapKubeError.
+		// Non-API failures (YAML decode, GVR lookup, etc.) carry their own message.
+		var statusErr *k8serrors.StatusError
+		if errors.As(rollbackErr, &statusErr) {
+			env, _ := tools.TryMapKubeError(rollbackErr)
+			return env, rollbackErr
+		}
+		return tools.Envelope{Outcome: tools.OutcomeError, Summary: rollbackErr.Error(), Error: rollbackErr.Error()}, rollbackErr
+	}
+
+	return tools.Envelope{}, nil
+}
+
+// Execute runs the tool and returns an envelope.
+func (t RollbackTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(RollbackArgs)
 
 	var rollbackErr error
@@ -138,37 +170,13 @@ func (RollbackTool) Execute(ctx context.Context, args any, deps tools.Deps) (too
 		return env, nil
 	}
 
-	if strings.TrimSpace(manifest) != "" {
-		if deps.Dynamic == nil {
-			rollbackErr = fmt.Errorf("kubernetes dynamic client unavailable")
-			env = tools.Envelope{Outcome: tools.OutcomeError, Summary: rollbackErr.Error(), Error: rollbackErr.Error()}
-			return env, nil
+	env, rollbackErr = t.applyManifestIfNotEmpty(ctx, manifest, deps, a.Namespace)
+	if rollbackErr != nil {
+		// If it's a context error, propagate it
+		if errors.Is(rollbackErr, context.Canceled) || errors.Is(rollbackErr, context.DeadlineExceeded) {
+			return tools.Envelope{}, rollbackErr
 		}
-
-		mapper, mapperErr := buildRESTMapper(deps)
-		if mapperErr != nil {
-			rollbackErr = mapperErr
-			env = tools.Envelope{Outcome: tools.OutcomeError, Summary: fmt.Sprintf("build REST mapper: %v", mapperErr), Error: mapperErr.Error()}
-			return env, nil
-		}
-
-		rollbackErr = applyManifest(ctx, mapper, deps, a.Namespace, manifest)
-		if rollbackErr != nil {
-			// Context errors propagate to the agent loop unchanged.
-			if errors.Is(rollbackErr, context.Canceled) || errors.Is(rollbackErr, context.DeadlineExceeded) {
-				env = tools.Envelope{Outcome: tools.OutcomeError}
-				return tools.Envelope{}, rollbackErr
-			}
-			// Only real Kubernetes API StatusErrors are classified via TryMapKubeError.
-			// Non-API failures (YAML decode, GVR lookup, etc.) carry their own message.
-			var statusErr *k8serrors.StatusError
-			if errors.As(rollbackErr, &statusErr) {
-				env, _ = tools.TryMapKubeError(rollbackErr) // ctx error already handled above
-			} else {
-				env = tools.Envelope{Outcome: tools.OutcomeError, Summary: rollbackErr.Error(), Error: rollbackErr.Error()}
-			}
-			return env, nil
-		}
+		return env, nil
 	}
 
 	if storeErr := recordRollbackFn(store, a.Release, targetRev); storeErr != nil {
@@ -265,6 +273,69 @@ func withKubeBreaker(deps tools.Deps, fn func() (any, error)) (any, error) {
 
 // applyManifest server-side-applies each resource in the YAML multi-document
 // manifest. Empty manifests (no resources) are a no-op.
+func applyOneResource(ctx context.Context, mapper apimeta.RESTMapper, deps tools.Deps, namespace string, obj unstructured.Unstructured, force bool) error {
+	gvk := obj.GroupVersionKind()
+	if gvk.Kind == "" {
+		return nil
+	}
+	if obj.GetName() == "" {
+		return fmt.Errorf("%s resource has no metadata.name; generateName is not supported", gvk.Kind)
+	}
+
+	mapping, err := mapper.RESTMapping(gvk.GroupKind(), gvk.Version)
+	if err != nil {
+		return fmt.Errorf("resolve GVR for %s: %w", gvk.Kind, err)
+	}
+
+	if mapping.Scope.Name() == apimeta.RESTScopeNameRoot {
+		if objNS := obj.GetNamespace(); objNS != "" {
+			return fmt.Errorf("%s %q is cluster-scoped but targets namespace %q; cluster-scoped resources must not set namespace",
+				gvk.Kind, obj.GetName(), objNS)
+		}
+	} else {
+		// Reject objects whose metadata.namespace differs from the requested
+		// namespace. Allowing a manifest to target an arbitrary namespace would
+		// silently mutate resources outside the operator's intended scope, which
+		// is a security-boundary violation.
+		if objNS := obj.GetNamespace(); objNS != "" && objNS != namespace {
+			return fmt.Errorf("%s %q targets namespace %q but rollback was requested for %q; cross-namespace rollback is not permitted",
+				gvk.Kind, obj.GetName(), objNS, namespace)
+		}
+	}
+
+	ns := obj.GetNamespace()
+	if ns == "" && mapping.Scope.Name() == apimeta.RESTScopeNameNamespace {
+		ns = namespace
+	}
+
+	data, marshalErr := json.Marshal(obj.Object)
+	if marshalErr != nil {
+		return marshalErr
+	}
+
+	var applyErr error
+	opts := metav1.PatchOptions{FieldManager: "opsllama", Force: &force}
+	if mapping.Scope.Name() == apimeta.RESTScopeNameNamespace {
+		_, applyErr = withKubeBreaker(deps, func() (any, error) {
+			return deps.Dynamic.Resource(mapping.Resource).Namespace(ns).Patch(
+				ctx, obj.GetName(), types.ApplyPatchType, data, opts,
+			)
+		})
+	} else {
+		_, applyErr = withKubeBreaker(deps, func() (any, error) {
+			return deps.Dynamic.Resource(mapping.Resource).Patch(
+				ctx, obj.GetName(), types.ApplyPatchType, data, opts,
+			)
+		})
+	}
+	if applyErr != nil {
+		return fmt.Errorf("apply %s %s: %w", gvk.Kind, obj.GetName(), applyErr)
+	}
+	return nil
+}
+
+// applyManifest server-side-applies each resource in the YAML multi-document
+// manifest. Empty manifests (no resources) are a no-op.
 func applyManifest(ctx context.Context, mapper apimeta.RESTMapper, deps tools.Deps, namespace, manifest string) error {
 	if strings.TrimSpace(manifest) == "" {
 		return nil
@@ -282,62 +353,8 @@ func applyManifest(ctx context.Context, mapper apimeta.RESTMapper, deps tools.De
 		if obj.Object == nil {
 			continue
 		}
-		gvk := obj.GroupVersionKind()
-		if gvk.Kind == "" {
-			continue
-		}
-		if obj.GetName() == "" {
-			return fmt.Errorf("%s resource has no metadata.name; generateName is not supported", gvk.Kind)
-		}
-
-		mapping, err := mapper.RESTMapping(gvk.GroupKind(), gvk.Version)
-		if err != nil {
-			return fmt.Errorf("resolve GVR for %s: %w", gvk.Kind, err)
-		}
-
-		if mapping.Scope.Name() == apimeta.RESTScopeNameRoot {
-			if objNS := obj.GetNamespace(); objNS != "" {
-				return fmt.Errorf("%s %q is cluster-scoped but targets namespace %q; cluster-scoped resources must not set namespace",
-					gvk.Kind, obj.GetName(), objNS)
-			}
-		} else {
-			// Reject objects whose metadata.namespace differs from the requested
-			// namespace. Allowing a manifest to target an arbitrary namespace would
-			// silently mutate resources outside the operator's intended scope, which
-			// is a security-boundary violation.
-			if objNS := obj.GetNamespace(); objNS != "" && objNS != namespace {
-				return fmt.Errorf("%s %q targets namespace %q but rollback was requested for %q; cross-namespace rollback is not permitted",
-					gvk.Kind, obj.GetName(), objNS, namespace)
-			}
-		}
-
-		ns := obj.GetNamespace()
-		if ns == "" && mapping.Scope.Name() == apimeta.RESTScopeNameNamespace {
-			ns = namespace
-		}
-
-		data, marshalErr := json.Marshal(obj.Object)
-		if marshalErr != nil {
-			return marshalErr
-		}
-
-		var applyErr error
-		opts := metav1.PatchOptions{FieldManager: "opsllama", Force: &force}
-		if mapping.Scope.Name() == apimeta.RESTScopeNameNamespace {
-			_, applyErr = withKubeBreaker(deps, func() (any, error) {
-				return deps.Dynamic.Resource(mapping.Resource).Namespace(ns).Patch(
-					ctx, obj.GetName(), types.ApplyPatchType, data, opts,
-				)
-			})
-		} else {
-			_, applyErr = withKubeBreaker(deps, func() (any, error) {
-				return deps.Dynamic.Resource(mapping.Resource).Patch(
-					ctx, obj.GetName(), types.ApplyPatchType, data, opts,
-				)
-			})
-		}
-		if applyErr != nil {
-			return fmt.Errorf("apply %s %s: %w", gvk.Kind, obj.GetName(), applyErr)
+		if err := applyOneResource(ctx, mapper, deps, namespace, obj, force); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -409,21 +426,7 @@ func emitHelmAudit(ctx context.Context, deps tools.Deps, namespace, release stri
 	if deps.Audit == nil {
 		return
 	}
-	errStr := ""
-	if err != nil {
-		errStr = tools.ScrubRedact(err.Error())
-	}
-	ph := ""
-	if deps.RunID != "" {
-		sum := sha256.Sum256([]byte(deps.RunID))
-		ph = fmt.Sprintf("%x", sum[:8])
-	}
-	sc := trace.SpanFromContext(ctx).SpanContext()
-	traceID, spanID := "", ""
-	if sc.IsValid() {
-		traceID = sc.TraceID().String()
-		spanID = sc.SpanID().String()
-	}
+	errStr, runHash, traceID, spanID := deps.ParseAuditParams(ctx, err)
 	deps.Audit.Emit(audit.Event{
 		Action:     "helm_rollback",
 		Cluster:    deps.Target.Cluster,
@@ -432,7 +435,7 @@ func emitHelmAudit(ctx context.Context, deps tools.Deps, namespace, release stri
 		Name:       release,
 		Outcome:    string(outcome),
 		Error:      errStr,
-		PromptHash: ph,
+		PromptHash: runHash,
 		RunID:      deps.RunID,
 		TraceID:    traceID,
 		SpanID:     spanID,
