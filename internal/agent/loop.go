@@ -401,10 +401,11 @@ func (s *runState) runOneToolCall(
 	budget *guard.Budget,
 	logger *slog.Logger,
 ) (tools.Envelope, *FinalReport, error) {
-	// Cardinality guard: only registered names are safe as metric labels.
-	// Map LLM-hallucinated names to a fixed sentinel to bound label cardinality.
 	toolLabel := tc.Function.Name
-	if _, ok := reg.Lookup(toolLabel); !ok {
+	rawName := "__unknown__"
+	if _, ok := reg.Lookup(toolLabel); ok {
+		rawName = toolLabel
+	} else {
 		toolLabel = "__unknown__"
 	}
 
@@ -414,7 +415,7 @@ func (s *runState) runOneToolCall(
 		defer span.End()
 		span.SetAttributes(
 			attribute.String("tool.name", toolLabel),
-			attribute.String("tool.raw_name", tools.ScrubRedact(tc.Function.Name)),
+			attribute.String("tool.raw_name", tools.ScrubRedact(rawName)),
 		)
 	}
 

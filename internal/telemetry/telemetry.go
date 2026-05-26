@@ -42,7 +42,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/devops-thiago/opsllama/internal/build"
-	"github.com/devops-thiago/opsllama/internal/tools"
+	"github.com/devops-thiago/opsllama/internal/sanitize"
 )
 
 const (
@@ -453,7 +453,7 @@ func (h scrubbingHandler) Enabled(ctx context.Context, l slog.Level) bool {
 }
 
 func (h scrubbingHandler) Handle(ctx context.Context, r slog.Record) error {
-	r.Message = tools.ScrubRedact(r.Message)
+	r.Message = sanitize.ScrubRedact(r.Message)
 
 	newRecord := slog.NewRecord(r.Time, r.Level, r.Message, r.PC)
 	r.Attrs(func(a slog.Attr) bool {
@@ -479,13 +479,13 @@ func scrubVal(val slog.Value) slog.Value {
 	val = val.Resolve()
 	switch val.Kind() {
 	case slog.KindString:
-		return slog.StringValue(tools.ScrubRedact(val.String()))
+		return slog.StringValue(sanitize.ScrubRedact(val.String()))
 	case slog.KindAny:
 		if err, ok := val.Any().(error); ok {
-			return slog.StringValue(tools.ScrubRedact(err.Error()))
+			return slog.StringValue(sanitize.ScrubRedact(err.Error()))
 		}
 		if s, ok := val.Any().(string); ok {
-			return slog.StringValue(tools.ScrubRedact(s))
+			return slog.StringValue(sanitize.ScrubRedact(s))
 		}
 		return val
 	default:
