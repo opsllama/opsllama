@@ -98,8 +98,13 @@ func (ListMetricsTool) Execute(ctx context.Context, args any, deps tools.Deps) (
 		// Stable ordering so the model gets consistent output.
 		sort.Slice(rows, func(i, j int) bool { return rows[i].Name < rows[j].Name })
 
-		// Apply limit after filtering.
-		truncated := false
+		// Apply limit and detect truncation.
+		// For unfiltered requests the server was already capped at a.Limit; if it
+		// returned exactly a.Limit rows Prometheus may have had more — treat as
+		// truncated so the model knows the list could be incomplete.
+		// For filtered requests the server returned everything and we truncate
+		// locally, so len(rows) > a.Limit is the correct check there.
+		truncated := filter == "" && len(rows) >= a.Limit
 		if len(rows) > a.Limit {
 			rows = rows[:a.Limit]
 			truncated = true
