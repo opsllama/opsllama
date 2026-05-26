@@ -170,28 +170,6 @@ func buildReleaseSummaries(releases []*helmrelease.Release) []ReleaseSummary {
 	return summaries
 }
 
-func validateNamespaceAndRelease(namespace, release string) *tools.Envelope {
-	if namespace == "" {
-		return &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "namespace is required"}
-	}
-	if errs := validation.IsDNS1123Label(namespace); len(errs) > 0 {
-		return &tools.Envelope{
-			Outcome: tools.OutcomeInvalidArgs,
-			Summary: "namespace is not a valid RFC 1123 DNS label: " + strings.Join(errs, "; "),
-		}
-	}
-	if release == "" {
-		return &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "release is required"}
-	}
-	if errs := validation.IsDNS1123Subdomain(release); len(errs) > 0 {
-		return &tools.Envelope{
-			Outcome: tools.OutcomeInvalidArgs,
-			Summary: "release is not a valid RFC 1123 DNS subdomain: " + strings.Join(errs, "; "),
-		}
-	}
-	return nil
-}
-
 // fetchRelease retrieves a Helm release revision from the configured store.
 func fetchRelease(deps tools.Deps, namespace, release string, revision int) (*helmrelease.Release, *tools.Envelope, error) {
 	store, err := helmStoreFn(deps, namespace)
