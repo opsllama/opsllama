@@ -44,10 +44,6 @@ import (
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
-// errNoSuchRevision is returned by findTargetManifest when the requested
-// revision number does not exist in the release history.
-var errNoSuchRevision = errors.New("no such revision")
-
 // RollbackArgs holds the arguments for the helm_rollback tool.
 type RollbackArgs struct {
 	Namespace string `json:"namespace"`

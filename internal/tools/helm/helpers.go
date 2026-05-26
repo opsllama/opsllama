@@ -26,6 +26,10 @@ import (
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
+// errNoSuchRevision is returned by findTargetManifest when the requested
+// revision number does not exist in the release history.
+var errNoSuchRevision = errors.New("no such revision")
+
 // validateNamespaceAndRelease validates that both namespace and release names conform to DNS specs.
 func validateNamespaceAndRelease(namespace, release string) *tools.Envelope {
 	if namespace == "" {

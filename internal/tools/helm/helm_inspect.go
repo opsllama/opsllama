@@ -468,21 +468,21 @@ func scrubValues(val map[string]interface{}, parentSensitive bool) map[string]in
 	res := make(map[string]interface{})
 	for k, v := range val {
 		sensitive := parentSensitive || isSensitiveKey(k)
-		if sensitive {
-			if _, ok := v.(string); ok {
-				res[k] = "[REDACTED]"
-				continue
-			}
-		}
 		switch tv := v.(type) {
-		case string:
-			res[k] = tools.ScrubRedact(tv)
 		case map[string]interface{}:
 			res[k] = scrubValues(tv, sensitive)
 		case []interface{}:
 			res[k] = scrubSlice(tv, sensitive)
 		default:
-			res[k] = v
+			if sensitive {
+				res[k] = "[REDACTED]"
+			} else if s, ok := v.(string); ok {
+				res[k] = tools.ScrubRedact(s)
+			} else if b, ok := v.([]byte); ok {
+				res[k] = tools.ScrubRedact(string(b))
+			} else {
+				res[k] = v
+			}
 		}
 	}
 	return res
@@ -491,21 +491,21 @@ func scrubValues(val map[string]interface{}, parentSensitive bool) map[string]in
 func scrubSlice(slice []interface{}, parentSensitive bool) []interface{} {
 	res := make([]interface{}, len(slice))
 	for i, v := range slice {
-		if parentSensitive {
-			if _, ok := v.(string); ok {
-				res[i] = "[REDACTED]"
-				continue
-			}
-		}
 		switch tv := v.(type) {
-		case string:
-			res[i] = tools.ScrubRedact(tv)
 		case map[string]interface{}:
 			res[i] = scrubValues(tv, parentSensitive)
 		case []interface{}:
 			res[i] = scrubSlice(tv, parentSensitive)
 		default:
-			res[i] = v
+			if parentSensitive {
+				res[i] = "[REDACTED]"
+			} else if s, ok := v.(string); ok {
+				res[i] = tools.ScrubRedact(s)
+			} else if b, ok := v.([]byte); ok {
+				res[i] = tools.ScrubRedact(string(b))
+			} else {
+				res[i] = v
+			}
 		}
 	}
 	return res

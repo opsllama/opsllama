@@ -621,7 +621,7 @@ func TestScrubValues(t *testing.T) {
 		input := map[string]interface{}{
 			"normal_key": "normal_value",
 			"password":   "secret-pass",
-			"secret":     12345, // sensitive key name but non-string value
+			"secret":     12345, // sensitive key name, non-string value (should be redacted now)
 			"nested_map": map[string]interface{}{
 				"aws_key": "aws_access_key_id=AKIAIOSFODNN7EXAMPLE",
 			},
@@ -638,7 +638,7 @@ func TestScrubValues(t *testing.T) {
 			"password_list": []interface{}{
 				"pass1",
 				"pass2",
-				999, // default value in sensitive slice
+				999, // default value in sensitive slice (should be redacted now)
 			},
 			"password_object": map[string]interface{}{
 				"value": "rawsecret",
@@ -646,6 +646,8 @@ func TestScrubValues(t *testing.T) {
 					"nestedsecret",
 				},
 			},
+			"normal_bytes": []byte("aws_access_key_id=AKIAIOSFODNN7EXAMPLE"), // non-sensitive key but contains secret bytes
+			"secret_bytes": []byte("some-secret-token"),                      // sensitive key containing bytes
 		}
 
 		res := helmtools.ScrubValues(input, false)
@@ -654,7 +656,7 @@ func TestScrubValues(t *testing.T) {
 		// Assertions
 		assert.Equal(t, "normal_value", res["normal_key"])
 		assert.Equal(t, "[REDACTED]", res["password"])
-		assert.Equal(t, 12345, res["secret"]) // non-string value not redacted by string check
+		assert.Equal(t, "[REDACTED]", res["secret"]) // successfully redacted scalar int
 
 		nested := res["nested_map"].(map[string]interface{})
 		assert.Contains(t, nested["aws_key"].(string), "[REDACTED]")
@@ -672,12 +674,15 @@ func TestScrubValues(t *testing.T) {
 		passList := res["password_list"].([]interface{})
 		assert.Equal(t, "[REDACTED]", passList[0])
 		assert.Equal(t, "[REDACTED]", passList[1])
-		assert.Equal(t, 999, passList[2])
+		assert.Equal(t, "[REDACTED]", passList[2]) // successfully redacted scalar int in sensitive slice
 
 		passObj := res["password_object"].(map[string]interface{})
 		assert.Equal(t, "[REDACTED]", passObj["value"])
 
 		nestedSecrets := passObj["nested_list"].([]interface{})
 		assert.Equal(t, "[REDACTED]", nestedSecrets[0])
+
+		assert.Contains(t, res["normal_bytes"].(string), "[REDACTED]") // correctly scrubbed []byte value
+		assert.Equal(t, "[REDACTED]", res["secret_bytes"])             // successfully redacted []byte under sensitive key
 	})
 }
