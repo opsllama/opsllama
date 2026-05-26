@@ -140,7 +140,7 @@ func (t RollbackTool) Execute(ctx context.Context, args any, deps tools.Deps) (t
 	store, err := helmStoreFn(deps, a.Namespace)
 	if err != nil {
 		rollbackErr = err
-		env = tools.Envelope{Outcome: tools.OutcomeError, Summary: err.Error(), Error: err.Error()}
+		env = mapHelmError(err, a.Namespace, a.Release)
 		return env, nil
 	}
 

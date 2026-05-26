@@ -314,7 +314,7 @@ func TestListReleasesTool_Execute(t *testing.T) {
 		tool := helmtools.ListReleasesTool{}
 		env, err := tool.Execute(context.Background(), helmtools.ListReleasesArgs{}, deps)
 		require.NoError(t, err)
-		assert.Equal(t, tools.OutcomeError, env.Outcome)
+		assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
 	})
 }
 

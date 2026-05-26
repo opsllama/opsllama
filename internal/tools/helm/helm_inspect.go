@@ -103,7 +103,7 @@ func (ListReleasesTool) Execute(_ context.Context, args any, deps tools.Deps) (t
 
 	store, err := helmStoreFn(deps, ns)
 	if err != nil {
-		return tools.Envelope{Outcome: tools.OutcomeError, Summary: err.Error(), Error: err.Error()}, nil
+		return mapHelmError(err, ns, ""), nil
 	}
 
 	releases, err := store.ListReleases()
@@ -174,7 +174,8 @@ func buildReleaseSummaries(releases []*helmrelease.Release) []ReleaseSummary {
 func fetchRelease(deps tools.Deps, namespace, release string, revision int) (*helmrelease.Release, *tools.Envelope, error) {
 	store, err := helmStoreFn(deps, namespace)
 	if err != nil {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeError, Summary: err.Error(), Error: err.Error()}, nil
+		env := mapHelmError(err, namespace, release)
+		return nil, &env, nil
 	}
 
 	var rel *helmrelease.Release
@@ -391,7 +392,7 @@ func (ReleaseHistoryTool) Execute(_ context.Context, args any, deps tools.Deps) 
 
 	store, err := helmStoreFn(deps, a.Namespace)
 	if err != nil {
-		return tools.Envelope{Outcome: tools.OutcomeError, Summary: err.Error(), Error: err.Error()}, nil
+		return mapHelmError(err, a.Namespace, a.Release), nil
 	}
 
 	hist, err := store.History(a.Release)
