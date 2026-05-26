@@ -17,6 +17,7 @@ package telemetry_test
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"log/slog"
 	"math"
 	"os"
@@ -322,4 +323,44 @@ func TestSetup_OTel_RegistersTraceContextPropagator(t *testing.T) {
 	})
 	_, ok := otel.GetTextMapPropagator().(propagation.TraceContext)
 	assert.True(t, ok, "W3C TraceContext propagator must be registered for trace/log correlation")
+}
+
+type secretGroupValuer struct{}
+
+func (secretGroupValuer) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.String("secret_field", "password=supersecret"),
+		slog.Int("non_secret_field", 100),
+	)
+}
+
+func TestScrubbingHandler_ScrubsSecrets(t *testing.T) {
+	var buf bytes.Buffer
+	p := telemetry.Setup(context.Background(), telemetry.Config{
+		LogFormat: "json",
+		Writer:    &buf,
+	})
+
+	p.Logger.Info("test message with password=123",
+		slog.String("aws_key", "AKIAIOSFODNN7EXAMPLE"),
+		slog.Any("err", fmt.Errorf("secret Bearer 123")),
+		slog.Any("custom_str", "secret password=foo"),
+		slog.Int("int_val", 42),
+		slog.Group("my_group",
+			slog.String("inner_key", "password=bar"),
+		),
+		slog.Any("group_valuer", secretGroupValuer{}),
+	)
+
+	p.Shutdown(context.Background())
+	out := buf.String()
+
+	assert.Contains(t, out, "[REDACTED]")
+	assert.NotContains(t, out, "AKIAIOSFODNN7EXAMPLE")
+	assert.NotContains(t, out, "Bearer 123")
+	assert.NotContains(t, out, "password=foo")
+	assert.NotContains(t, out, "password=bar")
+	assert.NotContains(t, out, "password=supersecret")
+	assert.Contains(t, out, `"int_val":42`)
+	assert.Contains(t, out, `"non_secret_field":100`)
 }

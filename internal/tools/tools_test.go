@@ -17,12 +17,14 @@ package tools_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/devops-thiago/opsllama/internal/tools"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/trace"
 )
 
 func TestEquivalentCallKey_StableAndCanonical(t *testing.T) {
@@ -221,3 +223,30 @@ func (s stubtool) Execute(_ context.Context, _ any, _ tools.Deps) (tools.Envelop
 
 // compile-time interface check
 var _ tools.Tool = stubtool{}
+
+func TestDeps_ParseAuditParams(t *testing.T) {
+	ctx := context.Background()
+	deps := tools.Deps{
+		RunID: "test-run-id",
+	}
+
+	err := fmt.Errorf("some secret password=123")
+	errStr, runHash, traceID, spanID := deps.ParseAuditParams(ctx, err)
+	assert.Contains(t, errStr, "password=[REDACTED]")
+	assert.NotEmpty(t, runHash)
+	assert.Empty(t, traceID)
+	assert.Empty(t, spanID)
+
+	traceIDHex := "4bf92f3577b34da6a3ce929d0e0e4736"
+	spanIDHex := "00f067aa0ba902b7"
+	tID, _ := trace.TraceIDFromHex(traceIDHex)
+	sID, _ := trace.SpanIDFromHex(spanIDHex)
+	sc := trace.NewSpanContext(trace.SpanContextConfig{
+		TraceID: tID,
+		SpanID:  sID,
+	})
+	ctxWithSpan := trace.ContextWithSpanContext(ctx, sc)
+	_, _, gotTraceID, gotSpanID := deps.ParseAuditParams(ctxWithSpan, nil)
+	assert.Equal(t, traceIDHex, gotTraceID)
+	assert.Equal(t, spanIDHex, gotSpanID)
+}
