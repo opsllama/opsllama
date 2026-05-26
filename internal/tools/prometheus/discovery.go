@@ -75,12 +75,19 @@ func (ListMetricsTool) Execute(ctx context.Context, args any, deps tools.Deps) (
 		tctx, cancel := context.WithTimeout(ctx, defaultToolTimeout)
 		defer cancel()
 
-		meta, err := deps.Prometheus.Metadata(tctx, "", "")
+		// For unfiltered requests, pass the limit server-side so Prometheus bounds
+		// the response itself and the agent avoids holding the full metric catalogue
+		// in memory before truncating. For filtered requests we fetch everything
+		// and filter/truncate locally, accepting the higher initial payload.
+		filter := strings.ToLower(a.Filter)
+		serverLimit := ""
+		if filter == "" {
+			serverLimit = fmt.Sprintf("%d", a.Limit)
+		}
+		meta, err := deps.Prometheus.Metadata(tctx, "", serverLimit)
 		if err != nil {
 			return mapPrometheusError(ctx, err)
 		}
-
-		filter := strings.ToLower(a.Filter)
 		rows := make([]metricRow, 0, len(meta))
 		for name, entries := range meta {
 			if row, ok := buildMetricRow(filter, name, entries); ok {
@@ -258,15 +265,26 @@ func (GetLabelValuesTool) Execute(ctx context.Context, args any, deps tools.Deps
 		tctx, cancel := context.WithTimeout(ctx, defaultToolTimeout)
 		defer cancel()
 
-		vals, warnings, err := deps.Prometheus.LabelValues(tctx, a.Label, matches, start, now)
+		// Pass the limit server-side so Prometheus bounds the response before it
+		// reaches the agent, preventing high-cardinality labels (pod, container,
+		// instance) from overloading either side. If the server returns exactly
+		// a.Limit entries it may have had more; we treat that as truncated.
+		//
+		// a.Limit is clamped to [1, maxLimitCap] by Validate; the guard below
+		// makes the non-negativity explicit so the compiler and security scanners
+		// can confirm the uint64 conversion is safe.
+		limitOpt := prometheusv1.WithLimit(0)
+		if a.Limit > 0 {
+			limitOpt = prometheusv1.WithLimit(uint64(a.Limit))
+		}
+		vals, warnings, err := deps.Prometheus.LabelValues(tctx, a.Label, matches, start, now, limitOpt)
 		if err != nil {
 			return mapPrometheusError(ctx, err)
 		}
 
+		// len(vals) >= a.Limit means Prometheus returned its maximum — likely truncated.
+		truncated := len(vals) >= a.Limit
 		strVals := filterLabelValues(vals, a.Label)
-
-		// Apply limit.
-		truncated := false
 		if len(strVals) > a.Limit {
 			strVals = strVals[:a.Limit]
 			truncated = true
