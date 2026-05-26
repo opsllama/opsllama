@@ -402,10 +402,8 @@ func (s *runState) runOneToolCall(
 	logger *slog.Logger,
 ) (tools.Envelope, *FinalReport, error) {
 	toolLabel := tc.Function.Name
-	rawName := "__unknown__"
-	if _, ok := reg.Lookup(toolLabel); ok {
-		rawName = toolLabel
-	} else {
+	rawName := runeHead(toolLabel, 128)
+	if _, ok := reg.Lookup(toolLabel); !ok {
 		toolLabel = "__unknown__"
 	}
 
