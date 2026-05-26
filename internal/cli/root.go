@@ -19,12 +19,15 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"os/signal"
 	"strings"
 	"syscall"
 	"time"
 
+	promapi "github.com/prometheus/client_golang/api"
+	prometheusv1 "github.com/prometheus/client_golang/api/prometheus/v1"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 
@@ -106,6 +109,8 @@ func registerFlags(root *cobra.Command) {
 	f.Bool("enable-flux", false, "Enable flux_list_kustomizations and flux_list_helmreleases tools (off by default)")
 	f.Bool("enable-keda", false, "Enable keda_list_scaledobjects, keda_list_scaledjobs, and keda_get_scaledobject tools (off by default)")
 	f.Bool("enable-karpenter", false, "Enable karpenter_list_nodepools, karpenter_list_nodeclaims and karpenter_get_nodepool tools (off by default)")
+	f.Bool("enable-prometheus", false, "Enable Prometheus tools: list_metrics, get_label_names, get_label_values, list_alerts, list_rules, query, query_range (off by default)")
+	f.String("prometheus-url", "", "Prometheus base URL, e.g. http://prometheus.monitoring.svc:9090 (required with --enable-prometheus)")
 
 	f.Bool("json", false, "Output final report as JSON")
 	f.String("audit-file", "", "Optional JSONL audit file path (also written to stderr)")
@@ -180,7 +185,10 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 	}()
 
 	reg := buildToolRegistry(cfg, logger)
-	deps := buildDeps(cfg, runID, kubeClients, awsClients, auditWriter, tel, logger)
+	deps, err := buildDeps(cfg, runID, kubeClients, awsClients, auditWriter, tel)
+	if err != nil {
+		return err
+	}
 
 	runCfg := agentpkg.RunConfig{
 		Task:           task,
@@ -235,6 +243,7 @@ func buildToolRegistry(cfg *config.Config, logger *slog.Logger) *tools.Registry 
 		EnableFlux:           cfg.EnableFlux,
 		EnableKEDA:           cfg.EnableKEDA,
 		EnableKarpenter:      cfg.EnableKarpenter,
+		EnablePrometheus:     cfg.EnablePrometheus,
 	})
 	if cfg.EnableRolloutRestart {
 		logger.Info("rollout-restart capability enabled")
@@ -257,6 +266,16 @@ func buildToolRegistry(cfg *config.Config, logger *slog.Logger) *tools.Registry 
 	if cfg.EnableKarpenter {
 		logger.Info("karpenter capability enabled")
 	}
+	if cfg.EnablePrometheus {
+		// Log only scheme://host — stripping path, query, fragment, and any
+		// userinfo so that URLs like https://user:pass@host/?token=... cannot
+		// leak credentials into logs.
+		logURL := cfg.PrometheusURL
+		if u, err := url.Parse(cfg.PrometheusURL); err == nil {
+			logURL = u.Scheme + "://" + u.Host
+		}
+		logger.Info("prometheus capability enabled", "url", logURL)
+	}
 	return reg
 }
 
@@ -264,11 +283,19 @@ func buildDeps(
 	cfg *config.Config, runID string,
 	kubeClients *clients.KubeClients, awsClients *clients.AWSClients,
 	auditWriter audit.Emitter, tel telemetry.Providers,
-	logger *slog.Logger,
-) tools.Deps {
-	_ = logger
+) (tools.Deps, error) {
 	breakers := guard.NewBreakers()
 	state := &tools.ToolState{}
+
+	var promAPI prometheusv1.API
+	if cfg.EnablePrometheus && cfg.PrometheusURL != "" {
+		pc, err := promapi.NewClient(promapi.Config{Address: cfg.PrometheusURL})
+		if err != nil {
+			return tools.Deps{}, fmt.Errorf("prometheus: failed to build client: %w", err)
+		}
+		promAPI = prometheusv1.NewAPI(pc)
+	}
+
 	return tools.Deps{
 		Kube:       kubeClients.Kube,
 		Metrics:    kubeClients.Metrics,
@@ -286,13 +313,14 @@ func buildDeps(
 			MaxLogBytes:  256 * 1024,
 			MaxItems:     100,
 		},
-		Clock:    tools.RealClocker{},
-		RunID:    runID,
-		State:    state,
-		Audit:    auditWriter,
-		Breakers: breakers,
-		Tracer:   tel.Tracer,
-		Meter:    tel.Meter,
-		Logger:   tel.Logger.With("run_id", runID),
-	}
+		Clock:      tools.RealClocker{},
+		RunID:      runID,
+		State:      state,
+		Audit:      auditWriter,
+		Breakers:   breakers,
+		Prometheus: promAPI,
+		Tracer:     tel.Tracer,
+		Meter:      tel.Meter,
+		Logger:     tel.Logger.With("run_id", runID),
+	}, nil
 }
