@@ -217,8 +217,8 @@ func (c *Config) validateInference(errs *[]string) {
 	if c.NumCtx != 0 && c.NumCtx < 1024 {
 		*errs = append(*errs, "num-ctx must be >= 1024 or 0 (server default)")
 	}
-	if c.Temperature < 0 {
-		*errs = append(*errs, "temperature must be >= 0.0")
+	if c.Temperature < 0 || c.Temperature > 2 {
+		*errs = append(*errs, "temperature must be in [0.0, 2.0]")
 	}
 	if c.TopK < 0 {
 		*errs = append(*errs, "top-k must be >= 0")

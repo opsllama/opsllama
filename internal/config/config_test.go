@@ -356,12 +356,35 @@ func TestLoad_InvalidTopP_Negative(t *testing.T) {
 	assert.Contains(t, err.Error(), "top-p")
 }
 
-func TestLoad_InvalidRepeatPenalty(t *testing.T) {
+func TestLoad_InvalidRepeatPenalty_Negative(t *testing.T) {
 	v := newViper()
 	v.Set("repeat-penalty", -1.0)
 	_, err := config.Load(v)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "repeat-penalty")
+}
+
+func TestLoad_RepeatPenaltyZeroIsValid(t *testing.T) {
+	// 0.0 means "use server default" — not sent to Ollama — so it must be valid.
+	v := newViper()
+	v.Set("repeat-penalty", 0.0)
+	_, err := config.Load(v)
+	require.NoError(t, err)
+}
+
+func TestLoad_InvalidTemperature_TooHigh(t *testing.T) {
+	v := newViper()
+	v.Set("temperature", 2.1)
+	_, err := config.Load(v)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "temperature")
+}
+
+func TestLoad_TemperatureZeroIsValid(t *testing.T) {
+	v := newViper()
+	v.Set("temperature", 0.0)
+	_, err := config.Load(v)
+	require.NoError(t, err)
 }
 
 func TestLoad_InvalidSeed(t *testing.T) {

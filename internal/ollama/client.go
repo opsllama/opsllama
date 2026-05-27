@@ -39,12 +39,18 @@ type Options struct {
 	// When false (default), thinking is enabled only on the final synthesis turn.
 	EnableThinkingAllTurns bool
 
-	NumCtx        int
-	Temperature   float64
-	TopK          int
-	TopP          float64
-	RepeatPenalty float64
-	Seed          int
+	// NumCtx is the context window size in tokens. 0 means use the server default.
+	NumCtx int
+	// Temperature, TopK, TopP, RepeatPenalty use pointer types so that nil means
+	// "do not override the server default" while a pointer to 0 means
+	// "explicitly set to zero" (e.g. Temperature=0 for greedy decoding, TopK=0 to
+	// disable top-k sampling).
+	Temperature   *float64
+	TopK          *int
+	TopP          *float64
+	RepeatPenalty *float64
+	// Seed is the random seed. 0 means use a random seed (server default).
+	Seed int
 }
 
 // TokenUsage tracks token consumption for a single turn.
@@ -111,17 +117,17 @@ func (c *Client) Chat(ctx context.Context, msgs []ollamaapi.Message, reg *tools.
 	if c.opts.NumCtx > 0 {
 		opts["num_ctx"] = c.opts.NumCtx
 	}
-	if c.opts.Temperature > 0 {
-		opts["temperature"] = c.opts.Temperature
+	if c.opts.Temperature != nil {
+		opts["temperature"] = *c.opts.Temperature
 	}
-	if c.opts.TopK > 0 {
-		opts["top_k"] = c.opts.TopK
+	if c.opts.TopK != nil {
+		opts["top_k"] = *c.opts.TopK
 	}
-	if c.opts.TopP > 0 {
-		opts["top_p"] = c.opts.TopP
+	if c.opts.TopP != nil {
+		opts["top_p"] = *c.opts.TopP
 	}
-	if c.opts.RepeatPenalty > 0 {
-		opts["repeat_penalty"] = c.opts.RepeatPenalty
+	if c.opts.RepeatPenalty != nil {
+		opts["repeat_penalty"] = *c.opts.RepeatPenalty
 	}
 	if c.opts.Seed > 0 {
 		opts["seed"] = c.opts.Seed

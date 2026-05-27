@@ -215,8 +215,10 @@ func TestChat_StripThinking_NoThinking(t *testing.T) {
 
 // ─── Inference options ────────────────────────────────────────────────────────
 
-func TestChat_InferenceOptionsSetInRequest(t *testing.T) {
-	var capturedBody []byte
+// newCapturingChatServer creates a minimal fake Ollama server that captures each
+// /api/chat request body (marshalled as JSON) into *capturedBody.
+func newCapturingChatServer(t *testing.T, capturedBody *[]byte) string {
+	t.Helper()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/version", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -231,10 +233,9 @@ func TestChat_InferenceOptionsSetInRequest(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"capabilities": []string{"tools"}})
 	})
 	mux.HandleFunc("/api/chat", func(w http.ResponseWriter, r *http.Request) {
-		capturedBody, _ = json.Marshal(map[string]any{}) // reset
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
-		capturedBody, _ = json.Marshal(body)
+		*capturedBody, _ = json.Marshal(body)
 
 		w.Header().Set("Content-Type", "application/x-ndjson")
 		chunk := map[string]any{"model": "test-model", "message": map[string]any{"role": "assistant", "content": "ok"}}
@@ -248,21 +249,27 @@ func TestChat_InferenceOptionsSetInRequest(t *testing.T) {
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	t.Setenv("OLLAMA_HOST", srv.URL)
+	return srv.URL
+}
+
+func float64Ptr(v float64) *float64 { return &v }
+func intPtr(v int) *int             { return &v }
+
+func TestChat_InferenceOptionsSetInRequest(t *testing.T) {
+	var capturedBody []byte
+	t.Setenv("OLLAMA_HOST", newCapturingChatServer(t, &capturedBody))
 
 	client, err := ollama.New("test-model", ollama.Options{
 		NumCtx:        8192,
-		Temperature:   0.2,
-		TopK:          20,
-		TopP:          0.8,
-		RepeatPenalty: 1.3,
+		Temperature:   float64Ptr(0.2),
+		TopK:          intPtr(20),
+		TopP:          float64Ptr(0.8),
+		RepeatPenalty: float64Ptr(1.3),
 		Seed:          42,
 	})
 	require.NoError(t, err)
 
-	reg := tools.NewRegistry()
-	msgs := []ollamaapi.Message{{Role: "user", Content: "test"}}
-	_, err = client.Chat(context.Background(), msgs, reg, true)
+	_, err = client.Chat(context.Background(), []ollamaapi.Message{{Role: "user", Content: "test"}}, tools.NewRegistry(), true)
 	require.NoError(t, err)
 
 	var body map[string]any
@@ -277,59 +284,49 @@ func TestChat_InferenceOptionsSetInRequest(t *testing.T) {
 	assert.Equal(t, float64(42), opts["seed"])
 }
 
-func TestChat_ZeroInferenceOptionsOmitted(t *testing.T) {
+func TestChat_ZeroTemperatureIsIncluded(t *testing.T) {
+	// temperature=0 (greedy decoding) must reach the server even though it is the
+	// zero-value of float64.  Using a nil pointer means "server default"; a
+	// pointer-to-zero means "explicitly greedy".
 	var capturedBody []byte
-	mux := http.NewServeMux()
-	mux.HandleFunc("/api/version", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]string{"version": "0.0.0-test"})
-	})
-	mux.HandleFunc("/api/tags", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"models": []any{}})
-	})
-	mux.HandleFunc("/api/show", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"capabilities": []string{"tools"}})
-	})
-	mux.HandleFunc("/api/chat", func(w http.ResponseWriter, r *http.Request) {
-		var body map[string]any
-		_ = json.NewDecoder(r.Body).Decode(&body)
-		capturedBody, _ = json.Marshal(body)
+	t.Setenv("OLLAMA_HOST", newCapturingChatServer(t, &capturedBody))
 
-		w.Header().Set("Content-Type", "application/x-ndjson")
-		chunk := map[string]any{"model": "test-model", "message": map[string]any{"role": "assistant", "content": "ok"}}
-		b, _ := json.Marshal(chunk)
-		_, _ = w.Write(b)
-		_, _ = w.Write([]byte("\n"))
-		done := map[string]any{"model": "test-model", "done": true, "prompt_eval_count": 1, "eval_count": 1}
-		b, _ = json.Marshal(done)
-		_, _ = w.Write(b)
-		_, _ = w.Write([]byte("\n"))
-	})
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-	t.Setenv("OLLAMA_HOST", srv.URL)
+	client, err := ollama.New("test-model", ollama.Options{Temperature: float64Ptr(0)})
+	require.NoError(t, err)
 
-	// All-zero options + isFinalTurn=true → no "think" either → options should be nil/absent
+	_, err = client.Chat(context.Background(), []ollamaapi.Message{{Role: "user", Content: "x"}}, tools.NewRegistry(), true)
+	require.NoError(t, err)
+
+	var body map[string]any
+	require.NoError(t, json.Unmarshal(capturedBody, &body))
+	opts, ok := body["options"].(map[string]any)
+	require.True(t, ok, "expected options in request body")
+	assert.Equal(t, float64(0), opts["temperature"], "temperature=0 must be sent for greedy decoding")
+}
+
+func TestChat_NilInferenceOptionsOmitted(t *testing.T) {
+	// Options{} has nil pointers for Temperature/TopK/TopP/RepeatPenalty — those
+	// keys must be absent from the request so the Ollama server uses its own
+	// defaults.  NumCtx=0 and Seed=0 are also omitted by convention.
+	var capturedBody []byte
+	t.Setenv("OLLAMA_HOST", newCapturingChatServer(t, &capturedBody))
+
 	client, err := ollama.New("test-model", ollama.Options{})
 	require.NoError(t, err)
 
-	reg := tools.NewRegistry()
-	msgs := []ollamaapi.Message{{Role: "user", Content: "test"}}
-	_, err = client.Chat(context.Background(), msgs, reg, true)
+	_, err = client.Chat(context.Background(), []ollamaapi.Message{{Role: "user", Content: "test"}}, tools.NewRegistry(), true)
 	require.NoError(t, err)
 
 	var body map[string]any
 	require.NoError(t, json.Unmarshal(capturedBody, &body))
 	opts, _ := body["options"].(map[string]any)
-	assert.NotContains(t, opts, "num_ctx", "num_ctx should be absent when zero")
-	assert.NotContains(t, opts, "temperature", "temperature should be absent when zero")
-	assert.NotContains(t, opts, "top_k", "top_k should be absent when zero")
-	assert.NotContains(t, opts, "top_p", "top_p should be absent when zero")
-	assert.NotContains(t, opts, "repeat_penalty", "repeat_penalty should be absent when zero")
-	assert.NotContains(t, opts, "seed", "seed should be absent when zero")
-	assert.NotContains(t, opts, "think", "think should be absent when isFinalTurn=true")
+	assert.NotContains(t, opts, "num_ctx")
+	assert.NotContains(t, opts, "temperature")
+	assert.NotContains(t, opts, "top_k")
+	assert.NotContains(t, opts, "top_p")
+	assert.NotContains(t, opts, "repeat_penalty")
+	assert.NotContains(t, opts, "seed")
+	assert.NotContains(t, opts, "think")
 }
 
 // ─── buildTools (exercised via Chat which calls buildTools) ───────────────────

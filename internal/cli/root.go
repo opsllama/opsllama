@@ -227,10 +227,10 @@ func newOllamaClient(ctx context.Context, cfg *config.Config, logger *slog.Logge
 	c, err := ollama.New(cfg.Model, ollama.Options{
 		EnableThinkingAllTurns: cfg.EnableThinking,
 		NumCtx:                 cfg.NumCtx,
-		Temperature:            cfg.Temperature,
-		TopK:                   cfg.TopK,
-		TopP:                   cfg.TopP,
-		RepeatPenalty:          cfg.RepeatPenalty,
+		Temperature:            &cfg.Temperature,
+		TopK:                   &cfg.TopK,
+		TopP:                   &cfg.TopP,
+		RepeatPenalty:          nonZeroFloat64Ptr(cfg.RepeatPenalty),
 		Seed:                   cfg.Seed,
 	})
 	if err != nil {
@@ -359,4 +359,14 @@ func buildDeps(
 		Meter:      tel.Meter,
 		Logger:     tel.Logger.With("run_id", runID),
 	}, nil
+}
+
+// nonZeroFloat64Ptr returns a pointer to v when v != 0, and nil otherwise.
+// Used to map "0 = server default / unset" to the nil-pointer convention in
+// ollama.Options, ensuring zero is never inadvertently sent to the Ollama API.
+func nonZeroFloat64Ptr(v float64) *float64 {
+	if v == 0 {
+		return nil
+	}
+	return &v
 }
