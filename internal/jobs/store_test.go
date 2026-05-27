@@ -326,6 +326,36 @@ func TestStore_LoadFromDisk_UnreadableFile(t *testing.T) {
 	assert.False(t, ok, "unreadable file should be skipped on load")
 }
 
+func TestStore_LoadFromDisk_InvalidID(t *testing.T) {
+	// A job file whose "id" field is not a valid UUID must be silently skipped
+	// so that a corrupted or tampered file cannot inject path-traversal IDs into
+	// the in-memory store.
+	dir := t.TempDir()
+
+	// Write a file with a path-traversal ID.
+	badID := "../../../etc/passwd"
+	jf := jobs.JobFile{
+		ID:             badID,
+		State:          "done",
+		StartedAt:      time.Now().Add(-time.Minute),
+		ExpiresAt:      time.Now().Add(time.Hour),
+		PollIntervalNs: int64(5 * time.Second),
+	}
+	data, err := json.Marshal(jf)
+	require.NoError(t, err)
+	// Use an innocuous filename — the test just checks that the id in the JSON
+	// content is rejected; the file name itself is safe.
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "aabbccdd-0000-0000-0000-000000000001.json"), data, 0o600))
+
+	s, sErr := jobs.NewStore(jobs.Options{Dir: dir, TTL: time.Hour})
+	require.NoError(t, sErr)
+	t.Cleanup(func() { s.Close() })
+
+	// The entry with the bad ID must not be loadable via Poll.
+	_, ok := s.Poll(badID)
+	assert.False(t, ok, "entry with non-UUID id must be rejected during load")
+}
+
 func TestStore_NewStore_DirectoryCreationFails(t *testing.T) {
 	// Place a regular file where the directory should be — MkdirAll fails.
 	parent := t.TempDir()
