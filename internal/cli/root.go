@@ -573,9 +573,13 @@ func newPollCmd() *cobra.Command {
 }
 
 func runPoll(cmd *cobra.Command, id string) error {
-	if _, err := uuid.Parse(id); err != nil {
+	parsed, err := uuid.Parse(id)
+	if err != nil {
 		return fmt.Errorf("invalid operation id %q: must be a UUID", id)
 	}
+	// Canonicalize to the lowercase-hyphenated form used when writing job files so
+	// that non-canonical input (uppercase, URN, no-hyphen) still resolves correctly.
+	id = parsed.String()
 	jobsDir, err := defaultJobsDir()
 	if err != nil {
 		return err

@@ -52,13 +52,18 @@ func (PollOperationTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	if env != nil {
 		return nil, env
 	}
-	if _, err := uuid.Parse(a.OperationID); err != nil {
+	parsed, err := uuid.Parse(a.OperationID)
+	if err != nil {
 		return nil, &tools.Envelope{
 			Outcome: tools.OutcomeInvalidArgs,
 			Summary: "operation_id must be a valid UUID",
 			Error:   err.Error(),
 		}
 	}
+	// Canonicalize to the lowercase-hyphenated form used when storing job IDs so
+	// that non-canonical input (uppercase, URN, no-hyphen) still matches stored
+	// entries rather than silently returning "not found".
+	a.OperationID = parsed.String()
 	return a, nil
 }
 
