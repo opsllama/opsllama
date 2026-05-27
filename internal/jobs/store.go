@@ -18,6 +18,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sync"
@@ -192,6 +193,11 @@ func (s *Store) Submit(
 	fn func(context.Context) (tools.Envelope, error),
 	interval time.Duration,
 ) (id string, nextPollAfter time.Time, err error) {
+	// Prevent zero/negative intervals from causing the agent auto-poll loop to
+	// spin without waiting until the tool-call budget is exhausted.
+	if interval <= 0 {
+		interval = time.Second
+	}
 	id = uuid.New().String()
 	now := time.Now()
 
@@ -335,7 +341,10 @@ func (s *Store) persist(e *entry) error {
 		return err
 	}
 	tmpPath := tmp.Name()
-	_, werr := tmp.Write(data)
+	n, werr := tmp.Write(data)
+	if werr == nil && n != len(data) {
+		werr = io.ErrShortWrite
+	}
 	cerr := tmp.Close()
 	if werr != nil || cerr != nil {
 		_ = os.Remove(tmpPath)

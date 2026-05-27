@@ -10,7 +10,9 @@ const (
 	schemaPropWorkloadKind      = `{"type":"string","enum":["Deployment","DaemonSet","StatefulSet"]}` //nolint:gosec // G101: JSON schema fragment, not credentials
 	schemaPropClusterOptional   = `{"type":"string","description":"Cluster name to target; omit to use the primary cluster","maxLength":253,"pattern":"^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$"}`
 
-	schemaAsyncPoll = `{"type":"object","additionalProperties":false,"properties":{"operation_id":{"type":"string","minLength":36,"maxLength":36}},"required":["operation_id"]}`
+	// minLength:32 = compact no-hyphen form; maxLength:45 = urn:uuid: prefix form.
+	// All variants are accepted by uuid.Parse and canonicalized in PollOperationTool.Validate.
+	schemaAsyncPoll = `{"type":"object","additionalProperties":false,"properties":{"operation_id":{"type":"string","minLength":32,"maxLength":45}},"required":["operation_id"]}`
 
 	schemaWorkloadRefRequired = `{
 		"type":"object",
