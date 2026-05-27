@@ -156,43 +156,42 @@ func TestPollOperation_ToolMethods(t *testing.T) {
 	assert.NotEmpty(t, tool.Schema())
 }
 
-func TestPollOperation_DoneNilResult(t *testing.T) {
-	tool := k8stools.PollOperationTool{}
-	args, failEnv := tool.Validate([]byte(`{"operation_id":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"}`))
-	require.Nil(t, failEnv)
-
-	deps := tools.Deps{
-		Jobs: &fakeJobStore{
-			ok: true,
+func TestPollOperation_ErrorStates(t *testing.T) {
+	// Table-driven test for cases that must return OutcomeError.
+	tests := []struct {
+		name        string
+		snap        tools.AsyncJobSnapshot
+		wantContain string
+	}{
+		{
+			name: "done with nil result",
 			snap: tools.AsyncJobSnapshot{
 				ID:    "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
 				State: "done",
 				// Result intentionally nil — simulates a corrupted completed job.
 			},
+			wantContain: "missing",
 		},
-	}
-	env, err := tool.Execute(context.Background(), args, deps)
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "missing")
-}
-
-func TestPollOperation_UnknownState(t *testing.T) {
-	tool := k8stools.PollOperationTool{}
-	args, failEnv := tool.Validate([]byte(`{"operation_id":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"}`))
-	require.Nil(t, failEnv)
-
-	deps := tools.Deps{
-		Jobs: &fakeJobStore{
-			ok: true,
+		{
+			name: "unknown state",
 			snap: tools.AsyncJobSnapshot{
 				ID:    "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
 				State: "bogus",
 			},
+			wantContain: "bogus",
 		},
 	}
-	env, err := tool.Execute(context.Background(), args, deps)
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "bogus")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tool := k8stools.PollOperationTool{}
+			args, failEnv := tool.Validate([]byte(`{"operation_id":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"}`))
+			require.Nil(t, failEnv)
+
+			deps := tools.Deps{Jobs: &fakeJobStore{ok: true, snap: tt.snap}}
+			env, err := tool.Execute(context.Background(), args, deps)
+			require.NoError(t, err)
+			assert.Equal(t, tools.OutcomeError, env.Outcome)
+			assert.Contains(t, env.Summary, tt.wantContain)
+		})
+	}
 }

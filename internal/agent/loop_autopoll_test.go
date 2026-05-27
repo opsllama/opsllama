@@ -103,26 +103,28 @@ var pollToolStub = stubTool{
 	},
 }
 
-func TestLoop_AutoPoll_ResolvesToFinalResult(t *testing.T) {
-	// watch_tool returns OutcomePending; k8s_poll_operation resolves to OutcomeOK.
-	// The model should never see OutcomePending.
+// runWatchAndResolvePoll is a helper used by TestLoop_AutoPoll_ResolvesToFinalResult
+// and TestLoop_AutoPoll_ShortTimerFires. It sets up a watch_tool that returns
+// OutcomePending with the given nextPollAfter timestamp and a job store that
+// immediately returns a done result, then runs the full agent loop.
+func runWatchAndResolvePoll(t *testing.T, nextPollAfter string) (agent.FinalReport, error) {
+	t.Helper()
 	const opID = "test-op-id"
-	past := pastPollAfter()
 
 	watchTool := stubTool{
 		name: "watch_tool",
 		execute: func(_ context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
 			return tools.Envelope{
 				Outcome:       tools.OutcomePending,
-				Summary:       "watching async",
+				Summary:       "watching",
 				OperationID:   strPtr(opID),
-				NextPollAfter: &past,
+				NextPollAfter: &nextPollAfter,
 			}, nil
 		},
 	}
 
 	store := newFakeAsyncStore()
-	doneResult := tools.Envelope{Outcome: tools.OutcomeOK, Summary: "rollout complete"}
+	doneResult := tools.Envelope{Outcome: tools.OutcomeOK, Summary: "done"}
 	store.snaps[opID] = tools.AsyncJobSnapshot{ID: opID, State: "done", Result: &doneResult}
 
 	reg := tools.NewRegistry()
@@ -130,11 +132,17 @@ func TestLoop_AutoPoll_ResolvesToFinalResult(t *testing.T) {
 	reg.Register(pollToolStub)
 	reg.Register(agent.FinalReportTool{})
 
-	report, err := runLoop(t, []testutil.OllamaTurn{
+	return runLoop(t, []testutil.OllamaTurn{
 		{ToolCalls: []testutil.OllamaToolCall{{Name: "watch_tool", Arguments: map[string]any{}}}},
 		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
 	}, reg, buildAsyncDeps(store), minBudget())
+}
 
+func TestLoop_AutoPoll_ResolvesToFinalResult(t *testing.T) {
+	// watch_tool returns OutcomePending; k8s_poll_operation resolves to OutcomeOK.
+	// The model should never see OutcomePending. Uses a past timestamp so the
+	// auto-poll loop does not need to wait.
+	report, err := runWatchAndResolvePoll(t, pastPollAfter())
 	require.NoError(t, err)
 	assert.Equal(t, agent.StatusNoFindings, report.Status)
 }
@@ -367,37 +375,10 @@ func TestLoop_AutoPoll_ShortTimerFires(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping 100 ms timer test in -short mode")
 	}
-	const opID = "test-op-id"
-	// Compute the future timestamp just before we build the registry so the
-	// fake LLM can return it fast enough for the timer to still be in the future.
-	shortFuture := time.Now().Add(100 * time.Millisecond).UTC().Format(time.RFC3339)
-
-	watchTool := stubTool{
-		name: "watch_tool",
-		execute: func(_ context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
-			return tools.Envelope{
-				Outcome:       tools.OutcomePending,
-				Summary:       "watching with short future timer",
-				OperationID:   strPtr(opID),
-				NextPollAfter: &shortFuture,
-			}, nil
-		},
-	}
-
-	store := newFakeAsyncStore()
-	doneResult := tools.Envelope{Outcome: tools.OutcomeOK, Summary: "done after timer"}
-	store.snaps[opID] = tools.AsyncJobSnapshot{ID: opID, State: "done", Result: &doneResult}
-
-	reg := tools.NewRegistry()
-	reg.Register(watchTool)
-	reg.Register(pollToolStub)
-	reg.Register(agent.FinalReportTool{})
-
-	report, err := runLoop(t, []testutil.OllamaTurn{
-		{ToolCalls: []testutil.OllamaToolCall{{Name: "watch_tool", Arguments: map[string]any{}}}},
-		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
-	}, reg, buildAsyncDeps(store), minBudget())
-
+	// Compute the future timestamp just before the loop runs so it is still
+	// in the future when resolvePending evaluates it.
+	future := time.Now().Add(100 * time.Millisecond).UTC().Format(time.RFC3339)
+	report, err := runWatchAndResolvePoll(t, future)
 	require.NoError(t, err)
 	assert.Equal(t, agent.StatusNoFindings, report.Status)
 }
