@@ -336,6 +336,27 @@ func TestStore_NewStore_DirectoryCreationFails(t *testing.T) {
 	require.Error(t, err, "NewStore should fail when the directory cannot be created")
 }
 
+func TestStore_NewStore_EmptyDir(t *testing.T) {
+	// An empty Dir must return a clear error immediately rather than forwarding
+	// an opaque OS error from MkdirAll("", ...).
+	_, err := jobs.NewStore(jobs.Options{Dir: ""})
+	require.Error(t, err, "NewStore must reject an empty Dir")
+	assert.Contains(t, err.Error(), "Dir must not be empty")
+}
+
+func TestStore_Submit_AfterClose(t *testing.T) {
+	// Submit called after Close must return an error immediately without
+	// starting a goroutine or racing with wg.Wait().
+	s, _ := newTestStore(t)
+	s.Close() // sets s.closed = true
+
+	_, _, err := s.Submit(context.Background(), func(_ context.Context) (tools.Envelope, error) {
+		return tools.Envelope{Outcome: tools.OutcomeOK}, nil
+	}, time.Second)
+	require.Error(t, err, "Submit after Close must return an error")
+	assert.Contains(t, err.Error(), "closed")
+}
+
 func TestStore_Persist_ReadOnlyDir(t *testing.T) {
 	// Make the jobs directory read-only after the initial persist (state="running")
 	// so that the completion persist's os.CreateTemp call fails. The test verifies

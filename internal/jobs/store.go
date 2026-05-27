@@ -82,6 +82,7 @@ type Options struct {
 // It implements tools.AsyncJobStore.
 type Store struct {
 	mu      sync.RWMutex
+	closed  bool           // set true by Close(); guarded by mu
 	wg      sync.WaitGroup // tracks running job goroutines; waited on in Close
 	entries map[string]*entry
 	dir     string
@@ -92,6 +93,9 @@ type Store struct {
 // jobs from disk. Any job persisted with state "running" (i.e. from a crashed
 // invocation) is treated as failed on reload.
 func NewStore(opts Options) (*Store, error) {
+	if opts.Dir == "" {
+		return nil, fmt.Errorf("jobs: Dir must not be empty")
+	}
 	ttl := opts.TTL
 	if ttl <= 0 {
 		ttl = time.Hour
@@ -193,7 +197,15 @@ func (s *Store) Submit(
 	}
 
 	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		cancel()
+		return "", time.Time{}, fmt.Errorf("job store is closed")
+	}
 	s.entries[id] = e
+	// Add before releasing the lock so Close()/wg.Wait() cannot return between
+	// our Unlock and the goroutine launch — that would make Add race with Wait.
+	s.wg.Add(1)
 	s.mu.Unlock()
 
 	// Persist initial state. If this fails the job cannot be recovered across
@@ -203,10 +215,10 @@ func (s *Store) Submit(
 		delete(s.entries, id)
 		s.mu.Unlock()
 		cancel()
+		s.wg.Done() // paired with the Add(1) above; goroutine will never run
 		return "", time.Time{}, fmt.Errorf("persist initial job state: %w", persistErr)
 	}
 
-	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
 
@@ -259,9 +271,10 @@ func (s *Store) Poll(id string) (tools.AsyncJobSnapshot, bool) {
 
 // Close cancels all running jobs and waits for their goroutines to exit.
 // This ensures all goroutines have persisted their final state before the
-// process continues.
+// process continues. After Close returns, Submit will return an error.
 func (s *Store) Close() {
 	s.mu.Lock()
+	s.closed = true // prevent new Submit calls from registering goroutines
 	cancels := make([]context.CancelFunc, 0, len(s.entries))
 	for _, e := range s.entries {
 		e.mu.Lock()
@@ -313,9 +326,15 @@ func (s *Store) persist(e *entry) error {
 		return fmt.Errorf("write temp file: %w", firstErr(werr, cerr))
 	}
 	finalPath := filepath.Join(s.dir, e.id+".json")
-	if os.Rename(tmpPath, finalPath) != nil {
-		// On Windows, os.Rename fails when the destination already exists.
-		// Remove it and retry so that the completion write always succeeds.
+	if renameErr := os.Rename(tmpPath, finalPath); renameErr != nil {
+		// On Windows, os.Rename fails when the destination already exists
+		// (typically EEXIST or ERROR_ACCESS_DENIED / os.IsPermission). Only
+		// apply the remove+retry workaround for those cases; all other errors
+		// are returned immediately.
+		if !os.IsExist(renameErr) && !os.IsPermission(renameErr) {
+			_ = os.Remove(tmpPath)
+			return fmt.Errorf("rename job file: %w", renameErr)
+		}
 		_ = os.Remove(finalPath)
 		if retryErr := os.Rename(tmpPath, finalPath); retryErr != nil {
 			_ = os.Remove(tmpPath)
