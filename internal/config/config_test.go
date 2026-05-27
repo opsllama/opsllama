@@ -261,8 +261,20 @@ func TestLoad_NewRelicURLValidation(t *testing.T) {
 func runURLValidationTests(t *testing.T, enableFlag, urlFlag string) {
 	t.Helper()
 
+	// Helper to create viper with headers if needed
+	setupViper := func() *viper.Viper {
+		v := newViper()
+		switch enableFlag {
+		case "enable-datadog":
+			v.Set("datadog-headers", "DD-API-KEY=xxx")
+		case "enable-newrelic":
+			v.Set("newrelic-headers", "API-Key=yyy")
+		}
+		return v
+	}
+
 	// 1. Missing URL when enabled
-	v := newViper()
+	v := setupViper()
 	v.Set(enableFlag, true)
 	v.Set(urlFlag, "")
 	_, err := config.Load(v)
@@ -270,7 +282,7 @@ func runURLValidationTests(t *testing.T, enableFlag, urlFlag string) {
 	assert.Contains(t, err.Error(), fmt.Sprintf("--%s is required", urlFlag))
 
 	// 2. Invalid URL scheme (non-http/https)
-	v2 := newViper()
+	v2 := setupViper()
 	v2.Set(enableFlag, true)
 	v2.Set(urlFlag, "ftp://localhost")
 	_, err = config.Load(v2)
@@ -278,7 +290,7 @@ func runURLValidationTests(t *testing.T, enableFlag, urlFlag string) {
 	assert.Contains(t, err.Error(), "must use http or https scheme")
 
 	// 3. Unparseable URL
-	v3 := newViper()
+	v3 := setupViper()
 	v3.Set(enableFlag, true)
 	v3.Set(urlFlag, "::invalid-url::")
 	_, err = config.Load(v3)
@@ -286,12 +298,30 @@ func runURLValidationTests(t *testing.T, enableFlag, urlFlag string) {
 	assert.Contains(t, err.Error(), fmt.Sprintf("invalid --%s", urlFlag))
 
 	// 4. Missing Host in URL
-	v4 := newViper()
+	v4 := setupViper()
 	v4.Set(enableFlag, true)
 	v4.Set(urlFlag, "http://")
 	_, err = config.Load(v4)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "missing host")
+}
+
+func TestLoad_DatadogMissingHeaders(t *testing.T) {
+	v := newViper()
+	v.Set("enable-datadog", true)
+	v.Set("datadog-headers", "")
+	_, err := config.Load(v)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "--datadog-headers is required")
+}
+
+func TestLoad_NewRelicMissingHeaders(t *testing.T) {
+	v := newViper()
+	v.Set("enable-newrelic", true)
+	v.Set("newrelic-headers", "")
+	_, err := config.Load(v)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "--newrelic-headers is required")
 }
 
 // ─── Inference parameters ─────────────────────────────────────────────────────

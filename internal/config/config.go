@@ -287,6 +287,9 @@ func parseClusters(raw string) []string {
 
 func (c *Config) validateDatadog(errs *[]string) {
 	if c.EnableDatadog {
+		if strings.TrimSpace(c.DatadogHeaders) == "" {
+			*errs = append(*errs, "--datadog-headers is required when --enable-datadog is set")
+		}
 		if strings.TrimSpace(c.DatadogURL) == "" {
 			*errs = append(*errs, "--datadog-url is required when --enable-datadog is set")
 		} else {
@@ -304,6 +307,9 @@ func (c *Config) validateDatadog(errs *[]string) {
 
 func (c *Config) validateNewRelic(errs *[]string) {
 	if c.EnableNewRelic {
+		if strings.TrimSpace(c.NewRelicHeaders) == "" {
+			*errs = append(*errs, "--newrelic-headers is required when --enable-newrelic is set")
+		}
 		if strings.TrimSpace(c.NewRelicURL) == "" {
 			*errs = append(*errs, "--newrelic-url is required when --enable-newrelic is set")
 		} else {

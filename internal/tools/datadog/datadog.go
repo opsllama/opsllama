@@ -18,6 +18,7 @@ package datadog
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -82,58 +83,11 @@ func doRequest(ctx context.Context, deps tools.Deps, method, path string, queryP
 		req.Header.Set("Content-Type", "application/json")
 	}
 
-	client := &http.Client{
-		Timeout: defaultTimeout,
-	}
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	limit := int64(deps.Limits.MaxToolBytes) * 2
-	if limit <= 0 {
-		limit = 10 * 1024 * 1024 // 10MB default fallback
-	}
-
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
-	if err != nil {
-		return nil, resp.StatusCode, fmt.Errorf("failed to read response body: %w", err)
-	}
-	if int64(len(respBody)) > limit {
-		return nil, resp.StatusCode, fmt.Errorf("response body exceeded limit of %d bytes", limit)
-	}
-
-	return respBody, resp.StatusCode, nil
+	return tools.DoHTTPWithLimit(req, deps.Limits.MaxToolBytes, defaultTimeout)
 }
 
 func mapResponseError(statusCode int, body []byte) (tools.Envelope, error) {
-	bodyStr := tools.ScrubRedact(string(body))
-	if len(bodyStr) > 512 {
-		bodyStr = bodyStr[:512] + "..."
-	}
-
-	if statusCode == http.StatusUnauthorized || statusCode == http.StatusForbidden {
-		return tools.Envelope{
-			Outcome:   tools.OutcomeBlocked,
-			Summary:   "access denied to Datadog API (verify --datadog-headers)",
-			Error:     fmt.Sprintf("HTTP %d: %s", statusCode, bodyStr),
-			Retryable: false,
-		}, nil
-	}
-
-	if statusCode >= 400 && statusCode < 500 {
-		return tools.Envelope{
-			Outcome:   tools.OutcomeError,
-			Summary:   fmt.Sprintf("Datadog client error (HTTP %d)", statusCode),
-			Error:     fmt.Sprintf("HTTP %d: %s", statusCode, bodyStr),
-			Retryable: false,
-		}, nil
-	}
-
-	// For 5xx or server errors, trip breaker by returning a real error
-	return tools.Envelope{}, fmt.Errorf("datadog server error: HTTP %d: %s", statusCode, bodyStr)
+	return tools.MapAPIResponseError("Datadog", statusCode, body)
 }
 
 func toRFC3339(msOrSec float64) string {
@@ -279,6 +233,9 @@ func (QueryMetricsTool) Execute(ctx context.Context, args any, deps tools.Deps) 
 	})
 
 	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return tools.Envelope{}, err
+		}
 		if guard.IsOpenCircuit(err) {
 			return tools.Envelope{Outcome: tools.OutcomeBreakerOpen, Summary: err.Error(), Retryable: false}, nil
 		}
@@ -423,6 +380,9 @@ func (ListMonitorsTool) Execute(ctx context.Context, args any, deps tools.Deps) 
 	})
 
 	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return tools.Envelope{}, err
+		}
 		if guard.IsOpenCircuit(err) {
 			return tools.Envelope{Outcome: tools.OutcomeBreakerOpen, Summary: err.Error(), Retryable: false}, nil
 		}
@@ -442,6 +402,21 @@ func (ListMonitorsTool) Execute(ctx context.Context, args any, deps tools.Deps) 
 	return filterAndScrubMonitors(monitors, a.Scope, deps.Limits.MaxToolBytes)
 }
 
+func monitorMatchesScope(m ddMonitor, scopeLower string) bool {
+	if scopeLower == "" {
+		return true
+	}
+	if strings.Contains(strings.ToLower(m.Query), scopeLower) || strings.Contains(strings.ToLower(m.Name), scopeLower) {
+		return true
+	}
+	for _, t := range m.Tags {
+		if strings.Contains(strings.ToLower(t), scopeLower) {
+			return true
+		}
+	}
+	return false
+}
+
 func filterAndScrubMonitors(monitors []ddMonitor, scope string, maxToolBytes int) (tools.Envelope, error) {
 	triggered := make([]ddMonitor, 0)
 	scopeLower := strings.ToLower(strings.TrimSpace(scope))
@@ -453,21 +428,8 @@ func filterAndScrubMonitors(monitors []ddMonitor, scope string, maxToolBytes int
 			continue
 		}
 
-		if scopeLower != "" {
-			match := false
-			if strings.Contains(strings.ToLower(m.Query), scopeLower) || strings.Contains(strings.ToLower(m.Name), scopeLower) {
-				match = true
-			} else {
-				for _, t := range m.Tags {
-					if strings.Contains(strings.ToLower(t), scopeLower) {
-						match = true
-						break
-					}
-				}
-			}
-			if !match {
-				continue
-			}
+		if !monitorMatchesScope(m, scopeLower) {
+			continue
 		}
 
 		triggered = append(triggered, ddMonitor{

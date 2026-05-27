@@ -19,8 +19,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -81,58 +81,11 @@ func doRequest(ctx context.Context, deps tools.Deps, payload any) ([]byte, int, 
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Content-Type", "application/json")
 
-	client := &http.Client{
-		Timeout: defaultTimeout,
-	}
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	limit := int64(deps.Limits.MaxToolBytes) * 2
-	if limit <= 0 {
-		limit = 10 * 1024 * 1024 // 10MB default fallback
-	}
-
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
-	if err != nil {
-		return nil, resp.StatusCode, fmt.Errorf("failed to read response body: %w", err)
-	}
-	if int64(len(respBody)) > limit {
-		return nil, resp.StatusCode, fmt.Errorf("response body exceeded limit of %d bytes", limit)
-	}
-
-	return respBody, resp.StatusCode, nil
+	return tools.DoHTTPWithLimit(req, deps.Limits.MaxToolBytes, defaultTimeout)
 }
 
 func mapResponseError(statusCode int, body []byte) (tools.Envelope, error) {
-	bodyStr := tools.ScrubRedact(string(body))
-	if len(bodyStr) > 512 {
-		bodyStr = bodyStr[:512] + "..."
-	}
-
-	if statusCode == http.StatusUnauthorized || statusCode == http.StatusForbidden {
-		return tools.Envelope{
-			Outcome:   tools.OutcomeBlocked,
-			Summary:   "access denied to NewRelic API (verify --newrelic-headers)",
-			Error:     fmt.Sprintf("HTTP %d: %s", statusCode, bodyStr),
-			Retryable: false,
-		}, nil
-	}
-
-	if statusCode >= 400 && statusCode < 500 {
-		return tools.Envelope{
-			Outcome:   tools.OutcomeError,
-			Summary:   fmt.Sprintf("NewRelic client error (HTTP %d)", statusCode),
-			Error:     fmt.Sprintf("HTTP %d: %s", statusCode, bodyStr),
-			Retryable: false,
-		}, nil
-	}
-
-	// For 5xx or server errors, trip breaker by returning a real error
-	return tools.Envelope{}, fmt.Errorf("NewRelic server error: HTTP %d: %s", statusCode, bodyStr)
+	return tools.MapAPIResponseError("NewRelic", statusCode, body)
 }
 
 // ─── newrelic_nrql_query ─────────────────────────────────────────────────────
@@ -208,14 +161,7 @@ type gqlResponse struct {
 	Data   json.RawMessage `json:"data,omitempty"`
 }
 
-// Execute runs the newrelic_nrql_query tool.
-func (NRQLQueryTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
-	if len(deps.NewRelicHeaders) == 0 {
-		return notConfigured()
-	}
-
-	a := args.(NRQLQueryArgs)
-
+func executeNRQLRequest(ctx context.Context, deps tools.Deps, accountID int, query string) (any, error) {
 	payload := gqlQueryPayload{
 		Query: `query($accountId: Int!, $nrql: String!) {
 			actor {
@@ -227,12 +173,12 @@ func (NRQLQueryTool) Execute(ctx context.Context, args any, deps tools.Deps) (to
 			}
 		}`,
 		Variables: map[string]any{
-			"accountId": a.AccountID,
-			"nrql":      a.Query,
+			"accountId": accountID,
+			"nrql":      query,
 		},
 	}
 
-	res, err := withNewRelicBreaker(deps, func() (any, error) {
+	return withNewRelicBreaker(deps, func() (any, error) {
 		body, code, rErr := doRequest(ctx, deps, payload)
 		if rErr != nil {
 			return nil, rErr
@@ -251,8 +197,22 @@ func (NRQLQueryTool) Execute(ctx context.Context, args any, deps tools.Deps) (to
 		}
 		return resp, nil
 	})
+}
+
+// Execute runs the newrelic_nrql_query tool.
+func (NRQLQueryTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
+	if len(deps.NewRelicHeaders) == 0 {
+		return notConfigured()
+	}
+
+	a := args.(NRQLQueryArgs)
+
+	res, err := executeNRQLRequest(ctx, deps, a.AccountID, a.Query)
 
 	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return tools.Envelope{}, err
+		}
 		if guard.IsOpenCircuit(err) {
 			return tools.Envelope{Outcome: tools.OutcomeBreakerOpen, Summary: err.Error(), Retryable: false}, nil
 		}

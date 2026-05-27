@@ -1,0 +1,80 @@
+// Copyright 2026 Thiago Gonzaga
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package tools
+
+import (
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+)
+
+// DoHTTPWithLimit performs an HTTP request, checks the response body size limit, and returns the body and status code.
+func DoHTTPWithLimit(req *http.Request, maxToolBytes int, timeout time.Duration) ([]byte, int, error) {
+	client := &http.Client{
+		Timeout: timeout,
+	}
+
+	// #nosec G704
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	limit := int64(maxToolBytes) * 2
+	if limit <= 0 {
+		limit = 10 * 1024 * 1024 // 10MB default fallback
+	}
+
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil {
+		return nil, resp.StatusCode, fmt.Errorf("failed to read response body: %w", err)
+	}
+	if int64(len(respBody)) > limit {
+		return nil, resp.StatusCode, fmt.Errorf("response body exceeded limit of %d bytes", limit)
+	}
+
+	return respBody, resp.StatusCode, nil
+}
+
+// MapAPIResponseError converts HTTP errors (4xx, 5xx) from Datadog/NewRelic to an Envelope.
+func MapAPIResponseError(apiName string, statusCode int, body []byte) (Envelope, error) {
+	bodyStr := ScrubRedact(string(body))
+	if len(bodyStr) > 512 {
+		bodyStr = bodyStr[:512] + "..."
+	}
+
+	if statusCode == http.StatusUnauthorized || statusCode == http.StatusForbidden {
+		return Envelope{
+			Outcome:   OutcomeBlocked,
+			Summary:   fmt.Sprintf("access denied to %s API (verify headers)", apiName),
+			Error:     fmt.Sprintf("HTTP %d: %s", statusCode, bodyStr),
+			Retryable: false,
+		}, nil
+	}
+
+	if statusCode >= 400 && statusCode < 500 {
+		return Envelope{
+			Outcome:   OutcomeError,
+			Summary:   fmt.Sprintf("%s client error (HTTP %d)", apiName, statusCode),
+			Error:     fmt.Sprintf("HTTP %d: %s", statusCode, bodyStr),
+			Retryable: false,
+		}, nil
+	}
+
+	return Envelope{}, fmt.Errorf("%s server error: HTTP %d: %s", strings.ToLower(apiName), statusCode, bodyStr)
+}

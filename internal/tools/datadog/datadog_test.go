@@ -318,3 +318,47 @@ func TestListMonitorsTool_CircuitBreaker(t *testing.T) {
 	assert.Equal(t, tools.OutcomeBreakerOpen, resEnv.Outcome)
 	assert.Contains(t, resEnv.Summary, "circuit breaker open")
 }
+
+func TestQueryMetricsTool_Execute_ContextCanceled(t *testing.T) {
+	tool := datadog.QueryMetricsTool{}
+	deps := tools.Deps{
+		DatadogURL: "http://localhost",
+		DatadogHeaders: map[string]string{
+			"DD-API-KEY": "my-key",
+		},
+		Breakers: guard.NewBreakers(),
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // cancel immediately
+
+	raw := json.RawMessage(`{"query":"avg:system.cpu.user{*}","from":"2026-05-26T22:00:00Z","to":"2026-05-26T23:00:00Z"}`)
+	args, env := tool.Validate(raw)
+	require.Nil(t, env)
+
+	_, err := tool.Execute(ctx, args, deps)
+	assert.Error(t, err)
+	assert.ErrorIs(t, err, context.Canceled)
+}
+
+func TestListMonitorsTool_Execute_ContextCanceled(t *testing.T) {
+	tool := datadog.ListMonitorsTool{}
+	deps := tools.Deps{
+		DatadogURL: "http://localhost",
+		DatadogHeaders: map[string]string{
+			"DD-API-KEY": "my-key",
+		},
+		Breakers: guard.NewBreakers(),
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // cancel immediately
+
+	raw := json.RawMessage(`{}`)
+	args, env := tool.Validate(raw)
+	require.Nil(t, env)
+
+	_, err := tool.Execute(ctx, args, deps)
+	assert.Error(t, err)
+	assert.ErrorIs(t, err, context.Canceled)
+}
