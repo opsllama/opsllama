@@ -27,6 +27,12 @@ import (
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
+// rollout summary format strings shared across sync and async paths.
+const (
+	rolloutCompleteFormat   = "%s %s/%s rollout complete: %d/%d ready"
+	rolloutIncompleteFormat = "%s %s/%s rollout not complete after %ds: %d/%d ready"
+)
+
 // RolloutRestartArgs holds the arguments for the k8s_rollout_restart tool.
 type RolloutRestartArgs struct {
 	Namespace string `json:"namespace"`
@@ -194,7 +200,7 @@ func (WatchRolloutStatusTool) Execute(ctx context.Context, args any, deps tools.
 	if ready {
 		return tools.Envelope{
 			Outcome: tools.OutcomeOK,
-			Summary: fmt.Sprintf("%s %s/%s rollout complete: %d/%d ready", a.Kind, a.Namespace, a.Name, current, desired),
+			Summary: fmt.Sprintf(rolloutCompleteFormat, a.Kind, a.Namespace, a.Name, current, desired),
 		}, nil
 	}
 
@@ -245,13 +251,13 @@ func asyncRolloutFn(a WatchRolloutStatusArgs, deps tools.Deps) func(context.Cont
 			if r {
 				return tools.Envelope{
 					Outcome: tools.OutcomeOK,
-					Summary: fmt.Sprintf("%s %s/%s rollout complete: %d/%d ready", a.Kind, a.Namespace, a.Name, cur, des),
+					Summary: fmt.Sprintf(rolloutCompleteFormat, a.Kind, a.Namespace, a.Name, cur, des),
 				}, nil
 			}
 			if time.Now().After(deadline) {
 				return tools.Envelope{
 					Outcome:   tools.OutcomeError,
-					Summary:   fmt.Sprintf("%s %s/%s rollout not complete after %ds: %d/%d ready", a.Kind, a.Namespace, a.Name, a.TimeoutSecs, cur, des),
+					Summary:   fmt.Sprintf(rolloutIncompleteFormat, a.Kind, a.Namespace, a.Name, a.TimeoutSecs, cur, des),
 					Retryable: false,
 				}, nil
 			}
@@ -279,13 +285,13 @@ func watchRolloutSync(ctx context.Context, a WatchRolloutStatusArgs, deps tools.
 		if ready {
 			return tools.Envelope{
 				Outcome: tools.OutcomeOK,
-				Summary: fmt.Sprintf("%s %s/%s rollout complete: %d/%d ready", a.Kind, a.Namespace, a.Name, current, desired),
+				Summary: fmt.Sprintf(rolloutCompleteFormat, a.Kind, a.Namespace, a.Name, current, desired),
 			}, nil
 		}
 		if deps.Clock.Now().After(deadline) {
 			return tools.Envelope{
 				Outcome:   tools.OutcomeError,
-				Summary:   fmt.Sprintf("%s %s/%s rollout not complete after %ds: %d/%d ready", a.Kind, a.Namespace, a.Name, a.TimeoutSecs, current, desired),
+				Summary:   fmt.Sprintf(rolloutIncompleteFormat, a.Kind, a.Namespace, a.Name, a.TimeoutSecs, current, desired),
 				Retryable: false,
 			}, nil
 		}

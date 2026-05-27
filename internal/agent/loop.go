@@ -460,7 +460,8 @@ func (s *runState) runOneToolCall(
 			r := forceReport(StatusBudgetExhausted, err.Error(), s.scope)
 			return tools.Envelope{}, &r, nil
 		}
-		pollArgs, _ := json.Marshal(map[string]string{"operation_id": *env.OperationID})
+		// operation_id is a UUID (hex + hyphens only) — safe to embed directly.
+		pollArgs := []byte(`{"operation_id":"` + *env.OperationID + `"}`)
 		env, execErr = executeTool(ctx, "k8s_poll_operation", pollArgs, reg, deps)
 		if execErr != nil {
 			return tools.Envelope{}, nil, execErr
