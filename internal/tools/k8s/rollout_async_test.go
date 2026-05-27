@@ -113,12 +113,11 @@ type capturingJobStore struct {
 	onSubmit func()
 }
 
-func (c *capturingJobStore) Submit(_ context.Context, fn func(context.Context) (tools.Envelope, error), interval time.Duration) (string, time.Time, error) {
+func (c *capturingJobStore) Submit(_ context.Context, _ func(context.Context) (tools.Envelope, error), interval time.Duration) (string, time.Time, error) {
 	if c.onSubmit != nil {
 		c.onSubmit()
 	}
-	// Run fn in background so it doesn't block the test.
-	go func() { _, _ = fn(context.Background()) }() //nolint:errcheck,gosec // G118: test helper; context.Background() is intentional
+	// Do not execute fn — this stub only records that Submit was called.
 	return "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", time.Now().Add(interval), nil
 }
 func (c *capturingJobStore) Poll(_ string) (tools.AsyncJobSnapshot, bool) {

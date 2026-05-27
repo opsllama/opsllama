@@ -34,6 +34,10 @@ func newTestStore(t *testing.T) (*jobs.Store, string) {
 	dir := t.TempDir()
 	s, err := jobs.NewStore(jobs.Options{Dir: dir, TTL: time.Hour})
 	require.NoError(t, err)
+	// Ensure all goroutines finish (and persist their final state) before the
+	// TempDir is cleaned up. Calling Close() twice is safe — the second call
+	// just waits on an already-zero WaitGroup.
+	t.Cleanup(func() { s.Close() })
 	return s, dir
 }
 
@@ -130,16 +134,18 @@ func TestStore_Persistence_WritesOnCompletion(t *testing.T) {
 	require.NoError(t, err)
 
 	<-done
-	// Give the goroutine time to write the file.
+	// Submit writes state="running" immediately. Wait until the goroutine
+	// overwrites the file with state="done" so we can assert the final content.
+	var jf jobs.JobFile
+	diskPath := filepath.Join(dir, id+".json")
 	require.Eventually(t, func() bool {
-		_, statErr := os.Stat(filepath.Join(dir, id+".json"))
-		return statErr == nil
+		data, err := os.ReadFile(diskPath) //nolint:gosec // G304: path is under t.TempDir()
+		if err != nil {
+			return false
+		}
+		return json.Unmarshal(data, &jf) == nil && jf.State == "done"
 	}, 2*time.Second, 20*time.Millisecond)
 
-	data, readErr := os.ReadFile(filepath.Join(dir, id+".json")) //nolint:gosec // G304: path is under t.TempDir()
-	require.NoError(t, readErr)
-	var jf jobs.JobFile
-	require.NoError(t, json.Unmarshal(data, &jf))
 	assert.Equal(t, id, jf.ID)
 	assert.Equal(t, "done", jf.State)
 	require.NotNil(t, jf.Result)
@@ -217,4 +223,61 @@ func TestStore_TTLEviction(t *testing.T) {
 
 	_, ok := s.Poll(jf.ID)
 	assert.False(t, ok, "expired job should not be found")
+}
+
+func TestStore_LoadFromDisk_StaleRunningJob_ZeroExpiresAt(t *testing.T) {
+	// Simulate a process crash where ExpiresAt was never written (zero value).
+	dir := t.TempDir()
+
+	jf := jobs.JobFile{
+		ID:        "aaaaaaaa-bbbb-cccc-dddd-000000000000",
+		State:     "running",
+		StartedAt: time.Now().Add(-time.Minute),
+		// ExpiresAt intentionally zero — new behaviour: zero means running/never-completed
+		PollIntervalNs: int64(5 * time.Second),
+	}
+	data, err := json.Marshal(jf)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, jf.ID+".json"), data, 0o600))
+
+	s, sErr := jobs.NewStore(jobs.Options{Dir: dir, TTL: time.Hour})
+	require.NoError(t, sErr)
+
+	snap, ok := s.Poll(jf.ID)
+	require.True(t, ok, "stale zero-expiresAt job should be loaded (not evicted)")
+	assert.Equal(t, "failed", snap.State, "stale running job should become failed")
+	assert.Contains(t, snap.Error, "interrupted")
+}
+
+func TestStore_Poll_EvictsExpiredEntry_DeletesFile(t *testing.T) {
+	dir := t.TempDir()
+	const shortTTL = 50 * time.Millisecond
+	s, err := jobs.NewStore(jobs.Options{Dir: dir, TTL: shortTTL})
+	require.NoError(t, err)
+	t.Cleanup(func() { s.Close() })
+
+	started := make(chan struct{})
+	id, _, err := s.Submit(context.Background(), func(_ context.Context) (tools.Envelope, error) {
+		close(started)
+		return tools.Envelope{Outcome: tools.OutcomeOK, Summary: "done"}, nil
+	}, time.Second)
+	require.NoError(t, err)
+
+	<-started
+	// Wait until the entry transitions to "done" (goroutine sets expiresAt then persists).
+	require.Eventually(t, func() bool {
+		snap, ok := s.Poll(id)
+		return ok && snap.State == "done"
+	}, 2*time.Second, 10*time.Millisecond)
+
+	// Wait for the TTL to elapse.
+	time.Sleep(shortTTL + 30*time.Millisecond)
+
+	// Poll should evict the in-memory entry and remove the disk file.
+	_, ok := s.Poll(id)
+	assert.False(t, ok, "entry should be evicted after TTL")
+
+	diskFile := filepath.Join(dir, id+".json")
+	_, statErr := os.Stat(diskFile)
+	assert.True(t, os.IsNotExist(statErr), "disk file should be removed on TTL eviction")
 }

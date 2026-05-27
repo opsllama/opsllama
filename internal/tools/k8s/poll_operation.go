@@ -20,6 +20,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
@@ -50,11 +52,11 @@ func (PollOperationTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	if env != nil {
 		return nil, env
 	}
-	if a.OperationID == "" {
+	if _, err := uuid.Parse(a.OperationID); err != nil {
 		return nil, &tools.Envelope{
 			Outcome: tools.OutcomeInvalidArgs,
-			Summary: "operation_id is required",
-			Error:   "operation_id must not be empty",
+			Summary: "operation_id must be a valid UUID",
+			Error:   err.Error(),
 		}
 	}
 	return a, nil

@@ -441,7 +441,7 @@ func (s *runState) runOneToolCall(
 
 	// Auto-poll: transparently resolve async pending results so the model
 	// always sees the final outcome, never OutcomePending.
-	for env.NextPollAfter != nil && env.OperationID != nil {
+	for env.Outcome == tools.OutcomePending && env.NextPollAfter != nil && env.OperationID != nil {
 		nextPoll, parseErr := time.Parse(time.RFC3339, *env.NextPollAfter)
 		if parseErr != nil {
 			break // malformed timestamp; surface pending envelope as-is

@@ -15,13 +15,20 @@
 package cli_test
 
 import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/cli"
+	"github.com/devops-thiago/opsllama/internal/jobs"
+	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
 func TestRootCmd_UsesPositionalArg(t *testing.T) {
@@ -84,6 +91,90 @@ func TestRootCmd_DefaultFlags(t *testing.T) {
 	logBodies, err := f.GetBool("log-tool-bodies")
 	require.NoError(t, err)
 	assert.False(t, logBodies, "--log-tool-bodies must default to false")
+}
+
+// ---------------------------------------------------------------------------
+// poll subcommand tests
+// ---------------------------------------------------------------------------
+
+func TestPollCmd_InvalidUUID(t *testing.T) {
+	root := cli.NewRootCmd()
+	buf := new(bytes.Buffer)
+	root.SetOut(buf)
+	root.SetArgs([]string{"poll", "not-a-uuid"})
+	err := root.Execute()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "must be a UUID")
+}
+
+func TestPollCmd_NotFound(t *testing.T) {
+	// Override HOME so the test doesn't touch the real ~/.opsllama/jobs directory.
+	t.Setenv("HOME", t.TempDir())
+	root := cli.NewRootCmd()
+	buf := new(bytes.Buffer)
+	root.SetOut(buf)
+	root.SetArgs([]string{"poll", "cccccccc-dddd-eeee-ffff-000000000000"})
+	err := root.Execute()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "not found")
+}
+
+func TestPollCmd_RunningState(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("HOME", tmp)
+
+	jobsDir := filepath.Join(tmp, ".opsllama", "jobs")
+	require.NoError(t, os.MkdirAll(jobsDir, 0o700))
+
+	jf := jobs.JobFile{
+		ID:             "aaaaaaaa-1111-2222-3333-444444444444",
+		State:          "running",
+		StartedAt:      time.Now(),
+		PollIntervalNs: int64(5 * time.Second),
+	}
+	data, err := json.Marshal(jf)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(jobsDir, jf.ID+".json"), data, 0o600))
+
+	root := cli.NewRootCmd()
+	buf := new(bytes.Buffer)
+	root.SetOut(buf)
+	root.SetArgs([]string{"poll", jf.ID})
+	require.NoError(t, root.Execute())
+	assert.Contains(t, buf.String(), "still running")
+}
+
+func TestPollCmd_DoneState(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("HOME", tmp)
+
+	jobsDir := filepath.Join(tmp, ".opsllama", "jobs")
+	require.NoError(t, os.MkdirAll(jobsDir, 0o700))
+
+	result := tools.Envelope{Outcome: tools.OutcomeOK, Summary: "all done"}
+	jf := jobs.JobFile{
+		ID:             "bbbbbbbb-1111-2222-3333-444444444444",
+		State:          "done",
+		StartedAt:      time.Now().Add(-time.Minute),
+		ExpiresAt:      time.Now().Add(time.Hour),
+		PollIntervalNs: int64(5 * time.Second),
+		Result:         &result,
+	}
+	data, err := json.Marshal(jf)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(jobsDir, jf.ID+".json"), data, 0o600))
+
+	root := cli.NewRootCmd()
+	buf := new(bytes.Buffer)
+	root.SetOut(buf)
+	root.SetArgs([]string{"poll", jf.ID})
+	require.NoError(t, root.Execute())
+
+	var got jobs.JobFile
+	require.NoError(t, json.Unmarshal(buf.Bytes(), &got))
+	assert.Equal(t, "done", got.State)
+	require.NotNil(t, got.Result)
+	assert.Equal(t, tools.OutcomeOK, got.Result.Outcome)
 }
 
 func TestRootCmd_HasRequiredFlags(t *testing.T) {

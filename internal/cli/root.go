@@ -556,12 +556,15 @@ func newPollCmd() *cobra.Command {
 }
 
 func runPoll(cmd *cobra.Command, id string) error {
-	home, err := os.UserHomeDir()
+	if _, err := uuid.Parse(id); err != nil {
+		return fmt.Errorf("invalid operation id %q: must be a UUID", id)
+	}
+	jobsDir, err := defaultJobsDir()
 	if err != nil {
 		return err
 	}
-	path := filepath.Join(home, ".opsllama", "jobs", id+".json")
-	data, err := os.ReadFile(path) //nolint:gosec // path is derived from controlled XDG home
+	path := filepath.Join(jobsDir, id+".json")
+	data, err := os.ReadFile(path) //nolint:gosec // G304: id is a validated UUID; path is under ~/.opsllama/jobs
 	if errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("operation %s not found (may have expired or never existed)", id)
 	}

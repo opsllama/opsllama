@@ -133,3 +133,11 @@ func TestPollOperation_InvalidArgs_MissingID(t *testing.T) {
 	require.NotNil(t, failEnv)
 	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 }
+
+func TestPollOperation_InvalidArgs_BadUUID(t *testing.T) {
+	tool := k8stools.PollOperationTool{}
+	_, failEnv := tool.Validate([]byte(`{"operation_id":"not-a-uuid"}`))
+	require.NotNil(t, failEnv)
+	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+	assert.Contains(t, failEnv.Summary, "UUID")
+}

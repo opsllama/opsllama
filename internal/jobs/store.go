@@ -44,7 +44,7 @@ type entry struct {
 	id           string
 	state        string
 	startedAt    time.Time
-	expiresAt    time.Time
+	expiresAt    time.Time // zero while running; set to now+ttl when the job completes
 	pollInterval time.Duration
 	result       *tools.Envelope
 	errStr       string
@@ -81,6 +81,7 @@ type Options struct {
 // It implements tools.AsyncJobStore.
 type Store struct {
 	mu      sync.RWMutex
+	wg      sync.WaitGroup // tracks running job goroutines; waited on in Close
 	entries map[string]*entry
 	dir     string
 	ttl     time.Duration
@@ -108,7 +109,7 @@ func NewStore(opts Options) (*Store, error) {
 }
 
 // loadFromDisk reads *.json files from s.dir, skipping expired entries.
-// Running entries from crashed runs are rewritten as failed.
+// Running entries from crashed runs are rewritten as failed with a fresh TTL.
 func (s *Store) loadFromDisk() {
 	matches, err := filepath.Glob(filepath.Join(s.dir, "*.json"))
 	if err != nil {
@@ -124,17 +125,23 @@ func (s *Store) loadFromDisk() {
 		if err := json.Unmarshal(data, &jf); err != nil {
 			continue
 		}
-		if now.After(jf.ExpiresAt) {
+		// Evict completed jobs whose TTL has elapsed.
+		// A zero ExpiresAt means the job was running when the process died; keep it
+		// so we can rewrite it as failed below.
+		if !jf.ExpiresAt.IsZero() && now.After(jf.ExpiresAt) {
 			_ = os.Remove(path)
 			continue
 		}
 		state := jf.State
 		errStr := jf.Error
 		if state == "running" {
+			// Stale running job from a crashed process — mark as failed and
+			// assign a fresh TTL so callers can still retrieve the error.
 			state = "failed"
 			errStr = "job interrupted by process restart"
 			jf.State = state
 			jf.Error = errStr
+			jf.ExpiresAt = now.Add(s.ttl)
 			if b, merr := json.Marshal(jf); merr == nil {
 				_ = os.WriteFile(path, b, 0o600)
 			}
@@ -155,6 +162,8 @@ func (s *Store) loadFromDisk() {
 
 // Submit starts fn in a background goroutine and returns immediately.
 // The returned id is an opaque UUID. nextPollAfter is time.Now()+interval.
+// ExpiresAt is intentionally zero while the job is running; it is set to
+// now+TTL when the goroutine finishes so the TTL only applies to completed jobs.
 func (s *Store) Submit(
 	_ context.Context,
 	fn func(context.Context) (tools.Envelope, error),
@@ -162,17 +171,16 @@ func (s *Store) Submit(
 ) (id string, nextPollAfter time.Time, err error) {
 	id = uuid.New().String()
 	now := time.Now()
-	expiresAt := now.Add(s.ttl)
 
 	// Use a store-managed context so the goroutine outlives the tool call.
 	// cancel is stored in e.cancel and called from Close() — not a leak.
 	goroutineCtx, cancel := context.WithCancel(context.Background()) //nolint:gosec // G118: cancel stored in e.cancel, called from Close()
 
 	e := &entry{
-		id:           id,
-		state:        "running",
-		startedAt:    now,
-		expiresAt:    expiresAt,
+		id:        id,
+		state:     "running",
+		startedAt: now,
+		// expiresAt is zero while running (TTL starts when the job completes)
 		pollInterval: interval,
 		cancel:       cancel,
 	}
@@ -184,7 +192,10 @@ func (s *Store) Submit(
 	// Persist initial state.
 	s.persist(e)
 
+	s.wg.Add(1)
 	go func() {
+		defer s.wg.Done()
+
 		result, fnErr := fn(goroutineCtx)
 
 		e.mu.Lock()
@@ -199,6 +210,8 @@ func (s *Store) Submit(
 			e.state = "done"
 			e.result = &result
 		}
+		// Set the TTL now that the job is complete.
+		e.expiresAt = time.Now().Add(s.ttl)
 		e.mu.Unlock()
 
 		s.persist(e)
@@ -208,6 +221,7 @@ func (s *Store) Submit(
 }
 
 // Poll returns the current snapshot for id. ok is false when id is unknown or expired.
+// Expired completed jobs are also removed from disk.
 func (s *Store) Poll(id string) (tools.AsyncJobSnapshot, bool) {
 	s.mu.RLock()
 	e, ok := s.entries[id]
@@ -215,16 +229,24 @@ func (s *Store) Poll(id string) (tools.AsyncJobSnapshot, bool) {
 	if !ok {
 		return tools.AsyncJobSnapshot{}, false
 	}
-	if time.Now().After(e.expiresAt) {
+	e.mu.Lock()
+	// Running jobs have a zero ExpiresAt and are never evicted by TTL here;
+	// completed jobs are evicted once their TTL elapses.
+	expired := !e.expiresAt.IsZero() && time.Now().After(e.expiresAt)
+	e.mu.Unlock()
+	if expired {
 		s.mu.Lock()
 		delete(s.entries, id)
 		s.mu.Unlock()
+		_ = os.Remove(filepath.Join(s.dir, id+".json"))
 		return tools.AsyncJobSnapshot{}, false
 	}
 	return e.snapshot(), true
 }
 
 // Close cancels all running jobs and waits for their goroutines to exit.
+// This ensures all goroutines have persisted their final state before the
+// process continues.
 func (s *Store) Close() {
 	s.mu.Lock()
 	cancels := make([]context.CancelFunc, 0, len(s.entries))
@@ -240,9 +262,12 @@ func (s *Store) Close() {
 	for _, cancel := range cancels {
 		cancel()
 	}
+	s.wg.Wait() // wait for all goroutines to persist their final state
 }
 
-// persist writes e's current state to <dir>/<id>.json atomically.
+// persist writes e's current state to <dir>/<id>.json atomically via a
+// temp-file rename, so a partial write (crash, disk full) cannot corrupt an
+// existing file.
 func (s *Store) persist(e *entry) {
 	e.mu.Lock()
 	jf := JobFile{
@@ -260,6 +285,21 @@ func (s *Store) persist(e *entry) {
 	if err != nil {
 		return
 	}
-	path := filepath.Join(s.dir, e.id+".json")
-	_ = os.WriteFile(path, data, 0o600)
+
+	// Write to a temp file in the same directory, then rename atomically.
+	tmp, err := os.CreateTemp(s.dir, "job-*.json.tmp")
+	if err != nil {
+		return
+	}
+	tmpPath := tmp.Name()
+	_, werr := tmp.Write(data)
+	cerr := tmp.Close()
+	if werr != nil || cerr != nil {
+		_ = os.Remove(tmpPath)
+		return
+	}
+	finalPath := filepath.Join(s.dir, e.id+".json")
+	if renameErr := os.Rename(tmpPath, finalPath); renameErr != nil {
+		_ = os.Remove(tmpPath)
+	}
 }
