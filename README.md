@@ -280,7 +280,7 @@ The default context size for most Ollama models is very small (2048–4096 token
 
 The default of `32768` is a safe middle ground — large enough for typical SRE investigations, small enough for most hardware. Increase it with `--num-ctx 65536` or `--num-ctx 131072` if you have the VRAM and the model supports it.
 
-**Note:** `--num-ctx` sets the context budget for the Ollama server. It works alongside `--max-context-tokens`, which ends the run with `budget_exhausted` when the agent's cumulative token count exceeds that limit. Set `--num-ctx` ≥ `--max-context-tokens` to avoid the server silently truncating a context the agent still considers within budget.
+**Note:** `--num-ctx` and `--max-context-tokens` are independent limits that operate at different layers. `--num-ctx` is the context window Ollama allocates per call — if the conversation grows beyond this the model silently drops older messages. `--max-context-tokens` is a cumulative run-level safety budget that ends the run with `budget_exhausted` once the total tokens consumed across all turns exceeds the limit; it does not correspond to a single call's window size.
 
 ### Target
 

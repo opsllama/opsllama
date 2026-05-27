@@ -49,8 +49,7 @@ type Options struct {
 	TopK        *int
 	TopP        *float64
 	// RepeatPenalty uses the same pointer type; nil means "do not override the
-	// server default".  The CLI maps repeat-penalty=0 to nil via nonZeroFloat64Ptr
-	// so zero is never sent to the Ollama API.
+	// server default". Pass a non-nil pointer to send a specific value to Ollama.
 	RepeatPenalty *float64
 	// Seed is the random seed. 0 means use a random seed (server default).
 	Seed int
