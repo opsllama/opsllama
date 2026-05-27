@@ -227,7 +227,7 @@ func (c *Config) validateInference(errs *[]string) {
 		*errs = append(*errs, "top-p must be in [0.0, 1.0]")
 	}
 	if c.RepeatPenalty < 0 {
-		*errs = append(*errs, "repeat-penalty must be >= 0.0")
+		*errs = append(*errs, "repeat-penalty must be >= 0.0 (0 = server default)")
 	}
 	if c.Seed < 0 {
 		*errs = append(*errs, "seed must be >= 0")

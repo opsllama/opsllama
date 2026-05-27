@@ -94,7 +94,7 @@ func registerFlags(root *cobra.Command) {
 	f.Float64("temperature", config.DefaultTemperature, "Sampling temperature 0.0–2.0 (lower = more deterministic)")
 	f.Int("top-k", config.DefaultTopK, "Top-K sampling: tokens to consider per step (0 = disabled)")
 	f.Float64("top-p", config.DefaultTopP, "Top-P nucleus sampling: cumulative probability cutoff")
-	f.Float64("repeat-penalty", config.DefaultRepeatPenalty, "Penalty for repeated token sequences (1.0 = no penalty)")
+	f.Float64("repeat-penalty", config.DefaultRepeatPenalty, "Penalty for repeated token sequences (1.0 = no penalty, 0 = server default)")
 	f.Int("seed", 0, "Random seed for reproducible output (0 = random)")
 
 	f.String("cluster", "", "EKS cluster name")

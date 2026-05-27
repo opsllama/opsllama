@@ -271,7 +271,7 @@ Use `--enable-thinking` when investigation depth matters more than context budge
 | `--temperature` | `OPSLLAMA_TEMPERATURE` | `0.4` | Sampling temperature (0.0 = greedy, higher = more creative) |
 | `--top-k` | `OPSLLAMA_TOP_K` | `40` | Top-K tokens to consider per step (0 = disabled) |
 | `--top-p` | `OPSLLAMA_TOP_P` | `0.9` | Nucleus sampling cutoff |
-| `--repeat-penalty` | `OPSLLAMA_REPEAT_PENALTY` | `1.1` | Penalty for repeated token sequences (1.0 = no penalty) |
+| `--repeat-penalty` | `OPSLLAMA_REPEAT_PENALTY` | `1.1` | Penalty for repeated token sequences (1.0 = no penalty, 0 = server default) |
 | `--seed` | `OPSLLAMA_SEED` | `0` | Random seed for reproducible output (0 = random) |
 
 #### `--num-ctx` and context budget
