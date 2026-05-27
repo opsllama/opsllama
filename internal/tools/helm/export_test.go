@@ -60,3 +60,6 @@ var ScrubValues = scrubValues
 
 // RecordRollback exposes recordRollback for direct unit testing.
 var RecordRollback = recordRollback
+
+// ErrNoSuchRevision exposes errNoSuchRevision for direct unit testing.
+var ErrNoSuchRevision = errNoSuchRevision

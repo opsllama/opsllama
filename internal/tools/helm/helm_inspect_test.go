@@ -27,6 +27,7 @@ import (
 	helmchart "helm.sh/helm/v3/pkg/chart"
 	helmrelease "helm.sh/helm/v3/pkg/release"
 	helmstorage "helm.sh/helm/v3/pkg/storage"
+	helmdriver "helm.sh/helm/v3/pkg/storage/driver"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
@@ -462,6 +463,20 @@ func TestGetValuesTool_Execute(t *testing.T) {
 		assert.True(t, env.Truncated)
 		assert.Contains(t, env.Summary, "truncated")
 	})
+
+	t.Run("StoreError", func(t *testing.T) {
+		helmtools.SetHelmStoreFn(func(_ tools.Deps, _ string) (*helmstorage.Storage, error) {
+			return nil, fmt.Errorf("failed to initialize store")
+		})
+		t.Cleanup(helmtools.ResetHelmStoreFn)
+
+		deps := makeHelmDeps(nil)
+		tool := helmtools.GetValuesTool{}
+		env, err := tool.Execute(context.Background(), helmtools.GetValuesArgs{Namespace: "default", Release: "app"}, deps)
+		require.NoError(t, err)
+		assert.Equal(t, tools.OutcomeError, env.Outcome)
+		assert.Contains(t, env.Summary, "failed to initialize store")
+	})
 }
 
 // ── Execute: GetManifestTool Tests ──────────────────────────────────────────
@@ -532,6 +547,20 @@ func TestGetManifestTool_Execute(t *testing.T) {
 		assert.Less(t, len(res), 1000)
 		assert.True(t, strings.HasSuffix(res, "…") || strings.Contains(res, "truncated"))
 	})
+
+	t.Run("StoreError", func(t *testing.T) {
+		helmtools.SetHelmStoreFn(func(_ tools.Deps, _ string) (*helmstorage.Storage, error) {
+			return nil, fmt.Errorf("failed to initialize store")
+		})
+		t.Cleanup(helmtools.ResetHelmStoreFn)
+
+		deps := makeHelmDeps(nil)
+		tool := helmtools.GetManifestTool{}
+		env, err := tool.Execute(context.Background(), helmtools.GetManifestArgs{Namespace: "default", Release: "app"}, deps)
+		require.NoError(t, err)
+		assert.Equal(t, tools.OutcomeError, env.Outcome)
+		assert.Contains(t, env.Summary, "failed to initialize store")
+	})
 }
 
 // ── Execute: ReleaseHistoryTool Tests ───────────────────────────────────────
@@ -595,6 +624,20 @@ func TestReleaseHistoryTool_Execute(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
 	})
+
+	t.Run("StoreError", func(t *testing.T) {
+		helmtools.SetHelmStoreFn(func(_ tools.Deps, _ string) (*helmstorage.Storage, error) {
+			return nil, fmt.Errorf("failed to initialize store")
+		})
+		t.Cleanup(helmtools.ResetHelmStoreFn)
+
+		deps := makeHelmDeps(nil)
+		tool := helmtools.ReleaseHistoryTool{}
+		env, err := tool.Execute(context.Background(), helmtools.ReleaseHistoryArgs{Namespace: "default", Release: "app"}, deps)
+		require.NoError(t, err)
+		assert.Equal(t, tools.OutcomeError, env.Outcome)
+		assert.Contains(t, env.Summary, "failed to initialize store")
+	})
 }
 
 func TestMapHelmError(t *testing.T) {
@@ -610,6 +653,31 @@ func TestMapHelmError(t *testing.T) {
 	env = helmtools.MapHelmError(k8sErr, "my-ns", "my-rel")
 	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
 	assert.Equal(t, "release my-ns/my-rel: secrets \"helm-secrets\" not found", env.Summary)
+
+	// test helmdriver.ErrReleaseNotFound with empty release
+	env = helmtools.MapHelmError(helmdriver.ErrReleaseNotFound, "my-ns", "")
+	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
+	assert.Contains(t, env.Summary, "helm releases in namespace \"my-ns\"")
+
+	// test helmdriver.ErrReleaseNotFound with non-empty release
+	env = helmtools.MapHelmError(helmdriver.ErrReleaseNotFound, "my-ns", "my-rel")
+	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
+	assert.Contains(t, env.Summary, "release my-ns/my-rel")
+
+	// test errNoSuchRevision with non-empty release
+	env = helmtools.MapHelmError(helmtools.ErrNoSuchRevision, "my-ns", "my-rel")
+	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
+	assert.Contains(t, env.Summary, "release my-ns/my-rel")
+
+	// test k8serrors.IsForbidden
+	forbidErr := k8serrors.NewForbidden(schema.GroupResource{Resource: "secrets"}, "helm-secrets", fmt.Errorf("forbidden"))
+	env = helmtools.MapHelmError(forbidErr, "my-ns", "")
+	assert.Equal(t, tools.OutcomeBlocked, env.Outcome)
+
+	// test k8serrors.IsUnauthorized
+	unauthErr := k8serrors.NewUnauthorized("unauthorized")
+	env = helmtools.MapHelmError(unauthErr, "my-ns", "")
+	assert.Equal(t, tools.OutcomeBlocked, env.Outcome)
 }
 
 func TestScrubValues(t *testing.T) {
