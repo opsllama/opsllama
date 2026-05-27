@@ -164,17 +164,23 @@ func (s *Store) loadFromDisk() {
 // The returned id is an opaque UUID. nextPollAfter is time.Now()+interval.
 // ExpiresAt is intentionally zero while the job is running; it is set to
 // now+TTL when the goroutine finishes so the TTL only applies to completed jobs.
+// The goroutine's context is derived from ctx so run-level cancellation
+// propagates; Close() additionally cancels all per-job contexts.
 func (s *Store) Submit(
-	_ context.Context,
+	ctx context.Context,
 	fn func(context.Context) (tools.Envelope, error),
 	interval time.Duration,
 ) (id string, nextPollAfter time.Time, err error) {
 	id = uuid.New().String()
 	now := time.Now()
 
-	// Use a store-managed context so the goroutine outlives the tool call.
-	// cancel is stored in e.cancel and called from Close() — not a leak.
-	goroutineCtx, cancel := context.WithCancel(context.Background()) //nolint:gosec // G118: cancel stored in e.cancel, called from Close()
+	// Derive the goroutine context from the caller's context so run-level
+	// cancellation (timeout, SIGINT) propagates to background jobs. The
+	// per-job cancel stored in e.cancel lets Close() stop individual jobs.
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	goroutineCtx, cancel := context.WithCancel(ctx) //nolint:gosec // G118: cancel is stored in e.cancel and called by Close()
 
 	e := &entry{
 		id:        id,

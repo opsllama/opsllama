@@ -247,15 +247,22 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 
 	reg := buildToolRegistry(cfg, logger)
 
-	jobsDir, jobsDirErr := defaultJobsDir()
-	if jobsDirErr != nil {
-		return fmt.Errorf("jobs: %w", jobsDirErr)
+	// Only create the async job store when an async-capable tool is enabled.
+	// Passing nil keeps runs fully functional in restricted environments that
+	// cannot create directories under $HOME.
+	var jobStore tools.AsyncJobStore
+	if cfg.EnableRolloutRestart {
+		jobsDir, jobsDirErr := defaultJobsDir()
+		if jobsDirErr != nil {
+			return fmt.Errorf("jobs: %w", jobsDirErr)
+		}
+		store, jobsErr := jobs.NewStore(jobs.Options{Dir: jobsDir, TTL: time.Hour})
+		if jobsErr != nil {
+			return fmt.Errorf("jobs: %w", jobsErr)
+		}
+		defer store.Close()
+		jobStore = store
 	}
-	jobStore, jobsErr := jobs.NewStore(jobs.Options{Dir: jobsDir, TTL: time.Hour})
-	if jobsErr != nil {
-		return fmt.Errorf("jobs: %w", jobsErr)
-	}
-	defer jobStore.Close()
 
 	deps, err := buildDeps(cfg, runID, allClusters, awsClients, auditWriter, tel, jobStore)
 	if err != nil {
