@@ -38,6 +38,13 @@ type Options struct {
 	// EnableThinkingAllTurns controls whether thinking is enabled for tool-driven turns.
 	// When false (default), thinking is enabled only on the final synthesis turn.
 	EnableThinkingAllTurns bool
+
+	NumCtx        int
+	Temperature   float64
+	TopK          int
+	TopP          float64
+	RepeatPenalty float64
+	Seed          int
 }
 
 // TokenUsage tracks token consumption for a single turn.
@@ -100,8 +107,30 @@ func (c *Client) Chat(ctx context.Context, msgs []ollamaapi.Message, reg *tools.
 	}
 
 	thinkingOn := isFinalTurn || c.opts.EnableThinkingAllTurns
+	opts := map[string]any{}
+	if c.opts.NumCtx > 0 {
+		opts["num_ctx"] = c.opts.NumCtx
+	}
+	if c.opts.Temperature > 0 {
+		opts["temperature"] = c.opts.Temperature
+	}
+	if c.opts.TopK > 0 {
+		opts["top_k"] = c.opts.TopK
+	}
+	if c.opts.TopP > 0 {
+		opts["top_p"] = c.opts.TopP
+	}
+	if c.opts.RepeatPenalty > 0 {
+		opts["repeat_penalty"] = c.opts.RepeatPenalty
+	}
+	if c.opts.Seed > 0 {
+		opts["seed"] = c.opts.Seed
+	}
 	if !thinkingOn {
-		req.Options = map[string]any{"think": false}
+		opts["think"] = false
+	}
+	if len(opts) > 0 {
+		req.Options = opts
 	}
 
 	var assembled ollamaapi.Message

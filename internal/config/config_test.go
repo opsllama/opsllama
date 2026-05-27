@@ -277,3 +277,108 @@ func TestLoad_PrometheusURLValidation(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "missing host")
 }
+
+// ─── Inference parameters ─────────────────────────────────────────────────────
+
+func TestLoad_DefaultInferenceParams(t *testing.T) {
+	cfg, err := config.Load(newViper())
+	require.NoError(t, err)
+	assert.Equal(t, config.DefaultNumCtx, cfg.NumCtx)
+	assert.Equal(t, config.DefaultTemperature, cfg.Temperature)
+	assert.Equal(t, config.DefaultTopK, cfg.TopK)
+	assert.Equal(t, config.DefaultTopP, cfg.TopP)
+	assert.Equal(t, config.DefaultRepeatPenalty, cfg.RepeatPenalty)
+	assert.Equal(t, 0, cfg.Seed)
+}
+
+func TestLoad_CustomInferenceParams(t *testing.T) {
+	v := newViper()
+	v.Set("num-ctx", 8192)
+	v.Set("temperature", 0.2)
+	v.Set("top-k", 20)
+	v.Set("top-p", 0.8)
+	v.Set("repeat-penalty", 1.3)
+	v.Set("seed", 42)
+	cfg, err := config.Load(v)
+	require.NoError(t, err)
+	assert.Equal(t, 8192, cfg.NumCtx)
+	assert.Equal(t, 0.2, cfg.Temperature)
+	assert.Equal(t, 20, cfg.TopK)
+	assert.Equal(t, 0.8, cfg.TopP)
+	assert.Equal(t, 1.3, cfg.RepeatPenalty)
+	assert.Equal(t, 42, cfg.Seed)
+}
+
+func TestLoad_ZeroNumCtxIsAllowed(t *testing.T) {
+	v := newViper()
+	v.Set("num-ctx", 0)
+	_, err := config.Load(v)
+	require.NoError(t, err)
+}
+
+func TestLoad_InvalidNumCtx(t *testing.T) {
+	v := newViper()
+	v.Set("num-ctx", 512)
+	_, err := config.Load(v)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "num-ctx")
+}
+
+func TestLoad_InvalidTemperature(t *testing.T) {
+	v := newViper()
+	v.Set("temperature", -0.1)
+	_, err := config.Load(v)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "temperature")
+}
+
+func TestLoad_InvalidTopK(t *testing.T) {
+	v := newViper()
+	v.Set("top-k", -1)
+	_, err := config.Load(v)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "top-k")
+}
+
+func TestLoad_InvalidTopP_TooHigh(t *testing.T) {
+	v := newViper()
+	v.Set("top-p", 1.5)
+	_, err := config.Load(v)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "top-p")
+}
+
+func TestLoad_InvalidTopP_Negative(t *testing.T) {
+	v := newViper()
+	v.Set("top-p", -0.1)
+	_, err := config.Load(v)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "top-p")
+}
+
+func TestLoad_InvalidRepeatPenalty(t *testing.T) {
+	v := newViper()
+	v.Set("repeat-penalty", -1.0)
+	_, err := config.Load(v)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "repeat-penalty")
+}
+
+func TestLoad_InvalidSeed(t *testing.T) {
+	v := newViper()
+	v.Set("seed", -1)
+	_, err := config.Load(v)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "seed")
+}
+
+func TestSetDefaults_RegistersInferenceFields(t *testing.T) {
+	v := viper.New()
+	config.SetDefaults(v)
+	assert.Equal(t, config.DefaultNumCtx, v.GetInt("num-ctx"))
+	assert.Equal(t, config.DefaultTemperature, v.GetFloat64("temperature"))
+	assert.Equal(t, config.DefaultTopK, v.GetInt("top-k"))
+	assert.Equal(t, config.DefaultTopP, v.GetFloat64("top-p"))
+	assert.Equal(t, config.DefaultRepeatPenalty, v.GetFloat64("repeat-penalty"))
+	assert.Equal(t, 0, v.GetInt("seed"))
+}

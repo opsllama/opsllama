@@ -17,6 +17,8 @@ package ollama_test
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	ollamaapi "github.com/ollama/ollama/api"
@@ -209,6 +211,125 @@ func TestChat_StripThinking_NoThinking(t *testing.T) {
 	result, err := client.Chat(context.Background(), []ollamaapi.Message{{Role: "user", Content: "x"}}, reg, false)
 	require.NoError(t, err)
 	assert.Equal(t, "plain answer", result.Message.Content)
+}
+
+// ─── Inference options ────────────────────────────────────────────────────────
+
+func TestChat_InferenceOptionsSetInRequest(t *testing.T) {
+	var capturedBody []byte
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/version", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{"version": "0.0.0-test"})
+	})
+	mux.HandleFunc("/api/tags", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"models": []any{}})
+	})
+	mux.HandleFunc("/api/show", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"capabilities": []string{"tools"}})
+	})
+	mux.HandleFunc("/api/chat", func(w http.ResponseWriter, r *http.Request) {
+		capturedBody, _ = json.Marshal(map[string]any{}) // reset
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		capturedBody, _ = json.Marshal(body)
+
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		chunk := map[string]any{"model": "test-model", "message": map[string]any{"role": "assistant", "content": "ok"}}
+		b, _ := json.Marshal(chunk)
+		_, _ = w.Write(b)
+		_, _ = w.Write([]byte("\n"))
+		done := map[string]any{"model": "test-model", "done": true, "prompt_eval_count": 1, "eval_count": 1}
+		b, _ = json.Marshal(done)
+		_, _ = w.Write(b)
+		_, _ = w.Write([]byte("\n"))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	t.Setenv("OLLAMA_HOST", srv.URL)
+
+	client, err := ollama.New("test-model", ollama.Options{
+		NumCtx:        8192,
+		Temperature:   0.2,
+		TopK:          20,
+		TopP:          0.8,
+		RepeatPenalty: 1.3,
+		Seed:          42,
+	})
+	require.NoError(t, err)
+
+	reg := tools.NewRegistry()
+	msgs := []ollamaapi.Message{{Role: "user", Content: "test"}}
+	_, err = client.Chat(context.Background(), msgs, reg, true)
+	require.NoError(t, err)
+
+	var body map[string]any
+	require.NoError(t, json.Unmarshal(capturedBody, &body))
+	opts, ok := body["options"].(map[string]any)
+	require.True(t, ok, "expected options in request body")
+	assert.Equal(t, float64(8192), opts["num_ctx"])
+	assert.Equal(t, 0.2, opts["temperature"])
+	assert.Equal(t, float64(20), opts["top_k"])
+	assert.Equal(t, 0.8, opts["top_p"])
+	assert.Equal(t, 1.3, opts["repeat_penalty"])
+	assert.Equal(t, float64(42), opts["seed"])
+}
+
+func TestChat_ZeroInferenceOptionsOmitted(t *testing.T) {
+	var capturedBody []byte
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/version", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{"version": "0.0.0-test"})
+	})
+	mux.HandleFunc("/api/tags", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"models": []any{}})
+	})
+	mux.HandleFunc("/api/show", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"capabilities": []string{"tools"}})
+	})
+	mux.HandleFunc("/api/chat", func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		capturedBody, _ = json.Marshal(body)
+
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		chunk := map[string]any{"model": "test-model", "message": map[string]any{"role": "assistant", "content": "ok"}}
+		b, _ := json.Marshal(chunk)
+		_, _ = w.Write(b)
+		_, _ = w.Write([]byte("\n"))
+		done := map[string]any{"model": "test-model", "done": true, "prompt_eval_count": 1, "eval_count": 1}
+		b, _ = json.Marshal(done)
+		_, _ = w.Write(b)
+		_, _ = w.Write([]byte("\n"))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	t.Setenv("OLLAMA_HOST", srv.URL)
+
+	// All-zero options + isFinalTurn=true → no "think" either → options should be nil/absent
+	client, err := ollama.New("test-model", ollama.Options{})
+	require.NoError(t, err)
+
+	reg := tools.NewRegistry()
+	msgs := []ollamaapi.Message{{Role: "user", Content: "test"}}
+	_, err = client.Chat(context.Background(), msgs, reg, true)
+	require.NoError(t, err)
+
+	var body map[string]any
+	require.NoError(t, json.Unmarshal(capturedBody, &body))
+	opts, _ := body["options"].(map[string]any)
+	assert.NotContains(t, opts, "num_ctx", "num_ctx should be absent when zero")
+	assert.NotContains(t, opts, "temperature", "temperature should be absent when zero")
+	assert.NotContains(t, opts, "top_k", "top_k should be absent when zero")
+	assert.NotContains(t, opts, "top_p", "top_p should be absent when zero")
+	assert.NotContains(t, opts, "repeat_penalty", "repeat_penalty should be absent when zero")
+	assert.NotContains(t, opts, "seed", "seed should be absent when zero")
+	assert.NotContains(t, opts, "think", "think should be absent when isFinalTurn=true")
 }
 
 // ─── buildTools (exercised via Chat which calls buildTools) ───────────────────

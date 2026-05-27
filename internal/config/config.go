@@ -28,12 +28,28 @@ import (
 // DefaultModel is the default Ollama model used when no model flag is provided.
 const DefaultModel = "qwen3.6:35b"
 
+// Inference parameter defaults.
+const (
+	DefaultNumCtx        = 32768
+	DefaultTemperature   = 0.4
+	DefaultTopK          = 40
+	DefaultTopP          = 0.9
+	DefaultRepeatPenalty = 1.1
+)
+
 // Config holds the full resolved runtime configuration for a run.
 // Precedence: CLI flag → environment variable → config file → compiled default.
 type Config struct {
 	Model          string
 	OllamaHost     string
 	EnableThinking bool
+
+	NumCtx        int
+	Temperature   float64
+	TopK          int
+	TopP          float64
+	RepeatPenalty float64
+	Seed          int
 
 	Cluster      string   // raw flag value (comma-separated for multi-cluster)
 	Clusters     []string // parsed and deduplicated list derived from Cluster
@@ -75,6 +91,13 @@ func Load(v *viper.Viper) (*Config, error) {
 		Model:          v.GetString("model"),
 		OllamaHost:     v.GetString("ollama-host"),
 		EnableThinking: v.GetBool("enable-thinking"),
+
+		NumCtx:        v.GetInt("num-ctx"),
+		Temperature:   v.GetFloat64("temperature"),
+		TopK:          v.GetInt("top-k"),
+		TopP:          v.GetFloat64("top-p"),
+		RepeatPenalty: v.GetFloat64("repeat-penalty"),
+		Seed:          v.GetInt("seed"),
 
 		Cluster:      rawCluster,
 		Clusters:     parseClusters(rawCluster),
@@ -148,6 +171,7 @@ func (c *Config) validate() error {
 	c.validateBudget(&errs)
 	c.validateLogging(&errs)
 	c.validatePrometheus(&errs)
+	c.validateInference(&errs)
 
 	if len(errs) > 0 {
 		return fmt.Errorf("config: %s", strings.Join(errs, "; "))
@@ -189,6 +213,27 @@ func (c *Config) validateLogging(errs *[]string) {
 	}
 }
 
+func (c *Config) validateInference(errs *[]string) {
+	if c.NumCtx != 0 && c.NumCtx < 1024 {
+		*errs = append(*errs, "num-ctx must be >= 1024 or 0 (server default)")
+	}
+	if c.Temperature < 0 {
+		*errs = append(*errs, "temperature must be >= 0.0")
+	}
+	if c.TopK < 0 {
+		*errs = append(*errs, "top-k must be >= 0")
+	}
+	if c.TopP < 0 || c.TopP > 1 {
+		*errs = append(*errs, "top-p must be in [0.0, 1.0]")
+	}
+	if c.RepeatPenalty < 0 {
+		*errs = append(*errs, "repeat-penalty must be >= 0.0")
+	}
+	if c.Seed < 0 {
+		*errs = append(*errs, "seed must be >= 0")
+	}
+}
+
 func (c *Config) validatePrometheus(errs *[]string) {
 	if c.EnablePrometheus {
 		if strings.TrimSpace(c.PrometheusURL) == "" {
@@ -227,6 +272,12 @@ func SetDefaults(v *viper.Viper) {
 	v.SetDefault("model", DefaultModel)
 	v.SetDefault("ollama-host", "http://localhost:11434")
 	v.SetDefault("enable-thinking", false)
+	v.SetDefault("num-ctx", DefaultNumCtx)
+	v.SetDefault("temperature", DefaultTemperature)
+	v.SetDefault("top-k", DefaultTopK)
+	v.SetDefault("top-p", DefaultTopP)
+	v.SetDefault("repeat-penalty", DefaultRepeatPenalty)
+	v.SetDefault("seed", 0)
 	v.SetDefault("namespace", "")
 	v.SetDefault("enable-rollout-restart", false)
 	v.SetDefault("enable-rollout-undo", false)

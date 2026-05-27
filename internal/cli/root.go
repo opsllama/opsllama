@@ -90,6 +90,12 @@ func registerFlags(root *cobra.Command) {
 	f.String("model", config.DefaultModel, "Ollama model name")
 	f.String("ollama-host", "http://localhost:11434", "Ollama server URL")
 	f.Bool("enable-thinking", false, "Enable thinking for all turns (default: off for tool turns, on for final)")
+	f.Int("num-ctx", config.DefaultNumCtx, "Context window size in tokens (0 = server default)")
+	f.Float64("temperature", config.DefaultTemperature, "Sampling temperature 0.0–2.0 (lower = more deterministic)")
+	f.Int("top-k", config.DefaultTopK, "Top-K sampling: tokens to consider per step (0 = disabled)")
+	f.Float64("top-p", config.DefaultTopP, "Top-P nucleus sampling: cumulative probability cutoff")
+	f.Float64("repeat-penalty", config.DefaultRepeatPenalty, "Penalty for repeated token sequences (1.0 = no penalty)")
+	f.Int("seed", 0, "Random seed for reproducible output (0 = random)")
 
 	f.String("cluster", "", "EKS cluster name")
 	f.String("region", "", "AWS region")
@@ -218,7 +224,15 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 }
 
 func newOllamaClient(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*ollama.Client, error) {
-	c, err := ollama.New(cfg.Model, ollama.Options{EnableThinkingAllTurns: cfg.EnableThinking})
+	c, err := ollama.New(cfg.Model, ollama.Options{
+		EnableThinkingAllTurns: cfg.EnableThinking,
+		NumCtx:                 cfg.NumCtx,
+		Temperature:            cfg.Temperature,
+		TopK:                   cfg.TopK,
+		TopP:                   cfg.TopP,
+		RepeatPenalty:          cfg.RepeatPenalty,
+		Seed:                   cfg.Seed,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("ollama: %w", err)
 	}
@@ -230,6 +244,14 @@ func newOllamaClient(ctx context.Context, cfg *config.Config, logger *slog.Logge
 	if err := c.CheckToolCapability(ctx); err != nil {
 		return nil, err
 	}
+	logger.Info("model inference params",
+		"num_ctx", cfg.NumCtx,
+		"temperature", cfg.Temperature,
+		"top_k", cfg.TopK,
+		"top_p", cfg.TopP,
+		"repeat_penalty", cfg.RepeatPenalty,
+		"seed", cfg.Seed,
+	)
 	return c, nil
 }
 
