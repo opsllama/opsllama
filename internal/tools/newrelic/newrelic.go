@@ -19,7 +19,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -34,6 +33,28 @@ const (
 	defaultTimeout = 30 * time.Second
 	maxQueryLen    = 2000
 )
+
+// sensitiveNRKeySubstrings lists field-name substrings that signal the
+// associated value should be fully redacted regardless of its format.
+// Mirrors the same list used in internal/tools/prometheus/helpers.go.
+var sensitiveNRKeySubstrings = []string{
+	"secret", "password", "passwd", "credential",
+	"token", "apikey", "api_key",
+}
+
+// scrubNRStringValue redacts a string NRQL result value.
+// It first checks whether the column key name is inherently sensitive
+// (e.g. "apiKey", "db_password") and if so returns "[REDACTED]" unconditionally.
+// Otherwise it delegates to tools.ScrubRedact for pattern-based detection.
+func scrubNRStringValue(key, value string) string {
+	lower := strings.ToLower(key)
+	for _, s := range sensitiveNRKeySubstrings {
+		if strings.Contains(lower, s) {
+			return "[REDACTED]"
+		}
+	}
+	return tools.ScrubRedact(value)
+}
 
 // ─── Shared Helpers ──────────────────────────────────────────────────────────
 
@@ -130,21 +151,21 @@ func (NRQLQueryTool) Schema() json.RawMessage {
 
 // Validate parses and validates the raw JSON arguments.
 func (NRQLQueryTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
-	var a NRQLQueryArgs
-	if err := json.Unmarshal(raw, &a); err != nil {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "invalid JSON arguments", Error: err.Error()}
+	var args NRQLQueryArgs
+	if err := json.Unmarshal(raw, &args); err != nil {
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "invalid NewRelic query arguments", Error: err.Error()}
 	}
-	a.Query = strings.TrimSpace(a.Query)
-	if a.Query == "" {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "query is required"}
+	args.Query = strings.TrimSpace(args.Query)
+	if args.Query == "" {
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "NRQL query is required"}
 	}
-	if len(a.Query) > maxQueryLen {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: fmt.Sprintf("query exceeds maximum length of %d characters", maxQueryLen)}
+	if len(args.Query) > maxQueryLen {
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: fmt.Sprintf("NRQL query exceeds maximum length of %d characters", maxQueryLen)}
 	}
-	if a.AccountID <= 0 {
+	if args.AccountID <= 0 {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "account_id must be a positive integer"}
 	}
-	return a, nil
+	return args, nil
 }
 
 type gqlQueryPayload struct {
@@ -210,18 +231,7 @@ func (NRQLQueryTool) Execute(ctx context.Context, args any, deps tools.Deps) (to
 	res, err := executeNRQLRequest(ctx, deps, a.AccountID, a.Query)
 
 	if err != nil {
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return tools.Envelope{}, err
-		}
-		if guard.IsOpenCircuit(err) {
-			return tools.Envelope{Outcome: tools.OutcomeBreakerOpen, Summary: err.Error(), Retryable: false}, nil
-		}
-		return tools.Envelope{
-			Outcome:   tools.OutcomeError,
-			Summary:   "NewRelic NRQL query failed",
-			Error:     tools.ScrubRedact(err.Error()),
-			Retryable: true,
-		}, nil
+		return tools.MapExecutionError(err, "NewRelic NRQL query failed")
 	}
 
 	if env, ok := res.(tools.Envelope); ok {
@@ -278,7 +288,9 @@ func parseAndScrubResults(data json.RawMessage, maxToolBytes int) (tools.Envelop
 		for k, v := range r {
 			scrubbedK := tools.ScrubRedact(k)
 			if s, isStr := v.(string); isStr {
-				scrubbedRow[scrubbedK] = tools.ScrubRedact(s)
+				// Use key-aware redaction: fields like "apiKey" or "token" are
+				// redacted unconditionally, not just when the value looks secret.
+				scrubbedRow[scrubbedK] = scrubNRStringValue(k, s)
 			} else {
 				scrubbedRow[scrubbedK] = v
 			}

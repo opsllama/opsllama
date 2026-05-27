@@ -18,7 +18,6 @@ package datadog
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -175,11 +174,17 @@ func (QueryMetricsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	return a, nil
 }
 
+// ddPoint represents a single [timestamp, value] pair from the Datadog timeseries
+// API. The value uses *float64 so that JSON null (a missing sample) unmarshals
+// to nil rather than silently becoming 0, which would create phantom zero
+// measurements in the returned timeseries.
+type ddPoint [2]*float64
+
 type ddQuerySeries struct {
-	Metric    string      `json:"metric"`
-	Scope     string      `json:"scope,omitempty"`
-	TagSet    []string    `json:"tag_set,omitempty"`
-	Pointlist [][]float64 `json:"pointlist,omitempty"`
+	Metric    string    `json:"metric"`
+	Scope     string    `json:"scope,omitempty"`
+	TagSet    []string  `json:"tag_set,omitempty"`
+	Pointlist []ddPoint `json:"pointlist,omitempty"`
 }
 
 type ddQueryResponse struct {
@@ -198,22 +203,8 @@ type modelSeries struct {
 	Points []modelSeriesPoint `json:"points,omitempty"`
 }
 
-// Execute runs the datadog_query_metrics tool.
-func (QueryMetricsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
-	if len(deps.DatadogHeaders) == 0 {
-		return notConfigured()
-	}
-
-	a := args.(QueryMetricsArgs)
-	fromT, _ := time.Parse(time.RFC3339, a.From)
-	toT, _ := time.Parse(time.RFC3339, a.To)
-
-	params := url.Values{}
-	params.Set("from", strconv.FormatInt(fromT.Unix(), 10))
-	params.Set("to", strconv.FormatInt(toT.Unix(), 10))
-	params.Set("query", a.Query)
-
-	res, err := withDatadogBreaker(deps, func() (any, error) {
+func executeDatadogQueryRequest(ctx context.Context, deps tools.Deps, params url.Values) (any, error) {
+	return withDatadogBreaker(deps, func() (any, error) {
 		body, code, rErr := doRequest(ctx, deps, "GET", "/api/v1/query", params, nil)
 		if rErr != nil {
 			return nil, rErr
@@ -231,20 +222,27 @@ func (QueryMetricsTool) Execute(ctx context.Context, args any, deps tools.Deps) 
 		}
 		return resp, nil
 	})
+}
+
+// Execute runs the datadog_query_metrics tool.
+func (QueryMetricsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
+	if len(deps.DatadogHeaders) == 0 {
+		return notConfigured()
+	}
+
+	a := args.(QueryMetricsArgs)
+	fromT, _ := time.Parse(time.RFC3339, a.From)
+	toT, _ := time.Parse(time.RFC3339, a.To)
+
+	params := url.Values{}
+	params.Set("from", strconv.FormatInt(fromT.Unix(), 10))
+	params.Set("to", strconv.FormatInt(toT.Unix(), 10))
+	params.Set("query", a.Query)
+
+	res, err := executeDatadogQueryRequest(ctx, deps, params)
 
 	if err != nil {
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return tools.Envelope{}, err
-		}
-		if guard.IsOpenCircuit(err) {
-			return tools.Envelope{Outcome: tools.OutcomeBreakerOpen, Summary: err.Error(), Retryable: false}, nil
-		}
-		return tools.Envelope{
-			Outcome:   tools.OutcomeError,
-			Summary:   "Datadog query failed",
-			Error:     tools.ScrubRedact(err.Error()),
-			Retryable: true,
-		}, nil
+		return tools.MapExecutionError(err, "Datadog query failed")
 	}
 
 	if env, ok := res.(tools.Envelope); ok {
@@ -260,12 +258,14 @@ func parseAndScrubQueryResponse(resp ddQueryResponse, maxToolBytes int) (tools.E
 	for _, s := range resp.Series {
 		pts := make([]modelSeriesPoint, 0, len(s.Pointlist))
 		for _, p := range s.Pointlist {
-			if len(p) < 2 {
+			// Skip points where either the timestamp or the value is null;
+			// null values indicate gaps (missing samples) in the timeseries.
+			if p[0] == nil || p[1] == nil {
 				continue
 			}
 			pts = append(pts, modelSeriesPoint{
-				Time:  toRFC3339(p[0]),
-				Value: strconv.FormatFloat(p[1], 'f', -1, 64),
+				Time:  toRFC3339(*p[0]),
+				Value: strconv.FormatFloat(*p[1], 'f', -1, 64),
 			})
 		}
 		output = append(output, modelSeries{
@@ -348,19 +348,8 @@ type ddMonitor struct {
 	Tags         []string `json:"tags,omitempty"`
 }
 
-// Execute runs the datadog_list_monitors tool.
-func (ListMonitorsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
-	if len(deps.DatadogHeaders) == 0 {
-		return notConfigured()
-	}
-
-	a := args.(ListMonitorsArgs)
-	params := url.Values{}
-	if strings.TrimSpace(a.Tags) != "" {
-		params.Set("monitor_tags", a.Tags)
-	}
-
-	res, err := withDatadogBreaker(deps, func() (any, error) {
+func executeDatadogListMonitorsRequest(ctx context.Context, deps tools.Deps, params url.Values) (any, error) {
+	return withDatadogBreaker(deps, func() (any, error) {
 		body, code, rErr := doRequest(ctx, deps, "GET", "/api/v1/monitor", params, nil)
 		if rErr != nil {
 			return nil, rErr
@@ -378,20 +367,24 @@ func (ListMonitorsTool) Execute(ctx context.Context, args any, deps tools.Deps) 
 		}
 		return monitors, nil
 	})
+}
+
+// Execute runs the datadog_list_monitors tool.
+func (ListMonitorsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
+	if len(deps.DatadogHeaders) == 0 {
+		return notConfigured()
+	}
+
+	a := args.(ListMonitorsArgs)
+	params := url.Values{}
+	if strings.TrimSpace(a.Tags) != "" {
+		params.Set("monitor_tags", a.Tags)
+	}
+
+	res, err := executeDatadogListMonitorsRequest(ctx, deps, params)
 
 	if err != nil {
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return tools.Envelope{}, err
-		}
-		if guard.IsOpenCircuit(err) {
-			return tools.Envelope{Outcome: tools.OutcomeBreakerOpen, Summary: err.Error(), Retryable: false}, nil
-		}
-		return tools.Envelope{
-			Outcome:   tools.OutcomeError,
-			Summary:   "Datadog list monitors failed",
-			Error:     tools.ScrubRedact(err.Error()),
-			Retryable: true,
-		}, nil
+		return tools.MapExecutionError(err, "Datadog list monitors failed")
 	}
 
 	if env, ok := res.(tools.Envelope); ok {

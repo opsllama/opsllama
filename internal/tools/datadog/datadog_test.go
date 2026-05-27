@@ -362,3 +362,48 @@ func TestListMonitorsTool_Execute_ContextCanceled(t *testing.T) {
 	assert.Error(t, err)
 	assert.ErrorIs(t, err, context.Canceled)
 }
+
+// TestQueryMetricsTool_Execute_NullPointsSkipped verifies that Datadog
+// pointlist entries containing JSON null for the value are silently omitted
+// rather than being rendered as "0", which would create phantom measurements.
+func TestQueryMetricsTool_Execute_NullPointsSkipped(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		// Return a pointlist mixing real values and null (missing samples).
+		// We write raw JSON to control null precisely.
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"series":[{"metric":"cpu","pointlist":[[1000000.0,5.0],[2000000.0,null],[3000000.0,8.0]]}]}`))
+	}))
+	defer ts.Close()
+
+	tool := datadog.QueryMetricsTool{}
+	deps := tools.Deps{
+		DatadogURL: ts.URL,
+		DatadogHeaders: map[string]string{
+			"DD-API-KEY": "my-key",
+		},
+		Limits:   tools.Limits{MaxToolBytes: 1024 * 1024},
+		Breakers: guard.NewBreakers(),
+	}
+
+	raw := json.RawMessage(`{"query":"avg:cpu{*}","from":"2026-05-26T22:00:00Z","to":"2026-05-26T23:00:00Z"}`)
+	args, env := tool.Validate(raw)
+	require.Nil(t, env)
+
+	resEnv, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, resEnv.Outcome)
+
+	var data []map[string]any
+	require.NoError(t, json.Unmarshal(resEnv.Data, &data))
+	require.Len(t, data, 1)
+
+	points := data[0]["points"].([]any)
+	// Only 2 real points; the null sample must be dropped entirely.
+	assert.Len(t, points, 2, "null sample should be omitted, not rendered as 0")
+
+	p1 := points[0].(map[string]any)
+	assert.Equal(t, "5", p1["value"])
+	p2 := points[1].(map[string]any)
+	assert.Equal(t, "8", p2["value"])
+}

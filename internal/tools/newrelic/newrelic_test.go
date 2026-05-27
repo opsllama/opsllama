@@ -234,3 +234,64 @@ func TestNRQLQueryTool_Execute_ContextCanceled(t *testing.T) {
 	assert.Error(t, err)
 	assert.ErrorIs(t, err, context.Canceled)
 }
+
+// TestNRQLQueryTool_Execute_SensitiveKeyRedaction verifies that NRQL result
+// fields whose key name is inherently sensitive (e.g. "apiKey", "db_password")
+// are always redacted unconditionally, not just when the value matches a
+// pattern like a bearer token.
+func TestNRQLQueryTool_Execute_SensitiveKeyRedaction(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		response := map[string]any{
+			"data": map[string]any{
+				"actor": map[string]any{
+					"account": map[string]any{
+						"nrql": map[string]any{
+							"results": []map[string]any{
+								{
+									// "apiKey" has a plain-text value that does NOT
+									// look like a bearer token or key=value secret,
+									// so it would NOT be caught by ScrubRedact alone.
+									"apiKey":      "plainvalue",
+									"db_password": "hunter2",
+									"host":        "web-01",
+								},
+							},
+						},
+					},
+				},
+			},
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(response)
+	}))
+	defer ts.Close()
+
+	tool := newrelic.NRQLQueryTool{}
+	deps := tools.Deps{
+		NewRelicURL: ts.URL,
+		NewRelicHeaders: map[string]string{
+			"API-Key": "my-user-key",
+		},
+		Limits:   tools.Limits{MaxToolBytes: 1024 * 1024},
+		Breakers: guard.NewBreakers(),
+	}
+
+	raw := json.RawMessage(`{"query":"SELECT * FROM Secrets","account_id":12345}`)
+	args, env := tool.Validate(raw)
+	require.Nil(t, env)
+
+	resEnv, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, resEnv.Outcome)
+
+	var data []map[string]any
+	require.NoError(t, json.Unmarshal(resEnv.Data, &data))
+	require.Len(t, data, 1)
+
+	// Sensitive fields must be [REDACTED] regardless of value format.
+	assert.Equal(t, "[REDACTED]", data[0]["apiKey"], "apiKey should be key-redacted")
+	assert.Equal(t, "[REDACTED]", data[0]["db_password"], "db_password should be key-redacted")
+	// Non-sensitive field must pass through unchanged.
+	assert.Equal(t, "web-01", data[0]["host"])
+}
