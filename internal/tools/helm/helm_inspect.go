@@ -516,6 +516,19 @@ func isSensitiveKey(k string) bool {
 		strings.Contains(kl, "private_key")
 }
 
+func scrubScalar(v interface{}, sensitive bool) interface{} {
+	if sensitive {
+		return "[REDACTED]"
+	}
+	if s, ok := v.(string); ok {
+		return tools.ScrubRedact(s)
+	}
+	if b, ok := v.([]byte); ok {
+		return tools.ScrubRedact(string(b))
+	}
+	return v
+}
+
 func scrubValues(val map[string]interface{}, parentSensitive bool) map[string]interface{} {
 	if val == nil {
 		return nil
@@ -529,15 +542,7 @@ func scrubValues(val map[string]interface{}, parentSensitive bool) map[string]in
 		case []interface{}:
 			res[k] = scrubSlice(tv, sensitive)
 		default:
-			if sensitive {
-				res[k] = "[REDACTED]"
-			} else if s, ok := v.(string); ok {
-				res[k] = tools.ScrubRedact(s)
-			} else if b, ok := v.([]byte); ok {
-				res[k] = tools.ScrubRedact(string(b))
-			} else {
-				res[k] = v
-			}
+			res[k] = scrubScalar(v, sensitive)
 		}
 	}
 	return res
@@ -552,15 +557,7 @@ func scrubSlice(slice []interface{}, parentSensitive bool) []interface{} {
 		case []interface{}:
 			res[i] = scrubSlice(tv, parentSensitive)
 		default:
-			if parentSensitive {
-				res[i] = "[REDACTED]"
-			} else if s, ok := v.(string); ok {
-				res[i] = tools.ScrubRedact(s)
-			} else if b, ok := v.([]byte); ok {
-				res[i] = tools.ScrubRedact(string(b))
-			} else {
-				res[i] = v
-			}
+			res[i] = scrubScalar(v, parentSensitive)
 		}
 	}
 	return res
