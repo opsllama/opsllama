@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	prometheusv1 "github.com/prometheus/client_golang/api/prometheus/v1"
@@ -76,6 +77,11 @@ type Deps struct {
 	// AWS is non-nil only for EKS-backed runs.
 	AWS *clients.AWSClients
 
+	// AllClusters holds KubeClients indexed by cluster name for multi-cluster runs.
+	// Keys are EKS cluster names; for kubeconfig runs the single entry has key "".
+	// Nil when not provided (unit tests that don't exercise multi-cluster routing).
+	AllClusters map[string]*clients.KubeClients
+
 	Target Target
 	Limits Limits
 	Clock  Clocker
@@ -105,7 +111,8 @@ type Deps struct {
 
 // Target holds the resolved cluster/namespace scope for the run.
 type Target struct {
-	Cluster   string
+	Cluster   string   // primary (or only) cluster name; "" for kubeconfig runs
+	Clusters  []string // all registered cluster names in declaration order
 	Region    string
 	Profile   string
 	Namespace string
@@ -128,6 +135,41 @@ type RealClocker struct{}
 
 // Now returns the current system time.
 func (RealClocker) Now() time.Time { return time.Now() }
+
+// ForCluster returns a shallow copy of deps with Kube/Metrics/Dynamic/RESTConfig swapped
+// to the clients registered for the named cluster. It also resets State so each cluster-
+// scoped copy has its own cache (prevents MetricsAvailable from being shared across clusters).
+//
+// Noop cases (returns d unchanged, nil envelope):
+//   - name is "" (primary cluster / kubeconfig sentinel)
+//   - AllClusters is nil (unit-test path that doesn't populate the map)
+//   - name equals the current Target.Cluster (already on the right cluster)
+//
+// Returns an error envelope if name is non-empty but not present in AllClusters.
+func (d Deps) ForCluster(name string) (Deps, *Envelope) {
+	if name == "" || d.AllClusters == nil || name == d.Target.Cluster {
+		return d, nil
+	}
+	kc, ok := d.AllClusters[name]
+	if !ok {
+		known := strings.Join(d.Target.Clusters, ", ")
+		if known == "" {
+			known = "(none)"
+		}
+		return d, &Envelope{
+			Outcome: OutcomeInvalidArgs,
+			Summary: fmt.Sprintf("unknown cluster %q; registered clusters: %s", name, known),
+		}
+	}
+	copy := d
+	copy.Kube = kc.Kube
+	copy.Metrics = kc.Metrics
+	copy.Dynamic = kc.Dynamic
+	copy.RESTConfig = kc.RESTConfig
+	copy.Target.Cluster = name
+	copy.State = &ToolState{}
+	return copy, nil
+}
 
 // ParseAuditParams extracts the scrubbed error string, short run hash, trace ID, and span ID.
 func (d Deps) ParseAuditParams(ctx context.Context, err error) (errStr, runHash, traceID, spanID string) {

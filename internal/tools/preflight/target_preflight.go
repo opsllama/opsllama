@@ -28,6 +28,13 @@ import (
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
+// ClusterInfo holds API server version info for a single cluster in a multi-cluster run.
+type ClusterInfo struct {
+	Name             string `json:"name"`
+	APIServerVersion string `json:"api_server_version,omitempty"`
+	Error            string `json:"error,omitempty"`
+}
+
 // Result is the structured data returned by the target_preflight tool.
 // The agent loop reads this to populate the run's Scope.
 type Result struct {
@@ -42,11 +49,15 @@ type Result struct {
 	// MetricsAvailable is true if the metrics.k8s.io API group is reachable.
 	MetricsAvailable bool `json:"metrics_available"`
 
-	// APIServerVersion is the Kubernetes server version string, e.g. "v1.29.3".
+	// APIServerVersion is the Kubernetes server version string for the primary cluster.
 	APIServerVersion string `json:"api_server_version,omitempty"`
 
 	// AWSOk is true when an AWS client is configured (EKS run).
 	AWSOk bool `json:"aws_ok"`
+
+	// Clusters reports API server versions for all registered clusters.
+	// Populated only on multi-cluster runs (len > 1).
+	Clusters []ClusterInfo `json:"clusters,omitempty"`
 }
 
 // Tool is the target_preflight tool.
@@ -103,13 +114,40 @@ func (Tool) Execute(ctx context.Context, _ any, deps tools.Deps) (tools.Envelope
 		}
 	}
 
+	// Probe API server versions for all clusters in a multi-cluster run.
+	if len(deps.Target.Clusters) > 1 {
+		result.Clusters = make([]ClusterInfo, 0, len(deps.Target.Clusters))
+		for _, name := range deps.Target.Clusters {
+			info := ClusterInfo{Name: name}
+			clusterDeps, clusterEnv := deps.ForCluster(name)
+			if clusterEnv != nil {
+				info.Error = clusterEnv.Summary
+			} else if clusterDeps.Kube != nil {
+				ver, err := clusterDeps.Kube.Discovery().ServerVersion()
+				if err != nil {
+					info.Error = err.Error()
+				} else if ver != nil {
+					info.APIServerVersion = ver.GitVersion
+				}
+			}
+			result.Clusters = append(result.Clusters, info)
+		}
+	}
+
 	data, _ := json.Marshal(result)
 	ns := result.Namespace
 	if ns == "(all)" {
 		ns = "all namespaces"
 	}
-	summary := fmt.Sprintf("Target: source=%s cluster=%q region=%q namespace=%s metrics=%v api=%s",
-		result.Source, result.Cluster, result.Region, ns, result.MetricsAvailable, result.APIServerVersion)
+
+	var summary string
+	if len(result.Clusters) > 1 {
+		summary = fmt.Sprintf("Target: source=%s clusters=%d region=%q namespace=%s metrics=%v primary-api=%s",
+			result.Source, len(result.Clusters), result.Region, ns, result.MetricsAvailable, result.APIServerVersion)
+	} else {
+		summary = fmt.Sprintf("Target: source=%s cluster=%q region=%q namespace=%s metrics=%v api=%s",
+			result.Source, result.Cluster, result.Region, ns, result.MetricsAvailable, result.APIServerVersion)
+	}
 
 	return tools.Envelope{
 		Outcome: tools.OutcomeOK,

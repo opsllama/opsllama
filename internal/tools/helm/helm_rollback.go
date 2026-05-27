@@ -54,6 +54,7 @@ type RollbackArgs struct {
 	Namespace string `json:"namespace"`
 	Release   string `json:"release"`
 	Revision  int    `json:"revision,omitempty"`
+	Cluster   string `json:"cluster,omitempty"`
 }
 
 // RollbackTool implements tools.Tool for helm_rollback.
@@ -75,7 +76,8 @@ func (RollbackTool) Schema() json.RawMessage {
 		"properties":{
 			"namespace":{"type":"string","minLength":1,"maxLength":63,"pattern":"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"},
 			"release":{"type":"string","minLength":1,"maxLength":253,"pattern":"^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"},
-			"revision":{"type":"integer","minimum":0,"description":"Target revision number; 0 (default) means the previous revision"}
+			"revision":{"type":"integer","minimum":0,"description":"Target revision number; 0 (default) means the previous revision"},
+			"cluster":{"type":"string","description":"Cluster name to target; omit for primary cluster","maxLength":253}
 		},
 		"required":["namespace","release"]
 	}`)
@@ -149,6 +151,10 @@ func (RollbackTool) applyManifestIfNotEmpty(ctx context.Context, manifest string
 // Execute runs the tool and returns an envelope.
 func (t RollbackTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(RollbackArgs)
+	deps, clusterEnv := deps.ForCluster(a.Cluster)
+	if clusterEnv != nil {
+		return *clusterEnv, nil
+	}
 
 	var rollbackErr error
 	var env tools.Envelope

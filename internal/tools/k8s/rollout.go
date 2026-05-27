@@ -32,6 +32,7 @@ type RolloutRestartArgs struct {
 	Namespace string `json:"namespace"`
 	Kind      string `json:"kind"`
 	Name      string `json:"name"`
+	Cluster   string `json:"cluster,omitempty"`
 }
 
 // RolloutRestartTool implements tools.Tool for k8s_rollout_restart.
@@ -59,12 +60,19 @@ func (RolloutRestartTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	if env := validateWorkloadRef(a.Namespace, a.Kind, a.Name); env != nil {
 		return nil, env
 	}
+	if env := validateOptionalClusterName(a.Cluster); env != nil {
+		return nil, env
+	}
 	return a, nil
 }
 
 // Execute runs the tool and returns an envelope.
 func (RolloutRestartTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(RolloutRestartArgs)
+	deps, clusterEnv := deps.ForCluster(a.Cluster)
+	if clusterEnv != nil {
+		return *clusterEnv, nil
+	}
 
 	now := deps.Clock.Now().UTC().Format(time.RFC3339)
 	patch := []byte(fmt.Sprintf(
@@ -117,6 +125,7 @@ type WatchRolloutStatusArgs struct {
 	Name             string `json:"name"`
 	TimeoutSecs      int    `json:"timeout_seconds,omitempty"`
 	PollIntervalSecs int    `json:"poll_interval_seconds,omitempty"`
+	Cluster          string `json:"cluster,omitempty"`
 }
 
 // WatchRolloutStatusTool implements tools.Tool for k8s_watch_rollout_status.
@@ -144,6 +153,9 @@ func (WatchRolloutStatusTool) Validate(raw json.RawMessage) (any, *tools.Envelop
 	if env := validateWorkloadRef(a.Namespace, a.Kind, a.Name); env != nil {
 		return nil, env
 	}
+	if env := validateOptionalClusterName(a.Cluster); env != nil {
+		return nil, env
+	}
 	if a.TimeoutSecs <= 0 {
 		a.TimeoutSecs = 120
 	}
@@ -165,6 +177,10 @@ func (WatchRolloutStatusTool) Validate(raw json.RawMessage) (any, *tools.Envelop
 // Execute runs the tool and returns an envelope.
 func (WatchRolloutStatusTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(WatchRolloutStatusArgs)
+	deps, clusterEnv := deps.ForCluster(a.Cluster)
+	if clusterEnv != nil {
+		return *clusterEnv, nil
+	}
 	deadline := deps.Clock.Now().Add(time.Duration(a.TimeoutSecs) * time.Second)
 	// time.NewTicker uses real wall-clock time; deps.Clock.Now() is used only
 	// to evaluate the deadline so tests can control timeout behaviour.

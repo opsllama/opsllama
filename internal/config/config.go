@@ -35,7 +35,8 @@ type Config struct {
 	OllamaHost     string
 	EnableThinking bool
 
-	Cluster      string
+	Cluster      string   // raw flag value (comma-separated for multi-cluster)
+	Clusters     []string // parsed and deduplicated list derived from Cluster
 	Region       string
 	Profile      string
 	Namespace    string
@@ -69,12 +70,14 @@ type Config struct {
 
 // Load reads config from viper (which already merges flags → env → file → defaults).
 func Load(v *viper.Viper) (*Config, error) {
+	rawCluster := v.GetString("cluster")
 	cfg := &Config{
 		Model:          v.GetString("model"),
 		OllamaHost:     v.GetString("ollama-host"),
 		EnableThinking: v.GetBool("enable-thinking"),
 
-		Cluster:      v.GetString("cluster"),
+		Cluster:      rawCluster,
+		Clusters:     parseClusters(rawCluster),
 		Region:       v.GetString("region"),
 		Profile:      v.GetString("profile"),
 		Namespace:    v.GetString("namespace"),
@@ -201,6 +204,21 @@ func (c *Config) validatePrometheus(errs *[]string) {
 			}
 		}
 	}
+}
+
+// parseClusters splits a comma-separated cluster flag value, trims whitespace,
+// and deduplicates while preserving order. Returns nil when raw is empty.
+func parseClusters(raw string) []string {
+	var out []string
+	seen := make(map[string]bool)
+	for _, s := range strings.Split(raw, ",") {
+		s = strings.TrimSpace(s)
+		if s != "" && !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // SetDefaults registers viper defaults. Call before binding flags.

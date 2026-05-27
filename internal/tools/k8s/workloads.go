@@ -31,6 +31,7 @@ type GetWorkloadStatusArgs struct {
 	Namespace string `json:"namespace"`
 	Kind      string `json:"kind"`
 	Name      string `json:"name"`
+	Cluster   string `json:"cluster,omitempty"`
 }
 
 type workloadCondition struct {
@@ -66,12 +67,19 @@ func (GetWorkloadStatusTool) Validate(raw json.RawMessage) (any, *tools.Envelope
 	if env := validateWorkloadRef(a.Namespace, a.Kind, a.Name); env != nil {
 		return nil, env
 	}
+	if env := validateOptionalClusterName(a.Cluster); env != nil {
+		return nil, env
+	}
 	return a, nil
 }
 
 // Execute runs the tool and returns an envelope.
 func (GetWorkloadStatusTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(GetWorkloadStatusArgs)
+	deps, env := deps.ForCluster(a.Cluster)
+	if env != nil {
+		return *env, nil
+	}
 	type status struct {
 		Kind              string              `json:"kind"`
 		Namespace         string              `json:"namespace"`
@@ -183,6 +191,7 @@ func formatOptionalTime(t time.Time) string {
 type ListFailingWorkloadsArgs struct {
 	Namespace string `json:"namespace"`
 	Limit     int    `json:"limit,omitempty"`
+	Cluster   string `json:"cluster,omitempty"`
 }
 
 type failingWorkload struct {
@@ -221,12 +230,19 @@ func (ListFailingWorkloadsTool) Validate(raw json.RawMessage) (any, *tools.Envel
 	if env := validateOptionalNamespaceAndLimit(a.Namespace, &a.Limit, 50, 500); env != nil {
 		return nil, env
 	}
+	if env := validateOptionalClusterName(a.Cluster); env != nil {
+		return nil, env
+	}
 	return a, nil
 }
 
 // Execute runs the tool and returns an envelope.
 func (ListFailingWorkloadsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(ListFailingWorkloadsArgs)
+	deps, env := deps.ForCluster(a.Cluster)
+	if env != nil {
+		return *env, nil
+	}
 	failing, err := collectFailingWorkloads(ctx, deps, a.Namespace, a.Limit)
 	if err != nil {
 		return tools.TryMapKubeError(err)

@@ -66,6 +66,7 @@ func paginateListWithPageSize[List any](
 // GetResourceQuotasArgs holds the arguments for the k8s_get_resource_quotas tool.
 type GetResourceQuotasArgs struct {
 	Namespace string `json:"namespace"`
+	Cluster   string `json:"cluster,omitempty"`
 }
 
 // GetResourceQuotasTool implements tools.Tool for k8s_get_resource_quotas.
@@ -86,7 +87,17 @@ func (GetResourceQuotasTool) Schema() json.RawMessage {
 
 // Validate parses and validates raw JSON arguments.
 func (GetResourceQuotasTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
-	return validateNamespaceOnly(raw, func(a *GetResourceQuotasArgs) string { return a.Namespace })
+	a, env := unmarshalArgs[GetResourceQuotasArgs](raw)
+	if env != nil {
+		return nil, env
+	}
+	if env := validateOptionalNamespaceLabel(a.Namespace); env != nil {
+		return nil, env
+	}
+	if env := validateOptionalClusterName(a.Cluster); env != nil {
+		return nil, env
+	}
+	return a, nil
 }
 
 type quotaResource struct {
@@ -142,6 +153,10 @@ func buildQuotaEntry(q corev1.ResourceQuota) quotaEntry {
 // Execute runs the tool and returns an envelope.
 func (GetResourceQuotasTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(GetResourceQuotasArgs)
+	deps, env := deps.ForCluster(a.Cluster)
+	if env != nil {
+		return *env, nil
+	}
 
 	var entries []quotaEntry
 	err := paginateList(
@@ -167,6 +182,7 @@ func (GetResourceQuotasTool) Execute(ctx context.Context, args any, deps tools.D
 // ListPendingPVCsArgs holds the arguments for the k8s_list_pending_pvcs tool.
 type ListPendingPVCsArgs struct {
 	Namespace string `json:"namespace"`
+	Cluster   string `json:"cluster,omitempty"`
 }
 
 // ListPendingPVCsTool implements tools.Tool for k8s_list_pending_pvcs.
@@ -214,12 +230,26 @@ func (ListPendingPVCsTool) Schema() json.RawMessage {
 
 // Validate parses and validates raw JSON arguments.
 func (ListPendingPVCsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
-	return validateNamespaceOnly(raw, func(a *ListPendingPVCsArgs) string { return a.Namespace })
+	a, env := unmarshalArgs[ListPendingPVCsArgs](raw)
+	if env != nil {
+		return nil, env
+	}
+	if env := validateOptionalNamespaceLabel(a.Namespace); env != nil {
+		return nil, env
+	}
+	if env := validateOptionalClusterName(a.Cluster); env != nil {
+		return nil, env
+	}
+	return a, nil
 }
 
 // Execute runs the tool and returns an envelope.
 func (ListPendingPVCsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(ListPendingPVCsArgs)
+	deps, env := deps.ForCluster(a.Cluster)
+	if env != nil {
+		return *env, nil
+	}
 
 	var entries []pvcEntry
 	err := paginateList(
@@ -248,6 +278,7 @@ func (ListPendingPVCsTool) Execute(ctx context.Context, args any, deps tools.Dep
 type CheckEndpointsArgs struct {
 	Namespace string `json:"namespace"`
 	Service   string `json:"service"`
+	Cluster   string `json:"cluster,omitempty"`
 }
 
 // CheckEndpointsTool implements tools.Tool for k8s_check_endpoints.
@@ -273,6 +304,9 @@ func (CheckEndpointsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 		return nil, env
 	}
 	if env := validateOptionalNamespaceAndService(a.Namespace, a.Service); env != nil {
+		return nil, env
+	}
+	if env := validateOptionalClusterName(a.Cluster); env != nil {
 		return nil, env
 	}
 	return a, nil
@@ -513,6 +547,10 @@ func executeListUnhealthyServices(ctx context.Context, a CheckEndpointsArgs, dep
 // Execute runs the tool and returns an envelope.
 func (CheckEndpointsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(CheckEndpointsArgs)
+	deps, env := deps.ForCluster(a.Cluster)
+	if env != nil {
+		return *env, nil
+	}
 	if a.Service != "" {
 		return executeSpecificService(ctx, a, deps)
 	}

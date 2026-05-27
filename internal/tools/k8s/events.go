@@ -44,6 +44,7 @@ type GetPodEventsArgs struct {
 	Namespace string `json:"namespace"`
 	Pod       string `json:"pod"`
 	Limit     int    `json:"limit,omitempty"`
+	Cluster   string `json:"cluster,omitempty"`
 }
 
 // GetPodEventsTool implements tools.Tool for k8s_get_pod_events.
@@ -71,6 +72,9 @@ func (GetPodEventsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	if env := validateRequiredNamespaceAndPod(a.Namespace, a.Pod); env != nil {
 		return nil, env
 	}
+	if env := validateOptionalClusterName(a.Cluster); env != nil {
+		return nil, env
+	}
 	a.Limit = normalizeLimit(a.Limit, 30, 200)
 	return a, nil
 }
@@ -78,6 +82,10 @@ func (GetPodEventsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 // Execute runs the tool and returns an envelope.
 func (GetPodEventsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(GetPodEventsArgs)
+	deps, env := deps.ForCluster(a.Cluster)
+	if env != nil {
+		return *env, nil
+	}
 	entries, source, evErr := getPodEvents(ctx, deps, a.Namespace, a.Pod, a.Limit)
 	if evErr != nil {
 		return tools.TryMapKubeError(evErr)
@@ -172,6 +180,7 @@ func coreEventsToEntries(items []corev1.Event, limit int) []eventEntry {
 type ListWarningEventsArgs struct {
 	Namespace string `json:"namespace"`
 	Limit     int    `json:"limit,omitempty"`
+	Cluster   string `json:"cluster,omitempty"`
 }
 
 // ListWarningEventsTool implements tools.Tool for k8s_list_warning_events.
@@ -199,12 +208,19 @@ func (ListWarningEventsTool) Validate(raw json.RawMessage) (any, *tools.Envelope
 	if env := validateOptionalNamespaceAndLimit(a.Namespace, &a.Limit, 50, 200); env != nil {
 		return nil, env
 	}
+	if env := validateOptionalClusterName(a.Cluster); env != nil {
+		return nil, env
+	}
 	return a, nil
 }
 
 // Execute runs the tool and returns an envelope.
 func (ListWarningEventsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(ListWarningEventsArgs)
+	deps, env := deps.ForCluster(a.Cluster)
+	if env != nil {
+		return *env, nil
+	}
 	coreList, err := deps.Kube.CoreV1().Events(a.Namespace).List(ctx, metav1.ListOptions{
 		FieldSelector: "type=Warning",
 	})
@@ -225,6 +241,7 @@ type GetPodRestartEvidenceArgs struct {
 	Namespace string `json:"namespace"`
 	Pod       string `json:"pod"`
 	Container string `json:"container,omitempty"`
+	Cluster   string `json:"cluster,omitempty"`
 }
 
 // GetPodRestartEvidenceTool implements tools.Tool for k8s_get_pod_restart_evidence.
@@ -252,6 +269,9 @@ func (GetPodRestartEvidenceTool) Validate(raw json.RawMessage) (any, *tools.Enve
 	if env := validateRequiredNamespacePodOptionalContainer(a.Namespace, a.Pod, a.Container); env != nil {
 		return nil, env
 	}
+	if env := validateOptionalClusterName(a.Cluster); env != nil {
+		return nil, env
+	}
 	return a, nil
 }
 
@@ -267,6 +287,10 @@ type restartEvidence struct {
 // Execute runs the tool and returns an envelope.
 func (GetPodRestartEvidenceTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(GetPodRestartEvidenceArgs)
+	deps, env := deps.ForCluster(a.Cluster)
+	if env != nil {
+		return *env, nil
+	}
 	pod, err := deps.Kube.CoreV1().Pods(a.Namespace).Get(ctx, a.Pod, metav1.GetOptions{})
 	if err != nil {
 		return tools.TryMapKubeError(err)

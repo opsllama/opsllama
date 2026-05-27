@@ -40,6 +40,7 @@ type RolloutUndoArgs struct {
 	Kind      string `json:"kind"`
 	Name      string `json:"name"`
 	Revision  int64  `json:"revision,omitempty"`
+	Cluster   string `json:"cluster,omitempty"`
 }
 
 // RolloutUndoTool implements tools.Tool for k8s_rollout_undo.
@@ -55,17 +56,7 @@ func (RolloutUndoTool) Description() string {
 
 // Schema returns the JSON Schema for the tool's arguments.
 func (RolloutUndoTool) Schema() json.RawMessage {
-	return json.RawMessage(`{
-		"type":"object",
-		"additionalProperties":false,
-		"properties":{
-			"namespace":{"type":"string","minLength":1,"maxLength":63,"pattern":"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"},
-			"kind":{"type":"string","enum":["Deployment","DaemonSet","StatefulSet"]},
-			"name":{"type":"string","minLength":1,"maxLength":253},
-			"revision":{"type":"integer","minimum":0,"description":"Target revision number; 0 (default) means the previous revision"}
-		},
-		"required":["namespace","kind","name"]
-	}`)
+	return json.RawMessage(schemaRolloutUndo)
 }
 
 // Validate parses and validates raw JSON arguments.
@@ -80,12 +71,19 @@ func (RolloutUndoTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	if a.Revision < 0 {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "revision must be >= 0"}
 	}
+	if env := validateOptionalClusterName(a.Cluster); env != nil {
+		return nil, env
+	}
 	return a, nil
 }
 
 // Execute runs the tool and returns an envelope.
 func (RolloutUndoTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(RolloutUndoArgs)
+	deps, clusterEnv := deps.ForCluster(a.Cluster)
+	if clusterEnv != nil {
+		return *clusterEnv, nil
+	}
 
 	var undoErr error
 	var targetRev int64

@@ -25,10 +25,13 @@ import (
 	"github.com/devops-thiago/opsllama/internal/config"
 )
 
-// connectKubernetes resolves the target Kubernetes API client according to the
-// flags: --cluster picks the EKS path; --kubeconfig/--context picks the local
-// path. Specifying both is rejected as ambiguous.
-func connectKubernetes(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*clients.KubeClients, *clients.AWSClients, error) {
+// connectKubernetes resolves Kubernetes API clients according to the flags:
+// --cluster (comma-separated) picks the EKS path; --kubeconfig/--context picks
+// the local path. Specifying both is rejected as ambiguous.
+//
+// Returns a map of cluster name → KubeClients. For EKS runs the key is the
+// cluster name; for kubeconfig runs the single entry uses key "" (empty string).
+func connectKubernetes(ctx context.Context, cfg *config.Config, logger *slog.Logger) (map[string]*clients.KubeClients, *clients.AWSClients, error) {
 	hasEKS := cfg.Cluster != ""
 	hasKubeconfig := cfg.Kubeconfig != "" || cfg.KubeContext != ""
 
@@ -39,25 +42,39 @@ func connectKubernetes(ctx context.Context, cfg *config.Config, logger *slog.Log
 		return connectViaEKS(ctx, cfg, logger)
 	}
 	kc, err := connectViaKubeconfig(cfg, logger)
-	return kc, nil, err
+	if err != nil {
+		return nil, nil, err
+	}
+	return map[string]*clients.KubeClients{"": kc}, nil, nil
 }
 
-func connectViaEKS(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*clients.KubeClients, *clients.AWSClients, error) {
-	logger.Info("connecting via EKS", "cluster", cfg.Cluster, "region", cfg.Region)
+func connectViaEKS(ctx context.Context, cfg *config.Config, logger *slog.Logger) (map[string]*clients.KubeClients, *clients.AWSClients, error) {
+	// cfg.Clusters is populated by config.Load via parseClusters. Guard against
+	// callers that construct config.Config directly (e.g. tests) without going
+	// through Load, so the loop always has at least one entry.
+	clusters := cfg.Clusters
+	if len(clusters) == 0 && cfg.Cluster != "" {
+		clusters = []string{cfg.Cluster}
+	}
+	logger.Info("connecting via EKS", "clusters", clusters, "region", cfg.Region)
 	awsClients, err := clients.NewAWSClients(ctx, cfg.Profile, cfg.Region)
 	if err != nil {
 		return nil, nil, err
 	}
-	eksCluster, err := awsClients.DescribeCluster(ctx, cfg.Cluster)
-	if err != nil {
-		return nil, nil, err
+	all := make(map[string]*clients.KubeClients, len(clusters))
+	for _, name := range clusters {
+		eksCluster, err := awsClients.DescribeCluster(ctx, name)
+		if err != nil {
+			return nil, nil, fmt.Errorf("describe cluster %q: %w", name, err)
+		}
+		kubeClients, err := clients.NewKubeClientsFromEKS(ctx, eksCluster, awsClients)
+		if err != nil {
+			return nil, nil, fmt.Errorf("kubernetes via eks (cluster %q): %w", name, err)
+		}
+		logger.Info("Kubernetes connected via EKS", "cluster", name)
+		all[name] = kubeClients
 	}
-	kubeClients, err := clients.NewKubeClientsFromEKS(ctx, eksCluster, awsClients)
-	if err != nil {
-		return nil, nil, fmt.Errorf("kubernetes via eks: %w", err)
-	}
-	logger.Info("Kubernetes connected via EKS", "cluster", cfg.Cluster)
-	return kubeClients, awsClients, nil
+	return all, awsClients, nil
 }
 
 func connectViaKubeconfig(cfg *config.Config, logger *slog.Logger) (*clients.KubeClients, error) {

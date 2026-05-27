@@ -107,3 +107,20 @@ func TestIsWorkloadRolloutReady_UnsupportedKind(t *testing.T) {
 	rep := workloadReplicas{Desired: 1, Ready: 1, Updated: 1}
 	assert.False(t, isWorkloadRolloutReady(rep, "CronJob"))
 }
+
+func TestValidateOptionalClusterName_Empty(t *testing.T) {
+	require.Nil(t, validateOptionalClusterName(""))
+}
+
+func TestValidateOptionalClusterName_Valid(t *testing.T) {
+	require.Nil(t, validateOptionalClusterName("prod-us-east-1"))
+	require.Nil(t, validateOptionalClusterName("staging"))
+	require.Nil(t, validateOptionalClusterName("my.cluster.name"))
+}
+
+func TestValidateOptionalClusterName_Invalid(t *testing.T) {
+	env := validateOptionalClusterName("-bad-name")
+	require.NotNil(t, env)
+	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	assert.Contains(t, env.Summary, "cluster")
+}

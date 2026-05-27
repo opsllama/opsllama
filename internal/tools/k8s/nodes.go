@@ -117,7 +117,9 @@ func nodeTaints(n *corev1.Node) []nodeTaint {
 // ─── k8s_list_nodes ──────────────────────────────────────────────────────────
 
 // ListNodesArgs holds the arguments for the k8s_list_nodes tool.
-type ListNodesArgs struct{}
+type ListNodesArgs struct {
+	Cluster string `json:"cluster,omitempty"`
+}
 
 // ListNodesTool implements tools.Tool for k8s_list_nodes.
 type ListNodesTool struct{}
@@ -132,12 +134,7 @@ func (ListNodesTool) Description() string {
 
 // Schema returns the JSON Schema for the tool's arguments.
 func (ListNodesTool) Schema() json.RawMessage {
-	return json.RawMessage(`{
-		"type":"object",
-		"additionalProperties":false,
-		"properties":{},
-		"required":[]
-	}`)
+	return json.RawMessage(schemaListNodes)
 }
 
 // Validate parses and validates raw JSON arguments.
@@ -146,11 +143,19 @@ func (ListNodesTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	if env != nil {
 		return nil, env
 	}
+	if env := validateOptionalClusterName(a.Cluster); env != nil {
+		return nil, env
+	}
 	return a, nil
 }
 
 // Execute runs the tool and returns an envelope.
-func (ListNodesTool) Execute(ctx context.Context, _ any, deps tools.Deps) (tools.Envelope, error) {
+func (ListNodesTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
+	a := args.(ListNodesArgs)
+	deps, env := deps.ForCluster(a.Cluster)
+	if env != nil {
+		return *env, nil
+	}
 	opts := metav1.ListOptions{Limit: nodePageSize}
 	var entries []nodeListEntry
 	for {
@@ -188,7 +193,8 @@ func (ListNodesTool) Execute(ctx context.Context, _ any, deps tools.Deps) (tools
 
 // DescribeNodeArgs holds the arguments for the k8s_describe_node tool.
 type DescribeNodeArgs struct {
-	Name string `json:"name"`
+	Name    string `json:"name"`
+	Cluster string `json:"cluster,omitempty"`
 }
 
 // DescribeNodeTool implements tools.Tool for k8s_describe_node.
@@ -204,14 +210,7 @@ func (DescribeNodeTool) Description() string {
 
 // Schema returns the JSON Schema for the tool's arguments.
 func (DescribeNodeTool) Schema() json.RawMessage {
-	return json.RawMessage(`{
-		"type":"object",
-		"additionalProperties":false,
-		"properties":{
-			"name":{"type":"string","minLength":1,"maxLength":253}
-		},
-		"required":["name"]
-	}`)
+	return json.RawMessage(schemaDescribeNode)
 }
 
 // Validate parses and validates raw JSON arguments.
@@ -226,12 +225,19 @@ func (DescribeNodeTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	if env := validateDNS1123Subdomain("name", a.Name); env != nil {
 		return nil, env
 	}
+	if env := validateOptionalClusterName(a.Cluster); env != nil {
+		return nil, env
+	}
 	return a, nil
 }
 
 // Execute runs the tool and returns an envelope.
 func (DescribeNodeTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(DescribeNodeArgs)
+	deps, env := deps.ForCluster(a.Cluster)
+	if env != nil {
+		return *env, nil
+	}
 	n, err := deps.Kube.CoreV1().Nodes().Get(ctx, a.Name, metav1.GetOptions{})
 	if err != nil {
 		return tools.TryMapKubeError(err)
@@ -275,8 +281,9 @@ func nodeEventEffectiveTime(e corev1.Event) time.Time {
 
 // GetNodeEventsArgs holds the arguments for the k8s_get_node_events tool.
 type GetNodeEventsArgs struct {
-	Name  string `json:"name"`
-	Limit int    `json:"limit,omitempty"`
+	Name    string `json:"name"`
+	Limit   int    `json:"limit,omitempty"`
+	Cluster string `json:"cluster,omitempty"`
 }
 
 // GetNodeEventsTool implements tools.Tool for k8s_get_node_events.
@@ -292,15 +299,7 @@ func (GetNodeEventsTool) Description() string {
 
 // Schema returns the JSON Schema for the tool's arguments.
 func (GetNodeEventsTool) Schema() json.RawMessage {
-	return json.RawMessage(`{
-		"type":"object",
-		"additionalProperties":false,
-		"properties":{
-			"name":{"type":"string","minLength":1,"maxLength":253},
-			"limit":{"type":"integer","description":"Max events (default 30)","minimum":1,"maximum":200}
-		},
-		"required":["name"]
-	}`)
+	return json.RawMessage(schemaGetNodeEvents)
 }
 
 // Validate parses and validates raw JSON arguments.
@@ -315,6 +314,9 @@ func (GetNodeEventsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	if env := validateDNS1123Subdomain("name", a.Name); env != nil {
 		return nil, env
 	}
+	if env := validateOptionalClusterName(a.Cluster); env != nil {
+		return nil, env
+	}
 	a.Limit = normalizeLimit(a.Limit, 30, 200)
 	return a, nil
 }
@@ -322,6 +324,10 @@ func (GetNodeEventsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 // Execute runs the tool and returns an envelope.
 func (GetNodeEventsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(GetNodeEventsArgs)
+	deps, env := deps.ForCluster(a.Cluster)
+	if env != nil {
+		return *env, nil
+	}
 	fieldSel := "involvedObject.kind=Node,involvedObject.name=" + a.Name + ",type=Warning"
 	opts := metav1.ListOptions{FieldSelector: fieldSel, Limit: nodeEventFetchCap}
 	var allItems []corev1.Event

@@ -254,10 +254,11 @@ func TestBuildDeps_ReturnsPopulatedDeps(t *testing.T) {
 		Budget:    def,
 	}
 	kc := &clients.KubeClients{} // Kube and Metrics fields are nil interfaces; that is fine.
+	allClusters := map[string]*clients.KubeClients{"test-cluster": kc}
 	tel := telemetry.Setup(context.Background(), telemetry.Config{ServiceName: "test"})
 	defer tel.Shutdown(context.Background())
 
-	deps, err := buildDeps(cfg, "run-abc", kc, nil, audit.Nop{}, tel)
+	deps, err := buildDeps(cfg, "run-abc", allClusters, nil, audit.Nop{}, tel)
 	require.NoError(t, err)
 
 	assert.Equal(t, "test-cluster", deps.Target.Cluster)

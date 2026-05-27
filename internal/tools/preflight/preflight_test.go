@@ -16,6 +16,7 @@ package preflight_test
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -23,6 +24,7 @@ import (
 	k8sfake "k8s.io/client-go/kubernetes/fake"
 	metricsfake "k8s.io/metrics/pkg/client/clientset/versioned/fake"
 
+	"github.com/devops-thiago/opsllama/internal/clients"
 	"github.com/devops-thiago/opsllama/internal/tools"
 	"github.com/devops-thiago/opsllama/internal/tools/preflight"
 )
@@ -126,4 +128,44 @@ func TestTargetPreflight_Execute_NilKube(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+}
+
+func TestTargetPreflight_MultiCluster(t *testing.T) {
+	// Build two fake k8s clients in an AllClusters map.
+	kube1 := k8sfake.NewSimpleClientset()
+	kube2 := k8sfake.NewSimpleClientset()
+	allClusters := map[string]*clients.KubeClients{
+		"prod":    {Kube: kube1},
+		"staging": {Kube: kube2},
+	}
+
+	deps := tools.Deps{
+		Kube:        kube1,
+		AllClusters: allClusters,
+		Target: tools.Target{
+			Cluster:  "prod",
+			Clusters: []string{"prod", "staging"},
+		},
+	}
+
+	tool := preflight.Tool{}
+	args, _ := tool.Validate(nil)
+	env, err := tool.Execute(context.Background(), args, deps)
+
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	// Summary must mention multi-cluster count.
+	assert.Contains(t, env.Summary, "clusters=2")
+
+	// Data must include the Clusters slice with both entries.
+	var result preflight.Result
+	require.NoError(t, json.Unmarshal(env.Data, &result))
+	require.Len(t, result.Clusters, 2)
+
+	names := make(map[string]bool)
+	for _, ci := range result.Clusters {
+		names[ci.Name] = true
+	}
+	assert.True(t, names["prod"])
+	assert.True(t, names["staging"])
 }
