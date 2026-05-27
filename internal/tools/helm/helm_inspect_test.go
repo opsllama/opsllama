@@ -305,6 +305,18 @@ func TestListReleasesTool_Execute(t *testing.T) {
 		assert.Contains(t, env.Summary, "injected store initialization error")
 	})
 
+	t.Run("StoreContextCanceled", func(t *testing.T) {
+		helmtools.SetHelmStoreFn(func(_ tools.Deps, _ string) (*helmstorage.Storage, error) {
+			return nil, context.Canceled
+		})
+		t.Cleanup(helmtools.ResetHelmStoreFn)
+
+		deps := makeHelmDeps(nil)
+		tool := helmtools.ListReleasesTool{}
+		_, err := tool.Execute(context.Background(), helmtools.ListReleasesArgs{}, deps)
+		assert.ErrorIs(t, err, context.Canceled)
+	})
+
 	t.Run("K8sNotFound", func(t *testing.T) {
 		helmtools.SetHelmStoreFn(func(_ tools.Deps, _ string) (*helmstorage.Storage, error) {
 			return nil, k8serrors.NewNotFound(schema.GroupResource{Resource: "secrets"}, "helm-secrets")
@@ -826,4 +838,115 @@ func TestReleaseHistoryTool_Execute_WithNilReleases(t *testing.T) {
 	require.NoError(t, json.Unmarshal(env.Data, &res))
 	require.Len(t, res, 1)
 	assert.Equal(t, 1, res[0].Revision)
+}
+
+func TestReleaseHistoryTool_Validate_InvalidArgs(t *testing.T) {
+	tool := helmtools.ReleaseHistoryTool{}
+	_, env := tool.Validate(json.RawMessage(`{"namespace":"","release":"app"}`))
+	assert.NotNil(t, env)
+	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+}
+
+func TestGetManifestTool_Validate_InvalidArgs(t *testing.T) {
+	tool := helmtools.GetManifestTool{}
+	_, env := tool.Validate(json.RawMessage(`{"namespace":"default","release":"app","revision":-5}`))
+	assert.NotNil(t, env)
+	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	assert.Contains(t, env.Summary, "revision must be >= 0")
+}
+
+func TestGetValuesTool_Execute_NilConfig(t *testing.T) {
+	store := newMemStore()
+	r := &helmrelease.Release{
+		Name:      "app",
+		Namespace: "default",
+		Version:   1,
+		Config:    nil,
+		Info:      &helmrelease.Info{Status: helmrelease.StatusDeployed},
+	}
+	require.NoError(t, store.Create(r))
+
+	useStore(t, store)
+	deps := makeHelmDeps(nil)
+	tool := helmtools.GetValuesTool{}
+
+	env, err := tool.Execute(context.Background(), helmtools.GetValuesArgs{Namespace: "default", Release: "app"}, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+}
+
+func TestListReleasesTool_Execute_WithNilReleasesAndNilChart(t *testing.T) {
+	store := newMemStore()
+	r1 := &helmrelease.Release{
+		Name:      "app1",
+		Namespace: "default",
+		Version:   1,
+		Chart:     nil,
+		Info:      &helmrelease.Info{Status: helmrelease.StatusDeployed},
+	}
+	require.NoError(t, store.Create(r1))
+
+	helmtools.SetHelmStoreFn(func(_ tools.Deps, _ string) (*helmstorage.Storage, error) {
+		return store, nil
+	})
+	t.Cleanup(helmtools.ResetHelmStoreFn)
+
+	deps := makeHelmDeps(nil)
+	tool := helmtools.ListReleasesTool{}
+
+	env, err := tool.Execute(context.Background(), helmtools.ListReleasesArgs{}, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+}
+
+type contextCancelDriver struct {
+	helmdriver.Driver
+}
+
+func (d contextCancelDriver) List(_ func(*helmrelease.Release) bool) ([]*helmrelease.Release, error) {
+	return nil, context.Canceled
+}
+
+func (d contextCancelDriver) Get(_ string) (*helmrelease.Release, error) {
+	return nil, context.Canceled
+}
+
+func (d contextCancelDriver) History(_ string) ([]*helmrelease.Release, error) {
+	return nil, context.Canceled
+}
+
+func (d contextCancelDriver) Query(_ map[string]string) ([]*helmrelease.Release, error) {
+	return nil, context.Canceled
+}
+
+func TestHelmInspectTools_ContextErrorDuringStoreOperations(t *testing.T) {
+	drv := contextCancelDriver{Driver: helmdriver.NewMemory()}
+	store := helmstorage.Init(drv)
+	useStore(t, store)
+
+	deps := makeHelmDeps(nil)
+
+	t.Run("ListReleases", func(t *testing.T) {
+		tool := helmtools.ListReleasesTool{}
+		_, err := tool.Execute(context.Background(), helmtools.ListReleasesArgs{}, deps)
+		assert.ErrorIs(t, err, context.Canceled)
+	})
+
+	t.Run("GetValues", func(t *testing.T) {
+		tool := helmtools.GetValuesTool{}
+		_, err := tool.Execute(context.Background(), helmtools.GetValuesArgs{Namespace: "default", Release: "app"}, deps)
+		assert.ErrorIs(t, err, context.Canceled)
+	})
+
+	t.Run("GetManifest", func(t *testing.T) {
+		tool := helmtools.GetManifestTool{}
+		_, err := tool.Execute(context.Background(), helmtools.GetManifestArgs{Namespace: "default", Release: "app"}, deps)
+		assert.ErrorIs(t, err, context.Canceled)
+	})
+
+	t.Run("ReleaseHistory", func(t *testing.T) {
+		tool := helmtools.ReleaseHistoryTool{}
+		_, err := tool.Execute(context.Background(), helmtools.ReleaseHistoryArgs{Namespace: "default", Release: "app"}, deps)
+		assert.ErrorIs(t, err, context.Canceled)
+	})
 }
