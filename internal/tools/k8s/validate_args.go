@@ -115,14 +115,3 @@ func validateOptionalClusterName(cluster string) *tools.Envelope {
 	}
 	return nil
 }
-
-func validateNamespaceOnly[T any](raw json.RawMessage, getNS func(*T) string) (any, *tools.Envelope) {
-	a, env := unmarshalArgs[T](raw)
-	if env != nil {
-		return nil, env
-	}
-	if env := validateOptionalNamespaceLabel(getNS(&a)); env != nil {
-		return nil, env
-	}
-	return a, nil
-}

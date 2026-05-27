@@ -306,6 +306,24 @@ func TestForCluster_Swaps(t *testing.T) {
 	assert.Equal(t, "prod", deps.Target.Cluster, "original Target.Cluster must not change")
 }
 
+func TestForCluster_Unknown_EmptyClusters(t *testing.T) {
+	// AllClusters populated, cluster not found, Target.Clusters is nil →
+	// known fallback should be "(none)" rather than a comma-joined list.
+	kube := k8sfake.NewSimpleClientset()
+	all := map[string]*clients.KubeClients{
+		"prod": {Kube: kube},
+	}
+	deps := tools.Deps{
+		Kube:        kube,
+		AllClusters: all,
+		Target:      tools.Target{Cluster: "prod", Clusters: nil},
+	}
+	_, env := deps.ForCluster("nonexistent")
+	require.NotNil(t, env)
+	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	assert.Contains(t, env.Summary, "(none)")
+}
+
 func TestForCluster_SeparatesState(t *testing.T) {
 	all, primary, _ := makeAllClusters()
 	shared := &tools.ToolState{}

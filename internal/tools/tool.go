@@ -161,14 +161,14 @@ func (d Deps) ForCluster(name string) (Deps, *Envelope) {
 			Summary: fmt.Sprintf("unknown cluster %q; registered clusters: %s", name, known),
 		}
 	}
-	copy := d
-	copy.Kube = kc.Kube
-	copy.Metrics = kc.Metrics
-	copy.Dynamic = kc.Dynamic
-	copy.RESTConfig = kc.RESTConfig
-	copy.Target.Cluster = name
-	copy.State = &ToolState{}
-	return copy, nil
+	next := d
+	next.Kube = kc.Kube
+	next.Metrics = kc.Metrics
+	next.Dynamic = kc.Dynamic
+	next.RESTConfig = kc.RESTConfig
+	next.Target.Cluster = name
+	next.State = &ToolState{}
+	return next, nil
 }
 
 // ParseAuditParams extracts the scrubbed error string, short run hash, trace ID, and span ID.
