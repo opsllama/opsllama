@@ -15,11 +15,15 @@
 package tools
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/devops-thiago/opsllama/internal/guard"
 )
 
 // DoHTTPWithLimit performs an HTTP request, checks the response body size limit, and returns the body and status code.
@@ -77,4 +81,20 @@ func MapAPIResponseError(apiName string, statusCode int, body []byte) (Envelope,
 	}
 
 	return Envelope{}, fmt.Errorf("%s server error: HTTP %d: %s", strings.ToLower(apiName), statusCode, bodyStr)
+}
+
+// MapExecutionError converts common execution errors (breaker open, canceled context, general errors) to an Envelope.
+func MapExecutionError(err error, summaryText string) (Envelope, error) {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return Envelope{}, err
+	}
+	if guard.IsOpenCircuit(err) {
+		return Envelope{Outcome: OutcomeBreakerOpen, Summary: err.Error(), Retryable: false}, nil
+	}
+	return Envelope{
+		Outcome:   OutcomeError,
+		Summary:   summaryText,
+		Error:     ScrubRedact(err.Error()),
+		Retryable: true,
+	}, nil
 }
