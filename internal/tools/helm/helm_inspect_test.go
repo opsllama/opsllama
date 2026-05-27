@@ -754,3 +754,76 @@ func TestScrubValues(t *testing.T) {
 		assert.Equal(t, "[REDACTED]", res["secret_bytes"])             // successfully redacted []byte under sensitive key
 	})
 }
+
+func TestHelmInspectTools_ContextCancelled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	deps := makeHelmDeps(nil)
+
+	t.Run("ListReleases", func(t *testing.T) {
+		tool := helmtools.ListReleasesTool{}
+		_, err := tool.Execute(ctx, helmtools.ListReleasesArgs{}, deps)
+		assert.ErrorIs(t, err, context.Canceled)
+	})
+
+	t.Run("GetValues", func(t *testing.T) {
+		tool := helmtools.GetValuesTool{}
+		_, err := tool.Execute(ctx, helmtools.GetValuesArgs{Namespace: "default", Release: "app"}, deps)
+		assert.ErrorIs(t, err, context.Canceled)
+	})
+
+	t.Run("GetManifest", func(t *testing.T) {
+		tool := helmtools.GetManifestTool{}
+		_, err := tool.Execute(ctx, helmtools.GetManifestArgs{Namespace: "default", Release: "app"}, deps)
+		assert.ErrorIs(t, err, context.Canceled)
+	})
+
+	t.Run("ReleaseHistory", func(t *testing.T) {
+		tool := helmtools.ReleaseHistoryTool{}
+		_, err := tool.Execute(ctx, helmtools.ReleaseHistoryArgs{Namespace: "default", Release: "app"}, deps)
+		assert.ErrorIs(t, err, context.Canceled)
+	})
+}
+
+type nilHistoryDriver struct {
+	helmdriver.Driver
+}
+
+func (d nilHistoryDriver) History(_ string) ([]*helmrelease.Release, error) {
+	return []*helmrelease.Release{
+		nil,
+		{
+			Name:      "app",
+			Namespace: "default",
+			Version:   1,
+			Info:      &helmrelease.Info{Status: helmrelease.StatusDeployed},
+		},
+	}, nil
+}
+
+func TestReleaseHistoryTool_Execute_WithNilReleases(t *testing.T) {
+	drv := nilHistoryDriver{Driver: helmdriver.NewMemory()}
+	store := helmstorage.Init(drv)
+
+	r1 := &helmrelease.Release{
+		Name:      "app",
+		Namespace: "default",
+		Version:   1,
+		Info:      &helmrelease.Info{Status: helmrelease.StatusDeployed},
+	}
+	require.NoError(t, store.Create(r1))
+
+	useStore(t, store)
+	deps := makeHelmDeps(nil)
+	tool := helmtools.ReleaseHistoryTool{}
+
+	env, err := tool.Execute(context.Background(), helmtools.ReleaseHistoryArgs{Namespace: "default", Release: "app"}, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+
+	var res []helmtools.HistorySummary
+	require.NoError(t, json.Unmarshal(env.Data, &res))
+	require.Len(t, res, 1)
+	assert.Equal(t, 1, res[0].Revision)
+}

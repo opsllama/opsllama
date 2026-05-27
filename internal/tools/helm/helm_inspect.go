@@ -17,6 +17,7 @@ package helm
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -91,7 +92,10 @@ func (ListReleasesTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 }
 
 // Execute runs the tool and returns an envelope.
-func (ListReleasesTool) Execute(_ context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
+func (ListReleasesTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
+	if err := ctx.Err(); err != nil {
+		return tools.Envelope{}, err
+	}
 	a := args.(ListReleasesArgs)
 	ns := a.Namespace
 	if ns == "" {
@@ -103,11 +107,21 @@ func (ListReleasesTool) Execute(_ context.Context, args any, deps tools.Deps) (t
 
 	store, err := helmStoreFn(deps, ns)
 	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return tools.Envelope{}, err
+		}
 		return mapHelmError(err, ns, ""), nil
+	}
+
+	if err := ctx.Err(); err != nil {
+		return tools.Envelope{}, err
 	}
 
 	releases, err := store.ListReleases()
 	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return tools.Envelope{}, err
+		}
 		return mapHelmError(err, ns, ""), nil
 	}
 
@@ -171,11 +185,22 @@ func buildReleaseSummaries(releases []*helmrelease.Release) []ReleaseSummary {
 }
 
 // fetchRelease retrieves a Helm release revision from the configured store.
-func fetchRelease(deps tools.Deps, namespace, release string, revision int) (*helmrelease.Release, *tools.Envelope, error) {
+func fetchRelease(ctx context.Context, deps tools.Deps, namespace, release string, revision int) (*helmrelease.Release, *tools.Envelope, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+
 	store, err := helmStoreFn(deps, namespace)
 	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, nil, err
+		}
 		env := mapHelmError(err, namespace, release)
 		return nil, &env, nil
+	}
+
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
 	}
 
 	var rel *helmrelease.Release
@@ -185,6 +210,9 @@ func fetchRelease(deps tools.Deps, namespace, release string, revision int) (*he
 		rel, err = store.Get(release, revision)
 	}
 	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, nil, err
+		}
 		env := mapHelmError(err, namespace, release)
 		return nil, &env, nil
 	}
@@ -239,9 +267,12 @@ func (GetValuesTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 }
 
 // Execute runs the tool and returns an envelope.
-func (GetValuesTool) Execute(_ context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
+func (GetValuesTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
+	if err := ctx.Err(); err != nil {
+		return tools.Envelope{}, err
+	}
 	a := args.(GetValuesArgs)
-	rel, env, err := fetchRelease(deps, a.Namespace, a.Release, a.Revision)
+	rel, env, err := fetchRelease(ctx, deps, a.Namespace, a.Release, a.Revision)
 	if env != nil || err != nil {
 		if env != nil {
 			return *env, nil
@@ -312,9 +343,12 @@ func (GetManifestTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 }
 
 // Execute runs the tool and returns an envelope.
-func (GetManifestTool) Execute(_ context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
+func (GetManifestTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
+	if err := ctx.Err(); err != nil {
+		return tools.Envelope{}, err
+	}
 	a := args.(GetManifestArgs)
-	rel, env, err := fetchRelease(deps, a.Namespace, a.Release, a.Revision)
+	rel, env, err := fetchRelease(ctx, deps, a.Namespace, a.Release, a.Revision)
 	if env != nil || err != nil {
 		if env != nil {
 			return *env, nil
@@ -387,26 +421,46 @@ func (ReleaseHistoryTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 }
 
 // Execute runs the tool and returns an envelope.
-func (ReleaseHistoryTool) Execute(_ context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
+func (ReleaseHistoryTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
+	if err := ctx.Err(); err != nil {
+		return tools.Envelope{}, err
+	}
 	a := args.(ReleaseHistoryArgs)
 
 	store, err := helmStoreFn(deps, a.Namespace)
 	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return tools.Envelope{}, err
+		}
 		return mapHelmError(err, a.Namespace, a.Release), nil
+	}
+
+	if err := ctx.Err(); err != nil {
+		return tools.Envelope{}, err
 	}
 
 	hist, err := store.History(a.Release)
 	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return tools.Envelope{}, err
+		}
 		return mapHelmError(err, a.Namespace, a.Release), nil
 	}
 
-	sort.Slice(hist, func(i, j int) bool { return hist[i].Version < hist[j].Version })
+	if err := ctx.Err(); err != nil {
+		return tools.Envelope{}, err
+	}
+
+	var activeHist []*helmrelease.Release
+	for _, rel := range hist {
+		if rel != nil {
+			activeHist = append(activeHist, rel)
+		}
+	}
+	sort.Slice(activeHist, func(i, j int) bool { return activeHist[i].Version < activeHist[j].Version })
 
 	var summaries []HistorySummary
-	for _, rel := range hist {
-		if rel == nil {
-			continue
-		}
+	for _, rel := range activeHist {
 
 		chartName := ""
 		chartVersion := ""
