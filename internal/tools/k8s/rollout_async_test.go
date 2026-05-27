@@ -126,18 +126,18 @@ func (c *capturingJobStore) Poll(_ string) (tools.AsyncJobSnapshot, bool) {
 }
 func (c *capturingJobStore) Close() {}
 
-// syncJobStore executes fn synchronously in the calling goroutine using ctx.
-// An optional preAction callback runs before fn — use it to mutate fake objects.
+// syncJobStore executes fn synchronously in the calling goroutine using the
+// context passed to Submit. An optional preAction callback runs before fn —
+// use it to mutate fake objects.
 type syncJobStore struct {
-	ctx       context.Context
 	preAction func()
 }
 
-func (s *syncJobStore) Submit(_ context.Context, fn func(context.Context) (tools.Envelope, error), interval time.Duration) (string, time.Time, error) {
+func (s *syncJobStore) Submit(ctx context.Context, fn func(context.Context) (tools.Envelope, error), interval time.Duration) (string, time.Time, error) {
 	if s.preAction != nil {
 		s.preAction()
 	}
-	_, _ = fn(s.ctx) // run synchronously for coverage; result not used by Execute
+	_, _ = fn(ctx) // run synchronously for coverage; result not used by Execute
 	return "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", time.Now().Add(interval), nil
 }
 func (s *syncJobStore) Poll(_ string) (tools.AsyncJobSnapshot, bool) {
@@ -168,13 +168,15 @@ func TestWatchRolloutStatus_AsyncFn_CtxCancelled(t *testing.T) {
 	deps := notReadyDeps(t)
 	cancelledCtx, cancel := context.WithCancel(context.Background())
 	cancel() // pre-cancel so goroutineCtx.Done() fires immediately in the select
-	deps.Jobs = &syncJobStore{ctx: cancelledCtx}
+	deps.Jobs = &syncJobStore{}
 
 	tool := k8stools.WatchRolloutStatusTool{}
 	args, failEnv := tool.Validate([]byte(`{"namespace":"default","kind":"Deployment","name":"web","poll_interval_seconds":5,"timeout_seconds":60}`))
 	require.Nil(t, failEnv)
 
-	env, err := tool.Execute(context.Background(), args, deps)
+	// Pass the cancelled context to Execute so Submit receives it and forwards
+	// it to asyncRolloutFn, triggering the goroutineCtx.Done() select case.
+	env, err := tool.Execute(cancelledCtx, args, deps)
 	require.NoError(t, err)
 	// Submit succeeded, so Execute returns OutcomePending regardless of fn outcome.
 	assert.Equal(t, tools.OutcomePending, env.Outcome)
@@ -192,7 +194,6 @@ func TestWatchRolloutStatus_AsyncFn_KubeError(t *testing.T) {
 	})
 	deps := makeFullDeps(kube)
 	deps.Jobs = &syncJobStore{
-		ctx: context.Background(),
 		preAction: func() {
 			// Delete the deployment so rolloutReady inside fn returns not-found.
 			_ = kube.AppsV1().Deployments("default").Delete(
@@ -221,7 +222,6 @@ func TestWatchRolloutStatus_AsyncFn_BecomesReady(t *testing.T) {
 	})
 	deps := makeFullDeps(kube)
 	deps.Jobs = &syncJobStore{
-		ctx: context.Background(),
 		preAction: func() {
 			readyDep := &appsv1.Deployment{
 				ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default"},
@@ -253,7 +253,7 @@ func TestWatchRolloutStatus_AsyncFn_Timeout(t *testing.T) {
 		t.Skip("skipping 1-second async timeout test in short mode")
 	}
 	deps := notReadyDeps(t)
-	deps.Jobs = &syncJobStore{ctx: context.Background()}
+	deps.Jobs = &syncJobStore{}
 
 	tool := k8stools.WatchRolloutStatusTool{}
 	args, failEnv := tool.Validate([]byte(`{"namespace":"default","kind":"Deployment","name":"web","timeout_seconds":1,"poll_interval_seconds":1}`))

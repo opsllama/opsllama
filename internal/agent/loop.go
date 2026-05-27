@@ -441,33 +441,13 @@ func (s *runState) runOneToolCall(
 
 	// Auto-poll: transparently resolve async pending results so the model
 	// always sees the final outcome, never OutcomePending.
-	for env.Outcome == tools.OutcomePending && env.NextPollAfter != nil && env.OperationID != nil {
-		nextPoll, parseErr := time.Parse(time.RFC3339, *env.NextPollAfter)
-		if parseErr != nil {
-			break // malformed timestamp; surface pending envelope as-is
-		}
-		if w := time.Until(nextPoll); w > 0 {
-			timer := time.NewTimer(w)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return tools.Envelope{}, nil, ctx.Err()
-			case <-timer.C:
-			}
-		}
-		if err := budget.CheckToolCall(); err != nil {
-			s.am.addBudgetExhausted(ctx, "tool_calls")
-			r := forceReport(StatusBudgetExhausted, err.Error(), s.scope)
-			return tools.Envelope{}, &r, nil
-		}
-		pollArgs, err := json.Marshal(map[string]string{"operation_id": *env.OperationID})
-		if err != nil {
-			return tools.Envelope{}, nil, fmt.Errorf("marshal poll args: %w", err)
-		}
-		env, execErr = executeTool(ctx, "k8s_poll_operation", pollArgs, reg, deps)
-		if execErr != nil {
-			return tools.Envelope{}, nil, execErr
-		}
+	var pollReport *FinalReport
+	env, pollReport, execErr = s.resolvePending(ctx, env, reg, deps, budget)
+	if execErr != nil {
+		return tools.Envelope{}, nil, execErr
+	}
+	if pollReport != nil {
+		return tools.Envelope{}, pollReport, nil
 	}
 
 	if cfg.LogToolBodies && logger.Enabled(ctx, slog.LevelDebug) {
@@ -531,6 +511,48 @@ func applyRepeatedCallBreaker(
 		Summary:   fmt.Sprintf("Repeated-action breaker opened for %q — same call+outcome seen more than %d times.", tc.Function.Name, cfg.Budget.MaxRepeatedKey),
 		Retryable: false,
 	}
+}
+
+// resolvePending transparently polls k8s_poll_operation until env is no longer
+// OutcomePending, so the model always receives the final resolved result.
+// It is a no-op when env.Outcome is not OutcomePending.
+func (s *runState) resolvePending(
+	ctx context.Context,
+	env tools.Envelope,
+	reg *tools.Registry,
+	deps tools.Deps,
+	budget *guard.Budget,
+) (tools.Envelope, *FinalReport, error) {
+	for env.Outcome == tools.OutcomePending && env.NextPollAfter != nil && env.OperationID != nil {
+		nextPoll, parseErr := time.Parse(time.RFC3339, *env.NextPollAfter)
+		if parseErr != nil {
+			break // malformed timestamp; surface pending envelope as-is
+		}
+		if w := time.Until(nextPoll); w > 0 {
+			timer := time.NewTimer(w)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return tools.Envelope{}, nil, ctx.Err()
+			case <-timer.C:
+			}
+		}
+		if err := budget.CheckToolCall(); err != nil {
+			s.am.addBudgetExhausted(ctx, "tool_calls")
+			r := forceReport(StatusBudgetExhausted, err.Error(), s.scope)
+			return tools.Envelope{}, &r, nil
+		}
+		pollArgs, err := json.Marshal(map[string]string{"operation_id": *env.OperationID})
+		if err != nil {
+			return tools.Envelope{}, nil, fmt.Errorf("marshal poll args: %w", err)
+		}
+		var execErr error
+		env, execErr = executeTool(ctx, "k8s_poll_operation", pollArgs, reg, deps)
+		if execErr != nil {
+			return tools.Envelope{}, nil, execErr
+		}
+	}
+	return env, nil, nil
 }
 
 func (s *runState) updateScopeFromTool(tc ollamaapi.ToolCall, env tools.Envelope) {

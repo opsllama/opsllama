@@ -248,23 +248,13 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 	reg := buildToolRegistry(cfg, logger)
 
 	// Only create the async job store when an async-capable tool is enabled.
-	// Errors are non-fatal: log a warning and fall back to nil so the run
-	// continues in synchronous mode. This preserves functionality in restricted
-	// environments (e.g. read-only home dirs) where the jobs directory cannot
-	// be created.
+	// initJobStore is non-fatal: errors are logged and nil is returned so the
+	// run continues in synchronous mode.
 	var jobStore tools.AsyncJobStore
 	if cfg.EnableRolloutRestart {
-		jobsDir, dirErr := defaultJobsDir()
-		if dirErr != nil {
-			logger.WarnContext(ctx, "async operations disabled; cannot determine jobs dir", "error", dirErr)
-		} else {
-			store, storeErr := jobs.NewStore(jobs.Options{Dir: jobsDir, TTL: time.Hour})
-			if storeErr != nil {
-				logger.WarnContext(ctx, "async operations disabled; job store init failed", "error", storeErr)
-			} else {
-				defer store.Close()
-				jobStore = store
-			}
+		jobStore = initJobStore(ctx, logger)
+		if jobStore != nil {
+			defer jobStore.Close()
 		}
 	}
 
@@ -541,6 +531,22 @@ func nonZeroFloat64Ptr(v float64) *float64 {
 		return nil
 	}
 	return &v
+}
+
+// initJobStore creates a job store under the default dir. Errors are non-fatal:
+// a warning is logged and nil is returned so callers fall back to sync mode.
+func initJobStore(ctx context.Context, logger *slog.Logger) tools.AsyncJobStore {
+	jobsDir, dirErr := defaultJobsDir()
+	if dirErr != nil {
+		logger.WarnContext(ctx, "async operations disabled; cannot determine jobs dir", "error", dirErr)
+		return nil
+	}
+	store, storeErr := jobs.NewStore(jobs.Options{Dir: jobsDir, TTL: time.Hour})
+	if storeErr != nil {
+		logger.WarnContext(ctx, "async operations disabled; job store init failed", "error", storeErr)
+		return nil
+	}
+	return store
 }
 
 // defaultJobsDir returns ~/.opsllama/jobs as the directory for async job files.

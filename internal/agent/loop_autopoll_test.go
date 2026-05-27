@@ -270,6 +270,7 @@ func TestLoop_AutoPoll_ContextCancelledDuringWait(t *testing.T) {
 	reg.Register(agent.FinalReportTool{})
 
 	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	go func() {
 		time.Sleep(100 * time.Millisecond)
 		cancel()

@@ -155,7 +155,7 @@ func (s *Store) loadFromDisk() {
 			pollInterval: time.Duration(jf.PollIntervalNs),
 			errStr:       errStr,
 			result:       jf.Result,
-			cancel:       func() {},
+			cancel:       func() { /* no-op: loaded entries are already complete; nothing to cancel */ },
 		}
 		s.entries[jf.ID] = e
 	}
@@ -313,7 +313,7 @@ func (s *Store) persist(e *entry) error {
 		return fmt.Errorf("write temp file: %w", firstErr(werr, cerr))
 	}
 	finalPath := filepath.Join(s.dir, e.id+".json")
-	if renameErr := os.Rename(tmpPath, finalPath); renameErr != nil {
+	if os.Rename(tmpPath, finalPath) != nil {
 		// On Windows, os.Rename fails when the destination already exists.
 		// Remove it and retry so that the completion write always succeeds.
 		_ = os.Remove(finalPath)
