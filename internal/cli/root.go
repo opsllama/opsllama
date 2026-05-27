@@ -244,16 +244,12 @@ func newOllamaClient(ctx context.Context, cfg *config.Config, logger *slog.Logge
 	if err := c.CheckToolCapability(ctx); err != nil {
 		return nil, err
 	}
-	var repeatPenalty any = cfg.RepeatPenalty
-	if cfg.RepeatPenalty == 0 {
-		repeatPenalty = "server default"
-	}
 	logger.Info("model inference params",
 		"num_ctx", cfg.NumCtx,
 		"temperature", cfg.Temperature,
 		"top_k", cfg.TopK,
 		"top_p", cfg.TopP,
-		"repeat_penalty", repeatPenalty,
+		"repeat_penalty", cfg.RepeatPenalty,
 		"seed", cfg.Seed,
 	)
 	return c, nil
