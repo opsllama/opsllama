@@ -381,40 +381,6 @@ func recordRollback(store *helmstorage.Storage, name string, targetRev int) erro
 	return store.Update(current)
 }
 
-func mapHelmError(err error, namespace, release string) tools.Envelope {
-	// Type-based checks are preferred over string matching.
-	if errors.Is(err, helmdriver.ErrReleaseNotFound) || errors.Is(err, helmdriver.ErrNoDeployedReleases) || errors.Is(err, errNoSuchRevision) {
-		if release == "" {
-			return tools.Envelope{
-				Outcome: tools.OutcomeNotFound,
-				Summary: fmt.Sprintf("helm releases in namespace %q: %s", namespace, err.Error()),
-			}
-		}
-		return tools.Envelope{
-			Outcome: tools.OutcomeNotFound,
-			Summary: fmt.Sprintf("release %s/%s: %s", namespace, release, err.Error()),
-		}
-	}
-	// A Kubernetes 404 from the secrets driver means the namespace or the
-	// secret itself does not exist — treat it as not-found, not an error.
-	if k8serrors.IsNotFound(err) {
-		if release == "" {
-			return tools.Envelope{
-				Outcome: tools.OutcomeNotFound,
-				Summary: fmt.Sprintf("helm releases in namespace %q: %s", namespace, err.Error()),
-			}
-		}
-		return tools.Envelope{
-			Outcome: tools.OutcomeNotFound,
-			Summary: fmt.Sprintf("release %s/%s: %s", namespace, release, err.Error()),
-		}
-	}
-	if k8serrors.IsForbidden(err) || k8serrors.IsUnauthorized(err) {
-		return tools.Envelope{Outcome: tools.OutcomeBlocked, Summary: err.Error(), Error: err.Error()}
-	}
-	return tools.Envelope{Outcome: tools.OutcomeError, Summary: err.Error(), Error: err.Error()}
-}
-
 func emitHelmAudit(ctx context.Context, deps tools.Deps, namespace, release string, outcome tools.Outcome, err error) {
 	if deps.Audit == nil {
 		return
