@@ -362,6 +362,25 @@ func TestStore_Persist_ReadOnlyDir(t *testing.T) {
 	// If persist correctly handles os.CreateTemp failure, no panic occurred.
 }
 
+func TestStore_Submit_NilContext(t *testing.T) {
+	// Passing a nil context must not panic — Submit falls back to context.Background().
+	s, _ := newTestStore(t)
+	started := make(chan struct{})
+
+	id, _, err := s.Submit(nil, func(_ context.Context) (tools.Envelope, error) { //nolint:staticcheck // nil ctx intentional
+		close(started)
+		return tools.Envelope{Outcome: tools.OutcomeOK, Summary: "nil-ctx ok"}, nil
+	}, time.Second)
+	require.NoError(t, err)
+	assert.NotEmpty(t, id)
+
+	<-started
+	require.Eventually(t, func() bool {
+		snap, ok := s.Poll(id)
+		return ok && snap.State == "done"
+	}, 2*time.Second, 20*time.Millisecond)
+}
+
 func TestStore_Poll_EvictsExpiredEntry_DeletesFile(t *testing.T) {
 	dir := t.TempDir()
 	const shortTTL = 50 * time.Millisecond
