@@ -297,6 +297,18 @@ func TestBuildDeps_MultiCluster(t *testing.T) {
 	assert.Equal(t, "run-multi", deps.RunID)
 }
 
+// ─── nonZeroFloat64Ptr ────────────────────────────────────────────────────────
+
+func TestNonZeroFloat64Ptr_ZeroReturnsNil(t *testing.T) {
+	assert.Nil(t, nonZeroFloat64Ptr(0), "zero should map to nil (server default)")
+}
+
+func TestNonZeroFloat64Ptr_NonZeroReturnsPointer(t *testing.T) {
+	p := nonZeroFloat64Ptr(1.1)
+	require.NotNil(t, p)
+	assert.Equal(t, 1.1, *p)
+}
+
 // ─── runAsk & newOllamaClient Integration ──────────────────────────────────────
 
 func TestRunAsk_Success(t *testing.T) {
