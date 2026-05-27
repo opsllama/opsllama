@@ -267,11 +267,11 @@ Use `--enable-thinking` when investigation depth matters more than context budge
 
 | Flag | Env | Default | Description |
 |------|-----|---------|-------------|
-| `--num-ctx` | `OPSLLAMA_NUM_CTX` | `32768` | Context window in tokens |
+| `--num-ctx` | `OPSLLAMA_NUM_CTX` | `32768` | Context window in tokens (0 = server default) |
 | `--temperature` | `OPSLLAMA_TEMPERATURE` | `0.4` | Sampling temperature (0.0 = greedy, higher = more creative) |
 | `--top-k` | `OPSLLAMA_TOP_K` | `40` | Top-K tokens to consider per step (0 = disabled) |
 | `--top-p` | `OPSLLAMA_TOP_P` | `0.9` | Nucleus sampling cutoff |
-| `--repeat-penalty` | `OPSLLAMA_REPEAT_PENALTY` | `1.1` | Penalty for repeated token sequences (1.0 = no penalty) |
+| `--repeat-penalty` | `OPSLLAMA_REPEAT_PENALTY` | `1.1` | Penalty for repeated token sequences (1.0 = no penalty, 0 = server default) |
 | `--seed` | `OPSLLAMA_SEED` | `0` | Random seed for reproducible output (0 = random) |
 
 #### `--num-ctx` and context budget
@@ -280,7 +280,7 @@ The default context size for most Ollama models is very small (2048–4096 token
 
 The default of `32768` is a safe middle ground — large enough for typical SRE investigations, small enough for most hardware. Increase it with `--num-ctx 65536` or `--num-ctx 131072` if you have the VRAM and the model supports it.
 
-**Note:** `--num-ctx` sets the context budget for the Ollama server. It works alongside `--max-context-tokens`, which triggers summarisation when the agent's own token count approaches that limit. Set `--num-ctx` ≥ `--max-context-tokens` to avoid the server silently truncating a context the agent still considers within budget.
+**Note:** `--num-ctx` sets the context budget for the Ollama server. It works alongside `--max-context-tokens`, which ends the run with `budget_exhausted` when the agent's cumulative token count exceeds that limit. Set `--num-ctx` ≥ `--max-context-tokens` to avoid the server silently truncating a context the agent still considers within budget.
 
 ### Target
 

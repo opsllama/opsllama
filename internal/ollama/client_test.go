@@ -234,12 +234,22 @@ func newCapturingChatServer(t *testing.T, capturedBody *[]byte) string {
 	})
 	mux.HandleFunc("/api/chat", func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
-		_ = json.NewDecoder(r.Body).Decode(&body)
-		*capturedBody, _ = json.Marshal(body)
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("newCapturingChatServer: decode request body: %v", err)
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		b, err := json.Marshal(body)
+		if err != nil {
+			t.Errorf("newCapturingChatServer: marshal captured body: %v", err)
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		*capturedBody = b
 
 		w.Header().Set("Content-Type", "application/x-ndjson")
 		chunk := map[string]any{"model": "test-model", "message": map[string]any{"role": "assistant", "content": "ok"}}
-		b, _ := json.Marshal(chunk)
+		b, _ = json.Marshal(chunk)
 		_, _ = w.Write(b)
 		_, _ = w.Write([]byte("\n"))
 		done := map[string]any{"model": "test-model", "done": true, "prompt_eval_count": 1, "eval_count": 1}
