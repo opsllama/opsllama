@@ -282,5 +282,82 @@ func TestLoop_AutoPoll_ContextCancelledDuringWait(t *testing.T) {
 	assert.ErrorIs(t, err, context.Canceled)
 }
 
+func TestLoop_AutoPoll_MalformedNextPollAfter(t *testing.T) {
+	// watch_tool returns OutcomePending with a malformed next_poll_after timestamp.
+	// The auto-poll loop must break (not panic) and pass the pending envelope
+	// to the model, which then calls final_report.
+	malformed := "not-a-timestamp"
+
+	watchTool := stubTool{
+		name: "watch_tool",
+		execute: func(_ context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
+			return tools.Envelope{
+				Outcome:       tools.OutcomePending,
+				Summary:       "watching",
+				OperationID:   strPtr("some-op-id"),
+				NextPollAfter: &malformed,
+			}, nil
+		},
+	}
+
+	reg := tools.NewRegistry()
+	reg.Register(watchTool)
+	reg.Register(agent.FinalReportTool{})
+
+	report, err := runLoop(t, []testutil.OllamaTurn{
+		{ToolCalls: []testutil.OllamaToolCall{{Name: "watch_tool", Arguments: map[string]any{}}}},
+		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
+	}, reg, buildDeps(), minBudget())
+
+	require.NoError(t, err)
+	assert.Equal(t, agent.StatusNoFindings, report.Status)
+}
+
+func TestLoop_AutoPoll_PollToolExecError(t *testing.T) {
+	// watch_tool returns OutcomePending; k8s_poll_operation returns context.Canceled.
+	// executeTool propagates context errors as execErr, so the auto-poll loop must
+	// return that error out of Run. (Non-context errors are converted to envelopes
+	// by executeTool and never reach the execErr != nil branch.)
+	const opID = "test-op-id"
+	past := pastPollAfter()
+
+	watchTool := stubTool{
+		name: "watch_tool",
+		execute: func(_ context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
+			return tools.Envelope{
+				Outcome:       tools.OutcomePending,
+				Summary:       "watching",
+				OperationID:   strPtr(opID),
+				NextPollAfter: &past,
+			}, nil
+		},
+	}
+
+	ctxErrPollTool := stubTool{
+		name: "k8s_poll_operation",
+		validate: func(raw json.RawMessage) (any, *tools.Envelope) {
+			var m map[string]string
+			_ = json.Unmarshal(raw, &m)
+			return m, nil
+		},
+		execute: func(_ context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
+			// Returning context.Canceled causes executeTool to propagate it as execErr.
+			return tools.Envelope{}, context.Canceled
+		},
+	}
+
+	reg := tools.NewRegistry()
+	reg.Register(watchTool)
+	reg.Register(ctxErrPollTool)
+	reg.Register(agent.FinalReportTool{})
+
+	_, err := runLoop(t, []testutil.OllamaTurn{
+		{ToolCalls: []testutil.OllamaToolCall{{Name: "watch_tool", Arguments: map[string]any{}}}},
+	}, reg, buildDeps(), minBudget())
+
+	require.Error(t, err)
+	assert.ErrorIs(t, err, context.Canceled)
+}
+
 // Ensure guard is imported (used by minBudget which is defined in loop_test.go).
 var _ guard.BudgetConfig

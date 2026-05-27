@@ -447,10 +447,12 @@ func (s *runState) runOneToolCall(
 			break // malformed timestamp; surface pending envelope as-is
 		}
 		if w := time.Until(nextPoll); w > 0 {
+			timer := time.NewTimer(w)
 			select {
 			case <-ctx.Done():
+				timer.Stop()
 				return tools.Envelope{}, nil, ctx.Err()
-			case <-time.After(w):
+			case <-timer.C:
 			}
 		}
 		if err := budget.CheckToolCall(); err != nil {

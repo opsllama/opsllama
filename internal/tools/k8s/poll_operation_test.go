@@ -141,3 +141,51 @@ func TestPollOperation_InvalidArgs_BadUUID(t *testing.T) {
 	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 	assert.Contains(t, failEnv.Summary, "UUID")
 }
+
+func TestPollOperation_ToolMethods(t *testing.T) {
+	tool := k8stools.PollOperationTool{}
+	assert.Equal(t, "k8s_poll_operation", tool.Name())
+	assert.NotEmpty(t, tool.Description())
+	assert.NotEmpty(t, tool.Schema())
+}
+
+func TestPollOperation_DoneNilResult(t *testing.T) {
+	tool := k8stools.PollOperationTool{}
+	args, failEnv := tool.Validate([]byte(`{"operation_id":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"}`))
+	require.Nil(t, failEnv)
+
+	deps := tools.Deps{
+		Jobs: &fakeJobStore{
+			ok: true,
+			snap: tools.AsyncJobSnapshot{
+				ID:    "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+				State: "done",
+				// Result intentionally nil — simulates a corrupted completed job.
+			},
+		},
+	}
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	assert.Contains(t, env.Summary, "missing")
+}
+
+func TestPollOperation_UnknownState(t *testing.T) {
+	tool := k8stools.PollOperationTool{}
+	args, failEnv := tool.Validate([]byte(`{"operation_id":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"}`))
+	require.Nil(t, failEnv)
+
+	deps := tools.Deps{
+		Jobs: &fakeJobStore{
+			ok: true,
+			snap: tools.AsyncJobSnapshot{
+				ID:    "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+				State: "bogus",
+			},
+		},
+	}
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	assert.Contains(t, env.Summary, "bogus")
+}

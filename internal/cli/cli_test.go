@@ -177,6 +177,29 @@ func TestPollCmd_DoneState(t *testing.T) {
 	assert.Equal(t, tools.OutcomeOK, got.Result.Outcome)
 }
 
+func TestPollCmd_CorruptFile(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("HOME", tmp)
+
+	jobsDir := filepath.Join(tmp, ".opsllama", "jobs")
+	require.NoError(t, os.MkdirAll(jobsDir, 0o700))
+
+	id := "cccccccc-1111-2222-3333-444444444444"
+	require.NoError(t, os.WriteFile(
+		filepath.Join(jobsDir, id+".json"),
+		[]byte("not valid json!!!"),
+		0o600,
+	))
+
+	root := cli.NewRootCmd()
+	buf := new(bytes.Buffer)
+	root.SetOut(buf)
+	root.SetArgs([]string{"poll", id})
+	err := root.Execute()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "corrupt")
+}
+
 func TestRootCmd_HasRequiredFlags(t *testing.T) {
 	root := cli.NewRootCmd()
 	f := root.Flags()

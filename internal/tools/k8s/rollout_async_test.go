@@ -16,6 +16,7 @@ package k8s_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -124,3 +125,232 @@ func (c *capturingJobStore) Poll(_ string) (tools.AsyncJobSnapshot, bool) {
 	return tools.AsyncJobSnapshot{}, false
 }
 func (c *capturingJobStore) Close() {}
+
+// syncJobStore executes fn synchronously in the calling goroutine using ctx.
+// An optional preAction callback runs before fn — use it to mutate fake objects.
+type syncJobStore struct {
+	ctx       context.Context
+	preAction func()
+}
+
+func (s *syncJobStore) Submit(_ context.Context, fn func(context.Context) (tools.Envelope, error), interval time.Duration) (string, time.Time, error) {
+	if s.preAction != nil {
+		s.preAction()
+	}
+	_, _ = fn(s.ctx) // run synchronously for coverage; result not used by Execute
+	return "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", time.Now().Add(interval), nil
+}
+func (s *syncJobStore) Poll(_ string) (tools.AsyncJobSnapshot, bool) {
+	return tools.AsyncJobSnapshot{}, false
+}
+func (s *syncJobStore) Close() {}
+
+// failingSubmitStore simulates a Submit error (e.g., disk full).
+type failingSubmitStore struct{}
+
+func (f *failingSubmitStore) Submit(_ context.Context, _ func(context.Context) (tools.Envelope, error), _ time.Duration) (string, time.Time, error) {
+	return "", time.Time{}, errSubmitFailed
+}
+func (f *failingSubmitStore) Poll(_ string) (tools.AsyncJobSnapshot, bool) {
+	return tools.AsyncJobSnapshot{}, false
+}
+func (f *failingSubmitStore) Close() {}
+
+var errSubmitFailed = fmt.Errorf("disk full: cannot submit job")
+
+// ─── asyncRolloutFn body coverage ────────────────────────────────────────────
+
+// TestWatchRolloutStatus_AsyncFn_CtxCancelled covers the goroutineCtx.Done()
+// select case inside asyncRolloutFn: the fn receives a pre-cancelled context,
+// rolloutReady succeeds with (not-ready), deadline hasn't passed yet, so the
+// select fires goroutineCtx.Done() immediately.
+func TestWatchRolloutStatus_AsyncFn_CtxCancelled(t *testing.T) {
+	deps := notReadyDeps(t)
+	cancelledCtx, cancel := context.WithCancel(context.Background())
+	cancel() // pre-cancel so goroutineCtx.Done() fires immediately in the select
+	deps.Jobs = &syncJobStore{ctx: cancelledCtx}
+
+	tool := k8stools.WatchRolloutStatusTool{}
+	args, failEnv := tool.Validate([]byte(`{"namespace":"default","kind":"Deployment","name":"web","poll_interval_seconds":5,"timeout_seconds":60}`))
+	require.Nil(t, failEnv)
+
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	// Submit succeeded, so Execute returns OutcomePending regardless of fn outcome.
+	assert.Equal(t, tools.OutcomePending, env.Outcome)
+	require.NotNil(t, env.OperationID)
+}
+
+// TestWatchRolloutStatus_AsyncFn_KubeError covers the rerr != nil branch inside
+// asyncRolloutFn: preAction deletes the Deployment so rolloutReady returns not-found.
+func TestWatchRolloutStatus_AsyncFn_KubeError(t *testing.T) {
+	desired := int32(3)
+	kube := k8sfake.NewSimpleClientset(&appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default"},
+		Spec:       appsv1.DeploymentSpec{Replicas: &desired},
+		Status:     appsv1.DeploymentStatus{ReadyReplicas: 0},
+	})
+	deps := makeFullDeps(kube)
+	deps.Jobs = &syncJobStore{
+		ctx: context.Background(),
+		preAction: func() {
+			// Delete the deployment so rolloutReady inside fn returns not-found.
+			_ = kube.AppsV1().Deployments("default").Delete(
+				context.Background(), "web", metav1.DeleteOptions{},
+			)
+		},
+	}
+
+	tool := k8stools.WatchRolloutStatusTool{}
+	args, failEnv := tool.Validate([]byte(`{"namespace":"default","kind":"Deployment","name":"web"}`))
+	require.Nil(t, failEnv)
+
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomePending, env.Outcome)
+}
+
+// TestWatchRolloutStatus_AsyncFn_BecomesReady covers the `if r` branch inside
+// asyncRolloutFn: preAction updates the Deployment to fully ready before fn runs.
+func TestWatchRolloutStatus_AsyncFn_BecomesReady(t *testing.T) {
+	desired := int32(2)
+	kube := k8sfake.NewSimpleClientset(&appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default"},
+		Spec:       appsv1.DeploymentSpec{Replicas: &desired},
+		Status:     appsv1.DeploymentStatus{ReadyReplicas: 0, UpdatedReplicas: 1},
+	})
+	deps := makeFullDeps(kube)
+	deps.Jobs = &syncJobStore{
+		ctx: context.Background(),
+		preAction: func() {
+			readyDep := &appsv1.Deployment{
+				ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default"},
+				Spec:       appsv1.DeploymentSpec{Replicas: &desired},
+				Status: appsv1.DeploymentStatus{
+					Replicas: 2, ReadyReplicas: 2, UpdatedReplicas: 2, AvailableReplicas: 2,
+				},
+			}
+			_, _ = kube.AppsV1().Deployments("default").Update(
+				context.Background(), readyDep, metav1.UpdateOptions{},
+			)
+		},
+	}
+
+	tool := k8stools.WatchRolloutStatusTool{}
+	args, failEnv := tool.Validate([]byte(`{"namespace":"default","kind":"Deployment","name":"web"}`))
+	require.Nil(t, failEnv)
+
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomePending, env.Outcome)
+}
+
+// TestWatchRolloutStatus_AsyncFn_Timeout covers the deadline expiry branch inside
+// asyncRolloutFn. Uses timeout_seconds=1 so the ticker fires once (~1 s) and
+// the deadline is exceeded on the second iteration.
+func TestWatchRolloutStatus_AsyncFn_Timeout(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping 1-second async timeout test in short mode")
+	}
+	deps := notReadyDeps(t)
+	deps.Jobs = &syncJobStore{ctx: context.Background()}
+
+	tool := k8stools.WatchRolloutStatusTool{}
+	args, failEnv := tool.Validate([]byte(`{"namespace":"default","kind":"Deployment","name":"web","timeout_seconds":1,"poll_interval_seconds":1}`))
+	require.Nil(t, failEnv)
+
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	// Submit succeeded → Execute returns OutcomePending.
+	assert.Equal(t, tools.OutcomePending, env.Outcome)
+}
+
+// TestWatchRolloutStatus_AsyncFn_SubmitError covers the submitErr != nil branch
+// in watchRolloutAsync: Submit itself returns an error.
+func TestWatchRolloutStatus_AsyncFn_SubmitError(t *testing.T) {
+	deps := notReadyDeps(t)
+	deps.Jobs = &failingSubmitStore{}
+
+	tool := k8stools.WatchRolloutStatusTool{}
+	args, failEnv := tool.Validate([]byte(`{"namespace":"default","kind":"Deployment","name":"web"}`))
+	require.Nil(t, failEnv)
+
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	assert.Contains(t, env.Summary, "failed to start async rollout watch")
+}
+
+// ─── watchRolloutSync coverage ────────────────────────────────────────────────
+
+// TestWatchRolloutStatus_SyncLoop_BecomesReady covers the `if ready` return
+// inside watchRolloutSync. A goroutine updates the Deployment to ready while
+// the sync loop is blocked waiting for the ticker (~1 s).
+func TestWatchRolloutStatus_SyncLoop_BecomesReady(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping 1-second sync ready test in short mode")
+	}
+	desired := int32(2)
+	kube := k8sfake.NewSimpleClientset(&appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default"},
+		Spec:       appsv1.DeploymentSpec{Replicas: &desired},
+		Status:     appsv1.DeploymentStatus{ReadyReplicas: 0, UpdatedReplicas: 1},
+	})
+	deps := makeFullDeps(kube)
+	deps.Jobs = nil // force sync path
+
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		readyDep := &appsv1.Deployment{
+			ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default"},
+			Spec:       appsv1.DeploymentSpec{Replicas: &desired},
+			Status: appsv1.DeploymentStatus{
+				Replicas: 2, ReadyReplicas: 2, UpdatedReplicas: 2, AvailableReplicas: 2,
+			},
+		}
+		_, _ = kube.AppsV1().Deployments("default").Update(
+			context.Background(), readyDep, metav1.UpdateOptions{},
+		)
+	}()
+
+	tool := k8stools.WatchRolloutStatusTool{}
+	args, failEnv := tool.Validate([]byte(`{"namespace":"default","kind":"Deployment","name":"web","timeout_seconds":5,"poll_interval_seconds":1}`))
+	require.Nil(t, failEnv)
+
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+}
+
+// TestWatchRolloutStatus_SyncLoop_KubeError covers the err != nil return inside
+// watchRolloutSync. A goroutine deletes the Deployment while the sync loop is
+// blocked waiting for the ticker.
+func TestWatchRolloutStatus_SyncLoop_KubeError(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping 1-second sync error test in short mode")
+	}
+	desired := int32(3)
+	kube := k8sfake.NewSimpleClientset(&appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default"},
+		Spec:       appsv1.DeploymentSpec{Replicas: &desired},
+		Status:     appsv1.DeploymentStatus{ReadyReplicas: 0},
+	})
+	deps := makeFullDeps(kube)
+	deps.Jobs = nil // force sync path
+
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		_ = kube.AppsV1().Deployments("default").Delete(
+			context.Background(), "web", metav1.DeleteOptions{},
+		)
+	}()
+
+	tool := k8stools.WatchRolloutStatusTool{}
+	args, failEnv := tool.Validate([]byte(`{"namespace":"default","kind":"Deployment","name":"web","timeout_seconds":5,"poll_interval_seconds":1}`))
+	require.Nil(t, failEnv)
+
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	// not-found maps to OutcomeNotFound
+	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
+}

@@ -249,6 +249,42 @@ func TestStore_LoadFromDisk_StaleRunningJob_ZeroExpiresAt(t *testing.T) {
 	assert.Contains(t, snap.Error, "interrupted")
 }
 
+func TestStore_NewStore_DirectoryCreationFails(t *testing.T) {
+	// Place a regular file where the directory should be — MkdirAll fails.
+	parent := t.TempDir()
+	blocker := filepath.Join(parent, "blocker")
+	require.NoError(t, os.WriteFile(blocker, []byte("x"), 0o600))
+
+	_, err := jobs.NewStore(jobs.Options{Dir: filepath.Join(blocker, "jobs")})
+	require.Error(t, err, "NewStore should fail when the directory cannot be created")
+}
+
+func TestStore_Persist_ReadOnlyDir(t *testing.T) {
+	// Make the jobs directory read-only after the initial persist (state="running")
+	// so that the completion persist's os.CreateTemp call fails. The test verifies
+	// no panic occurs — persist silently swallows the error.
+	s, dir := newTestStore(t)
+
+	// fn blocks until we have made the dir read-only.
+	canReturn := make(chan struct{})
+	done := make(chan struct{})
+	_, _, err := s.Submit(context.Background(), func(_ context.Context) (tools.Envelope, error) {
+		<-canReturn // wait for main goroutine to chmod
+		defer close(done)
+		return tools.Envelope{Outcome: tools.OutcomeOK, Summary: "done"}, nil
+	}, time.Second)
+	require.NoError(t, err)
+
+	// Make the dir write-protected; restore write before cleanup removes the dir.
+	require.NoError(t, os.Chmod(dir, 0o500))       //nolint:gosec // G302: test-only chmod to trigger persist error path
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) //nolint:gosec // G302: restore permissions for TempDir cleanup
+
+	close(canReturn) // let fn return; goroutine will attempt persist to read-only dir
+	<-done
+	s.Close()
+	// If persist correctly handles os.CreateTemp failure, no panic occurred.
+}
+
 func TestStore_Poll_EvictsExpiredEntry_DeletesFile(t *testing.T) {
 	dir := t.TempDir()
 	const shortTTL = 50 * time.Millisecond
