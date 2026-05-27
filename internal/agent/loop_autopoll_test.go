@@ -360,5 +360,47 @@ func TestLoop_AutoPoll_PollToolExecError(t *testing.T) {
 	assert.ErrorIs(t, err, context.Canceled)
 }
 
+func TestLoop_AutoPoll_ShortTimerFires(t *testing.T) {
+	// watch_tool returns OutcomePending with a next_poll_after 100 ms in the
+	// future. The auto-poll loop must wait for the timer (case <-timer.C) rather
+	// than skipping the wait because the timestamp is already past.
+	if testing.Short() {
+		t.Skip("skipping 100 ms timer test in -short mode")
+	}
+	const opID = "test-op-id"
+	// Compute the future timestamp just before we build the registry so the
+	// fake LLM can return it fast enough for the timer to still be in the future.
+	shortFuture := time.Now().Add(100 * time.Millisecond).UTC().Format(time.RFC3339)
+
+	watchTool := stubTool{
+		name: "watch_tool",
+		execute: func(_ context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
+			return tools.Envelope{
+				Outcome:       tools.OutcomePending,
+				Summary:       "watching with short future timer",
+				OperationID:   strPtr(opID),
+				NextPollAfter: &shortFuture,
+			}, nil
+		},
+	}
+
+	store := newFakeAsyncStore()
+	doneResult := tools.Envelope{Outcome: tools.OutcomeOK, Summary: "done after timer"}
+	store.snaps[opID] = tools.AsyncJobSnapshot{ID: opID, State: "done", Result: &doneResult}
+
+	reg := tools.NewRegistry()
+	reg.Register(watchTool)
+	reg.Register(pollToolStub)
+	reg.Register(agent.FinalReportTool{})
+
+	report, err := runLoop(t, []testutil.OllamaTurn{
+		{ToolCalls: []testutil.OllamaToolCall{{Name: "watch_tool", Arguments: map[string]any{}}}},
+		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
+	}, reg, buildAsyncDeps(store), minBudget())
+
+	require.NoError(t, err)
+	assert.Equal(t, agent.StatusNoFindings, report.Status)
+}
+
 // Ensure guard is imported (used by minBudget which is defined in loop_test.go).
 var _ guard.BudgetConfig

@@ -297,6 +297,29 @@ func TestBuildDeps_MultiCluster(t *testing.T) {
 	assert.Equal(t, "run-multi", deps.RunID)
 }
 
+// ─── initJobStore ─────────────────────────────────────────────────────────────
+
+func TestInitJobStore_ReturnsStoreOnSuccess(t *testing.T) {
+	// HOME = temp dir → the jobs sub-directory can be created, store is returned.
+	t.Setenv("HOME", t.TempDir())
+	store := initJobStore(context.Background(), slog.Default())
+	require.NotNil(t, store, "initJobStore should return a non-nil store when the dir is writable")
+	store.Close()
+}
+
+func TestInitJobStore_ReturnsNilWhenNewStoreFails(t *testing.T) {
+	// Block the jobs path with a regular file so os.MkdirAll fails inside NewStore.
+	tmp := t.TempDir()
+	t.Setenv("HOME", tmp)
+	opsDir := filepath.Join(tmp, ".opsllama")
+	require.NoError(t, os.MkdirAll(opsDir, 0o700))
+	// Write a plain file where the "jobs" directory should be created.
+	require.NoError(t, os.WriteFile(filepath.Join(opsDir, "jobs"), []byte("x"), 0o600))
+
+	store := initJobStore(context.Background(), slog.Default())
+	assert.Nil(t, store, "initJobStore should return nil when the job store cannot be initialised")
+}
+
 // ─── nonZeroFloat64Ptr ────────────────────────────────────────────────────────
 
 func TestNonZeroFloat64Ptr_ZeroReturnsNil(t *testing.T) {
