@@ -438,6 +438,33 @@ func (s *runState) runOneToolCall(
 		setToolSpanAttrs(span, string(tools.OutcomeError), toolDur.Milliseconds())
 		return tools.Envelope{}, nil, execErr
 	}
+
+	// Auto-poll: transparently resolve async pending results so the model
+	// always sees the final outcome, never OutcomePending.
+	for env.NextPollAfter != nil && env.OperationID != nil {
+		nextPoll, parseErr := time.Parse(time.RFC3339, *env.NextPollAfter)
+		if parseErr != nil {
+			break // malformed timestamp; surface pending envelope as-is
+		}
+		if w := time.Until(nextPoll); w > 0 {
+			select {
+			case <-ctx.Done():
+				return tools.Envelope{}, nil, ctx.Err()
+			case <-time.After(w):
+			}
+		}
+		if err := budget.CheckToolCall(); err != nil {
+			s.am.addBudgetExhausted(ctx, "tool_calls")
+			r := forceReport(StatusBudgetExhausted, err.Error(), s.scope)
+			return tools.Envelope{}, &r, nil
+		}
+		pollArgs, _ := json.Marshal(map[string]string{"operation_id": *env.OperationID})
+		env, execErr = executeTool(ctx, "k8s_poll_operation", pollArgs, reg, deps)
+		if execErr != nil {
+			return tools.Envelope{}, nil, execErr
+		}
+	}
+
 	if cfg.LogToolBodies && logger.Enabled(ctx, slog.LevelDebug) {
 		logger.DebugContext(ctx, "tool output",
 			"tool_name", tc.Function.Name,

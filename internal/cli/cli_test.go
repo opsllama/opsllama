@@ -30,13 +30,15 @@ func TestRootCmd_UsesPositionalArg(t *testing.T) {
 	assert.Equal(t, "opsllama <task>", root.Use)
 
 	var configCmd *cobra.Command
+	names := make(map[string]bool)
 	for _, c := range root.Commands() {
+		names[c.Name()] = true
 		if c.Name() == "config" {
 			configCmd = c
-			break
 		}
 	}
 	require.NotNil(t, configCmd, "root should have a config subcommand")
+	assert.True(t, names["poll"], "root should have a poll subcommand")
 
 	subs := make(map[string]bool)
 	for _, c := range configCmd.Commands() {

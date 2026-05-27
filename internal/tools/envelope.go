@@ -22,6 +22,7 @@ type Outcome string
 // Outcome values for tool results.
 const (
 	OutcomeOK          Outcome = "ok"
+	OutcomePending     Outcome = "pending"
 	OutcomeInvalidArgs Outcome = "invalid_args"
 	OutcomeBlocked     Outcome = "blocked"
 	OutcomeNotFound    Outcome = "not_found"

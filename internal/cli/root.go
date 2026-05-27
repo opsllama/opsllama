@@ -16,12 +16,14 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -37,6 +39,7 @@ import (
 	"github.com/devops-thiago/opsllama/internal/config"
 	"github.com/devops-thiago/opsllama/internal/guard"
 	"github.com/devops-thiago/opsllama/internal/instructions"
+	"github.com/devops-thiago/opsllama/internal/jobs"
 	"github.com/devops-thiago/opsllama/internal/ollama"
 	"github.com/devops-thiago/opsllama/internal/prompt"
 	"github.com/devops-thiago/opsllama/internal/registry"
@@ -95,6 +98,7 @@ Example:
 	registerFlags(root)
 	_ = v.BindPFlags(root.Flags())
 	root.AddCommand(newConfigCmd(v))
+	root.AddCommand(newPollCmd())
 	return root
 }
 
@@ -242,7 +246,18 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 	systemPrompt := buildSystemPrompt(prompt.SystemPrompt, instr)
 
 	reg := buildToolRegistry(cfg, logger)
-	deps, err := buildDeps(cfg, runID, allClusters, awsClients, auditWriter, tel)
+
+	jobsDir, jobsDirErr := defaultJobsDir()
+	if jobsDirErr != nil {
+		return fmt.Errorf("jobs: %w", jobsDirErr)
+	}
+	jobStore, jobsErr := jobs.NewStore(jobs.Options{Dir: jobsDir, TTL: time.Hour})
+	if jobsErr != nil {
+		return fmt.Errorf("jobs: %w", jobsErr)
+	}
+	defer jobStore.Close()
+
+	deps, err := buildDeps(cfg, runID, allClusters, awsClients, auditWriter, tel, jobStore)
 	if err != nil {
 		return err
 	}
@@ -368,6 +383,7 @@ func buildDeps(
 	cfg *config.Config, runID string,
 	allClusters map[string]*clients.KubeClients, awsClients *clients.AWSClients,
 	auditWriter audit.Emitter, tel telemetry.Providers,
+	jobStore tools.AsyncJobStore,
 ) (tools.Deps, error) {
 	breakers := guard.NewBreakers()
 	state := &tools.ToolState{}
@@ -422,6 +438,7 @@ func buildDeps(
 		DatadogHeaders:  telemetry.ParseHeaders(cfg.DatadogHeaders),
 		NewRelicURL:     cfg.NewRelicURL,
 		NewRelicHeaders: telemetry.ParseHeaders(cfg.NewRelicHeaders),
+		Jobs:            jobStore,
 		Tracer:          tel.Tracer,
 		Meter:           tel.Meter,
 		Logger:          tel.Logger.With("run_id", runID),
@@ -513,4 +530,53 @@ func nonZeroFloat64Ptr(v float64) *float64 {
 		return nil
 	}
 	return &v
+}
+
+// defaultJobsDir returns ~/.opsllama/jobs as the directory for async job files.
+func defaultJobsDir() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("cannot determine home directory: %w", err)
+	}
+	return filepath.Join(home, ".opsllama", "jobs"), nil
+}
+
+// newPollCmd returns the "poll" subcommand that reads a completed async job
+// result from disk without requiring Kubernetes connectivity or Ollama.
+func newPollCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:          "poll <operation-id>",
+		Short:        "Retrieve the result of a completed async operation",
+		SilenceUsage: true,
+		Args:         cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runPoll(cmd, args[0])
+		},
+	}
+}
+
+func runPoll(cmd *cobra.Command, id string) error {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(home, ".opsllama", "jobs", id+".json")
+	data, err := os.ReadFile(path) //nolint:gosec // path is derived from controlled XDG home
+	if errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("operation %s not found (may have expired or never existed)", id)
+	}
+	if err != nil {
+		return err
+	}
+	var jf jobs.JobFile
+	if err := json.Unmarshal(data, &jf); err != nil {
+		return fmt.Errorf("corrupt job file: %w", err)
+	}
+	if jf.State == "running" {
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "operation %s is still running (or was interrupted before completing)\n", id)
+		return nil
+	}
+	enc := json.NewEncoder(cmd.OutOrStdout())
+	enc.SetIndent("", "  ")
+	return enc.Encode(jf)
 }

@@ -1,0 +1,220 @@
+// Copyright 2026 Thiago Gonzaga
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package jobs_test
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/devops-thiago/opsllama/internal/jobs"
+	"github.com/devops-thiago/opsllama/internal/tools"
+)
+
+func newTestStore(t *testing.T) (*jobs.Store, string) {
+	t.Helper()
+	dir := t.TempDir()
+	s, err := jobs.NewStore(jobs.Options{Dir: dir, TTL: time.Hour})
+	require.NoError(t, err)
+	return s, dir
+}
+
+func TestStore_PollUnknown(t *testing.T) {
+	s, _ := newTestStore(t)
+	_, ok := s.Poll("does-not-exist")
+	assert.False(t, ok)
+}
+
+func TestStore_SubmitAndPoll_Running(t *testing.T) {
+	s, _ := newTestStore(t)
+	ready := make(chan struct{})
+	release := make(chan struct{}) // lets the goroutine exit cleanly after we poll
+
+	id, nextPollAfter, err := s.Submit(context.Background(), func(ctx context.Context) (tools.Envelope, error) {
+		close(ready)
+		// Wait until the test has polled or context is cancelled.
+		select {
+		case <-ctx.Done():
+			return tools.Envelope{}, ctx.Err()
+		case <-release:
+			return tools.Envelope{Outcome: tools.OutcomeOK, Summary: "done"}, nil
+		}
+	}, 5*time.Second)
+	require.NoError(t, err)
+	assert.NotEmpty(t, id)
+	assert.True(t, nextPollAfter.After(time.Now().Add(4*time.Second)), "nextPollAfter should be ~5s from now")
+
+	<-ready // goroutine is running and blocked
+
+	snap, ok := s.Poll(id)
+	assert.True(t, ok)
+	assert.Equal(t, "running", snap.State)
+	assert.Equal(t, id, snap.ID)
+	assert.True(t, snap.NextPollAfter.After(time.Now()), "next poll should be in the future while running")
+
+	close(release) // let goroutine finish
+	s.Close()
+}
+
+func TestStore_SubmitAndPoll_Done(t *testing.T) {
+	s, _ := newTestStore(t)
+	want := tools.Envelope{Outcome: tools.OutcomeOK, Summary: "all good"}
+	started := make(chan struct{})
+
+	id, _, err := s.Submit(context.Background(), func(_ context.Context) (tools.Envelope, error) {
+		close(started)
+		return want, nil
+	}, time.Second)
+	require.NoError(t, err)
+
+	<-started
+	// Poll until done (goroutine may complete before we call Poll).
+	require.Eventually(t, func() bool {
+		snap, ok := s.Poll(id)
+		if !ok || snap.State != "done" {
+			return false
+		}
+		assert.Equal(t, "done", snap.State)
+		require.NotNil(t, snap.Result)
+		assert.Equal(t, tools.OutcomeOK, snap.Result.Outcome)
+		assert.Equal(t, want.Summary, snap.Result.Summary)
+		return true
+	}, 5*time.Second, 50*time.Millisecond)
+}
+
+func TestStore_Close_CancelsGoroutines(t *testing.T) {
+	s, _ := newTestStore(t)
+	cancelled := make(chan struct{})
+
+	_, _, err := s.Submit(context.Background(), func(ctx context.Context) (tools.Envelope, error) {
+		<-ctx.Done()
+		close(cancelled)
+		return tools.Envelope{}, ctx.Err()
+	}, time.Second)
+	require.NoError(t, err)
+
+	s.Close()
+	select {
+	case <-cancelled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("goroutine not cancelled after Close()")
+	}
+}
+
+func TestStore_Persistence_WritesOnCompletion(t *testing.T) {
+	s, dir := newTestStore(t)
+	done := make(chan struct{})
+
+	id, _, err := s.Submit(context.Background(), func(_ context.Context) (tools.Envelope, error) {
+		defer close(done)
+		return tools.Envelope{Outcome: tools.OutcomeOK, Summary: "persisted"}, nil
+	}, time.Second)
+	require.NoError(t, err)
+
+	<-done
+	// Give the goroutine time to write the file.
+	require.Eventually(t, func() bool {
+		_, statErr := os.Stat(filepath.Join(dir, id+".json"))
+		return statErr == nil
+	}, 2*time.Second, 20*time.Millisecond)
+
+	data, readErr := os.ReadFile(filepath.Join(dir, id+".json")) //nolint:gosec // G304: path is under t.TempDir()
+	require.NoError(t, readErr)
+	var jf jobs.JobFile
+	require.NoError(t, json.Unmarshal(data, &jf))
+	assert.Equal(t, id, jf.ID)
+	assert.Equal(t, "done", jf.State)
+	require.NotNil(t, jf.Result)
+	assert.Equal(t, tools.OutcomeOK, jf.Result.Outcome)
+}
+
+func TestStore_LoadFromDisk_CompletedJob(t *testing.T) {
+	dir := t.TempDir()
+
+	// Write a completed job file manually.
+	result := tools.Envelope{Outcome: tools.OutcomeOK, Summary: "loaded from disk"}
+	jf := jobs.JobFile{
+		ID:             "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+		State:          "done",
+		StartedAt:      time.Now().Add(-time.Minute),
+		ExpiresAt:      time.Now().Add(time.Hour),
+		PollIntervalNs: int64(5 * time.Second),
+		Result:         &result,
+	}
+	data, err := json.Marshal(jf)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, jf.ID+".json"), data, 0o600))
+
+	// Create a new store pointing at the same dir.
+	s, sErr := jobs.NewStore(jobs.Options{Dir: dir, TTL: time.Hour})
+	require.NoError(t, sErr)
+
+	snap, ok := s.Poll(jf.ID)
+	require.True(t, ok)
+	assert.Equal(t, "done", snap.State)
+	require.NotNil(t, snap.Result)
+	assert.Equal(t, tools.OutcomeOK, snap.Result.Outcome)
+}
+
+func TestStore_LoadFromDisk_StaleRunningJob(t *testing.T) {
+	dir := t.TempDir()
+
+	jf := jobs.JobFile{
+		ID:             "aaaaaaaa-bbbb-cccc-dddd-ffffffffffff",
+		State:          "running", // stale — process crashed
+		StartedAt:      time.Now().Add(-time.Minute),
+		ExpiresAt:      time.Now().Add(time.Hour),
+		PollIntervalNs: int64(5 * time.Second),
+	}
+	data, err := json.Marshal(jf)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, jf.ID+".json"), data, 0o600))
+
+	s, sErr := jobs.NewStore(jobs.Options{Dir: dir, TTL: time.Hour})
+	require.NoError(t, sErr)
+
+	snap, ok := s.Poll(jf.ID)
+	require.True(t, ok)
+	assert.Equal(t, "failed", snap.State, "stale running job should be treated as failed")
+	assert.Contains(t, snap.Error, "interrupted")
+}
+
+func TestStore_TTLEviction(t *testing.T) {
+	dir := t.TempDir()
+
+	// Write an expired job file.
+	jf := jobs.JobFile{
+		ID:             "aaaaaaaa-bbbb-cccc-dddd-111111111111",
+		State:          "done",
+		StartedAt:      time.Now().Add(-2 * time.Hour),
+		ExpiresAt:      time.Now().Add(-time.Hour), // already expired
+		PollIntervalNs: int64(5 * time.Second),
+	}
+	data, err := json.Marshal(jf)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, jf.ID+".json"), data, 0o600))
+
+	s, sErr := jobs.NewStore(jobs.Options{Dir: dir, TTL: time.Hour})
+	require.NoError(t, sErr)
+
+	_, ok := s.Poll(jf.ID)
+	assert.False(t, ok, "expired job should not be found")
+}

@@ -258,7 +258,7 @@ func TestBuildDeps_ReturnsPopulatedDeps(t *testing.T) {
 	tel := telemetry.Setup(context.Background(), telemetry.Config{ServiceName: "test"})
 	defer tel.Shutdown(context.Background())
 
-	deps, err := buildDeps(cfg, "run-abc", allClusters, nil, audit.Nop{}, tel)
+	deps, err := buildDeps(cfg, "run-abc", allClusters, nil, audit.Nop{}, tel, nil)
 	require.NoError(t, err)
 
 	assert.Equal(t, "test-cluster", deps.Target.Cluster)
@@ -287,7 +287,7 @@ func TestBuildDeps_MultiCluster(t *testing.T) {
 	tel := telemetry.Setup(context.Background(), telemetry.Config{ServiceName: "test"})
 	defer tel.Shutdown(context.Background())
 
-	deps, err := buildDeps(cfg, "run-multi", allClusters, nil, audit.Nop{}, tel)
+	deps, err := buildDeps(cfg, "run-multi", allClusters, nil, audit.Nop{}, tel, nil)
 	require.NoError(t, err)
 
 	// Primary should be cfg.Clusters[0] = "prod"
