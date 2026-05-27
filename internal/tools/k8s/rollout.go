@@ -236,7 +236,7 @@ func watchRolloutAsync(ctx context.Context, a WatchRolloutStatusArgs, deps tools
 // the rollout status until ready, timed out, or the goroutine context is cancelled.
 func asyncRolloutFn(a WatchRolloutStatusArgs, deps tools.Deps) func(context.Context) (tools.Envelope, error) {
 	return func(goroutineCtx context.Context) (tools.Envelope, error) {
-		deadline := time.Now().Add(time.Duration(a.TimeoutSecs) * time.Second)
+		deadline := deps.Clock.Now().Add(time.Duration(a.TimeoutSecs) * time.Second)
 		ticker := time.NewTicker(time.Duration(a.PollIntervalSecs) * time.Second)
 		defer ticker.Stop()
 		for {
@@ -254,7 +254,7 @@ func asyncRolloutFn(a WatchRolloutStatusArgs, deps tools.Deps) func(context.Cont
 					Summary: fmt.Sprintf(rolloutCompleteFormat, a.Kind, a.Namespace, a.Name, cur, des),
 				}, nil
 			}
-			if time.Now().After(deadline) {
+			if deps.Clock.Now().After(deadline) {
 				return tools.Envelope{
 					Outcome:   tools.OutcomeError,
 					Summary:   fmt.Sprintf(rolloutIncompleteFormat, a.Kind, a.Namespace, a.Name, a.TimeoutSecs, cur, des),
