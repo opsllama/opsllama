@@ -34,7 +34,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/client-go/discovery"
 	memorycache "k8s.io/client-go/discovery/cached/memory"
@@ -44,10 +43,6 @@ import (
 	"github.com/devops-thiago/opsllama/internal/guard"
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
-
-// errNoSuchRevision is returned by findTargetManifest when the requested
-// revision number does not exist in the release history.
-var errNoSuchRevision = errors.New("no such revision")
 
 // RollbackArgs holds the arguments for the helm_rollback tool.
 type RollbackArgs struct {
@@ -87,23 +82,8 @@ func (RollbackTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	if err := json.Unmarshal(raw, &a); err != nil {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "invalid JSON", Error: err.Error()}
 	}
-	if a.Namespace == "" {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "namespace is required"}
-	}
-	if errs := validation.IsDNS1123Label(a.Namespace); len(errs) > 0 {
-		return nil, &tools.Envelope{
-			Outcome: tools.OutcomeInvalidArgs,
-			Summary: "namespace is not a valid RFC 1123 DNS label: " + strings.Join(errs, "; "),
-		}
-	}
-	if a.Release == "" {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "release is required"}
-	}
-	if errs := validation.IsDNS1123Subdomain(a.Release); len(errs) > 0 {
-		return nil, &tools.Envelope{
-			Outcome: tools.OutcomeInvalidArgs,
-			Summary: "release is not a valid RFC 1123 DNS subdomain: " + strings.Join(errs, "; "),
-		}
+	if env := validateNamespaceAndRelease(a.Namespace, a.Release); env != nil {
+		return nil, env
 	}
 	if a.Revision < 0 {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "revision must be >= 0"}
@@ -160,7 +140,7 @@ func (t RollbackTool) Execute(ctx context.Context, args any, deps tools.Deps) (t
 	store, err := helmStoreFn(deps, a.Namespace)
 	if err != nil {
 		rollbackErr = err
-		env = tools.Envelope{Outcome: tools.OutcomeError, Summary: err.Error(), Error: err.Error()}
+		env = mapHelmError(err, a.Namespace, a.Release)
 		return env, nil
 	}
 
@@ -174,6 +154,7 @@ func (t RollbackTool) Execute(ctx context.Context, args any, deps tools.Deps) (t
 	if rollbackErr != nil {
 		// If it's a context error, propagate it
 		if errors.Is(rollbackErr, context.Canceled) || errors.Is(rollbackErr, context.DeadlineExceeded) {
+			env.Outcome = tools.OutcomeError
 			return tools.Envelope{}, rollbackErr
 		}
 		return env, nil
@@ -398,28 +379,6 @@ func recordRollback(store *helmstorage.Storage, name string, targetRev int) erro
 	}
 	current.Info.Status = helmrelease.StatusSuperseded
 	return store.Update(current)
-}
-
-func mapHelmError(err error, namespace, release string) tools.Envelope {
-	// Type-based checks are preferred over string matching.
-	if errors.Is(err, helmdriver.ErrReleaseNotFound) || errors.Is(err, helmdriver.ErrNoDeployedReleases) || errors.Is(err, errNoSuchRevision) {
-		return tools.Envelope{
-			Outcome: tools.OutcomeNotFound,
-			Summary: fmt.Sprintf("release %s/%s: %s", namespace, release, err.Error()),
-		}
-	}
-	// A Kubernetes 404 from the secrets driver means the namespace or the
-	// secret itself does not exist — treat it as not-found, not an error.
-	if k8serrors.IsNotFound(err) {
-		return tools.Envelope{
-			Outcome: tools.OutcomeNotFound,
-			Summary: fmt.Sprintf("release %s/%s: %s", namespace, release, err.Error()),
-		}
-	}
-	if k8serrors.IsForbidden(err) || k8serrors.IsUnauthorized(err) {
-		return tools.Envelope{Outcome: tools.OutcomeBlocked, Summary: err.Error(), Error: err.Error()}
-	}
-	return tools.Envelope{Outcome: tools.OutcomeError, Summary: err.Error(), Error: err.Error()}
 }
 
 func emitHelmAudit(ctx context.Context, deps tools.Deps, namespace, release string, outcome tools.Outcome, err error) {

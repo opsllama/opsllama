@@ -51,3 +51,15 @@ func ResetRecordRollbackFn() { recordRollbackFn = recordRollback }
 
 // DefaultBuildRESTMapper exposes defaultBuildRESTMapper for direct unit testing.
 var DefaultBuildRESTMapper = defaultBuildRESTMapper
+
+// MapHelmError exposes mapHelmError for direct unit testing.
+var MapHelmError = mapHelmError
+
+// ScrubValues exposes scrubValues for direct unit testing.
+var ScrubValues = scrubValues
+
+// RecordRollback exposes recordRollback for direct unit testing.
+var RecordRollback = recordRollback
+
+// ErrNoSuchRevision exposes errNoSuchRevision for direct unit testing.
+var ErrNoSuchRevision = errNoSuchRevision

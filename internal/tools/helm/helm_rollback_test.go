@@ -869,3 +869,35 @@ func (m *staticRESTMapper) RESTMappings(_ schema.GroupKind, _ ...string) ([]*api
 	return nil, nil
 }
 func (m *staticRESTMapper) ResourceSingularizer(_ string) (string, error) { return "", nil }
+
+func TestRecordRollback(t *testing.T) {
+	t.Run("GetError", func(t *testing.T) {
+		store := newMemStore()
+		err := helmtools.RecordRollback(store, "non-existent", 1)
+		assert.Error(t, err)
+	})
+
+	t.Run("Success", func(t *testing.T) {
+		store := newMemStore()
+		r1 := &helmrelease.Release{
+			Name:      "app",
+			Namespace: "default",
+			Version:   1,
+			Info:      &helmrelease.Info{Status: helmrelease.StatusDeployed},
+		}
+		require.NoError(t, store.Create(r1))
+
+		err := helmtools.RecordRollback(store, "app", 1)
+		require.NoError(t, err)
+
+		prev, err := store.Get("app", 1)
+		require.NoError(t, err)
+		assert.Equal(t, helmrelease.StatusSuperseded, prev.Info.Status)
+
+		latest, err := store.Last("app")
+		require.NoError(t, err)
+		assert.Equal(t, 2, latest.Version)
+		assert.Equal(t, helmrelease.StatusDeployed, latest.Info.Status)
+		assert.Contains(t, latest.Info.Description, "Rollback to 1")
+	})
+}
