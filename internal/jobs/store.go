@@ -17,6 +17,7 @@ package jobs
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -195,8 +196,15 @@ func (s *Store) Submit(
 	s.entries[id] = e
 	s.mu.Unlock()
 
-	// Persist initial state.
-	s.persist(e)
+	// Persist initial state. If this fails the job cannot be recovered across
+	// process restarts, so remove the in-memory entry and surface the error.
+	if persistErr := s.persist(e); persistErr != nil {
+		s.mu.Lock()
+		delete(s.entries, id)
+		s.mu.Unlock()
+		cancel()
+		return "", time.Time{}, fmt.Errorf("persist initial job state: %w", persistErr)
+	}
 
 	s.wg.Add(1)
 	go func() {
@@ -219,7 +227,7 @@ func (s *Store) Submit(
 		e.expiresAt = time.Now().Add(s.ttl)
 		e.mu.Unlock()
 
-		s.persist(e)
+		_ = s.persist(e) // best-effort: job already ran in memory; log-loss is acceptable
 	}()
 
 	return id, now.Add(interval), nil
@@ -272,8 +280,9 @@ func (s *Store) Close() {
 
 // persist writes e's current state to <dir>/<id>.json atomically via a
 // temp-file rename, so a partial write (crash, disk full) cannot corrupt an
-// existing file.
-func (s *Store) persist(e *entry) {
+// existing file. It returns any I/O error so callers can decide whether to
+// propagate or swallow it.
+func (s *Store) persist(e *entry) error {
 	e.mu.Lock()
 	jf := JobFile{
 		ID:             e.id,
@@ -288,23 +297,38 @@ func (s *Store) persist(e *entry) {
 
 	data, err := json.Marshal(jf)
 	if err != nil {
-		return
+		return err
 	}
 
 	// Write to a temp file in the same directory, then rename atomically.
 	tmp, err := os.CreateTemp(s.dir, "job-*.json.tmp")
 	if err != nil {
-		return
+		return err
 	}
 	tmpPath := tmp.Name()
 	_, werr := tmp.Write(data)
 	cerr := tmp.Close()
 	if werr != nil || cerr != nil {
 		_ = os.Remove(tmpPath)
-		return
+		return fmt.Errorf("write temp file: %w", firstErr(werr, cerr))
 	}
 	finalPath := filepath.Join(s.dir, e.id+".json")
 	if renameErr := os.Rename(tmpPath, finalPath); renameErr != nil {
-		_ = os.Remove(tmpPath)
+		// On Windows, os.Rename fails when the destination already exists.
+		// Remove it and retry so that the completion write always succeeds.
+		_ = os.Remove(finalPath)
+		if retryErr := os.Rename(tmpPath, finalPath); retryErr != nil {
+			_ = os.Remove(tmpPath)
+			return fmt.Errorf("rename job file: %w", retryErr)
+		}
 	}
+	return nil
+}
+
+// firstErr returns the first non-nil error from a and b.
+func firstErr(a, b error) error {
+	if a != nil {
+		return a
+	}
+	return b
 }

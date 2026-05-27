@@ -362,12 +362,39 @@ func TestStore_Persist_ReadOnlyDir(t *testing.T) {
 	// If persist correctly handles os.CreateTemp failure, no panic occurred.
 }
 
+func TestStore_Submit_InitialPersistFails(t *testing.T) {
+	// Make the jobs dir read-only before Submit so os.CreateTemp fails on the
+	// initial persist, causing Submit to return an error instead of silently
+	// degrading.
+	dir := t.TempDir()
+	s, err := jobs.NewStore(jobs.Options{Dir: dir, TTL: time.Hour})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_ = os.Chmod(dir, 0o700) //nolint:gosec // G302: restore write perms for TempDir cleanup
+		s.Close()
+	})
+
+	require.NoError(t, os.Chmod(dir, 0o500)) //nolint:gosec // G302: test-only chmod
+
+	_, _, err = s.Submit(context.Background(), func(_ context.Context) (tools.Envelope, error) {
+		return tools.Envelope{Outcome: tools.OutcomeOK}, nil
+	}, time.Second)
+	require.Error(t, err, "Submit must return an error when the initial persist fails")
+	assert.Contains(t, err.Error(), "persist initial job state")
+
+	// Restore write permissions before the deferred cleanup runs.
+	require.NoError(t, os.Chmod(dir, 0o700)) //nolint:gosec // G302: restore write perms for TempDir cleanup
+}
+
 func TestStore_Submit_NilContext(t *testing.T) {
 	// Passing a nil context must not panic — Submit falls back to context.Background().
 	s, _ := newTestStore(t)
 	started := make(chan struct{})
 
-	id, _, err := s.Submit(nil, func(_ context.Context) (tools.Envelope, error) { //nolint:staticcheck // nil ctx intentional
+	// Use a typed nil (var ctx context.Context) so staticcheck does not flag it
+	// as SA1012 while still exercising the nil-fallback branch in Submit.
+	var nilCtx context.Context
+	id, _, err := s.Submit(nilCtx, func(_ context.Context) (tools.Envelope, error) {
 		close(started)
 		return tools.Envelope{Outcome: tools.OutcomeOK, Summary: "nil-ctx ok"}, nil
 	}, time.Second)
