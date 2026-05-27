@@ -245,12 +245,12 @@ func newOllamaClient(ctx context.Context, cfg *config.Config, logger *slog.Logge
 		return nil, err
 	}
 	logger.Info("model inference params",
-		"num_ctx", cfg.NumCtx,
+		"num_ctx", cfg.NumCtx, "num_ctx_overridden", cfg.NumCtx != 0,
 		"temperature", cfg.Temperature,
 		"top_k", cfg.TopK,
 		"top_p", cfg.TopP,
-		"repeat_penalty", cfg.RepeatPenalty,
-		"seed", cfg.Seed,
+		"repeat_penalty", cfg.RepeatPenalty, "repeat_penalty_overridden", cfg.RepeatPenalty != 0,
+		"seed", cfg.Seed, "seed_overridden", cfg.Seed != 0,
 	)
 	return c, nil
 }
