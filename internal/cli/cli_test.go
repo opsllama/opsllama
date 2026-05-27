@@ -200,6 +200,32 @@ func TestPollCmd_CorruptFile(t *testing.T) {
 	assert.Contains(t, err.Error(), "corrupt")
 }
 
+func TestPollCmd_UnreadableFile(t *testing.T) {
+	// Write a valid job file, chmod it unreadable, then poll. The ReadFile
+	// error is not ErrNotExist so runPoll should return it directly (not a
+	// "not found" message).
+	tmp := t.TempDir()
+	t.Setenv("HOME", tmp)
+
+	jobsDir := filepath.Join(tmp, ".opsllama", "jobs")
+	require.NoError(t, os.MkdirAll(jobsDir, 0o700))
+
+	id := "dddddddd-1111-2222-3333-444444444444"
+	path := filepath.Join(jobsDir, id+".json")
+	require.NoError(t, os.WriteFile(path, []byte(`{"id":"x"}`), 0o600))
+	require.NoError(t, os.Chmod(path, 0o000)) //nolint:gosec // G302: test-only chmod
+	t.Cleanup(func() { _ = os.Chmod(path, 0o600) })
+
+	root := cli.NewRootCmd()
+	buf := new(bytes.Buffer)
+	root.SetOut(buf)
+	root.SetArgs([]string{"poll", id})
+	err := root.Execute()
+	require.Error(t, err, "unreadable file should produce an error")
+	// The error should not be a "not found" message — it's a permission error.
+	assert.NotContains(t, err.Error(), "not found")
+}
+
 func TestRootCmd_HasRequiredFlags(t *testing.T) {
 	root := cli.NewRootCmd()
 	f := root.Flags()

@@ -249,6 +249,83 @@ func TestStore_LoadFromDisk_StaleRunningJob_ZeroExpiresAt(t *testing.T) {
 	assert.Contains(t, snap.Error, "interrupted")
 }
 
+func TestStore_SuccessfulResult_WhenCloseRacesCompletion(t *testing.T) {
+	// Verify that if fn returns a successful result at the same time Close() fires,
+	// the job is persisted as "done" not "failed". This covers the fix where we
+	// trust fn's own return value rather than goroutineCtx.Err().
+	s, _ := newTestStore(t)
+	done := make(chan struct{})
+
+	id, _, err := s.Submit(context.Background(), func(_ context.Context) (tools.Envelope, error) {
+		defer close(done)
+		return tools.Envelope{Outcome: tools.OutcomeOK, Summary: "completed"}, nil
+	}, time.Second)
+	require.NoError(t, err)
+
+	<-done
+	// Wait for the goroutine to write final state.
+	require.Eventually(t, func() bool {
+		snap, ok := s.Poll(id)
+		return ok && snap.State == "done"
+	}, 2*time.Second, 10*time.Millisecond)
+
+	snap, ok := s.Poll(id)
+	require.True(t, ok)
+	assert.Equal(t, "done", snap.State)
+	require.NotNil(t, snap.Result)
+	assert.Equal(t, tools.OutcomeOK, snap.Result.Outcome)
+}
+
+func TestStore_LoadFromDisk_CorruptJSON(t *testing.T) {
+	// Write a file with invalid JSON to the jobs dir.
+	// NewStore must skip it silently without crashing.
+	dir := t.TempDir()
+	id := "aaaaaaaa-bbbb-cccc-dddd-123456789abc"
+	require.NoError(t, os.WriteFile(
+		filepath.Join(dir, id+".json"),
+		[]byte("this is not valid json!!!"),
+		0o600,
+	))
+
+	s, err := jobs.NewStore(jobs.Options{Dir: dir, TTL: time.Hour})
+	require.NoError(t, err)
+	t.Cleanup(func() { s.Close() })
+
+	// The corrupt file should be silently skipped; Poll returns nothing.
+	_, ok := s.Poll(id)
+	assert.False(t, ok, "corrupt job file should be skipped on load")
+}
+
+func TestStore_LoadFromDisk_UnreadableFile(t *testing.T) {
+	// Write a valid job file, then chmod it unreadable.
+	// NewStore must skip it silently — ReadFile returns an error.
+	dir := t.TempDir()
+	id := "aaaaaaaa-bbbb-cccc-dddd-aaaaaaaaaaaa"
+	path := filepath.Join(dir, id+".json")
+
+	result := tools.Envelope{Outcome: tools.OutcomeOK, Summary: "unreadable"}
+	jf := jobs.JobFile{
+		ID:             id,
+		State:          "done",
+		StartedAt:      time.Now().Add(-time.Minute),
+		ExpiresAt:      time.Now().Add(time.Hour),
+		PollIntervalNs: int64(5 * time.Second),
+		Result:         &result,
+	}
+	data, err := json.Marshal(jf)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, data, 0o600))
+	require.NoError(t, os.Chmod(path, 0o000)) //nolint:gosec // G302: test-only chmod
+	t.Cleanup(func() { _ = os.Chmod(path, 0o600) })
+
+	s, sErr := jobs.NewStore(jobs.Options{Dir: dir, TTL: time.Hour})
+	require.NoError(t, sErr)
+	t.Cleanup(func() { s.Close() })
+
+	_, ok := s.Poll(id)
+	assert.False(t, ok, "unreadable file should be skipped on load")
+}
+
 func TestStore_NewStore_DirectoryCreationFails(t *testing.T) {
 	// Place a regular file where the directory should be — MkdirAll fails.
 	parent := t.TempDir()

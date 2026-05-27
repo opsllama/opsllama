@@ -70,7 +70,7 @@ func (PollOperationTool) Execute(_ context.Context, args any, deps tools.Deps) (
 		return tools.Envelope{
 			Outcome: tools.OutcomeError,
 			Summary: "async operations are not enabled",
-			Error:   "deps.Jobs is nil; rebuild with a jobs store wired into Deps",
+			Error:   "async polling is not configured for this run; start opsllama without --disable-jobs to enable it",
 		}, nil
 	}
 

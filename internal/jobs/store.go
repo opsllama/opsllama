@@ -199,13 +199,12 @@ func (s *Store) Submit(
 		result, fnErr := fn(goroutineCtx)
 
 		e.mu.Lock()
-		if fnErr != nil || goroutineCtx.Err() != nil {
+		// Use fn's own return value as the source of truth. Context cancellation
+		// can race with successful completion (Close() fires just as fn returns);
+		// if fn returned nil error the result is valid regardless of ctx state.
+		if fnErr != nil {
 			e.state = "failed"
-			if fnErr != nil {
-				e.errStr = fnErr.Error()
-			} else {
-				e.errStr = "job cancelled"
-			}
+			e.errStr = fnErr.Error()
 		} else {
 			e.state = "done"
 			e.result = &result

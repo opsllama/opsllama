@@ -142,6 +142,13 @@ func TestPollOperation_InvalidArgs_BadUUID(t *testing.T) {
 	assert.Contains(t, failEnv.Summary, "UUID")
 }
 
+func TestPollOperation_InvalidArgs_MalformedJSON(t *testing.T) {
+	tool := k8stools.PollOperationTool{}
+	_, failEnv := tool.Validate([]byte(`{invalid json`))
+	require.NotNil(t, failEnv)
+	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+}
+
 func TestPollOperation_ToolMethods(t *testing.T) {
 	tool := k8stools.PollOperationTool{}
 	assert.Equal(t, "k8s_poll_operation", tool.Name())
