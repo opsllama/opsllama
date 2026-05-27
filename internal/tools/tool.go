@@ -103,6 +103,16 @@ type Deps struct {
 	// --enable-prometheus is not set; tools must nil-check before using.
 	Prometheus prometheusv1.API
 
+	// Datadog URL and headers. Headers are nil when the tool is not configured/enabled.
+	// DatadogURL may contain a default endpoint even when disabled.
+	DatadogURL     string
+	DatadogHeaders map[string]string
+
+	// NewRelic URL and headers. Headers are nil when the tool is not configured/enabled.
+	// NewRelicURL may contain a default endpoint even when disabled.
+	NewRelicURL     string
+	NewRelicHeaders map[string]string
+
 	// Observability — all may be nil; tools must nil-check before using.
 	Tracer trace.Tracer
 	Meter  metric.Meter

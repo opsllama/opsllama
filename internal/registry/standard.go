@@ -4,12 +4,14 @@ package registry
 import (
 	agentpkg "github.com/devops-thiago/opsllama/internal/agent"
 	"github.com/devops-thiago/opsllama/internal/tools"
+	datadogtools "github.com/devops-thiago/opsllama/internal/tools/datadog"
 	ekstools "github.com/devops-thiago/opsllama/internal/tools/eks"
 	gitopstools "github.com/devops-thiago/opsllama/internal/tools/gitops"
 	helmtools "github.com/devops-thiago/opsllama/internal/tools/helm"
 	k8stools "github.com/devops-thiago/opsllama/internal/tools/k8s"
 	karpentertools "github.com/devops-thiago/opsllama/internal/tools/karpenter"
 	kedatools "github.com/devops-thiago/opsllama/internal/tools/keda"
+	newrelictools "github.com/devops-thiago/opsllama/internal/tools/newrelic"
 	"github.com/devops-thiago/opsllama/internal/tools/preflight"
 	prometheustools "github.com/devops-thiago/opsllama/internal/tools/prometheus"
 )
@@ -24,6 +26,8 @@ type StandardOptions struct {
 	EnableKEDA           bool
 	EnableKarpenter      bool
 	EnablePrometheus     bool
+	EnableDatadog        bool
+	EnableNewRelic       bool
 }
 
 // RegisterStandard registers the baseline opsllama tool set on reg.
@@ -89,6 +93,13 @@ func RegisterStandard(reg *tools.Registry, opts StandardOptions) {
 		reg.Register(prometheustools.ListRulesTool{})
 		reg.Register(prometheustools.QueryTool{})
 		reg.Register(prometheustools.QueryRangeTool{})
+	}
+	if opts.EnableDatadog {
+		reg.Register(datadogtools.QueryMetricsTool{})
+		reg.Register(datadogtools.ListMonitorsTool{})
+	}
+	if opts.EnableNewRelic {
+		reg.Register(newrelictools.NRQLQueryTool{})
 	}
 	reg.Register(agentpkg.FinalReportTool{})
 }

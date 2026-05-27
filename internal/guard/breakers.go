@@ -32,6 +32,8 @@ type Breakers struct {
 	EKS        *gobreaker.CircuitBreaker[any]
 	Metrics    *gobreaker.CircuitBreaker[any]
 	Logs       *gobreaker.CircuitBreaker[any]
+	Datadog    *gobreaker.CircuitBreaker[any]
+	NewRelic   *gobreaker.CircuitBreaker[any]
 }
 
 // NewBreakers creates a default set of dependency circuit breakers.
@@ -42,6 +44,8 @@ func NewBreakers() *Breakers {
 		EKS:        newBreaker("eks", 5, 30*time.Second),
 		Metrics:    newBreaker("metrics", 3, 20*time.Second),
 		Logs:       newBreaker("logs", 3, 20*time.Second),
+		Datadog:    newBreaker("datadog", 3, 20*time.Second),
+		NewRelic:   newBreaker("newrelic", 3, 20*time.Second),
 	}
 }
 

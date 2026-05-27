@@ -75,6 +75,14 @@ type Config struct {
 	EnablePrometheus     bool
 	PrometheusURL        string
 
+	EnableDatadog  bool
+	DatadogURL     string
+	DatadogHeaders string
+
+	EnableNewRelic  bool
+	NewRelicURL     string
+	NewRelicHeaders string
+
 	JSONOutput    bool
 	AuditFile     string
 	LogFormat     string
@@ -122,6 +130,14 @@ func Load(v *viper.Viper) (*Config, error) {
 		EnableKarpenter:      v.GetBool("enable-karpenter"),
 		EnablePrometheus:     v.GetBool("enable-prometheus"),
 		PrometheusURL:        v.GetString("prometheus-url"),
+
+		EnableDatadog:  v.GetBool("enable-datadog"),
+		DatadogURL:     v.GetString("datadog-url"),
+		DatadogHeaders: v.GetString("datadog-headers"),
+
+		EnableNewRelic:  v.GetBool("enable-newrelic"),
+		NewRelicURL:     v.GetString("newrelic-url"),
+		NewRelicHeaders: v.GetString("newrelic-headers"),
 
 		JSONOutput:    v.GetBool("json"),
 		AuditFile:     v.GetString("audit-file"),
@@ -173,6 +189,8 @@ func (c *Config) validate() error {
 	c.validateLogging(&errs)
 	c.validatePrometheus(&errs)
 	c.validateInference(&errs)
+	c.validateDatadog(&errs)
+	c.validateNewRelic(&errs)
 
 	if len(errs) > 0 {
 		return fmt.Errorf("config: %s", strings.Join(errs, "; "))
@@ -267,6 +285,40 @@ func parseClusters(raw string) []string {
 	return out
 }
 
+func (c *Config) validateDatadog(errs *[]string) {
+	if c.EnableDatadog {
+		if strings.TrimSpace(c.DatadogURL) == "" {
+			*errs = append(*errs, "--datadog-url is required when --enable-datadog is set")
+		} else {
+			u, err := url.Parse(c.DatadogURL)
+			if err != nil {
+				*errs = append(*errs, fmt.Sprintf("invalid --datadog-url: %s", err))
+			} else if u.Scheme != "http" && u.Scheme != "https" {
+				*errs = append(*errs, fmt.Sprintf("--datadog-url must use http or https scheme (got %q)", u.Scheme))
+			} else if u.Host == "" {
+				*errs = append(*errs, fmt.Sprintf("invalid --datadog-url: missing host (got %q)", c.DatadogURL))
+			}
+		}
+	}
+}
+
+func (c *Config) validateNewRelic(errs *[]string) {
+	if c.EnableNewRelic {
+		if strings.TrimSpace(c.NewRelicURL) == "" {
+			*errs = append(*errs, "--newrelic-url is required when --enable-newrelic is set")
+		} else {
+			u, err := url.Parse(c.NewRelicURL)
+			if err != nil {
+				*errs = append(*errs, fmt.Sprintf("invalid --newrelic-url: %s", err))
+			} else if u.Scheme != "http" && u.Scheme != "https" {
+				*errs = append(*errs, fmt.Sprintf("--newrelic-url must use http or https scheme (got %q)", u.Scheme))
+			} else if u.Host == "" {
+				*errs = append(*errs, fmt.Sprintf("invalid --newrelic-url: missing host (got %q)", c.NewRelicURL))
+			}
+		}
+	}
+}
+
 // SetDefaults registers viper defaults. Call before binding flags.
 func SetDefaults(v *viper.Viper) {
 	def := guard.DefaultBudget()
@@ -289,6 +341,12 @@ func SetDefaults(v *viper.Viper) {
 	v.SetDefault("enable-karpenter", false)
 	v.SetDefault("enable-prometheus", false)
 	v.SetDefault("prometheus-url", "")
+	v.SetDefault("enable-datadog", false)
+	v.SetDefault("datadog-url", "https://api.datadoghq.com")
+	v.SetDefault("datadog-headers", "")
+	v.SetDefault("enable-newrelic", false)
+	v.SetDefault("newrelic-url", "https://api.newrelic.com/graphql")
+	v.SetDefault("newrelic-headers", "")
 	v.SetDefault("json", false)
 	v.SetDefault("audit-file", "")
 	v.SetDefault("log-format", "json")

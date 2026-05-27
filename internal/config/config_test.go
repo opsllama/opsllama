@@ -15,6 +15,7 @@
 package config_test
 
 import (
+	"fmt"
 	"math"
 	"testing"
 	"time"
@@ -246,34 +247,48 @@ func TestLoad_MultiCluster_Single(t *testing.T) {
 }
 
 func TestLoad_PrometheusURLValidation(t *testing.T) {
-	// 1. Missing URL when enable-prometheus is true
+	runURLValidationTests(t, "enable-prometheus", "prometheus-url")
+}
+
+func TestLoad_DatadogURLValidation(t *testing.T) {
+	runURLValidationTests(t, "enable-datadog", "datadog-url")
+}
+
+func TestLoad_NewRelicURLValidation(t *testing.T) {
+	runURLValidationTests(t, "enable-newrelic", "newrelic-url")
+}
+
+func runURLValidationTests(t *testing.T, enableFlag, urlFlag string) {
+	t.Helper()
+
+	// 1. Missing URL when enabled
 	v := newViper()
-	v.Set("enable-prometheus", true)
-	v.Set("prometheus-url", "")
+	v.Set(enableFlag, true)
+	v.Set(urlFlag, "")
 	_, err := config.Load(v)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "--prometheus-url is required")
+	assert.Contains(t, err.Error(), fmt.Sprintf("--%s is required", urlFlag))
 
 	// 2. Invalid URL scheme (non-http/https)
 	v2 := newViper()
-	v2.Set("enable-prometheus", true)
-	v2.Set("prometheus-url", "ftp://localhost:9090")
+	v2.Set(enableFlag, true)
+	v2.Set(urlFlag, "ftp://localhost")
 	_, err = config.Load(v2)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "must use http or https scheme")
 
 	// 3. Unparseable URL
 	v3 := newViper()
-	v3.Set("enable-prometheus", true)
-	v3.Set("prometheus-url", "::invalid-url::")
+	v3.Set(enableFlag, true)
+	v3.Set(urlFlag, "::invalid-url::")
 	_, err = config.Load(v3)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "invalid --prometheus-url")
+	assert.Contains(t, err.Error(), fmt.Sprintf("invalid --%s", urlFlag))
 
 	// 4. Missing Host in URL
 	v4 := newViper()
-	v4.Set("enable-prometheus", true)
-	v4.Set("prometheus-url", "http://")
+	v4.Set(enableFlag, true)
+	v4.Set(urlFlag, "http://")
 	_, err = config.Load(v4)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "missing host")
