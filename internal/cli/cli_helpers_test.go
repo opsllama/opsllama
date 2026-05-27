@@ -254,10 +254,11 @@ func TestBuildDeps_ReturnsPopulatedDeps(t *testing.T) {
 		Budget:    def,
 	}
 	kc := &clients.KubeClients{} // Kube and Metrics fields are nil interfaces; that is fine.
+	allClusters := map[string]*clients.KubeClients{"test-cluster": kc}
 	tel := telemetry.Setup(context.Background(), telemetry.Config{ServiceName: "test"})
 	defer tel.Shutdown(context.Background())
 
-	deps, err := buildDeps(cfg, "run-abc", kc, nil, audit.Nop{}, tel)
+	deps, err := buildDeps(cfg, "run-abc", allClusters, nil, audit.Nop{}, tel)
 	require.NoError(t, err)
 
 	assert.Equal(t, "test-cluster", deps.Target.Cluster)
@@ -266,6 +267,34 @@ func TestBuildDeps_ReturnsPopulatedDeps(t *testing.T) {
 	assert.NotNil(t, deps.Breakers)
 	assert.NotNil(t, deps.State)
 	assert.Equal(t, "run-abc", deps.RunID)
+}
+
+func TestBuildDeps_MultiCluster(t *testing.T) {
+	def := guard.DefaultBudget()
+	cfg := &config.Config{
+		Cluster:   "prod",
+		Clusters:  []string{"prod", "staging"},
+		Namespace: "default",
+		Region:    "us-east-1",
+		Budget:    def,
+	}
+	kc1 := &clients.KubeClients{}
+	kc2 := &clients.KubeClients{}
+	allClusters := map[string]*clients.KubeClients{
+		"prod":    kc1,
+		"staging": kc2,
+	}
+	tel := telemetry.Setup(context.Background(), telemetry.Config{ServiceName: "test"})
+	defer tel.Shutdown(context.Background())
+
+	deps, err := buildDeps(cfg, "run-multi", allClusters, nil, audit.Nop{}, tel)
+	require.NoError(t, err)
+
+	// Primary should be cfg.Clusters[0] = "prod"
+	assert.Equal(t, "prod", deps.Target.Cluster)
+	assert.Equal(t, []string{"prod", "staging"}, deps.Target.Clusters)
+	assert.Equal(t, allClusters, deps.AllClusters)
+	assert.Equal(t, "run-multi", deps.RunID)
 }
 
 // ─── runAsk & newOllamaClient Integration ──────────────────────────────────────

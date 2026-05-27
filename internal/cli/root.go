@@ -169,7 +169,7 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 		return err
 	}
 
-	kubeClients, awsClients, err := connectKubernetes(ctx, cfg, logger)
+	allClusters, awsClients, err := connectKubernetes(ctx, cfg, logger)
 	if err != nil {
 		return err
 	}
@@ -185,7 +185,7 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 	}()
 
 	reg := buildToolRegistry(cfg, logger)
-	deps, err := buildDeps(cfg, runID, kubeClients, awsClients, auditWriter, tel)
+	deps, err := buildDeps(cfg, runID, allClusters, awsClients, auditWriter, tel)
 	if err != nil {
 		return err
 	}
@@ -281,7 +281,7 @@ func buildToolRegistry(cfg *config.Config, logger *slog.Logger) *tools.Registry 
 
 func buildDeps(
 	cfg *config.Config, runID string,
-	kubeClients *clients.KubeClients, awsClients *clients.AWSClients,
+	allClusters map[string]*clients.KubeClients, awsClients *clients.AWSClients,
 	auditWriter audit.Emitter, tel telemetry.Providers,
 ) (tools.Deps, error) {
 	breakers := guard.NewBreakers()
@@ -296,14 +296,28 @@ func buildDeps(
 		promAPI = prometheusv1.NewAPI(pc)
 	}
 
+	// Resolve the primary cluster clients. For EKS runs the primary is the first
+	// registered cluster; for kubeconfig runs the map has a single "" key.
+	primaryName := cfg.Cluster
+	if len(cfg.Clusters) > 0 {
+		primaryName = cfg.Clusters[0]
+	}
+	primary, ok := allClusters[primaryName]
+	if !ok {
+		// kubeconfig path always uses "" key
+		primary = allClusters[""]
+	}
+
 	return tools.Deps{
-		Kube:       kubeClients.Kube,
-		Metrics:    kubeClients.Metrics,
-		Dynamic:    kubeClients.Dynamic,
-		RESTConfig: kubeClients.RESTConfig,
-		AWS:        awsClients,
+		Kube:        primary.Kube,
+		Metrics:     primary.Metrics,
+		Dynamic:     primary.Dynamic,
+		RESTConfig:  primary.RESTConfig,
+		AWS:         awsClients,
+		AllClusters: allClusters,
 		Target: tools.Target{
-			Cluster:   cfg.Cluster,
+			Cluster:   primaryName,
+			Clusters:  cfg.Clusters,
 			Region:    cfg.Region,
 			Profile:   cfg.Profile,
 			Namespace: cfg.Namespace,

@@ -49,7 +49,8 @@ func (ArgoListAppsTool) Schema() json.RawMessage {
 		"type":"object",
 		"additionalProperties":false,
 		"properties":{
-			"namespace":{"type":"string","maxLength":63,"pattern":"^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$","description":"Argo CD namespace (empty = all namespaces)"}
+			"namespace":{"type":"string","maxLength":63,"pattern":"^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$","description":"Argo CD namespace (empty = all namespaces)"},
+			"cluster":{"type":"string","description":"Cluster name to target; omit for primary cluster","maxLength":253}
 		},
 		"required":[]
 	}`)
@@ -58,6 +59,7 @@ func (ArgoListAppsTool) Schema() json.RawMessage {
 // ArgoListAppsArgs holds the arguments for argo_list_apps.
 type ArgoListAppsArgs struct {
 	Namespace string `json:"namespace"`
+	Cluster   string `json:"cluster,omitempty"`
 }
 
 // Validate parses and validates raw JSON arguments.
@@ -72,6 +74,10 @@ func (ArgoListAppsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 // Execute runs the tool and returns an envelope.
 func (ArgoListAppsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(ArgoListAppsArgs)
+	deps, clusterEnv := deps.ForCluster(a.Cluster)
+	if clusterEnv != nil {
+		return *clusterEnv, nil
+	}
 
 	type appSummary struct {
 		Name          string `json:"name"`
@@ -124,7 +130,8 @@ func (ArgoGetAppTool) Schema() json.RawMessage {
 		"additionalProperties":false,
 		"properties":{
 			"namespace":{"type":"string","minLength":1,"maxLength":63,"pattern":"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"},
-			"name":{"type":"string","minLength":1,"maxLength":253}
+			"name":{"type":"string","minLength":1,"maxLength":253},
+			"cluster":{"type":"string","description":"Cluster name to target; omit for primary cluster","maxLength":253}
 		},
 		"required":["namespace","name"]
 	}`)
@@ -134,6 +141,7 @@ func (ArgoGetAppTool) Schema() json.RawMessage {
 type ArgoGetAppArgs struct {
 	Namespace string `json:"namespace"`
 	Name      string `json:"name"`
+	Cluster   string `json:"cluster,omitempty"`
 }
 
 // Validate parses and validates raw JSON arguments.
@@ -151,6 +159,10 @@ func (ArgoGetAppTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 // Execute runs the tool and returns an envelope.
 func (ArgoGetAppTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(ArgoGetAppArgs)
+	deps, clusterEnv := deps.ForCluster(a.Cluster)
+	if clusterEnv != nil {
+		return *clusterEnv, nil
+	}
 
 	obj, env, ctxErr := crd.GetDynamic(ctx, deps, argoAppGVR, a.Namespace, a.Name, "Argo CD Application CRD not installed")
 	if ctxErr != nil {

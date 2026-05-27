@@ -2,6 +2,9 @@ package k8s
 
 import (
 	"encoding/json"
+	"strings"
+
+	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/devops-thiago/opsllama/internal/guard"
 	"github.com/devops-thiago/opsllama/internal/tools"
@@ -98,13 +101,17 @@ func validateOptionalNamespaceAndService(ns, service string) *tools.Envelope {
 	return validateDNS1123LabelOptional("service", service)
 }
 
-func validateNamespaceOnly[T any](raw json.RawMessage, getNS func(*T) string) (any, *tools.Envelope) {
-	a, env := unmarshalArgs[T](raw)
-	if env != nil {
-		return nil, env
+// validateOptionalClusterName validates the cluster field when non-empty.
+// Empty string means "primary cluster" and is always valid.
+func validateOptionalClusterName(cluster string) *tools.Envelope {
+	if cluster == "" {
+		return nil
 	}
-	if env := validateOptionalNamespaceLabel(getNS(&a)); env != nil {
-		return nil, env
+	if errs := validation.IsDNS1123Subdomain(cluster); len(errs) > 0 {
+		return &tools.Envelope{
+			Outcome: tools.OutcomeInvalidArgs,
+			Summary: "cluster is not a valid DNS subdomain: " + strings.Join(errs, "; "),
+		}
 	}
-	return a, nil
+	return nil
 }

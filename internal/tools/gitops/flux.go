@@ -55,7 +55,8 @@ func (FluxListKustomizationsTool) Schema() json.RawMessage {
 		"type":"object",
 		"additionalProperties":false,
 		"properties":{
-			"namespace":{"type":"string","maxLength":63,"pattern":"^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$","description":"Namespace to query (empty = all namespaces)"}
+			"namespace":{"type":"string","maxLength":63,"pattern":"^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$","description":"Namespace to query (empty = all namespaces)"},
+			"cluster":{"type":"string","description":"Cluster name to target; omit for primary cluster","maxLength":253}
 		},
 		"required":[]
 	}`)
@@ -64,6 +65,7 @@ func (FluxListKustomizationsTool) Schema() json.RawMessage {
 // FluxListKustomizationsArgs holds the arguments for flux_list_kustomizations.
 type FluxListKustomizationsArgs struct {
 	Namespace string `json:"namespace"`
+	Cluster   string `json:"cluster,omitempty"`
 }
 
 // Validate parses and validates raw JSON arguments.
@@ -78,6 +80,10 @@ func (FluxListKustomizationsTool) Validate(raw json.RawMessage) (any, *tools.Env
 // Execute runs the tool and returns an envelope.
 func (FluxListKustomizationsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(FluxListKustomizationsArgs)
+	deps, clusterEnv := deps.ForCluster(a.Cluster)
+	if clusterEnv != nil {
+		return *clusterEnv, nil
+	}
 
 	type kustomizationSummary struct {
 		Name                string `json:"name"`
@@ -137,7 +143,8 @@ func (FluxListHelmReleasesTool) Schema() json.RawMessage {
 		"type":"object",
 		"additionalProperties":false,
 		"properties":{
-			"namespace":{"type":"string","maxLength":63,"pattern":"^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$","description":"Namespace to query (empty = all namespaces)"}
+			"namespace":{"type":"string","maxLength":63,"pattern":"^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$","description":"Namespace to query (empty = all namespaces)"},
+			"cluster":{"type":"string","description":"Cluster name to target; omit for primary cluster","maxLength":253}
 		},
 		"required":[]
 	}`)
@@ -146,6 +153,7 @@ func (FluxListHelmReleasesTool) Schema() json.RawMessage {
 // FluxListHelmReleasesArgs holds the arguments for flux_list_helmreleases.
 type FluxListHelmReleasesArgs struct {
 	Namespace string `json:"namespace"`
+	Cluster   string `json:"cluster,omitempty"`
 }
 
 // Validate parses and validates raw JSON arguments.
@@ -160,6 +168,10 @@ func (FluxListHelmReleasesTool) Validate(raw json.RawMessage) (any, *tools.Envel
 // Execute runs the tool and returns an envelope.
 func (FluxListHelmReleasesTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(FluxListHelmReleasesArgs)
+	deps, clusterEnv := deps.ForCluster(a.Cluster)
+	if clusterEnv != nil {
+		return *clusterEnv, nil
+	}
 
 	type helmReleaseSummary struct {
 		Name                string `json:"name"`

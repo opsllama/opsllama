@@ -150,13 +150,17 @@ func (ListNodePoolsTool) Schema() json.RawMessage {
 	return json.RawMessage(`{
 		"type":"object",
 		"additionalProperties":false,
-		"properties":{},
+		"properties":{
+			"cluster":{"type":"string","description":"Cluster name to target; omit for primary cluster","maxLength":253}
+		},
 		"required":[]
 	}`)
 }
 
-// ListNodePoolsArgs holds the (empty) arguments for karpenter_list_nodepools.
-type ListNodePoolsArgs struct{}
+// ListNodePoolsArgs holds the arguments for karpenter_list_nodepools.
+type ListNodePoolsArgs struct {
+	Cluster string `json:"cluster,omitempty"`
+}
 
 // Validate parses and validates raw JSON arguments.
 func (ListNodePoolsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
@@ -168,7 +172,12 @@ func (ListNodePoolsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 }
 
 // Execute lists all Karpenter NodePools with a concise summary of each.
-func (ListNodePoolsTool) Execute(ctx context.Context, _ any, deps tools.Deps) (tools.Envelope, error) {
+func (ListNodePoolsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
+	a := args.(ListNodePoolsArgs)
+	deps, clusterEnv := deps.ForCluster(a.Cluster)
+	if clusterEnv != nil {
+		return *clusterEnv, nil
+	}
 	return crd.ListAndSummarize(ctx, deps, nodePoolGVR, "", "Karpenter NodePool CRD not installed", "Karpenter NodePool(s)", buildNodePoolSummary)
 }
 
@@ -191,7 +200,8 @@ func (ListNodeClaimsTool) Schema() json.RawMessage {
 		"type":"object",
 		"additionalProperties":false,
 		"properties":{
-			"node_pool":{"type":"string","maxLength":63,"pattern":"^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$","description":"Filter by NodePool name (empty = all NodeClaims)"}
+			"node_pool":{"type":"string","maxLength":63,"pattern":"^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$","description":"Filter by NodePool name (empty = all NodeClaims)"},
+			"cluster":{"type":"string","description":"Cluster name to target; omit for primary cluster","maxLength":253}
 		},
 		"required":[]
 	}`)
@@ -200,6 +210,7 @@ func (ListNodeClaimsTool) Schema() json.RawMessage {
 // ListNodeClaimsArgs holds the arguments for karpenter_list_nodeclaims.
 type ListNodeClaimsArgs struct {
 	NodePool string `json:"node_pool"`
+	Cluster  string `json:"cluster,omitempty"`
 }
 
 // Validate parses and validates raw JSON arguments.
@@ -225,6 +236,10 @@ func (ListNodeClaimsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 // Execute lists Karpenter NodeClaims, optionally filtered by NodePool.
 func (ListNodeClaimsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(ListNodeClaimsArgs)
+	deps, clusterEnv := deps.ForCluster(a.Cluster)
+	if clusterEnv != nil {
+		return *clusterEnv, nil
+	}
 	limit, pageSize := crd.EffectiveLimit(deps)
 	var results []nodeClaimSummary
 	var itemTruncated bool
@@ -280,7 +295,8 @@ func (GetNodePoolTool) Schema() json.RawMessage {
 		"type":"object",
 		"additionalProperties":false,
 		"properties":{
-			"name":{"type":"string","minLength":1,"maxLength":253}
+			"name":{"type":"string","minLength":1,"maxLength":253},
+			"cluster":{"type":"string","description":"Cluster name to target; omit for primary cluster","maxLength":253}
 		},
 		"required":["name"]
 	}`)
@@ -288,7 +304,8 @@ func (GetNodePoolTool) Schema() json.RawMessage {
 
 // GetNodePoolArgs holds the arguments for karpenter_get_nodepool.
 type GetNodePoolArgs struct {
-	Name string `json:"name"`
+	Name    string `json:"name"`
+	Cluster string `json:"cluster,omitempty"`
 }
 
 // Validate parses and validates raw JSON arguments.
@@ -312,6 +329,10 @@ func (GetNodePoolTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 // Execute fetches the full NodePool object and returns it as JSON.
 func (GetNodePoolTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(GetNodePoolArgs)
+	deps, clusterEnv := deps.ForCluster(a.Cluster)
+	if clusterEnv != nil {
+		return *clusterEnv, nil
+	}
 
 	result, err := crd.WithKubeBreaker(deps, func() (any, error) {
 		return deps.Dynamic.Resource(nodePoolGVR).Get(ctx, a.Name, metav1.GetOptions{})

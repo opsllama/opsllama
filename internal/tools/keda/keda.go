@@ -58,7 +58,8 @@ func (ListScaledObjectsTool) Schema() json.RawMessage {
 		"type":"object",
 		"additionalProperties":false,
 		"properties":{
-			"namespace":{"type":"string","maxLength":63,"pattern":"^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$","description":"Kubernetes namespace (empty = all namespaces)"}
+			"namespace":{"type":"string","maxLength":63,"pattern":"^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$","description":"Kubernetes namespace (empty = all namespaces)"},
+			"cluster":{"type":"string","description":"Cluster name to target; omit for primary cluster","maxLength":253}
 		},
 		"required":[]
 	}`)
@@ -67,6 +68,7 @@ func (ListScaledObjectsTool) Schema() json.RawMessage {
 // ListScaledObjectsArgs holds the arguments for keda_list_scaledobjects.
 type ListScaledObjectsArgs struct {
 	Namespace string `json:"namespace"`
+	Cluster   string `json:"cluster,omitempty"`
 }
 
 // Validate parses and validates raw JSON arguments.
@@ -81,6 +83,10 @@ func (ListScaledObjectsTool) Validate(raw json.RawMessage) (any, *tools.Envelope
 // Execute runs the tool and returns an envelope.
 func (ListScaledObjectsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(ListScaledObjectsArgs)
+	deps, clusterEnv := deps.ForCluster(a.Cluster)
+	if clusterEnv != nil {
+		return *clusterEnv, nil
+	}
 
 	type scaledObjectSummary struct {
 		Name            string      `json:"name"`
@@ -128,7 +134,8 @@ func (ListScaledJobsTool) Schema() json.RawMessage {
 		"type":"object",
 		"additionalProperties":false,
 		"properties":{
-			"namespace":{"type":"string","maxLength":63,"pattern":"^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$","description":"Kubernetes namespace (empty = all namespaces)"}
+			"namespace":{"type":"string","maxLength":63,"pattern":"^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$","description":"Kubernetes namespace (empty = all namespaces)"},
+			"cluster":{"type":"string","description":"Cluster name to target; omit for primary cluster","maxLength":253}
 		},
 		"required":[]
 	}`)
@@ -137,6 +144,7 @@ func (ListScaledJobsTool) Schema() json.RawMessage {
 // ListScaledJobsArgs holds the arguments for keda_list_scaledjobs.
 type ListScaledJobsArgs struct {
 	Namespace string `json:"namespace"`
+	Cluster   string `json:"cluster,omitempty"`
 }
 
 // Validate parses and validates raw JSON arguments.
@@ -151,6 +159,10 @@ func (ListScaledJobsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 // Execute runs the tool and returns an envelope.
 func (ListScaledJobsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(ListScaledJobsArgs)
+	deps, clusterEnv := deps.ForCluster(a.Cluster)
+	if clusterEnv != nil {
+		return *clusterEnv, nil
+	}
 
 	type scaledJobSummary struct {
 		Name           string      `json:"name"`
@@ -192,7 +204,8 @@ func (GetScaledObjectTool) Schema() json.RawMessage {
 		"additionalProperties":false,
 		"properties":{
 			"namespace":{"type":"string","minLength":1,"maxLength":63,"pattern":"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"},
-			"name":{"type":"string","minLength":1,"maxLength":253}
+			"name":{"type":"string","minLength":1,"maxLength":253},
+			"cluster":{"type":"string","description":"Cluster name to target; omit for primary cluster","maxLength":253}
 		},
 		"required":["namespace","name"]
 	}`)
@@ -202,6 +215,7 @@ func (GetScaledObjectTool) Schema() json.RawMessage {
 type GetScaledObjectArgs struct {
 	Namespace string `json:"namespace"`
 	Name      string `json:"name"`
+	Cluster   string `json:"cluster,omitempty"`
 }
 
 // Validate parses and validates raw JSON arguments.
@@ -219,6 +233,10 @@ func (GetScaledObjectTool) Validate(raw json.RawMessage) (any, *tools.Envelope) 
 // Execute runs the tool and returns an envelope.
 func (GetScaledObjectTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(GetScaledObjectArgs)
+	deps, clusterEnv := deps.ForCluster(a.Cluster)
+	if clusterEnv != nil {
+		return *clusterEnv, nil
+	}
 
 	obj, env, ctxErr := crd.GetDynamic(ctx, deps, scaledObjectGVR, a.Namespace, a.Name, "KEDA ScaledObject CRD not installed")
 	if ctxErr != nil {

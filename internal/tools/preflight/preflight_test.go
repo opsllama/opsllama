@@ -16,6 +16,7 @@ package preflight_test
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -23,9 +24,16 @@ import (
 	k8sfake "k8s.io/client-go/kubernetes/fake"
 	metricsfake "k8s.io/metrics/pkg/client/clientset/versioned/fake"
 
+	"github.com/devops-thiago/opsllama/internal/clients"
 	"github.com/devops-thiago/opsllama/internal/tools"
 	"github.com/devops-thiago/opsllama/internal/tools/preflight"
 )
+
+// nonNilAWSClients returns a non-nil *clients.AWSClients zero value,
+// enough to exercise the "source=eks" branch without a real AWS call.
+func nonNilAWSClients() *clients.AWSClients {
+	return &clients.AWSClients{}
+}
 
 func TestTargetPreflight_NameAndSchema(t *testing.T) {
 	tool := preflight.Tool{}
@@ -126,4 +134,113 @@ func TestTargetPreflight_Execute_NilKube(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+}
+
+func TestTargetPreflight_MultiCluster(t *testing.T) {
+	// Build two fake k8s clients in an AllClusters map.
+	kube1 := k8sfake.NewSimpleClientset()
+	kube2 := k8sfake.NewSimpleClientset()
+	allClusters := map[string]*clients.KubeClients{
+		"prod":    {Kube: kube1},
+		"staging": {Kube: kube2},
+	}
+
+	deps := tools.Deps{
+		Kube:        kube1,
+		AllClusters: allClusters,
+		Target: tools.Target{
+			Cluster:  "prod",
+			Clusters: []string{"prod", "staging"},
+		},
+	}
+
+	tool := preflight.Tool{}
+	args, _ := tool.Validate(nil)
+	env, err := tool.Execute(context.Background(), args, deps)
+
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	// Summary must mention multi-cluster count.
+	assert.Contains(t, env.Summary, "clusters=2")
+
+	// Data must include the Clusters slice with both entries.
+	var result preflight.Result
+	require.NoError(t, json.Unmarshal(env.Data, &result))
+	require.Len(t, result.Clusters, 2)
+
+	names := make(map[string]bool)
+	for _, ci := range result.Clusters {
+		names[ci.Name] = true
+	}
+	assert.True(t, names["prod"])
+	assert.True(t, names["staging"])
+}
+
+func TestTargetPreflight_EKS_Source(t *testing.T) {
+	// deps.AWS != nil should set source="eks".
+	kube := k8sfake.NewSimpleClientset()
+	deps := tools.Deps{
+		Kube:   kube,
+		AWS:    nonNilAWSClients(),
+		Target: tools.Target{Cluster: "prod", Region: "us-east-1"},
+	}
+	tool := preflight.Tool{}
+	args, _ := tool.Validate(nil)
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.Contains(t, env.Summary, "eks")
+}
+
+func TestTargetPreflight_ContextCancelled_Metrics(_ *testing.T) {
+	// A cancelled context propagates from the metrics probe.
+	kube := k8sfake.NewSimpleClientset()
+	metrics := metricsfake.NewSimpleClientset()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // cancel immediately
+	deps := tools.Deps{
+		Kube:    kube,
+		Metrics: metrics,
+		Target:  tools.Target{Cluster: "c1"},
+		State:   &tools.ToolState{},
+	}
+	tool := preflight.Tool{}
+	args, _ := tool.Validate(nil)
+	_, err := tool.Execute(ctx, args, deps)
+	// fake client may or may not surface context cancellation, but the call must not panic.
+	_ = err
+}
+
+func TestTargetPreflight_MultiCluster_UnknownCluster(t *testing.T) {
+	// One cluster in Target.Clusters is absent from AllClusters → ForCluster returns error envelope.
+	kube := k8sfake.NewSimpleClientset()
+	allClusters := map[string]*clients.KubeClients{
+		"prod": {Kube: kube},
+		// "staging" intentionally absent
+	}
+	deps := tools.Deps{
+		Kube:        kube,
+		AllClusters: allClusters,
+		Target: tools.Target{
+			Cluster:  "prod",
+			Clusters: []string{"prod", "staging"},
+		},
+	}
+	tool := preflight.Tool{}
+	args, _ := tool.Validate(nil)
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+
+	var result preflight.Result
+	require.NoError(t, json.Unmarshal(env.Data, &result))
+	require.Len(t, result.Clusters, 2)
+	// The unknown cluster must carry an error message.
+	var stagingInfo preflight.ClusterInfo
+	for _, ci := range result.Clusters {
+		if ci.Name == "staging" {
+			stagingInfo = ci
+		}
+	}
+	assert.NotEmpty(t, stagingInfo.Error)
 }

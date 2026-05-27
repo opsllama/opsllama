@@ -106,8 +106,8 @@ func TestMetricsAvailability_CachedInState(t *testing.T) {
 	}
 
 	tool := k8stools.TopNodesTool{}
-	_, err1 := tool.Execute(context.Background(), struct{}{}, deps)
-	_, err2 := tool.Execute(context.Background(), struct{}{}, deps)
+	_, err1 := tool.Execute(context.Background(), k8stools.TopNodesArgs{}, deps)
+	_, err2 := tool.Execute(context.Background(), k8stools.TopNodesArgs{}, deps)
 	require.NoError(t, err1)
 	require.NoError(t, err2)
 

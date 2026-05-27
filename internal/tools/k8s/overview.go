@@ -33,6 +33,7 @@ const maxSampleNames = 10
 // ClusterOverviewArgs holds the arguments for the k8s_cluster_overview tool.
 type ClusterOverviewArgs struct {
 	Namespace string `json:"namespace"`
+	Cluster   string `json:"cluster,omitempty"`
 }
 
 // ClusterOverviewTool implements tools.Tool for k8s_cluster_overview.
@@ -58,6 +59,9 @@ func (ClusterOverviewTool) Validate(raw json.RawMessage) (any, *tools.Envelope) 
 		return nil, env
 	}
 	if env := validateOptionalNamespaceLabel(a.Namespace); env != nil {
+		return nil, env
+	}
+	if env := validateOptionalClusterName(a.Cluster); env != nil {
 		return nil, env
 	}
 	return a, nil
@@ -404,6 +408,10 @@ func (g *clusterOverviewGatherer) gatherEvents() error {
 // Execute runs the tool and returns an envelope.
 func (t ClusterOverviewTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(ClusterOverviewArgs)
+	deps, clusterEnv := deps.ForCluster(a.Cluster)
+	if clusterEnv != nil {
+		return *clusterEnv, nil
+	}
 	var overview ClusterOverview
 	overview.Namespace = a.Namespace
 

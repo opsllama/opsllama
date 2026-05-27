@@ -204,6 +204,46 @@ func TestLoad_InvalidContextTokens(t *testing.T) {
 	assert.Contains(t, err.Error(), "max-context-tokens")
 }
 
+func TestLoad_MultiCluster_CommaList(t *testing.T) {
+	v := newViper()
+	v.Set("cluster", "prod-us-east-1,prod-eu-west-1")
+	cfg, err := config.Load(v)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"prod-us-east-1", "prod-eu-west-1"}, cfg.Clusters)
+}
+
+func TestLoad_MultiCluster_Whitespace(t *testing.T) {
+	v := newViper()
+	v.Set("cluster", " prod-us-east-1 , prod-eu-west-1 ")
+	cfg, err := config.Load(v)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"prod-us-east-1", "prod-eu-west-1"}, cfg.Clusters)
+}
+
+func TestLoad_MultiCluster_Dedup(t *testing.T) {
+	v := newViper()
+	v.Set("cluster", "prod,staging,prod")
+	cfg, err := config.Load(v)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"prod", "staging"}, cfg.Clusters)
+}
+
+func TestLoad_MultiCluster_Empty(t *testing.T) {
+	v := newViper()
+	v.Set("cluster", "")
+	cfg, err := config.Load(v)
+	require.NoError(t, err)
+	assert.Empty(t, cfg.Clusters)
+}
+
+func TestLoad_MultiCluster_Single(t *testing.T) {
+	v := newViper()
+	v.Set("cluster", "my-cluster")
+	cfg, err := config.Load(v)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"my-cluster"}, cfg.Clusters)
+}
+
 func TestLoad_PrometheusURLValidation(t *testing.T) {
 	// 1. Missing URL when enable-prometheus is true
 	v := newViper()

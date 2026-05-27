@@ -64,6 +64,11 @@ func metricsAvailable(ctx context.Context, deps tools.Deps) (bool, error) {
 	return v, nil
 }
 
+// TopNodesArgs holds the arguments for the k8s_top_nodes tool.
+type TopNodesArgs struct {
+	Cluster string `json:"cluster,omitempty"`
+}
+
 // TopNodesTool implements tools.Tool for k8s_top_nodes.
 type TopNodesTool struct{}
 
@@ -77,14 +82,31 @@ func (TopNodesTool) Description() string {
 
 // Schema returns the JSON Schema for the tool's arguments.
 func (TopNodesTool) Schema() json.RawMessage {
-	return json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{},"required":[]}`)
+	return json.RawMessage(schemaTopNodes)
 }
 
 // Validate parses and validates raw JSON arguments.
-func (TopNodesTool) Validate(_ json.RawMessage) (any, *tools.Envelope) { return struct{}{}, nil }
+func (TopNodesTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
+	if len(raw) == 0 {
+		raw = json.RawMessage("{}")
+	}
+	a, env := unmarshalArgs[TopNodesArgs](raw)
+	if env != nil {
+		return nil, env
+	}
+	if env := validateOptionalClusterName(a.Cluster); env != nil {
+		return nil, env
+	}
+	return a, nil
+}
 
 // Execute runs the tool and returns an envelope.
-func (TopNodesTool) Execute(ctx context.Context, _ any, deps tools.Deps) (tools.Envelope, error) {
+func (TopNodesTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
+	a := args.(TopNodesArgs)
+	deps, env := deps.ForCluster(a.Cluster)
+	if env != nil {
+		return *env, nil
+	}
 	avail, err := metricsAvailable(ctx, deps)
 	if err != nil {
 		return tools.Envelope{}, err
@@ -118,6 +140,7 @@ func (TopNodesTool) Execute(ctx context.Context, _ any, deps tools.Deps) (tools.
 type TopPodsArgs struct {
 	Namespace string `json:"namespace"`
 	Limit     int    `json:"limit,omitempty"`
+	Cluster   string `json:"cluster,omitempty"`
 }
 
 // TopPodsTool implements tools.Tool for k8s_top_pods.
@@ -145,12 +168,19 @@ func (TopPodsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	if env := validateOptionalNamespaceAndLimit(a.Namespace, &a.Limit, 50, 500); env != nil {
 		return nil, env
 	}
+	if env := validateOptionalClusterName(a.Cluster); env != nil {
+		return nil, env
+	}
 	return a, nil
 }
 
 // Execute runs the tool and returns an envelope.
 func (TopPodsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(TopPodsArgs)
+	deps, env := deps.ForCluster(a.Cluster)
+	if env != nil {
+		return *env, nil
+	}
 
 	// The pod metrics API is namespaced; an empty namespace produces an
 	// invalid request path. Default to the run-level namespace if set.

@@ -21,6 +21,9 @@ import (
 	"testing"
 	"time"
 
+	k8sfake "k8s.io/client-go/kubernetes/fake"
+
+	"github.com/devops-thiago/opsllama/internal/clients"
 	"github.com/devops-thiago/opsllama/internal/tools"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -223,6 +226,118 @@ func (s stubtool) Execute(_ context.Context, _ any, _ tools.Deps) (tools.Envelop
 
 // compile-time interface check
 var _ tools.Tool = stubtool{}
+
+// ── ForCluster ────────────────────────────────────────────────────────────────
+
+// makeAllClusters returns a two-entry AllClusters map backed by distinct fake
+// k8s clients so tests can tell them apart.
+func makeAllClusters() (map[string]*clients.KubeClients, *clients.KubeClients, *clients.KubeClients) {
+	primary := &clients.KubeClients{Kube: k8sfake.NewSimpleClientset()}
+	secondary := &clients.KubeClients{Kube: k8sfake.NewSimpleClientset()}
+	all := map[string]*clients.KubeClients{
+		"prod":    primary,
+		"staging": secondary,
+	}
+	return all, primary, secondary
+}
+
+func TestForCluster_Noop_EmptyName(t *testing.T) {
+	all, primary, _ := makeAllClusters()
+	deps := tools.Deps{
+		Kube:        primary.Kube,
+		AllClusters: all,
+		Target:      tools.Target{Cluster: "prod", Clusters: []string{"prod", "staging"}},
+	}
+	got, env := deps.ForCluster("")
+	assert.Nil(t, env)
+	assert.Equal(t, deps.Kube, got.Kube, "empty name should return original deps unchanged")
+}
+
+func TestForCluster_Noop_NilAllClusters(t *testing.T) {
+	kube := k8sfake.NewSimpleClientset()
+	deps := tools.Deps{
+		Kube:        kube,
+		AllClusters: nil,
+		Target:      tools.Target{Cluster: "prod"},
+	}
+	got, env := deps.ForCluster("staging")
+	assert.Nil(t, env)
+	assert.Equal(t, kube, got.Kube, "nil AllClusters should be a no-op")
+}
+
+func TestForCluster_Noop_AlreadyPrimary(t *testing.T) {
+	all, primary, _ := makeAllClusters()
+	deps := tools.Deps{
+		Kube:        primary.Kube,
+		AllClusters: all,
+		Target:      tools.Target{Cluster: "prod", Clusters: []string{"prod", "staging"}},
+	}
+	got, env := deps.ForCluster("prod")
+	assert.Nil(t, env)
+	assert.Equal(t, primary.Kube, got.Kube, "targeting current cluster should be a no-op")
+}
+
+func TestForCluster_Unknown(t *testing.T) {
+	all, primary, _ := makeAllClusters()
+	deps := tools.Deps{
+		Kube:        primary.Kube,
+		AllClusters: all,
+		Target:      tools.Target{Cluster: "prod", Clusters: []string{"prod", "staging"}},
+	}
+	_, env := deps.ForCluster("nonexistent")
+	require.NotNil(t, env)
+	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	assert.Contains(t, env.Summary, "nonexistent")
+}
+
+func TestForCluster_Swaps(t *testing.T) {
+	all, primary, secondary := makeAllClusters()
+	deps := tools.Deps{
+		Kube:        primary.Kube,
+		AllClusters: all,
+		Target:      tools.Target{Cluster: "prod", Clusters: []string{"prod", "staging"}},
+	}
+	got, env := deps.ForCluster("staging")
+	require.Nil(t, env)
+	assert.Equal(t, secondary.Kube, got.Kube, "swapped Kube should match staging client")
+	assert.Equal(t, "staging", got.Target.Cluster, "Target.Cluster should be updated")
+	// Original deps must be unmodified.
+	assert.Equal(t, primary.Kube, deps.Kube, "original Kube must not change")
+	assert.Equal(t, "prod", deps.Target.Cluster, "original Target.Cluster must not change")
+}
+
+func TestForCluster_Unknown_EmptyClusters(t *testing.T) {
+	// AllClusters populated, cluster not found, Target.Clusters is nil →
+	// known fallback should be "(none)" rather than a comma-joined list.
+	kube := k8sfake.NewSimpleClientset()
+	all := map[string]*clients.KubeClients{
+		"prod": {Kube: kube},
+	}
+	deps := tools.Deps{
+		Kube:        kube,
+		AllClusters: all,
+		Target:      tools.Target{Cluster: "prod", Clusters: nil},
+	}
+	_, env := deps.ForCluster("nonexistent")
+	require.NotNil(t, env)
+	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	assert.Contains(t, env.Summary, "(none)")
+}
+
+func TestForCluster_SeparatesState(t *testing.T) {
+	all, primary, _ := makeAllClusters()
+	shared := &tools.ToolState{}
+	deps := tools.Deps{
+		Kube:        primary.Kube,
+		AllClusters: all,
+		Target:      tools.Target{Cluster: "prod", Clusters: []string{"prod", "staging"}},
+		State:       shared,
+	}
+	got, env := deps.ForCluster("staging")
+	require.Nil(t, env)
+	assert.NotNil(t, got.State, "ForCluster must allocate a fresh ToolState")
+	assert.NotSame(t, shared, got.State, "ForCluster must not share State with the original")
+}
 
 func TestDeps_ParseAuditParams(t *testing.T) {
 	ctx := context.Background()

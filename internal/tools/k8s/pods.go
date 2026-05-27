@@ -32,6 +32,7 @@ import (
 type ListUnhealthyPodsArgs struct {
 	Namespace string `json:"namespace"`
 	Limit     int    `json:"limit,omitempty"`
+	Cluster   string `json:"cluster,omitempty"`
 }
 
 // podPageSize is the Kubernetes API list chunk size used for server-side
@@ -64,12 +65,19 @@ func (ListUnhealthyPodsTool) Validate(raw json.RawMessage) (any, *tools.Envelope
 	if env := validateOptionalNamespaceAndLimit(a.Namespace, &a.Limit, 50, 500); env != nil {
 		return nil, env
 	}
+	if env := validateOptionalClusterName(a.Cluster); env != nil {
+		return nil, env
+	}
 	return a, nil
 }
 
 // Execute runs the tool and returns an envelope.
 func (t ListUnhealthyPodsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(ListUnhealthyPodsArgs)
+	deps, env := deps.ForCluster(a.Cluster)
+	if env != nil {
+		return *env, nil
+	}
 	unhealthy, err := collectUnhealthyPods(ctx, deps.Kube, a.Namespace, a.Limit)
 	if err != nil {
 		return tools.TryMapKubeError(err)
@@ -113,6 +121,7 @@ type ListRestartedPodsArgs struct {
 	MinRestarts  int    `json:"min_restarts,omitempty"`
 	SinceMinutes int    `json:"since_minutes,omitempty"`
 	Limit        int    `json:"limit,omitempty"`
+	Cluster      string `json:"cluster,omitempty"`
 }
 
 // ListRestartedPodsTool implements tools.Tool for k8s_list_restarted_pods.
@@ -140,6 +149,9 @@ func (ListRestartedPodsTool) Validate(raw json.RawMessage) (any, *tools.Envelope
 	if env := validateOptionalNamespaceAndLimit(a.Namespace, &a.Limit, 50, 500); env != nil {
 		return nil, env
 	}
+	if env := validateOptionalClusterName(a.Cluster); env != nil {
+		return nil, env
+	}
 	if a.MinRestarts <= 0 {
 		a.MinRestarts = 1
 	}
@@ -152,6 +164,10 @@ func (ListRestartedPodsTool) Validate(raw json.RawMessage) (any, *tools.Envelope
 // Execute runs the tool and returns an envelope.
 func (t ListRestartedPodsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(ListRestartedPodsArgs)
+	deps, env := deps.ForCluster(a.Cluster)
+	if env != nil {
+		return *env, nil
+	}
 	opts := metav1.ListOptions{Limit: podPageSize}
 	cutoff := restartCutoff(deps.Clock, a.SinceMinutes)
 	var results []restartedContainer
@@ -247,6 +263,7 @@ func lastTerminationFields(cs corev1.ContainerStatus) (reason, message string, e
 type GetPodArgs struct {
 	Namespace string `json:"namespace"`
 	Name      string `json:"name"`
+	Cluster   string `json:"cluster,omitempty"`
 }
 
 // GetPodTool implements tools.Tool for k8s_get_pod.
@@ -274,12 +291,19 @@ func (GetPodTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	if env := validateRequiredNamespaceAndName(a.Namespace, a.Name); env != nil {
 		return nil, env
 	}
+	if env := validateOptionalClusterName(a.Cluster); env != nil {
+		return nil, env
+	}
 	return a, nil
 }
 
 // Execute runs the tool and returns an envelope.
 func (GetPodTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(GetPodArgs)
+	deps, env := deps.ForCluster(a.Cluster)
+	if env != nil {
+		return *env, nil
+	}
 	pod, err := deps.Kube.CoreV1().Pods(a.Namespace).Get(ctx, a.Name, metav1.GetOptions{})
 	if err != nil {
 		return tools.TryMapKubeError(err)
@@ -300,6 +324,7 @@ type GetPodLogsArgs struct {
 	TailLines    int64  `json:"tail_lines,omitempty"`
 	SinceSeconds int64  `json:"since_seconds,omitempty"`
 	Previous     bool   `json:"previous,omitempty"`
+	Cluster      string `json:"cluster,omitempty"`
 }
 
 // GetPodLogsTool implements tools.Tool for k8s_get_pod_logs.
@@ -327,6 +352,9 @@ func (GetPodLogsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	if env := validateRequiredNamespacePodOptionalContainer(a.Namespace, a.Pod, a.Container); env != nil {
 		return nil, env
 	}
+	if env := validateOptionalClusterName(a.Cluster); env != nil {
+		return nil, env
+	}
 	if a.TailLines <= 0 && a.SinceSeconds <= 0 {
 		a.TailLines = 100 // default to last 100 lines to stay bounded
 	}
@@ -339,6 +367,10 @@ func (GetPodLogsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 // Execute runs the tool and returns an envelope.
 func (GetPodLogsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(GetPodLogsArgs)
+	deps, env := deps.ForCluster(a.Cluster)
+	if env != nil {
+		return *env, nil
+	}
 	opts := &corev1.PodLogOptions{
 		Container: a.Container,
 		Previous:  a.Previous,
