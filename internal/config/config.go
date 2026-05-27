@@ -16,6 +16,7 @@ package config
 
 import (
 	"fmt"
+	"math"
 	"net/url"
 	"strings"
 	"time"
@@ -217,17 +218,17 @@ func (c *Config) validateInference(errs *[]string) {
 	if c.NumCtx != 0 && c.NumCtx < 1024 {
 		*errs = append(*errs, "num-ctx must be >= 1024 or 0 (server default)")
 	}
-	if c.Temperature < 0 || c.Temperature > 2 {
-		*errs = append(*errs, "temperature must be in [0.0, 2.0]")
+	if math.IsNaN(c.Temperature) || math.IsInf(c.Temperature, 0) || c.Temperature < 0 || c.Temperature > 2 {
+		*errs = append(*errs, "temperature must be a finite number in [0.0, 2.0]")
 	}
 	if c.TopK < 0 {
 		*errs = append(*errs, "top-k must be >= 0")
 	}
-	if c.TopP < 0 || c.TopP > 1 {
-		*errs = append(*errs, "top-p must be in [0.0, 1.0]")
+	if math.IsNaN(c.TopP) || math.IsInf(c.TopP, 0) || c.TopP < 0 || c.TopP > 1 {
+		*errs = append(*errs, "top-p must be a finite number in [0.0, 1.0]")
 	}
-	if c.RepeatPenalty < 0 {
-		*errs = append(*errs, "repeat-penalty must be >= 0.0 (0 = server default)")
+	if math.IsNaN(c.RepeatPenalty) || math.IsInf(c.RepeatPenalty, 0) || c.RepeatPenalty < 0 {
+		*errs = append(*errs, "repeat-penalty must be a finite number >= 0.0 (0 = server default)")
 	}
 	if c.Seed < 0 {
 		*errs = append(*errs, "seed must be >= 0")

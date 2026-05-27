@@ -41,13 +41,16 @@ type Options struct {
 
 	// NumCtx is the context window size in tokens. 0 means use the server default.
 	NumCtx int
-	// Temperature, TopK, TopP, RepeatPenalty use pointer types so that nil means
+	// Temperature, TopK, and TopP use pointer types so that nil means
 	// "do not override the server default" while a pointer to 0 means
 	// "explicitly set to zero" (e.g. Temperature=0 for greedy decoding, TopK=0 to
 	// disable top-k sampling).
-	Temperature   *float64
-	TopK          *int
-	TopP          *float64
+	Temperature *float64
+	TopK        *int
+	TopP        *float64
+	// RepeatPenalty uses the same pointer type; nil means "do not override the
+	// server default".  The CLI maps repeat-penalty=0 to nil via nonZeroFloat64Ptr
+	// so zero is never sent to the Ollama API.
 	RepeatPenalty *float64
 	// Seed is the random seed. 0 means use a random seed (server default).
 	Seed int

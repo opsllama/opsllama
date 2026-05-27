@@ -15,6 +15,7 @@
 package config_test
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -393,6 +394,38 @@ func TestLoad_InvalidSeed(t *testing.T) {
 	_, err := config.Load(v)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "seed")
+}
+
+func TestLoad_NaNTemperatureRejected(t *testing.T) {
+	v := newViper()
+	v.Set("temperature", math.NaN())
+	_, err := config.Load(v)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "temperature")
+}
+
+func TestLoad_InfTemperatureRejected(t *testing.T) {
+	v := newViper()
+	v.Set("temperature", math.Inf(1))
+	_, err := config.Load(v)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "temperature")
+}
+
+func TestLoad_NaNTopPRejected(t *testing.T) {
+	v := newViper()
+	v.Set("top-p", math.NaN())
+	_, err := config.Load(v)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "top-p")
+}
+
+func TestLoad_InfRepeatPenaltyRejected(t *testing.T) {
+	v := newViper()
+	v.Set("repeat-penalty", math.Inf(1))
+	_, err := config.Load(v)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "repeat-penalty")
 }
 
 func TestSetDefaults_RegistersInferenceFields(t *testing.T) {
