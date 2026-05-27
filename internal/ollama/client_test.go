@@ -17,6 +17,9 @@ package ollama_test
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"sync"
 	"testing"
 
 	ollamaapi "github.com/ollama/ollama/api"
@@ -209,6 +212,143 @@ func TestChat_StripThinking_NoThinking(t *testing.T) {
 	result, err := client.Chat(context.Background(), []ollamaapi.Message{{Role: "user", Content: "x"}}, reg, false)
 	require.NoError(t, err)
 	assert.Equal(t, "plain answer", result.Message.Content)
+}
+
+// ─── Inference options ────────────────────────────────────────────────────────
+
+// newCapturingChatServer creates a minimal fake Ollama server that captures each
+// /api/chat request body. It returns the server URL and a getter function that
+// retrieves the last captured body. The getter is safe to call from the test
+// goroutine after Chat() returns; internal synchronization prevents data races.
+func newCapturingChatServer(t *testing.T) (string, func() []byte) {
+	t.Helper()
+	var mu sync.Mutex
+	var captured []byte
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/version", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{"version": "0.0.0-test"})
+	})
+	mux.HandleFunc("/api/tags", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"models": []any{}})
+	})
+	mux.HandleFunc("/api/show", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"capabilities": []string{"tools"}})
+	})
+	mux.HandleFunc("/api/chat", func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("newCapturingChatServer: decode request body: %v", err)
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		b, err := json.Marshal(body)
+		if err != nil {
+			t.Errorf("newCapturingChatServer: marshal captured body: %v", err)
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		mu.Lock()
+		captured = b
+		mu.Unlock()
+
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		chunk := map[string]any{"model": "test-model", "message": map[string]any{"role": "assistant", "content": "ok"}}
+		b, _ = json.Marshal(chunk)
+		_, _ = w.Write(b)
+		_, _ = w.Write([]byte("\n"))
+		done := map[string]any{"model": "test-model", "done": true, "prompt_eval_count": 1, "eval_count": 1}
+		b, _ = json.Marshal(done)
+		_, _ = w.Write(b)
+		_, _ = w.Write([]byte("\n"))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv.URL, func() []byte {
+		mu.Lock()
+		defer mu.Unlock()
+		return captured
+	}
+}
+
+func float64Ptr(v float64) *float64 { return &v }
+func intPtr(v int) *int             { return &v }
+
+func TestChat_InferenceOptionsSetInRequest(t *testing.T) {
+	srvURL, getBody := newCapturingChatServer(t)
+	t.Setenv("OLLAMA_HOST", srvURL)
+
+	client, err := ollama.New("test-model", ollama.Options{
+		NumCtx:        8192,
+		Temperature:   float64Ptr(0.2),
+		TopK:          intPtr(20),
+		TopP:          float64Ptr(0.8),
+		RepeatPenalty: float64Ptr(1.3),
+		Seed:          42,
+	})
+	require.NoError(t, err)
+
+	_, err = client.Chat(context.Background(), []ollamaapi.Message{{Role: "user", Content: "test"}}, tools.NewRegistry(), true)
+	require.NoError(t, err)
+
+	var body map[string]any
+	require.NoError(t, json.Unmarshal(getBody(), &body))
+	opts, ok := body["options"].(map[string]any)
+	require.True(t, ok, "expected options in request body")
+	assert.Equal(t, float64(8192), opts["num_ctx"])
+	assert.Equal(t, 0.2, opts["temperature"])
+	assert.Equal(t, float64(20), opts["top_k"])
+	assert.Equal(t, 0.8, opts["top_p"])
+	assert.Equal(t, 1.3, opts["repeat_penalty"])
+	assert.Equal(t, float64(42), opts["seed"])
+}
+
+func TestChat_ZeroTemperatureIsIncluded(t *testing.T) {
+	// temperature=0 (greedy decoding) must reach the server even though it is the
+	// zero-value of float64.  Using a nil pointer means "server default"; a
+	// pointer-to-zero means "explicitly greedy".
+	srvURL, getBody := newCapturingChatServer(t)
+	t.Setenv("OLLAMA_HOST", srvURL)
+
+	client, err := ollama.New("test-model", ollama.Options{Temperature: float64Ptr(0)})
+	require.NoError(t, err)
+
+	_, err = client.Chat(context.Background(), []ollamaapi.Message{{Role: "user", Content: "x"}}, tools.NewRegistry(), true)
+	require.NoError(t, err)
+
+	var body map[string]any
+	require.NoError(t, json.Unmarshal(getBody(), &body))
+	opts, ok := body["options"].(map[string]any)
+	require.True(t, ok, "expected options in request body")
+	assert.Equal(t, float64(0), opts["temperature"], "temperature=0 must be sent for greedy decoding")
+}
+
+func TestChat_NilInferenceOptionsOmitted(t *testing.T) {
+	// Options{} has nil pointers for Temperature/TopK/TopP/RepeatPenalty — those
+	// keys must be absent from the request so the Ollama server uses its own
+	// defaults.  NumCtx=0 and Seed=0 are also omitted by convention.
+	srvURL, getBody := newCapturingChatServer(t)
+	t.Setenv("OLLAMA_HOST", srvURL)
+
+	client, err := ollama.New("test-model", ollama.Options{})
+	require.NoError(t, err)
+
+	_, err = client.Chat(context.Background(), []ollamaapi.Message{{Role: "user", Content: "test"}}, tools.NewRegistry(), true)
+	require.NoError(t, err)
+
+	var body map[string]any
+	require.NoError(t, json.Unmarshal(getBody(), &body))
+	opts, _ := body["options"].(map[string]any)
+	assert.NotContains(t, opts, "num_ctx")
+	assert.NotContains(t, opts, "temperature")
+	assert.NotContains(t, opts, "top_k")
+	assert.NotContains(t, opts, "top_p")
+	assert.NotContains(t, opts, "repeat_penalty")
+	assert.NotContains(t, opts, "seed")
+	assert.NotContains(t, opts, "think")
 }
 
 // ─── buildTools (exercised via Chat which calls buildTools) ───────────────────
