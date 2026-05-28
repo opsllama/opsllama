@@ -525,6 +525,11 @@ func (s *runState) resolvePending(
 	deps tools.Deps,
 	budget *guard.Budget,
 ) (tools.Envelope, *FinalReport, error) {
+	// If the poll tool is not registered (async disabled at runtime), return the
+	// pending envelope unchanged rather than surfacing a spurious InvalidArgs error.
+	if _, ok := reg.Lookup("k8s_poll_operation"); !ok {
+		return env, nil, nil
+	}
 	for env.Outcome == tools.OutcomePending && env.NextPollAfter != nil && env.OperationID != nil {
 		nextPoll, parseErr := time.Parse(time.RFC3339, *env.NextPollAfter)
 		if parseErr != nil {
