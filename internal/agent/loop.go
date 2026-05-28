@@ -514,6 +514,27 @@ func applyRepeatedCallBreaker(
 	}
 }
 
+// sleepUntil blocks until t is reached or ctx is cancelled. It uses the safe
+// time.Timer stop-and-drain pattern to avoid goroutine leaks.
+func sleepUntil(ctx context.Context, t time.Time) error {
+	w := time.Until(t)
+	if w <= 0 {
+		return nil
+	}
+	timer := time.NewTimer(w)
+	select {
+	case <-ctx.Done():
+		// Stop the timer and drain its channel if it already fired,
+		// following the safe stop pattern for time.Timer.
+		if !timer.Stop() {
+			<-timer.C
+		}
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
 // resolvePending attempts to poll k8s_poll_operation until env is no longer
 // OutcomePending. Resolution is best-effort: the pending envelope is returned
 // unchanged when OperationID or NextPollAfter is absent, or when NextPollAfter
@@ -535,18 +556,8 @@ func (s *runState) resolvePending(
 		if parseErr != nil {
 			break // malformed timestamp; surface pending envelope as-is
 		}
-		if w := time.Until(nextPoll); w > 0 {
-			timer := time.NewTimer(w)
-			select {
-			case <-ctx.Done():
-				// Stop the timer and drain its channel if it already fired,
-				// following the safe stop pattern for time.Timer.
-				if !timer.Stop() {
-					<-timer.C
-				}
-				return tools.Envelope{}, nil, ctx.Err()
-			case <-timer.C:
-			}
+		if err := sleepUntil(ctx, nextPoll); err != nil {
+			return tools.Envelope{}, nil, err
 		}
 		if err := budget.CheckToolCall(); err != nil {
 			s.am.addBudgetExhausted(ctx, "tool_calls")
