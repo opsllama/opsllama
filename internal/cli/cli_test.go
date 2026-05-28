@@ -226,6 +226,60 @@ func TestPollCmd_UnreadableFile(t *testing.T) {
 	assert.NotContains(t, err.Error(), "not found")
 }
 
+func TestPollCmd_IDMismatch(t *testing.T) {
+	// A job file whose stored ID does not match the requested UUID must be rejected.
+	tmp := t.TempDir()
+	t.Setenv("HOME", tmp)
+
+	jobsDir := filepath.Join(tmp, ".opsllama", "jobs")
+	require.NoError(t, os.MkdirAll(jobsDir, 0o700))
+
+	requestedID := "eeeeeeee-1111-2222-3333-444444444444"
+	jf := jobs.JobFile{
+		ID:        "ffffffff-1111-2222-3333-444444444444", // different from requested
+		State:     "done",
+		StartedAt: time.Now().Add(-time.Minute),
+		ExpiresAt: time.Now().Add(time.Hour),
+	}
+	data, err := json.Marshal(jf)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(jobsDir, requestedID+".json"), data, 0o600))
+
+	root := cli.NewRootCmd()
+	root.SetOut(new(bytes.Buffer))
+	root.SetArgs([]string{"poll", requestedID})
+	err = root.Execute()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "mismatch")
+}
+
+func TestPollCmd_Expired(t *testing.T) {
+	// A job file whose ExpiresAt is in the past must be reported as expired.
+	tmp := t.TempDir()
+	t.Setenv("HOME", tmp)
+
+	jobsDir := filepath.Join(tmp, ".opsllama", "jobs")
+	require.NoError(t, os.MkdirAll(jobsDir, 0o700))
+
+	id := "11111111-2222-3333-4444-555555555555"
+	jf := jobs.JobFile{
+		ID:        id,
+		State:     "done",
+		StartedAt: time.Now().Add(-2 * time.Hour),
+		ExpiresAt: time.Now().Add(-time.Hour), // already expired
+	}
+	data, err := json.Marshal(jf)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(jobsDir, id+".json"), data, 0o600))
+
+	root := cli.NewRootCmd()
+	root.SetOut(new(bytes.Buffer))
+	root.SetArgs([]string{"poll", id})
+	err = root.Execute()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "expired")
+}
+
 func TestRootCmd_HasRequiredFlags(t *testing.T) {
 	root := cli.NewRootCmd()
 	f := root.Flags()
