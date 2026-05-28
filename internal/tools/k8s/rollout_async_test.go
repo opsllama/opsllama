@@ -45,9 +45,7 @@ func notReadyDeps(t *testing.T) tools.Deps {
 
 func TestWatchRolloutStatus_AsyncPath_ReturnsOperationID(t *testing.T) {
 	deps := notReadyDeps(t)
-	deps.Jobs = &fakeJobStore{ok: false} // just needs to be non-nil for Submit
 
-	// Replace fakeJobStore with one that actually records the submitted fn.
 	submitted := make(chan struct{}, 1)
 	deps.Jobs = &capturingJobStore{onSubmit: func() { submitted <- struct{}{} }}
 
