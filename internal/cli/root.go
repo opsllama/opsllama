@@ -596,6 +596,16 @@ func runPoll(cmd *cobra.Command, id string) error {
 	if err := json.Unmarshal(data, &jf); err != nil {
 		return fmt.Errorf("corrupt job file: %w", err)
 	}
+	// Validate that the stored ID matches what was requested. The normal flow
+	// always matches, but a tampered file could contain a different ID.
+	if jf.ID != id {
+		return fmt.Errorf("job file ID mismatch: file contains %q but %q was requested", jf.ID, id)
+	}
+	// Check TTL expiry. jobs.Store evicts on load/poll, but opsllama poll reads
+	// the file directly, bypassing the in-process eviction logic.
+	if !jf.ExpiresAt.IsZero() && time.Now().After(jf.ExpiresAt) {
+		return fmt.Errorf("operation %s has expired", id)
+	}
 	if jf.State == "running" {
 		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "operation %s is still running (or was interrupted before completing)\n", id)
 		return nil

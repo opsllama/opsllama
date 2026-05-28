@@ -532,7 +532,11 @@ func (s *runState) resolvePending(
 			timer := time.NewTimer(w)
 			select {
 			case <-ctx.Done():
-				timer.Stop()
+				// Stop the timer and drain its channel if it already fired,
+				// following the safe stop pattern for time.Timer.
+				if !timer.Stop() {
+					<-timer.C
+				}
 				return tools.Envelope{}, nil, ctx.Err()
 			case <-timer.C:
 			}
