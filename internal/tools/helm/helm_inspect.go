@@ -461,37 +461,7 @@ func (ReleaseHistoryTool) Execute(ctx context.Context, args any, deps tools.Deps
 
 	var summaries []HistorySummary
 	for _, rel := range activeHist {
-
-		chartName := ""
-		chartVersion := ""
-		appVersion := ""
-		if rel.Chart != nil && rel.Chart.Metadata != nil {
-			chartName = rel.Chart.Metadata.Name
-			chartVersion = rel.Chart.Metadata.Version
-			appVersion = rel.Chart.Metadata.AppVersion
-		}
-
-		lastDeployedStr := ""
-		if rel.Info != nil && !rel.Info.LastDeployed.IsZero() {
-			lastDeployedStr = rel.Info.LastDeployed.Format(time.RFC3339)
-		}
-
-		statusStr := ""
-		descStr := ""
-		if rel.Info != nil {
-			statusStr = string(rel.Info.Status)
-			descStr = rel.Info.Description
-		}
-
-		summaries = append(summaries, HistorySummary{
-			Revision:     rel.Version,
-			Updated:      lastDeployedStr,
-			Status:       statusStr,
-			Chart:        chartName,
-			ChartVersion: chartVersion,
-			AppVersion:   appVersion,
-			Description:  descStr,
-		})
+		summaries = append(summaries, buildHistorySummary(rel))
 	}
 
 	data, truncated := tools.TruncateForModel(summaries, deps.Limits.MaxToolBytes)
@@ -501,6 +471,34 @@ func (ReleaseHistoryTool) Execute(ctx context.Context, args any, deps tools.Deps
 	}
 
 	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
+}
+
+// buildHistorySummary converts a single Helm release into a HistorySummary.
+func buildHistorySummary(rel *helmrelease.Release) HistorySummary {
+	chartName, chartVersion, appVersion := "", "", ""
+	if rel.Chart != nil && rel.Chart.Metadata != nil {
+		chartName = rel.Chart.Metadata.Name
+		chartVersion = rel.Chart.Metadata.Version
+		appVersion = rel.Chart.Metadata.AppVersion
+	}
+	lastDeployedStr := ""
+	if rel.Info != nil && !rel.Info.LastDeployed.IsZero() {
+		lastDeployedStr = rel.Info.LastDeployed.Format(time.RFC3339)
+	}
+	statusStr, descStr := "", ""
+	if rel.Info != nil {
+		statusStr = string(rel.Info.Status)
+		descStr = rel.Info.Description
+	}
+	return HistorySummary{
+		Revision:     rel.Version,
+		Updated:      lastDeployedStr,
+		Status:       statusStr,
+		Chart:        chartName,
+		ChartVersion: chartVersion,
+		AppVersion:   appVersion,
+		Description:  descStr,
+	}
 }
 
 func isSensitiveKey(k string) bool {

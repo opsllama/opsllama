@@ -298,25 +298,18 @@ func TestTelemetryContract_MetricNamesAndLabels(t *testing.T) {
 	}
 
 	// Allowed label keys assertions to prevent cardinality explosion
-	require.NotEmpty(t, toolCallSum.DataPoints, "opsllama.tool_calls metric must have data points")
-	for _, dp := range toolCallSum.DataPoints {
-		keys := make(map[string]bool)
-		for _, attr := range dp.Attributes.ToSlice() {
-			keys[string(attr.Key)] = true
-		}
-		for k := range keys {
-			assert.Contains(t, []string{"tool", "outcome"}, k, "opsllama.tool_calls has illegal label: %s", k)
-		}
-	}
+	assertMetricLabels(t, toolCallSum.DataPoints, []string{"tool", "outcome"}, "opsllama.tool_calls")
+	assertMetricLabels(t, llmCallSum.DataPoints, []string{"model", "outcome"}, "opsllama.llm_calls")
+}
 
-	require.NotEmpty(t, llmCallSum.DataPoints, "opsllama.llm_calls metric must have data points")
-	for _, dp := range llmCallSum.DataPoints {
-		keys := make(map[string]bool)
+// assertMetricLabels checks that every data point in sum only uses keys from
+// allowedKeys, preventing accidental high-cardinality label additions.
+func assertMetricLabels(t *testing.T, dps []metricdata.DataPoint[int64], allowedKeys []string, metricName string) {
+	t.Helper()
+	require.NotEmpty(t, dps, "%s metric must have data points", metricName)
+	for _, dp := range dps {
 		for _, attr := range dp.Attributes.ToSlice() {
-			keys[string(attr.Key)] = true
-		}
-		for k := range keys {
-			assert.Contains(t, []string{"model", "outcome"}, k, "opsllama.llm_calls has illegal label: %s", k)
+			assert.Contains(t, allowedKeys, string(attr.Key), "%s has illegal label: %s", metricName, attr.Key)
 		}
 	}
 }

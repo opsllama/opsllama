@@ -123,7 +123,6 @@ type EventsOverview struct {
 }
 
 type clusterOverviewGatherer struct {
-	ctx      context.Context
 	deps     tools.Deps
 	limit    int
 	pageSize int64
@@ -159,7 +158,7 @@ func (g *clusterOverviewGatherer) handleNode(n *corev1.Node) {
 	}
 }
 
-func (g *clusterOverviewGatherer) gatherNodes() error {
+func (g *clusterOverviewGatherer) gatherNodes(ctx context.Context) error {
 	var nodesLimitReached bool
 	err := paginateListWithPageSize(
 		g.pageSize,
@@ -167,7 +166,7 @@ func (g *clusterOverviewGatherer) gatherNodes() error {
 			if nodesLimitReached {
 				return nil, errLimitReached
 			}
-			return g.deps.Kube.CoreV1().Nodes().List(g.ctx, opts)
+			return g.deps.Kube.CoreV1().Nodes().List(ctx, opts)
 		},
 		func(l *corev1.NodeList) string { return l.Continue },
 		func(l *corev1.NodeList) {
@@ -203,7 +202,7 @@ func (g *clusterOverviewGatherer) handleDeployment(d *appsv1.Deployment) {
 	}
 }
 
-func (g *clusterOverviewGatherer) gatherDeployments() error {
+func (g *clusterOverviewGatherer) gatherDeployments(ctx context.Context) error {
 	var deplLimitReached bool
 	err := paginateListWithPageSize(
 		g.pageSize,
@@ -211,7 +210,7 @@ func (g *clusterOverviewGatherer) gatherDeployments() error {
 			if deplLimitReached {
 				return nil, errLimitReached
 			}
-			return g.deps.Kube.AppsV1().Deployments(g.ns).List(g.ctx, opts)
+			return g.deps.Kube.AppsV1().Deployments(g.ns).List(ctx, opts)
 		},
 		func(l *appsv1.DeploymentList) string { return l.Continue },
 		func(l *appsv1.DeploymentList) {
@@ -247,7 +246,7 @@ func (g *clusterOverviewGatherer) handleStatefulSet(s *appsv1.StatefulSet) {
 	}
 }
 
-func (g *clusterOverviewGatherer) gatherStatefulSets() error {
+func (g *clusterOverviewGatherer) gatherStatefulSets(ctx context.Context) error {
 	var stsLimitReached bool
 	err := paginateListWithPageSize(
 		g.pageSize,
@@ -255,7 +254,7 @@ func (g *clusterOverviewGatherer) gatherStatefulSets() error {
 			if stsLimitReached {
 				return nil, errLimitReached
 			}
-			return g.deps.Kube.AppsV1().StatefulSets(g.ns).List(g.ctx, opts)
+			return g.deps.Kube.AppsV1().StatefulSets(g.ns).List(ctx, opts)
 		},
 		func(l *appsv1.StatefulSetList) string { return l.Continue },
 		func(l *appsv1.StatefulSetList) {
@@ -291,7 +290,7 @@ func (g *clusterOverviewGatherer) handleDaemonSet(d *appsv1.DaemonSet) {
 	}
 }
 
-func (g *clusterOverviewGatherer) gatherDaemonSets() error {
+func (g *clusterOverviewGatherer) gatherDaemonSets(ctx context.Context) error {
 	var dsLimitReached bool
 	err := paginateListWithPageSize(
 		g.pageSize,
@@ -299,7 +298,7 @@ func (g *clusterOverviewGatherer) gatherDaemonSets() error {
 			if dsLimitReached {
 				return nil, errLimitReached
 			}
-			return g.deps.Kube.AppsV1().DaemonSets(g.ns).List(g.ctx, opts)
+			return g.deps.Kube.AppsV1().DaemonSets(g.ns).List(ctx, opts)
 		},
 		func(l *appsv1.DaemonSetList) string { return l.Continue },
 		func(l *appsv1.DaemonSetList) {
@@ -342,7 +341,7 @@ func (g *clusterOverviewGatherer) handlePod(p *corev1.Pod) {
 	}
 }
 
-func (g *clusterOverviewGatherer) gatherPods() error {
+func (g *clusterOverviewGatherer) gatherPods(ctx context.Context) error {
 	var podsLimitReached bool
 	err := paginateListWithPageSize(
 		g.pageSize,
@@ -350,7 +349,7 @@ func (g *clusterOverviewGatherer) gatherPods() error {
 			if podsLimitReached {
 				return nil, errLimitReached
 			}
-			return g.deps.Kube.CoreV1().Pods(g.ns).List(g.ctx, opts)
+			return g.deps.Kube.CoreV1().Pods(g.ns).List(ctx, opts)
 		},
 		func(l *corev1.PodList) string { return l.Continue },
 		func(l *corev1.PodList) {
@@ -370,7 +369,7 @@ func (g *clusterOverviewGatherer) gatherPods() error {
 	return nil
 }
 
-func (g *clusterOverviewGatherer) gatherEvents() error {
+func (g *clusterOverviewGatherer) gatherEvents(ctx context.Context) error {
 	var eventsLimitReached bool
 	err := paginateListWithPageSize(
 		g.pageSize,
@@ -379,7 +378,7 @@ func (g *clusterOverviewGatherer) gatherEvents() error {
 				return nil, errLimitReached
 			}
 			opts.FieldSelector = "type=Warning"
-			return g.deps.Kube.CoreV1().Events(g.ns).List(g.ctx, opts)
+			return g.deps.Kube.CoreV1().Events(g.ns).List(ctx, opts)
 		},
 		func(l *corev1.EventList) string { return l.Continue },
 		func(l *corev1.EventList) {
@@ -422,7 +421,6 @@ func (t ClusterOverviewTool) Execute(ctx context.Context, args any, deps tools.D
 	}
 
 	g := &clusterOverviewGatherer{
-		ctx:      ctx,
 		deps:     deps,
 		limit:    limit,
 		pageSize: pageSize,
@@ -430,22 +428,22 @@ func (t ClusterOverviewTool) Execute(ctx context.Context, args any, deps tools.D
 		overview: &overview,
 	}
 
-	if err := g.gatherNodes(); err != nil {
+	if err := g.gatherNodes(ctx); err != nil {
 		return tools.TryMapKubeError(err)
 	}
-	if err := g.gatherDeployments(); err != nil {
+	if err := g.gatherDeployments(ctx); err != nil {
 		return tools.TryMapKubeError(err)
 	}
-	if err := g.gatherStatefulSets(); err != nil {
+	if err := g.gatherStatefulSets(ctx); err != nil {
 		return tools.TryMapKubeError(err)
 	}
-	if err := g.gatherDaemonSets(); err != nil {
+	if err := g.gatherDaemonSets(ctx); err != nil {
 		return tools.TryMapKubeError(err)
 	}
-	if err := g.gatherPods(); err != nil {
+	if err := g.gatherPods(ctx); err != nil {
 		return tools.TryMapKubeError(err)
 	}
-	if err := g.gatherEvents(); err != nil {
+	if err := g.gatherEvents(ctx); err != nil {
 		return tools.TryMapKubeError(err)
 	}
 

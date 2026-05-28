@@ -439,8 +439,9 @@ func (s *runState) runOneToolCall(
 		return tools.Envelope{}, nil, execErr
 	}
 
-	// Auto-poll: transparently resolve async pending results so the model
-	// always sees the final outcome, never OutcomePending.
+	// Auto-poll: resolve async pending results when both OperationID and a
+	// valid NextPollAfter are present. On malformed timestamps or missing
+	// fields the pending envelope is returned unchanged (best-effort).
 	var pollReport *FinalReport
 	env, pollReport, execErr = s.resolvePending(ctx, env, reg, deps, budget)
 	if execErr != nil {
@@ -513,9 +514,10 @@ func applyRepeatedCallBreaker(
 	}
 }
 
-// resolvePending transparently polls k8s_poll_operation until env is no longer
-// OutcomePending, so the model always receives the final resolved result.
-// It is a no-op when env.Outcome is not OutcomePending.
+// resolvePending attempts to poll k8s_poll_operation until env is no longer
+// OutcomePending. Resolution is best-effort: the pending envelope is returned
+// unchanged when OperationID or NextPollAfter is absent, or when NextPollAfter
+// cannot be parsed. It is a no-op when env.Outcome is not OutcomePending.
 func (s *runState) resolvePending(
 	ctx context.Context,
 	env tools.Envelope,

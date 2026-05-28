@@ -118,19 +118,7 @@ func (Tool) Execute(ctx context.Context, _ any, deps tools.Deps) (tools.Envelope
 	if len(deps.Target.Clusters) > 1 {
 		result.Clusters = make([]ClusterInfo, 0, len(deps.Target.Clusters))
 		for _, name := range deps.Target.Clusters {
-			info := ClusterInfo{Name: name}
-			clusterDeps, clusterEnv := deps.ForCluster(name)
-			if clusterEnv != nil {
-				info.Error = clusterEnv.Summary
-			} else if clusterDeps.Kube != nil {
-				ver, err := clusterDeps.Kube.Discovery().ServerVersion()
-				if err != nil {
-					info.Error = err.Error()
-				} else if ver != nil {
-					info.APIServerVersion = ver.GitVersion
-				}
-			}
-			result.Clusters = append(result.Clusters, info)
+			result.Clusters = append(result.Clusters, probeClusterInfo(name, deps))
 		}
 	}
 
@@ -161,4 +149,24 @@ func coalesceNS(ns string) string {
 		return "(all)"
 	}
 	return ns
+}
+
+// probeClusterInfo fetches the API-server version for a single named cluster.
+func probeClusterInfo(name string, deps tools.Deps) ClusterInfo {
+	info := ClusterInfo{Name: name}
+	clusterDeps, clusterEnv := deps.ForCluster(name)
+	if clusterEnv != nil {
+		info.Error = clusterEnv.Summary
+		return info
+	}
+	if clusterDeps.Kube == nil {
+		return info
+	}
+	ver, err := clusterDeps.Kube.Discovery().ServerVersion()
+	if err != nil {
+		info.Error = err.Error()
+	} else if ver != nil {
+		info.APIServerVersion = ver.GitVersion
+	}
+	return info
 }
