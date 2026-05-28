@@ -24,6 +24,7 @@ import (
 	"github.com/spf13/viper"
 
 	"github.com/devops-thiago/opsllama/internal/guard"
+	"github.com/devops-thiago/opsllama/internal/telemetry"
 )
 
 // DefaultModel is the default Ollama model used when no model flag is provided.
@@ -289,6 +290,8 @@ func (c *Config) validateDatadog(errs *[]string) {
 	if c.EnableDatadog {
 		if strings.TrimSpace(c.DatadogHeaders) == "" {
 			*errs = append(*errs, "--datadog-headers is required when --enable-datadog is set")
+		} else if len(telemetry.ParseHeaders(c.DatadogHeaders)) == 0 {
+			*errs = append(*errs, "--datadog-headers contains no valid key=value pairs (expected format: Key=Value,Key2=Value2)")
 		}
 		if strings.TrimSpace(c.DatadogURL) == "" {
 			*errs = append(*errs, "--datadog-url is required when --enable-datadog is set")
@@ -309,6 +312,8 @@ func (c *Config) validateNewRelic(errs *[]string) {
 	if c.EnableNewRelic {
 		if strings.TrimSpace(c.NewRelicHeaders) == "" {
 			*errs = append(*errs, "--newrelic-headers is required when --enable-newrelic is set")
+		} else if len(telemetry.ParseHeaders(c.NewRelicHeaders)) == 0 {
+			*errs = append(*errs, "--newrelic-headers contains no valid key=value pairs (expected format: Key=Value,Key2=Value2)")
 		}
 		if strings.TrimSpace(c.NewRelicURL) == "" {
 			*errs = append(*errs, "--newrelic-url is required when --enable-newrelic is set")

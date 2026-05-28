@@ -324,6 +324,26 @@ func TestLoad_NewRelicMissingHeaders(t *testing.T) {
 	assert.Contains(t, err.Error(), "--newrelic-headers is required")
 }
 
+func TestLoad_DatadogMalformedHeaders(t *testing.T) {
+	v := newViper()
+	v.Set("enable-datadog", true)
+	v.Set("datadog-headers", "badpair") // no "=" → ParseHeaders returns nil
+	v.Set("datadog-url", "https://api.datadoghq.com")
+	_, err := config.Load(v)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "--datadog-headers contains no valid key=value pairs")
+}
+
+func TestLoad_NewRelicMalformedHeaders(t *testing.T) {
+	v := newViper()
+	v.Set("enable-newrelic", true)
+	v.Set("newrelic-headers", "badpair") // no "=" → ParseHeaders returns nil
+	v.Set("newrelic-url", "https://api.newrelic.com")
+	_, err := config.Load(v)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "--newrelic-headers contains no valid key=value pairs")
+}
+
 // ─── Inference parameters ─────────────────────────────────────────────────────
 
 func TestLoad_DefaultInferenceParams(t *testing.T) {

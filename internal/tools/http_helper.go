@@ -27,9 +27,16 @@ import (
 )
 
 // DoHTTPWithLimit performs an HTTP request, checks the response body size limit, and returns the body and status code.
+// Redirects are rejected (CheckRedirect returns http.ErrUseLastResponse) to prevent custom authentication headers
+// such as DD-API-KEY or API-Key from being forwarded to an attacker-controlled redirect target.
 func DoHTTPWithLimit(req *http.Request, maxToolBytes int, timeout time.Duration) ([]byte, int, error) {
 	client := &http.Client{
 		Timeout: timeout,
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			// Never follow redirects; the provider APIs we target do not issue them
+			// in normal operation, and following them could leak auth headers.
+			return http.ErrUseLastResponse
+		},
 	}
 
 	// #nosec G704

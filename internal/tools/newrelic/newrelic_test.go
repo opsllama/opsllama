@@ -83,6 +83,39 @@ func TestNRQLQueryTool_Execute_NotConfigured(t *testing.T) {
 	assert.Contains(t, resEnv.Summary, "NewRelic not configured")
 }
 
+// newNRQLDeps builds a Deps wired to a test server with the given API key.
+func newNRQLDeps(serverURL, apiKey string) tools.Deps {
+	return tools.Deps{
+		NewRelicURL: serverURL,
+		NewRelicHeaders: map[string]string{
+			"API-Key": apiKey,
+		},
+		Limits:   tools.Limits{MaxToolBytes: 1024 * 1024},
+		Breakers: guard.NewBreakers(),
+	}
+}
+
+// runNRQL validates and executes a standard NRQL query against the given deps.
+func runNRQL(t *testing.T, deps tools.Deps) tools.Envelope {
+	t.Helper()
+	tool := newrelic.NRQLQueryTool{}
+	raw := json.RawMessage(`{"query":"SELECT * FROM SystemSample","account_id":12345}`)
+	args, env := tool.Validate(raw)
+	require.Nil(t, env)
+	resEnv, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	return resEnv
+}
+
+// mustValidateNRQL validates the standard test NRQL args and returns the parsed args.
+func mustValidateNRQL(t *testing.T, tool newrelic.NRQLQueryTool) any {
+	t.Helper()
+	raw := json.RawMessage(`{"query":"SELECT * FROM SystemSample","account_id":12345}`)
+	args, env := tool.Validate(raw)
+	require.Nil(t, env)
+	return args
+}
+
 func TestNRQLQueryTool_Execute_Success(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "POST", r.Method)
@@ -125,22 +158,9 @@ func TestNRQLQueryTool_Execute_Success(t *testing.T) {
 	defer ts.Close()
 
 	tool := newrelic.NRQLQueryTool{}
-	deps := tools.Deps{
-		NewRelicURL: ts.URL,
-		NewRelicHeaders: map[string]string{
-			"API-Key": "my-user-key",
-		},
-		Limits: tools.Limits{
-			MaxToolBytes: 1024 * 1024,
-		},
-		Breakers: guard.NewBreakers(),
-	}
+	deps := newNRQLDeps(ts.URL, "my-user-key")
 
-	raw := json.RawMessage(`{"query":"SELECT * FROM SystemSample","account_id":12345}`)
-	args, env := tool.Validate(raw)
-	require.Nil(t, env)
-
-	resEnv, err := tool.Execute(context.Background(), args, deps)
+	resEnv, err := tool.Execute(context.Background(), mustValidateNRQL(t, tool), deps)
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeOK, resEnv.Outcome)
 	assert.Contains(t, resEnv.Summary, "NRQL query returned 1 row(s)")
@@ -156,9 +176,7 @@ func TestNRQLQueryTool_Execute_GraphQLErrors(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		response := map[string]any{
 			"errors": []map[string]any{
-				{
-					"message": "Your query is syntactically invalid",
-				},
+				{"message": "Your query is syntactically invalid"},
 			},
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -167,21 +185,7 @@ func TestNRQLQueryTool_Execute_GraphQLErrors(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	tool := newrelic.NRQLQueryTool{}
-	deps := tools.Deps{
-		NewRelicURL: ts.URL,
-		NewRelicHeaders: map[string]string{
-			"API-Key": "my-user-key",
-		},
-		Breakers: guard.NewBreakers(),
-	}
-
-	raw := json.RawMessage(`{"query":"SELECT * FROM SystemSample","account_id":12345}`)
-	args, env := tool.Validate(raw)
-	require.Nil(t, env)
-
-	resEnv, err := tool.Execute(context.Background(), args, deps)
-	require.NoError(t, err)
+	resEnv := runNRQL(t, newNRQLDeps(ts.URL, "my-user-key"))
 	assert.Equal(t, tools.OutcomeError, resEnv.Outcome)
 	assert.Contains(t, resEnv.Summary, "NewRelic GraphQL error")
 	assert.Contains(t, resEnv.Error, "Your query is syntactically invalid")
@@ -194,21 +198,7 @@ func TestNRQLQueryTool_Execute_AuthError(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	tool := newrelic.NRQLQueryTool{}
-	deps := tools.Deps{
-		NewRelicURL: ts.URL,
-		NewRelicHeaders: map[string]string{
-			"API-Key": "invalid",
-		},
-		Breakers: guard.NewBreakers(),
-	}
-
-	raw := json.RawMessage(`{"query":"SELECT * FROM SystemSample","account_id":12345}`)
-	args, env := tool.Validate(raw)
-	require.Nil(t, env)
-
-	resEnv, err := tool.Execute(context.Background(), args, deps)
-	require.NoError(t, err)
+	resEnv := runNRQL(t, newNRQLDeps(ts.URL, "invalid"))
 	assert.Equal(t, tools.OutcomeBlocked, resEnv.Outcome)
 	assert.Contains(t, resEnv.Summary, "access denied")
 }

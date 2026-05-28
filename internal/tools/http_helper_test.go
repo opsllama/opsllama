@@ -91,6 +91,28 @@ func TestDoHTTPWithLimit_RequestError(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestDoHTTPWithLimit_DoesNotFollowRedirects(t *testing.T) {
+	// Serve a redirect to a second handler; the client must return the 3xx
+	// response rather than follow it (to prevent auth header leakage).
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("should not reach here"))
+	}))
+	defer target.Close()
+
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Redirect(w, &http.Request{}, target.URL, http.StatusFound)
+	}))
+	defer redirector.Close()
+
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, redirector.URL, nil)
+	require.NoError(t, err)
+
+	_, code, err := tools.DoHTTPWithLimit(req, 1024*1024, 10*time.Second)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusFound, code, "redirect should be returned as-is, not followed")
+}
+
 // ── MapAPIResponseError ───────────────────────────────────────────────────────
 
 func TestMapAPIResponseError_Unauthorized(t *testing.T) {
