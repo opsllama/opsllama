@@ -189,3 +189,29 @@ func TestMapExecutionError_GenericError(t *testing.T) {
 	assert.Equal(t, "op failed", env.Summary)
 	assert.True(t, env.Retryable)
 }
+
+func TestDoHTTPWithLimit_ReadError(t *testing.T) {
+	// A custom chunked test server that abruptly closes the connection to simulate an io.ReadAll error.
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hj, ok := w.(http.Hijacker)
+		if !ok {
+			return
+		}
+		conn, bufrw, err := hj.Hijack()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		_, _ = bufrw.WriteString("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n")
+		_ = bufrw.Flush()
+		// Abruptly close the connection without sending the ending chunk "0\r\n\r\n"
+	}))
+	defer ts.Close()
+
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, ts.URL, nil)
+	require.NoError(t, err)
+
+	_, _, err = tools.DoHTTPWithLimit(req, 1024, 10*time.Second)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "failed to read response body")
+}

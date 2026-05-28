@@ -212,6 +212,24 @@ func TestRegisterStandard_NewRelicToolsEnabled(t *testing.T) {
 	assert.True(t, ok)
 }
 
+func TestRegisterStandard_PrometheusToolsGated(t *testing.T) {
+	reg := tools.NewRegistry()
+	registry.RegisterStandard(reg, registry.StandardOptions{EnablePrometheus: false})
+
+	_, ok := reg.Lookup("prometheus_query")
+	assert.False(t, ok, "prometheus_query must be absent without EnablePrometheus")
+}
+
+func TestRegisterStandard_PrometheusToolsEnabled(t *testing.T) {
+	reg := tools.NewRegistry()
+	registry.RegisterStandard(reg, registry.StandardOptions{EnablePrometheus: true})
+
+	_, ok := reg.Lookup("prometheus_query")
+	assert.True(t, ok)
+	_, ok = reg.Lookup("prometheus_list_metrics")
+	assert.True(t, ok)
+}
+
 func TestRegisterStandard_AllGatesEnabled(t *testing.T) {
 	reg := tools.NewRegistry()
 	registry.RegisterStandard(reg, registry.StandardOptions{
@@ -222,6 +240,7 @@ func TestRegisterStandard_AllGatesEnabled(t *testing.T) {
 		EnableFlux:           true,
 		EnableKEDA:           true,
 		EnableKarpenter:      true,
+		EnablePrometheus:     true,
 		EnableDatadog:        true,
 		EnableNewRelic:       true,
 	})
