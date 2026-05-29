@@ -578,8 +578,14 @@ func (s *runState) resolvePending(
 		// Record each internal poll like any other tool call so polling time,
 		// output bytes, and call counts are not hidden from telemetry.
 		pollBytes, _ := json.Marshal(env)
+		pollBytesErr := budget.AddToolBytes(len(pollBytes))
 		s.am.recordToolCall(ctx, "k8s_poll_operation", string(env.Outcome), pollDur, len(pollBytes))
 		s.am.setGauges(ctx, budget)
+		if pollBytesErr != nil {
+			s.am.addBudgetExhausted(ctx, "tool_bytes")
+			r := forceReport(StatusBudgetExhausted, pollBytesErr.Error(), s.scope)
+			return tools.Envelope{}, &r, nil
+		}
 	}
 	return env, nil, nil
 }
