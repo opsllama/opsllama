@@ -159,12 +159,15 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 		if err := applyFrontMatter(cmd, cfg, instr.FrontMatter); err != nil {
 			return fmt.Errorf("instructions %s: %w", instr.Path, err)
 		}
+		// Re-resolve any budget field reset to 0 by front-matter back to its
+		// compiled default, consistent with the CLI "0 = default" convention.
+		cfg.ApplyBudgetDefaults()
 	}
 
+	// Validate the merged config once. The error is returned as-is rather than
+	// attributed to the instruction file, since Validate checks values from all
+	// sources (CLI/env/config/front-matter) and cannot tell which one is at fault.
 	if err := cfg.Validate(); err != nil {
-		if instr != nil {
-			return fmt.Errorf("instructions %s: %w", instr.Path, err)
-		}
 		return err
 	}
 
@@ -438,14 +441,18 @@ func applyFrontMatter(cmd *cobra.Command, cfg *config.Config, fm instructions.Fr
 	if fm.RepeatPenalty != nil && !changed("repeat-penalty") {
 		cfg.RepeatPenalty = *fm.RepeatPenalty
 	}
-	if fm.MaxIterations != 0 && !changed("max-iterations") {
-		cfg.Budget.MaxIterations = fm.MaxIterations
+	// Budget fields follow the CLI "0 = default" convention. We write the
+	// explicit value here (including 0); cfg.ApplyBudgetDefaults later in runAsk
+	// resolves any 0 back to the compiled default, so `max-iterations: 0` in an
+	// instruction file overrides an env/config value just like the flag does.
+	if fm.MaxIterations != nil && !changed("max-iterations") {
+		cfg.Budget.MaxIterations = *fm.MaxIterations
 	}
-	if fm.MaxToolCalls != 0 && !changed("max-tool-calls") {
-		cfg.Budget.MaxToolCalls = fm.MaxToolCalls
+	if fm.MaxToolCalls != nil && !changed("max-tool-calls") {
+		cfg.Budget.MaxToolCalls = *fm.MaxToolCalls
 	}
-	if fm.MaxRepeated != 0 && !changed("max-repeated-calls") {
-		cfg.Budget.MaxRepeatedKey = fm.MaxRepeated
+	if fm.MaxRepeated != nil && !changed("max-repeated-calls") {
+		cfg.Budget.MaxRepeatedKey = *fm.MaxRepeated
 	}
 	if fm.MaxDuration != "" && !changed("max-duration") {
 		d, err := time.ParseDuration(fm.MaxDuration)
@@ -454,11 +461,11 @@ func applyFrontMatter(cmd *cobra.Command, cfg *config.Config, fm instructions.Fr
 		}
 		cfg.Budget.MaxWallClock = d
 	}
-	if fm.MaxToolBytes != 0 && !changed("max-tool-bytes") {
-		cfg.Budget.MaxToolBytes = fm.MaxToolBytes
+	if fm.MaxToolBytes != nil && !changed("max-tool-bytes") {
+		cfg.Budget.MaxToolBytes = *fm.MaxToolBytes
 	}
-	if fm.MaxCtxTokens != 0 && !changed("max-context-tokens") {
-		cfg.Budget.MaxContextTokens = fm.MaxCtxTokens
+	if fm.MaxCtxTokens != nil && !changed("max-context-tokens") {
+		cfg.Budget.MaxContextTokens = *fm.MaxCtxTokens
 	}
 	return nil
 }

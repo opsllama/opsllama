@@ -173,12 +173,7 @@ Prefer the payments namespace.
 	}{
 		{"model", fm.Model, "qwen3:4b"},
 		{"ollama-host", fm.OllamaHost, "http://gpu-box.local:11434"},
-		{"max-iterations", fm.MaxIterations, 30},
-		{"max-tool-calls", fm.MaxToolCalls, 50},
-		{"max-repeated-calls", fm.MaxRepeated, 5},
 		{"max-duration", fm.MaxDuration, "20m"},
-		{"max-tool-bytes", fm.MaxToolBytes, 2097152},
-		{"max-context-tokens", fm.MaxCtxTokens, 65536},
 	}
 	for _, c := range checks {
 		if c.got != c.want {
@@ -186,9 +181,24 @@ Prefer the payments namespace.
 		}
 	}
 
-	if fm.NumCtx == nil || *fm.NumCtx != 16384 {
-		t.Errorf("num-ctx: got %v, want 16384", fm.NumCtx)
+	intChecks := []struct {
+		name string
+		got  *int
+		want int
+	}{
+		{"max-iterations", fm.MaxIterations, 30},
+		{"max-tool-calls", fm.MaxToolCalls, 50},
+		{"max-repeated-calls", fm.MaxRepeated, 5},
+		{"max-tool-bytes", fm.MaxToolBytes, 2097152},
+		{"max-context-tokens", fm.MaxCtxTokens, 65536},
+		{"num-ctx", fm.NumCtx, 16384},
 	}
+	for _, c := range intChecks {
+		if c.got == nil || *c.got != c.want {
+			t.Errorf("%s: got %v, want %d", c.name, c.got, c.want)
+		}
+	}
+
 	if fm.Temperature == nil || *fm.Temperature != 0.2 {
 		t.Errorf("temperature: got %v, want 0.2", fm.Temperature)
 	}

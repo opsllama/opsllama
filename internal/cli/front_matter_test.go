@@ -23,6 +23,7 @@ import (
 	"github.com/spf13/viper"
 
 	"github.com/devops-thiago/opsllama/internal/config"
+	"github.com/devops-thiago/opsllama/internal/guard"
 	"github.com/devops-thiago/opsllama/internal/instructions"
 )
 
@@ -58,12 +59,12 @@ func fullFrontMatter() instructions.FrontMatter {
 		TopK:          intPtr(20),
 		TopP:          floatPtr(0.8),
 		RepeatPenalty: floatPtr(1.2),
-		MaxIterations: 30,
-		MaxToolCalls:  50,
-		MaxRepeated:   5,
+		MaxIterations: intPtr(30),
+		MaxToolCalls:  intPtr(50),
+		MaxRepeated:   intPtr(5),
 		MaxDuration:   "20m",
-		MaxToolBytes:  2097152,
-		MaxCtxTokens:  65536,
+		MaxToolBytes:  intPtr(2097152),
+		MaxCtxTokens:  intPtr(65536),
 	}
 }
 
@@ -237,12 +238,33 @@ func TestApplyFrontMatter_InvalidValueRejectedByValidate(t *testing.T) {
 		t.Fatalf("load defaults: %v", err)
 	}
 
-	if err := applyFrontMatter(cmd, cfg, instructions.FrontMatter{MaxIterations: -1}); err != nil {
+	if err := applyFrontMatter(cmd, cfg, instructions.FrontMatter{MaxIterations: intPtr(-1)}); err != nil {
 		t.Fatalf("applyFrontMatter: %v", err)
 	}
 
 	if err := cfg.Validate(); err == nil {
 		t.Fatal("expected Validate to reject max-iterations: -1 from front-matter")
+	}
+}
+
+func TestApplyFrontMatter_BudgetZeroResolvesToDefault(t *testing.T) {
+	// max-iterations: 0 means "use the compiled default" and must override a
+	// pre-existing (e.g. env/config) value, mirroring the CLI flag semantics.
+	cmd := newTestCmd(t)
+	cfg := &config.Config{}
+	cfg.Budget.MaxIterations = 999 // simulate an env/config-supplied value
+
+	if err := applyFrontMatter(cmd, cfg, instructions.FrontMatter{MaxIterations: intPtr(0)}); err != nil {
+		t.Fatalf("applyFrontMatter: %v", err)
+	}
+	if cfg.Budget.MaxIterations != 0 {
+		t.Fatalf("expected explicit 0 to be written, got %d", cfg.Budget.MaxIterations)
+	}
+
+	cfg.ApplyBudgetDefaults()
+	if cfg.Budget.MaxIterations != guard.DefaultBudget().MaxIterations {
+		t.Errorf("max-iterations: got %d, want compiled default %d",
+			cfg.Budget.MaxIterations, guard.DefaultBudget().MaxIterations)
 	}
 }
 

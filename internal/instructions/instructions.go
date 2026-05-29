@@ -41,12 +41,12 @@ var CandidateFiles = []string{
 type FrontMatter struct {
 	Model         string   `yaml:"model"`
 	OllamaHost    string   `yaml:"ollama-host"`
-	MaxIterations int      `yaml:"max-iterations"`
-	MaxToolCalls  int      `yaml:"max-tool-calls"`
-	MaxRepeated   int      `yaml:"max-repeated-calls"`
+	MaxIterations *int     `yaml:"max-iterations"`
+	MaxToolCalls  *int     `yaml:"max-tool-calls"`
+	MaxRepeated   *int     `yaml:"max-repeated-calls"`
 	MaxDuration   string   `yaml:"max-duration"`
-	MaxToolBytes  int      `yaml:"max-tool-bytes"`
-	MaxCtxTokens  int      `yaml:"max-context-tokens"`
+	MaxToolBytes  *int     `yaml:"max-tool-bytes"`
+	MaxCtxTokens  *int     `yaml:"max-context-tokens"`
 	NumCtx        *int     `yaml:"num-ctx"`
 	Temperature   *float64 `yaml:"temperature"`
 	TopK          *int     `yaml:"top-k"`
