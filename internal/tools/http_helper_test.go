@@ -144,6 +144,15 @@ func TestMapAPIResponseError_ServerError5xx(t *testing.T) {
 	assert.Contains(t, err.Error(), "server error")
 }
 
+func TestMapAPIResponseError_UnexpectedSuccess2xx(t *testing.T) {
+	env, err := tools.MapAPIResponseError("TestAPI", http.StatusAccepted, []byte("accepted but unexpected"))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	assert.Contains(t, env.Summary, "unexpected successful status")
+	assert.Contains(t, env.Summary, "HTTP 202")
+	assert.False(t, env.Retryable)
+}
+
 func TestMapAPIResponseError_Redirect3xx(t *testing.T) {
 	env, err := tools.MapAPIResponseError("TestAPI", http.StatusMovedPermanently, []byte("redirect"))
 	require.NoError(t, err)

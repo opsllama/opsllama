@@ -69,6 +69,15 @@ func MapAPIResponseError(apiName string, statusCode int, body []byte) (Envelope,
 		bodyStr = bodyStr[:512] + "..."
 	}
 
+	if statusCode >= 200 && statusCode < 300 {
+		return Envelope{
+			Outcome:   OutcomeError,
+			Summary:   fmt.Sprintf("unexpected successful status from %s API (HTTP %d)", apiName, statusCode),
+			Error:     fmt.Sprintf("HTTP %d: %s", statusCode, bodyStr),
+			Retryable: false,
+		}, nil
+	}
+
 	if statusCode >= 300 && statusCode < 400 {
 		return Envelope{
 			Outcome:   OutcomeError,
