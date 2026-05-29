@@ -144,6 +144,15 @@ func TestMapAPIResponseError_ServerError5xx(t *testing.T) {
 	assert.Contains(t, err.Error(), "server error")
 }
 
+func TestMapAPIResponseError_RateLimit429(t *testing.T) {
+	env, err := tools.MapAPIResponseError("TestAPI", http.StatusTooManyRequests, []byte("too many requests"))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	assert.Contains(t, env.Summary, "rate limit exceeded")
+	assert.Contains(t, env.Summary, "HTTP 429")
+	assert.True(t, env.Retryable)
+}
+
 func TestMapAPIResponseError_UnexpectedSuccess2xx(t *testing.T) {
 	env, err := tools.MapAPIResponseError("TestAPI", http.StatusAccepted, []byte("accepted but unexpected"))
 	require.NoError(t, err)

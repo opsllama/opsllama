@@ -313,6 +313,22 @@ func runURLValidationTests(t *testing.T, enableFlag, urlFlag string) {
 		_, err = config.Load(v5)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "must not contain userinfo/credentials")
+
+		// 6. Query parameter in URL
+		v6 := setupViper()
+		v6.Set(enableFlag, true)
+		v6.Set(urlFlag, "https://localhost/?token=secret")
+		_, err = config.Load(v6)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "must not contain query parameters or fragments")
+
+		// 7. Fragment in URL
+		v7 := setupViper()
+		v7.Set(enableFlag, true)
+		v7.Set(urlFlag, "https://localhost/#secret")
+		_, err = config.Load(v7)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "must not contain query parameters or fragments")
 	}
 }
 
