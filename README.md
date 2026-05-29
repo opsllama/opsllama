@@ -240,7 +240,7 @@ opsllama "Summarise the health of the monitoring namespace" \
 ## Configuration
 
 All flags can be set via environment variables (prefix `OPSLLAMA_`, hyphens become underscores)
-or via `~/.opsllama.yaml` / `./opsllama.yaml`.
+or via a config file.
 
 Precedence: **CLI flag → env var → config file → compiled default**.
 
@@ -293,6 +293,43 @@ The Markdown body (everything after the front-matter) is appended to the system 
 | `max-context-tokens` | `--max-context-tokens` |
 
 Unknown front-matter keys are ignored.
+
+### Config file
+
+opsllama uses a Claude-Code-style JSON config file. Config files are discovered and
+merged in the following order — **later files override earlier ones**, and env vars
+and CLI flags override all files:
+
+| # | Path | Scope | Notes |
+|---|------|-------|-------|
+| 1 | `~/.opsllama.yaml` | user | legacy YAML (still read) |
+| 2 | `~/.opsllama/config.json` | user | primary user config |
+| 3 | `./opsllama.yaml` | project | legacy YAML (still read) |
+| 4 | `./.opsllama/config.json` | project | per-project overrides |
+
+Keys are the kebab-case flag names without the leading `--` (e.g. `ollama-host`,
+`enable-prometheus`, `max-iterations`). Example `~/.opsllama/config.json`:
+
+```json
+{
+  "model": "qwen3.6:35b",
+  "ollama-host": "http://localhost:11434",
+  "log-level": "info",
+  "max-duration": "15m0s"
+}
+```
+
+> Note: JSON has no comments, so per-key documentation lives in this table and in
+> `opsllama config show`. The file is written with `0600` permissions because it may
+> hold secret auth headers (`datadog-headers`, `newrelic-headers`).
+
+### `config` subcommands
+
+| Command | Description |
+|---------|-------------|
+| `opsllama config init` | Write a default `~/.opsllama/config.json` with every supported key. Use `--force` to overwrite an existing file. |
+| `opsllama config show` | Print the resolved configuration with the source of each value (`flag` / `env` / `file` / `default`). Add `--json` for machine-readable output. |
+| `opsllama config path` | List candidate config files in precedence order and show which exist. Add `--json` for machine-readable output. |
 
 ### Model & connectivity
 

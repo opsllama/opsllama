@@ -1,0 +1,135 @@
+// Copyright 2026 Thiago Gonzaga
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package cli_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/spf13/viper"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/devops-thiago/opsllama/internal/cli"
+	"github.com/devops-thiago/opsllama/internal/config"
+)
+
+// runCmd executes the root command with the given args and returns stdout.
+func runCmd(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+	root := cli.NewRootCmd()
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetErr(&out)
+	root.SetArgs(args)
+	err := root.Execute()
+	return out.String(), err
+}
+
+func TestConfigInit_WritesValidRoundTrippableJSON(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	out, err := runCmd(t, "config", "init")
+	require.NoError(t, err)
+	assert.Contains(t, out, "Wrote default config")
+
+	path := config.UserConfigPath(home)
+	require.FileExists(t, path)
+
+	// File must be valid JSON.
+	raw, err := os.ReadFile(filepath.Clean(path))
+	require.NoError(t, err)
+	var m map[string]any
+	require.NoError(t, json.Unmarshal(raw, &m), "scaffold must be valid JSON")
+
+	// Round-trip through MergeFiles: defaults must come back, including duration.
+	v := viper.New()
+	require.NoError(t, config.MergeFiles(v, config.DiscoverFiles(home, t.TempDir())))
+	assert.Equal(t, config.DefaultModel, v.GetString("model"))
+	assert.Equal(t, 15*time.Minute, v.GetDuration("max-duration"))
+}
+
+func TestConfigInit_ErrorsWhenExistsWithoutForce(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	_, err := runCmd(t, "config", "init")
+	require.NoError(t, err)
+
+	_, err = runCmd(t, "config", "init")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "--force")
+}
+
+func TestConfigInit_OverwritesWithForce(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	path := config.UserConfigPath(home)
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+	require.NoError(t, os.WriteFile(path, []byte(`{"model":"stale"}`), 0o600))
+
+	_, err := runCmd(t, "config", "init", "--force")
+	require.NoError(t, err)
+
+	raw, err := os.ReadFile(filepath.Clean(path))
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), config.DefaultModel)
+}
+
+func TestConfigShow_AnnotatesSources(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	out, err := runCmd(t, "config", "show")
+	require.NoError(t, err)
+	assert.Contains(t, out, "model")
+	assert.Contains(t, out, "[default]")
+}
+
+func TestConfigShow_JSON(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	out, err := runCmd(t, "config", "show", "--json")
+	require.NoError(t, err)
+
+	var resolved []config.Resolved
+	require.NoError(t, json.Unmarshal([]byte(out), &resolved))
+	assert.NotEmpty(t, resolved)
+}
+
+func TestConfigPath_MarksExistingFile(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	// No file yet: everything not found.
+	out, err := runCmd(t, "config", "path")
+	require.NoError(t, err)
+	assert.Contains(t, out, "not found")
+
+	_, err = runCmd(t, "config", "init")
+	require.NoError(t, err)
+
+	out, err = runCmd(t, "config", "path")
+	require.NoError(t, err)
+	assert.Contains(t, out, "found")
+	assert.Contains(t, out, config.UserConfigPath(home))
+}

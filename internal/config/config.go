@@ -19,7 +19,6 @@ import (
 	"math"
 	"net/url"
 	"strings"
-	"time"
 
 	"github.com/spf13/viper"
 
@@ -360,44 +359,10 @@ func (c *Config) validateNewRelic(errs *[]string) {
 	}
 }
 
-// SetDefaults registers viper defaults. Call before binding flags.
+// SetDefaults registers viper defaults from the canonical field registry
+// (see Fields). Call before binding flags.
 func SetDefaults(v *viper.Viper) {
-	def := guard.DefaultBudget()
-	v.SetDefault("model", DefaultModel)
-	v.SetDefault("ollama-host", "http://localhost:11434")
-	v.SetDefault("enable-thinking", false)
-	v.SetDefault("num-ctx", DefaultNumCtx)
-	v.SetDefault("temperature", DefaultTemperature)
-	v.SetDefault("top-k", DefaultTopK)
-	v.SetDefault("top-p", DefaultTopP)
-	v.SetDefault("repeat-penalty", DefaultRepeatPenalty)
-	v.SetDefault("seed", 0)
-	v.SetDefault("namespace", "")
-	v.SetDefault("enable-rollout-restart", false)
-	v.SetDefault("enable-rollout-undo", false)
-	v.SetDefault("enable-helm-rollback", false)
-	v.SetDefault("enable-argocd", false)
-	v.SetDefault("enable-flux", false)
-	v.SetDefault("enable-keda", false)
-	v.SetDefault("enable-karpenter", false)
-	v.SetDefault("enable-prometheus", false)
-	v.SetDefault("prometheus-url", "")
-	v.SetDefault("enable-datadog", false)
-	v.SetDefault("datadog-url", "https://api.datadoghq.com")
-	v.SetDefault("datadog-headers", "")
-	v.SetDefault("enable-newrelic", false)
-	v.SetDefault("newrelic-url", "https://api.newrelic.com/graphql")
-	v.SetDefault("newrelic-headers", "")
-	v.SetDefault("json", false)
-	v.SetDefault("audit-file", "")
-	v.SetDefault("log-format", "json")
-	v.SetDefault("log-level", "info")
-	v.SetDefault("log-file", "")
-	v.SetDefault("log-tool-bodies", false)
-	v.SetDefault("max-iterations", def.MaxIterations)
-	v.SetDefault("max-tool-calls", def.MaxToolCalls)
-	v.SetDefault("max-repeated-calls", def.MaxRepeatedKey)
-	v.SetDefault("max-duration", def.MaxWallClock/time.Second*time.Second)
-	v.SetDefault("max-tool-bytes", def.MaxToolBytes)
-	v.SetDefault("max-context-tokens", def.MaxContextTokens)
+	for _, f := range Fields() {
+		v.SetDefault(f.Key, f.Default)
+	}
 }
