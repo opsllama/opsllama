@@ -55,9 +55,12 @@ func NewRootCmd() *cobra.Command {
 	v.SetEnvKeyReplacer(strings.NewReplacer("-", "_"))
 	v.AutomaticEnv()
 
+	// cfgErr holds any config-file parse error so the task path can fail loudly
+	// instead of silently running with defaults/lower-precedence settings.
+	var cfgErr error
 	if home, err := os.UserHomeDir(); err == nil {
 		wd, _ := os.Getwd()
-		_ = config.MergeFiles(v, config.DiscoverFiles(home, wd))
+		cfgErr = config.MergeFiles(v, config.DiscoverFiles(home, wd))
 	}
 
 	root := &cobra.Command{
@@ -80,6 +83,9 @@ Example:
 			if len(args) == 0 {
 				return cmd.Help()
 			}
+			if cfgErr != nil {
+				return cfgErr
+			}
 			return runAsk(cmd, v, args[0])
 		},
 	}
@@ -87,7 +93,7 @@ Example:
 	root.CompletionOptions.DisableDefaultCmd = true
 	registerFlags(root)
 	_ = v.BindPFlags(root.Flags())
-	root.AddCommand(newConfigCmd(root, v))
+	root.AddCommand(newConfigCmd(v))
 	return root
 }
 

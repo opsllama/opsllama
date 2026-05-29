@@ -116,6 +116,33 @@ func TestConfigShow_JSON(t *testing.T) {
 	assert.NotEmpty(t, resolved)
 }
 
+func TestConfigShow_RedactsSecretHeaders(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	path := config.UserConfigPath(home)
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+	require.NoError(t, os.WriteFile(path, []byte(`{"datadog-headers":"DD-API-KEY=topsecret"}`), 0o600))
+
+	out, err := runCmd(t, "config", "show")
+	require.NoError(t, err)
+	assert.Contains(t, out, "[REDACTED]")
+	assert.NotContains(t, out, "topsecret")
+}
+
+func TestRun_MalformedConfigSurfacesOnTaskPath(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	path := config.UserConfigPath(home)
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+	require.NoError(t, os.WriteFile(path, []byte(`{not valid json`), 0o600))
+
+	// Running a task with a malformed config must fail loudly rather than
+	// silently running with defaults.
+	_, err := runCmd(t, "some diagnostic task")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "config")
+}
+
 func TestConfigPath_MarksExistingFile(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

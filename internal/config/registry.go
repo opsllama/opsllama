@@ -44,6 +44,19 @@ type Field struct {
 	Desc    string // one-line description
 }
 
+// secretKeys are config keys whose values may carry credentials (auth headers)
+// and must be redacted when the resolved config is displayed.
+var secretKeys = map[string]bool{
+	"datadog-headers":  true,
+	"newrelic-headers": true,
+	"otel-headers":     true,
+}
+
+// IsSecret reports whether a config key's value should be redacted on display.
+func IsSecret(key string) bool {
+	return secretKeys[key]
+}
+
 // Config group names, ordered as they should appear in scaffolds and listings.
 const (
 	groupModel         = "Model"

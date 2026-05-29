@@ -61,10 +61,14 @@ func EnvVar(key string) string {
 func ResolveAll(v *viper.Viper, flags *pflag.FlagSet, fileViper *viper.Viper) []Resolved {
 	out := make([]Resolved, 0, len(Fields()))
 	for _, f := range Fields() {
+		value := fmt.Sprintf("%v", v.Get(f.Key))
+		if IsSecret(f.Key) && value != "" {
+			value = "[REDACTED]"
+		}
 		out = append(out, Resolved{
 			Key:    f.Key,
 			Group:  f.Group,
-			Value:  fmt.Sprintf("%v", v.Get(f.Key)),
+			Value:  value,
 			Source: source(f.Key, flags, fileViper),
 		})
 	}
@@ -77,7 +81,9 @@ func source(key string, flags *pflag.FlagSet, fileViper *viper.Viper) string {
 			return SourceFlag
 		}
 	}
-	if _, ok := os.LookupEnv(EnvVar(key)); ok {
+	// Match Viper's default precedence: an empty env var is treated as unset
+	// (AllowEmptyEnv is off), so it does not override a file or default value.
+	if val, ok := os.LookupEnv(EnvVar(key)); ok && val != "" {
 		return SourceEnv
 	}
 	if fileViper != nil && fileViper.IsSet(key) {

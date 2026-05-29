@@ -328,7 +328,7 @@ Keys are the kebab-case flag names without the leading `--` (e.g. `ollama-host`,
 | Command | Description |
 |---------|-------------|
 | `opsllama config init` | Write a default `~/.opsllama/config.json` with every supported key. Use `--force` to overwrite an existing file. |
-| `opsllama config show` | Print the resolved configuration with the source of each value (`flag` / `env` / `file` / `default`). Add `--json` for machine-readable output. |
+| `opsllama config show` | Print the resolved configuration with the source of each value (`env` / `file` / `default`). Secret-bearing header values are redacted. Add `--json` for machine-readable output. (The per-run agent flags are not parsed by this subcommand, so values are not reported as coming from a flag here.) |
 | `opsllama config path` | List candidate config files in precedence order and show which exist. Add `--json` for machine-readable output. |
 
 ### Model & connectivity

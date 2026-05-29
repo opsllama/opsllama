@@ -29,10 +29,9 @@ import (
 	"github.com/devops-thiago/opsllama/internal/config"
 )
 
-// newConfigCmd builds the `config` parent command and its subcommands. root is
-// passed so `config show` can inspect which flags were changed; v is the shared
-// viper holding the fully merged configuration.
-func newConfigCmd(root *cobra.Command, v *viper.Viper) *cobra.Command {
+// newConfigCmd builds the `config` parent command and its subcommands. v is the
+// shared viper holding the fully merged configuration.
+func newConfigCmd(v *viper.Viper) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "config",
 		Short: "Inspect and scaffold opsllama configuration",
@@ -45,7 +44,7 @@ then environment variables (OPSLLAMA_*), then CLI flags.`,
 			return c.Help()
 		},
 	}
-	cmd.AddCommand(newConfigInitCmd(), newConfigShowCmd(root, v), newConfigPathCmd())
+	cmd.AddCommand(newConfigInitCmd(), newConfigShowCmd(v), newConfigPathCmd())
 	return cmd
 }
 
@@ -109,18 +108,27 @@ func scaffoldJSON() []byte {
 	return b
 }
 
-func newConfigShowCmd(root *cobra.Command, v *viper.Viper) *cobra.Command {
+func newConfigShowCmd(v *viper.Viper) *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "show",
 		Short: "Print the resolved configuration with the source of each value",
-		Args:  cobra.NoArgs,
+		Long: `Print the resolved configuration with the source of each value
+(env / file / default).
+
+Note: the per-run agent flags are not available to this subcommand, so values
+are never reported as coming from a flag here. During an actual run a flag still
+takes highest precedence over env, file, and default.`,
+		Args: cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
 			fileViper, err := fileOnlyViper()
 			if err != nil {
 				return err
 			}
-			resolved := config.ResolveAll(v, root.Flags(), fileViper)
+			// Pass nil for flags: agent flags are local to the root command and
+			// are not parsed for this subcommand, so flag-source detection would
+			// always be false here. Sources reported: env / file / default.
+			resolved := config.ResolveAll(v, nil, fileViper)
 			if asJSON {
 				enc := json.NewEncoder(c.OutOrStdout())
 				enc.SetIndent("", "  ")

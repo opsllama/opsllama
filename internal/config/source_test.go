@@ -61,6 +61,43 @@ func TestResolveAll_File(t *testing.T) {
 	assert.Equal(t, config.SourceFile, resolvedByKey(rs, "model").Source)
 }
 
+func TestResolveAll_EmptyEnvIsNotASource(t *testing.T) {
+	// Matches Viper's default precedence: an empty env var is treated as unset
+	// and must not override a file value or be reported as the source.
+	t.Setenv("OPSLLAMA_MODEL", "")
+	fv := viper.New()
+	fv.Set("model", "file-model")
+
+	v := newViper()
+	rs := config.ResolveAll(v, nil, fv)
+	assert.Equal(t, config.SourceFile, resolvedByKey(rs, "model").Source)
+}
+
+func TestResolveAll_RedactsSecretHeaders(t *testing.T) {
+	fv := viper.New()
+	fv.Set("datadog-headers", "DD-API-KEY=supersecret")
+
+	v := newViper()
+	v.Set("datadog-headers", "DD-API-KEY=supersecret")
+	rs := config.ResolveAll(v, nil, fv)
+
+	dd := resolvedByKey(rs, "datadog-headers")
+	assert.Equal(t, "[REDACTED]", dd.Value)
+	assert.NotContains(t, dd.Value, "supersecret")
+	assert.Equal(t, config.SourceFile, dd.Source)
+
+	// An unset secret key stays empty (not redacted), so users can tell it is
+	// not configured.
+	assert.Empty(t, resolvedByKey(rs, "newrelic-headers").Value)
+}
+
+func TestIsSecret(t *testing.T) {
+	assert.True(t, config.IsSecret("datadog-headers"))
+	assert.True(t, config.IsSecret("newrelic-headers"))
+	assert.True(t, config.IsSecret("otel-headers"))
+	assert.False(t, config.IsSecret("model"))
+}
+
 func TestResolveAll_Flag(t *testing.T) {
 	flags := pflag.NewFlagSet("test", pflag.ContinueOnError)
 	flags.String("model", "", "")
