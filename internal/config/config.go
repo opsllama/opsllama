@@ -164,10 +164,13 @@ func Load(v *viper.Viper) (*Config, error) {
 		cfg.Budget.MaxContextTokens = def.MaxContextTokens
 	}
 
-	return cfg, cfg.validate()
+	return cfg, cfg.Validate()
 }
 
-func (c *Config) validate() error {
+// Validate checks that all resolved config values satisfy their constraints.
+// It is exported so callers that mutate the config after Load (e.g. applying
+// instruction-file front-matter overrides) can re-check it consistently.
+func (c *Config) Validate() error {
 	var errs []string
 	c.validateBudget(&errs)
 	c.validateLogging(&errs)

@@ -19,10 +19,18 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
 
 	"github.com/devops-thiago/opsllama/internal/config"
 	"github.com/devops-thiago/opsllama/internal/instructions"
 )
+
+func loadDefaultConfig(t *testing.T) (*config.Config, error) {
+	t.Helper()
+	v := viper.New()
+	config.SetDefaults(v)
+	return config.Load(v)
+}
 
 func newTestCmd(t *testing.T, setFlags ...string) *cobra.Command {
 	t.Helper()
@@ -44,7 +52,7 @@ func fullFrontMatter() instructions.FrontMatter {
 	return instructions.FrontMatter{
 		Model:         "fm-model",
 		OllamaHost:    "http://fm-host:11434",
-		NumCtx:        16384,
+		NumCtx:        intPtr(16384),
 		Temperature:   floatPtr(0.2),
 		TopK:          intPtr(20),
 		TopP:          floatPtr(0.8),
@@ -193,6 +201,35 @@ func TestApplyFrontMatter_InvalidDurationIgnored(t *testing.T) {
 
 	if cfg.Budget.MaxWallClock != 5*time.Minute {
 		t.Errorf("invalid duration should be ignored, got %v", cfg.Budget.MaxWallClock)
+	}
+}
+
+func TestApplyFrontMatter_NumCtxZeroApplied(t *testing.T) {
+	// num-ctx: 0 means "server default" and is a meaningful explicit value, so
+	// the pointer field must let it through (not be treated as absent).
+	cmd := newTestCmd(t)
+	cfg := &config.Config{NumCtx: 32768}
+
+	applyFrontMatter(cmd, cfg, instructions.FrontMatter{NumCtx: intPtr(0)})
+
+	if cfg.NumCtx != 0 {
+		t.Errorf("num-ctx: got %d, want 0 (server default applied)", cfg.NumCtx)
+	}
+}
+
+func TestApplyFrontMatter_InvalidValueRejectedByValidate(t *testing.T) {
+	// Front-matter overrides must be subject to the same constraints as CLI/env
+	// values: an out-of-range value should fail config.Validate after applying.
+	cmd := newTestCmd(t)
+	cfg, err := loadDefaultConfig(t)
+	if err != nil {
+		t.Fatalf("load defaults: %v", err)
+	}
+
+	applyFrontMatter(cmd, cfg, instructions.FrontMatter{MaxIterations: -1})
+
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("expected Validate to reject max-iterations: -1 from front-matter")
 	}
 }
 

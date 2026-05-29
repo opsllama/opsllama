@@ -179,7 +179,6 @@ Prefer the payments namespace.
 		{"max-duration", fm.MaxDuration, "20m"},
 		{"max-tool-bytes", fm.MaxToolBytes, 2097152},
 		{"max-context-tokens", fm.MaxCtxTokens, 65536},
-		{"num-ctx", fm.NumCtx, 16384},
 	}
 	for _, c := range checks {
 		if c.got != c.want {
@@ -187,6 +186,9 @@ Prefer the payments namespace.
 		}
 	}
 
+	if fm.NumCtx == nil || *fm.NumCtx != 16384 {
+		t.Errorf("num-ctx: got %v, want 16384", fm.NumCtx)
+	}
 	if fm.Temperature == nil || *fm.Temperature != 0.2 {
 		t.Errorf("temperature: got %v, want 0.2", fm.Temperature)
 	}
@@ -202,6 +204,25 @@ Prefer the payments namespace.
 
 	if f.Body != "## Context\nPrefer the payments namespace." {
 		t.Errorf("unexpected body: %q", f.Body)
+	}
+}
+
+func TestParse_NumCtxExplicitZero(t *testing.T) {
+	// num-ctx: 0 ("server default") must decode to a non-nil pointer so it is
+	// distinguishable from an absent key.
+	content := "---\nnum-ctx: 0\n---\n\nBody."
+	tmp := t.TempDir()
+	path := writeFile(t, tmp, "OLLAMA.md", content)
+
+	f, err := instructions.Load(path)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if f.FrontMatter.NumCtx == nil {
+		t.Fatal("num-ctx: expected non-nil pointer for explicit 0")
+	}
+	if *f.FrontMatter.NumCtx != 0 {
+		t.Errorf("num-ctx: got %d, want 0", *f.FrontMatter.NumCtx)
 	}
 }
 

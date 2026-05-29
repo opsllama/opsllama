@@ -200,6 +200,11 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 	if instr != nil {
 		logger.Info("loaded instruction file", "path", instr.Path)
 		applyFrontMatter(cmd, cfg, instr.FrontMatter)
+		// Re-validate so front-matter overrides are subject to the same
+		// constraints as CLI/env/config values (e.g. max-iterations >= 1).
+		if err := cfg.Validate(); err != nil {
+			return fmt.Errorf("instructions %s: %w", instr.Path, err)
+		}
 	}
 
 	systemPrompt := buildSystemPrompt(prompt.SystemPrompt, instr)
@@ -389,9 +394,16 @@ func buildSystemPrompt(base string, instr *instructions.File) string {
 	return base + "\n\n## Project Instructions\n\n" + body
 }
 
-// applyFrontMatter applies instruction file front-matter overrides to cfg for
-// any field that was not explicitly set via a CLI flag or env var.
-// Precedence: CLI flag > env var > front-matter > compiled default.
+// applyFrontMatter applies instruction file front-matter overrides to cfg.
+//
+// A value is applied only when its flag was not passed explicitly on the
+// command line (cmd.Flags().Changed). An explicit CLI flag therefore always
+// wins over front-matter. Note that values supplied via OPSLLAMA_* env vars or
+// a config file do NOT set Changed, so front-matter takes precedence over them:
+// effective precedence is CLI flag > front-matter > env var / config file >
+// compiled default. cobra/viper offer no reliable signal to distinguish an
+// env/config value from a compiled default once bound, so Changed is the only
+// dependable discriminator here.
 func applyFrontMatter(cmd *cobra.Command, cfg *config.Config, fm instructions.FrontMatter) {
 	changed := func(name string) bool { return cmd.Flags().Changed(name) }
 
@@ -401,8 +413,8 @@ func applyFrontMatter(cmd *cobra.Command, cfg *config.Config, fm instructions.Fr
 	if fm.OllamaHost != "" && !changed("ollama-host") {
 		cfg.OllamaHost = fm.OllamaHost
 	}
-	if fm.NumCtx != 0 && !changed("num-ctx") {
-		cfg.NumCtx = fm.NumCtx
+	if fm.NumCtx != nil && !changed("num-ctx") {
+		cfg.NumCtx = *fm.NumCtx
 	}
 	if fm.Temperature != nil && !changed("temperature") {
 		cfg.Temperature = *fm.Temperature

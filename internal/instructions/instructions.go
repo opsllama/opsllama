@@ -47,7 +47,7 @@ type FrontMatter struct {
 	MaxDuration   string   `yaml:"max-duration"`
 	MaxToolBytes  int      `yaml:"max-tool-bytes"`
 	MaxCtxTokens  int      `yaml:"max-context-tokens"`
-	NumCtx        int      `yaml:"num-ctx"`
+	NumCtx        *int     `yaml:"num-ctx"`
 	Temperature   *float64 `yaml:"temperature"`
 	TopK          *int     `yaml:"top-k"`
 	TopP          *float64 `yaml:"top-p"`
