@@ -36,6 +36,7 @@ import (
 	"github.com/devops-thiago/opsllama/internal/clients"
 	"github.com/devops-thiago/opsllama/internal/config"
 	"github.com/devops-thiago/opsllama/internal/guard"
+	"github.com/devops-thiago/opsllama/internal/instructions"
 	"github.com/devops-thiago/opsllama/internal/ollama"
 	"github.com/devops-thiago/opsllama/internal/prompt"
 	"github.com/devops-thiago/opsllama/internal/registry"
@@ -124,6 +125,8 @@ func registerFlags(root *cobra.Command) {
 	f.String("newrelic-url", "https://api.newrelic.com/graphql", "NewRelic GraphQL API URL")
 	f.String("newrelic-headers", "", "Comma-separated key=value headers for NewRelic API authentication (e.g. \"API-Key=zzz\")")
 
+	f.String("instructions", "", "Path to an agent instruction file (default: auto-discover OLLAMA.md, CLAUDE.md, GEMINI.md, AGENTS.md, AGENT.md)")
+
 	f.Bool("json", false, "Output final report as JSON")
 	f.String("audit-file", "", "Optional JSONL audit file path (also written to stderr)")
 	f.String("log-format", "json", "Log format: json or text")
@@ -146,10 +149,34 @@ func registerFlags(root *cobra.Command) {
 }
 
 func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
-	cfg, err := config.Load(v)
+	// Parse without validating: instruction front-matter is applied before the
+	// single validation pass below, so a valid override can supersede an invalid
+	// lower-precedence env/config value (effective precedence: CLI flag >
+	// front-matter > env/config > default). Applying overrides here — before the
+	// OLLAMA_HOST export and Ollama client construction that read cfg — also
+	// ensures model, ollama-host, num-ctx, and sampling params take effect.
+	cfg := config.Parse(v)
+
+	instr, err := instructions.Load(v.GetString("instructions"))
 	if err != nil {
+		return fmt.Errorf("instructions: %w", err)
+	}
+	if instr != nil {
+		if err := applyFrontMatter(cmd, cfg, instr.FrontMatter); err != nil {
+			return fmt.Errorf("instructions %s: %w", instr.Path, err)
+		}
+		// Re-resolve any budget field reset to 0 by front-matter back to its
+		// compiled default, consistent with the CLI "0 = default" convention.
+		cfg.ApplyBudgetDefaults()
+	}
+
+	// Validate the merged config once. The error is returned as-is rather than
+	// attributed to the instruction file, since Validate checks values from all
+	// sources (CLI/env/config/front-matter) and cannot tell which one is at fault.
+	if err := cfg.Validate(); err != nil {
 		return err
 	}
+
 	if cfg.OllamaHost != "" {
 		_ = os.Setenv("OLLAMA_HOST", cfg.OllamaHost)
 	}
@@ -175,6 +202,9 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 		tel.Shutdown(shutCtx)
 	}()
 	logger := tel.Logger.With("run_id", runID)
+	if instr != nil {
+		logger.Info("loaded instruction file", "path", instr.Path)
+	}
 
 	ollamaClient, err := newOllamaClient(ctx, cfg, logger)
 	if err != nil {
@@ -196,6 +226,8 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 		}
 	}()
 
+	systemPrompt := buildSystemPrompt(prompt.SystemPrompt, instr)
+
 	reg := buildToolRegistry(cfg, logger)
 	deps, err := buildDeps(cfg, runID, allClusters, awsClients, auditWriter, tel)
 	if err != nil {
@@ -204,7 +236,7 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 
 	runCfg := agentpkg.RunConfig{
 		Task:           task,
-		SystemPrompt:   prompt.SystemPrompt,
+		SystemPrompt:   systemPrompt,
 		Budget:         cfg.Budget,
 		JSONOutput:     cfg.JSONOutput,
 		Out:            cmd.OutOrStdout(),
@@ -381,6 +413,83 @@ func buildDeps(
 		Meter:           tel.Meter,
 		Logger:          tel.Logger.With("run_id", runID),
 	}, nil
+}
+
+// buildSystemPrompt appends an instruction file's Markdown body to the base
+// system prompt under a dedicated heading. The base is returned unchanged when
+// no instruction file was loaded or its body is empty.
+func buildSystemPrompt(base string, instr *instructions.File) string {
+	if instr == nil {
+		return base
+	}
+	body := strings.TrimSpace(instr.Body)
+	if body == "" {
+		return base
+	}
+	return base + "\n\n## Project Instructions\n\n" + body
+}
+
+// applyFrontMatter applies instruction file front-matter overrides to cfg.
+//
+// A value is applied only when its flag was not passed explicitly on the
+// command line (cmd.Flags().Changed). An explicit CLI flag therefore always
+// wins over front-matter. Note that values supplied via OPSLLAMA_* env vars or
+// a config file do NOT set Changed, so front-matter takes precedence over them:
+// effective precedence is CLI flag > front-matter > env var / config file >
+// compiled default. cobra/viper offer no reliable signal to distinguish an
+// env/config value from a compiled default once bound, so Changed is the only
+// dependable discriminator here.
+func applyFrontMatter(cmd *cobra.Command, cfg *config.Config, fm instructions.FrontMatter) error {
+	changed := func(name string) bool { return cmd.Flags().Changed(name) }
+
+	if fm.Model != "" && !changed("model") {
+		cfg.Model = fm.Model
+	}
+	if fm.OllamaHost != "" && !changed("ollama-host") {
+		cfg.OllamaHost = fm.OllamaHost
+	}
+	if fm.NumCtx != nil && !changed("num-ctx") {
+		cfg.NumCtx = *fm.NumCtx
+	}
+	if fm.Temperature != nil && !changed("temperature") {
+		cfg.Temperature = *fm.Temperature
+	}
+	if fm.TopK != nil && !changed("top-k") {
+		cfg.TopK = *fm.TopK
+	}
+	if fm.TopP != nil && !changed("top-p") {
+		cfg.TopP = *fm.TopP
+	}
+	if fm.RepeatPenalty != nil && !changed("repeat-penalty") {
+		cfg.RepeatPenalty = *fm.RepeatPenalty
+	}
+	// Budget fields follow the CLI "0 = default" convention. We write the
+	// explicit value here (including 0); cfg.ApplyBudgetDefaults later in runAsk
+	// resolves any 0 back to the compiled default, so `max-iterations: 0` in an
+	// instruction file overrides an env/config value just like the flag does.
+	if fm.MaxIterations != nil && !changed("max-iterations") {
+		cfg.Budget.MaxIterations = *fm.MaxIterations
+	}
+	if fm.MaxToolCalls != nil && !changed("max-tool-calls") {
+		cfg.Budget.MaxToolCalls = *fm.MaxToolCalls
+	}
+	if fm.MaxRepeated != nil && !changed("max-repeated-calls") {
+		cfg.Budget.MaxRepeatedKey = *fm.MaxRepeated
+	}
+	if fm.MaxDuration != "" && !changed("max-duration") {
+		d, err := time.ParseDuration(fm.MaxDuration)
+		if err != nil {
+			return fmt.Errorf("invalid max-duration %q: %w", fm.MaxDuration, err)
+		}
+		cfg.Budget.MaxWallClock = d
+	}
+	if fm.MaxToolBytes != nil && !changed("max-tool-bytes") {
+		cfg.Budget.MaxToolBytes = *fm.MaxToolBytes
+	}
+	if fm.MaxCtxTokens != nil && !changed("max-context-tokens") {
+		cfg.Budget.MaxContextTokens = *fm.MaxCtxTokens
+	}
+	return nil
 }
 
 // nonZeroFloat64Ptr returns a pointer to v when v != 0, and nil otherwise.

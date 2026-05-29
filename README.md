@@ -244,6 +244,56 @@ or via `~/.opsllama.yaml` / `./opsllama.yaml`.
 
 Precedence: **CLI flag → env var → config file → compiled default**.
 
+### Instruction file (`OLLAMA.md`)
+
+opsllama looks for a project instruction file in the working directory at startup and injects its contents into the agent's system prompt — similar to how Claude Code reads `CLAUDE.md`. This lets a team commit shared, human-readable guidance (and optional config overrides) alongside their code.
+
+Files are auto-discovered in this order; the **first one found wins**:
+
+1. `OLLAMA.md`
+2. `CLAUDE.md`
+3. `GEMINI.md`
+4. `AGENTS.md`
+5. `AGENT.md`
+
+Use `--instructions <path>` (`OPSLLAMA_INSTRUCTIONS`) to point at a specific file instead of auto-discovering. If no file is found, behaviour is unchanged.
+
+The file is plain Markdown with an **optional YAML front-matter block** for config overrides:
+
+```markdown
+---
+model: qwen3:30b-a3b
+ollama-host: http://gpu-box.local:11434
+max-iterations: 30
+---
+
+## Context
+This cluster runs a multi-tenant SaaS platform. Prefer checking the `payments`
+namespace first. Focus on OOMKilled pods and pending PVCs before networking.
+```
+
+The Markdown body (everything after the front-matter) is appended to the system prompt under a `## Project Instructions` heading. The instructions are injected once at startup and persist for every turn of the run.
+
+**Front-matter precedence:** a key is applied only when the matching flag is **not** passed explicitly on the command line. An explicit CLI flag always overrides the file, but front-matter **does** take precedence over the same value supplied via an `OPSLLAMA_*` env var or `opsllama.yaml` (only explicit command-line flags are treated as higher priority). The effective order for keys present in an instruction file is therefore: **CLI flag → front-matter → env var → config file → compiled default**. Supported keys (matching the CLI flag names):
+
+| Key | Maps to |
+|-----|---------|
+| `model` | `--model` |
+| `ollama-host` | `--ollama-host` |
+| `num-ctx` | `--num-ctx` |
+| `temperature` | `--temperature` |
+| `top-k` | `--top-k` |
+| `top-p` | `--top-p` |
+| `repeat-penalty` | `--repeat-penalty` |
+| `max-iterations` | `--max-iterations` |
+| `max-tool-calls` | `--max-tool-calls` |
+| `max-repeated-calls` | `--max-repeated-calls` |
+| `max-duration` | `--max-duration` (Go duration string, e.g. `20m`) |
+| `max-tool-bytes` | `--max-tool-bytes` |
+| `max-context-tokens` | `--max-context-tokens` |
+
+Unknown front-matter keys are ignored.
+
 ### Model & connectivity
 
 | Flag | Env | Default |

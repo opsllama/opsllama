@@ -94,8 +94,19 @@ type Config struct {
 	Budget guard.BudgetConfig
 }
 
-// Load reads config from viper (which already merges flags → env → file → defaults).
+// Load reads config from viper (which already merges flags → env → file →
+// defaults) and validates the result.
 func Load(v *viper.Viper) (*Config, error) {
+	cfg := Parse(v)
+	return cfg, cfg.Validate()
+}
+
+// Parse builds a Config from viper without validating it. Use this when the
+// config will be mutated after loading (e.g. applying instruction-file
+// front-matter overrides); call Validate once the final values are in place so
+// overrides are checked consistently and a valid override can supersede an
+// invalid lower-precedence env/config value.
+func Parse(v *viper.Viper) *Config {
 	rawCluster := v.GetString("cluster")
 	cfg := &Config{
 		Model:          v.GetString("model"),
@@ -161,30 +172,41 @@ func Load(v *viper.Viper) (*Config, error) {
 		cfg.Model = DefaultModel
 	}
 
-	def := guard.DefaultBudget()
-	if cfg.Budget.MaxIterations == 0 {
-		cfg.Budget.MaxIterations = def.MaxIterations
-	}
-	if cfg.Budget.MaxToolCalls == 0 {
-		cfg.Budget.MaxToolCalls = def.MaxToolCalls
-	}
-	if cfg.Budget.MaxRepeatedKey == 0 {
-		cfg.Budget.MaxRepeatedKey = def.MaxRepeatedKey
-	}
-	if cfg.Budget.MaxWallClock == 0 {
-		cfg.Budget.MaxWallClock = def.MaxWallClock
-	}
-	if cfg.Budget.MaxToolBytes == 0 {
-		cfg.Budget.MaxToolBytes = def.MaxToolBytes
-	}
-	if cfg.Budget.MaxContextTokens == 0 {
-		cfg.Budget.MaxContextTokens = def.MaxContextTokens
-	}
-
-	return cfg, cfg.validate()
+	cfg.ApplyBudgetDefaults()
+	return cfg
 }
 
-func (c *Config) validate() error {
+// ApplyBudgetDefaults replaces any zero-valued budget field with its compiled
+// default, mirroring the CLI convention that "0 = default". It is idempotent
+// and safe to call again after mutating the config (e.g. after applying
+// instruction-file front-matter, where an explicit `max-iterations: 0` means
+// "reset to the default" and must resolve consistently with the CLI flag).
+func (c *Config) ApplyBudgetDefaults() {
+	def := guard.DefaultBudget()
+	if c.Budget.MaxIterations == 0 {
+		c.Budget.MaxIterations = def.MaxIterations
+	}
+	if c.Budget.MaxToolCalls == 0 {
+		c.Budget.MaxToolCalls = def.MaxToolCalls
+	}
+	if c.Budget.MaxRepeatedKey == 0 {
+		c.Budget.MaxRepeatedKey = def.MaxRepeatedKey
+	}
+	if c.Budget.MaxWallClock == 0 {
+		c.Budget.MaxWallClock = def.MaxWallClock
+	}
+	if c.Budget.MaxToolBytes == 0 {
+		c.Budget.MaxToolBytes = def.MaxToolBytes
+	}
+	if c.Budget.MaxContextTokens == 0 {
+		c.Budget.MaxContextTokens = def.MaxContextTokens
+	}
+}
+
+// Validate checks that all resolved config values satisfy their constraints.
+// It is exported so callers that mutate the config after Load (e.g. applying
+// instruction-file front-matter overrides) can re-check it consistently.
+func (c *Config) Validate() error {
 	var errs []string
 	c.validateBudget(&errs)
 	c.validateLogging(&errs)
