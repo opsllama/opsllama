@@ -120,28 +120,41 @@ func TestPollCmd_NotFound(t *testing.T) {
 }
 
 func TestPollCmd_RunningState(t *testing.T) {
+	// A cross-invocation poll of a "running" job treats the job as interrupted
+	// (it cannot distinguish a live job from a crashed one). Expect an error
+	// and verify the file is repaired to "failed".
 	tmp := t.TempDir()
 	t.Setenv("HOME", tmp)
 
 	jobsDir := filepath.Join(tmp, ".opsllama", "jobs")
 	require.NoError(t, os.MkdirAll(jobsDir, 0o700))
 
+	id := "aaaaaaaa-1111-2222-3333-444444444444"
 	jf := jobs.JobFile{
-		ID:             "aaaaaaaa-1111-2222-3333-444444444444",
+		ID:             id,
 		State:          "running",
 		StartedAt:      time.Now(),
 		PollIntervalNs: int64(5 * time.Second),
 	}
 	data, err := json.Marshal(jf)
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(jobsDir, jf.ID+".json"), data, 0o600))
+	jobPath := filepath.Join(jobsDir, id+".json")
+	require.NoError(t, os.WriteFile(jobPath, data, 0o600))
 
 	root := cli.NewRootCmd()
-	buf := new(bytes.Buffer)
-	root.SetOut(buf)
-	root.SetArgs([]string{"poll", jf.ID})
-	require.NoError(t, root.Execute())
-	assert.Contains(t, buf.String(), "still running")
+	root.SetOut(new(bytes.Buffer))
+	root.SetArgs([]string{"poll", id})
+	err = root.Execute()
+	require.Error(t, err, "running state should be reported as interrupted")
+	assert.Contains(t, err.Error(), "interrupted")
+
+	// Verify the file was repaired to "failed" so future polls return a terminal state.
+	repaired, readErr := os.ReadFile(jobPath) //nolint:gosec // G304: test-only path from t.TempDir()
+	require.NoError(t, readErr)
+	var repairedJF jobs.JobFile
+	require.NoError(t, json.Unmarshal(repaired, &repairedJF))
+	assert.Equal(t, "failed", repairedJF.State)
+	assert.False(t, repairedJF.ExpiresAt.IsZero(), "repaired file should have a TTL")
 }
 
 func TestPollCmd_DoneState(t *testing.T) {

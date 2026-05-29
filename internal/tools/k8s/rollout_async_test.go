@@ -93,6 +93,9 @@ func TestWatchRolloutStatus_AsyncPath_ReadyImmediately_Sync(t *testing.T) {
 }
 
 func TestWatchRolloutStatus_SyncFallback_WhenJobsNil(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping slow sync-fallback test in short mode")
+	}
 	// deps.Jobs is nil → falls through to blocking loop; since timeout is 1s
 	// and the rollout never becomes ready, expect OutcomeError after timeout.
 	deps := notReadyDeps(t)

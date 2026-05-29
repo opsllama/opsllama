@@ -606,9 +606,20 @@ func runPoll(cmd *cobra.Command, id string) error {
 	if !jf.ExpiresAt.IsZero() && time.Now().After(jf.ExpiresAt) {
 		return fmt.Errorf("operation %s has expired", id)
 	}
+	// A cross-invocation poll cannot distinguish a genuinely running job from one
+	// that was interrupted by a process crash (ExpiresAt is zero while running so
+	// the TTL check above won't fire). Apply the same stale-running repair as
+	// jobs.Store.loadOneJob: rewrite the file to "failed" with a fresh TTL so
+	// subsequent polls return a terminal state rather than looping forever.
 	if jf.State == "running" {
-		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "operation %s is still running (or was interrupted before completing)\n", id)
-		return nil
+		now := time.Now()
+		jf.State = "failed"
+		jf.Error = "job interrupted by process restart"
+		jf.ExpiresAt = now.Add(time.Hour)
+		if repaired, merr := json.Marshal(jf); merr == nil {
+			_ = os.WriteFile(path, repaired, 0o600)
+		}
+		return fmt.Errorf("operation %s was interrupted before completing", id)
 	}
 	enc := json.NewEncoder(cmd.OutOrStdout())
 	enc.SetIndent("", "  ")
