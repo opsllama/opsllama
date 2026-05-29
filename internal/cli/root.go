@@ -117,6 +117,12 @@ func registerFlags(root *cobra.Command) {
 	f.Bool("enable-karpenter", false, "Enable karpenter_list_nodepools, karpenter_list_nodeclaims and karpenter_get_nodepool tools (off by default)")
 	f.Bool("enable-prometheus", false, "Enable Prometheus tools: list_metrics, get_label_names, get_label_values, list_alerts, list_rules, query, query_range (off by default)")
 	f.String("prometheus-url", "", "Prometheus base URL, e.g. http://prometheus.monitoring.svc:9090 (required with --enable-prometheus)")
+	f.Bool("enable-datadog", false, "Enable Datadog tools: datadog_query_metrics, datadog_list_monitors (off by default)")
+	f.String("datadog-url", "https://api.datadoghq.com", "Datadog API base URL")
+	f.String("datadog-headers", "", "Comma-separated key=value headers for Datadog API authentication (e.g. \"DD-API-KEY=xxx,DD-APPLICATION-KEY=yyy\")")
+	f.Bool("enable-newrelic", false, "Enable NewRelic tools: newrelic_nrql_query (off by default)")
+	f.String("newrelic-url", "https://api.newrelic.com/graphql", "NewRelic GraphQL API URL")
+	f.String("newrelic-headers", "", "Comma-separated key=value headers for NewRelic API authentication (e.g. \"API-Key=zzz\")")
 
 	f.Bool("json", false, "Output final report as JSON")
 	f.String("audit-file", "", "Optional JSONL audit file path (also written to stderr)")
@@ -266,7 +272,14 @@ func buildToolRegistry(cfg *config.Config, logger *slog.Logger) *tools.Registry 
 		EnableKEDA:           cfg.EnableKEDA,
 		EnableKarpenter:      cfg.EnableKarpenter,
 		EnablePrometheus:     cfg.EnablePrometheus,
+		EnableDatadog:        cfg.EnableDatadog,
+		EnableNewRelic:       cfg.EnableNewRelic,
 	})
+	logEnabledCapabilities(cfg, logger)
+	return reg
+}
+
+func logEnabledCapabilities(cfg *config.Config, logger *slog.Logger) {
 	if cfg.EnableRolloutRestart {
 		logger.Info("rollout-restart capability enabled")
 	}
@@ -289,16 +302,21 @@ func buildToolRegistry(cfg *config.Config, logger *slog.Logger) *tools.Registry 
 		logger.Info("karpenter capability enabled")
 	}
 	if cfg.EnablePrometheus {
-		// Log only scheme://host — stripping path, query, fragment, and any
-		// userinfo so that URLs like https://user:pass@host/?token=... cannot
-		// leak credentials into logs.
-		logURL := cfg.PrometheusURL
-		if u, err := url.Parse(cfg.PrometheusURL); err == nil {
-			logURL = u.Scheme + "://" + u.Host
-		}
-		logger.Info("prometheus capability enabled", "url", logURL)
+		logger.Info("prometheus capability enabled", "url", scrubURL(cfg.PrometheusURL))
 	}
-	return reg
+	if cfg.EnableDatadog {
+		logger.Info("datadog capability enabled", "url", scrubURL(cfg.DatadogURL))
+	}
+	if cfg.EnableNewRelic {
+		logger.Info("newrelic capability enabled", "url", scrubURL(cfg.NewRelicURL))
+	}
+}
+
+func scrubURL(rawURL string) string {
+	if u, err := url.Parse(rawURL); err == nil {
+		return u.Scheme + "://" + u.Host
+	}
+	return rawURL
 }
 
 func buildDeps(
@@ -349,15 +367,19 @@ func buildDeps(
 			MaxLogBytes:  256 * 1024,
 			MaxItems:     100,
 		},
-		Clock:      tools.RealClocker{},
-		RunID:      runID,
-		State:      state,
-		Audit:      auditWriter,
-		Breakers:   breakers,
-		Prometheus: promAPI,
-		Tracer:     tel.Tracer,
-		Meter:      tel.Meter,
-		Logger:     tel.Logger.With("run_id", runID),
+		Clock:           tools.RealClocker{},
+		RunID:           runID,
+		State:           state,
+		Audit:           auditWriter,
+		Breakers:        breakers,
+		Prometheus:      promAPI,
+		DatadogURL:      cfg.DatadogURL,
+		DatadogHeaders:  telemetry.ParseHeaders(cfg.DatadogHeaders),
+		NewRelicURL:     cfg.NewRelicURL,
+		NewRelicHeaders: telemetry.ParseHeaders(cfg.NewRelicHeaders),
+		Tracer:          tel.Tracer,
+		Meter:           tel.Meter,
+		Logger:          tel.Logger.With("run_id", runID),
 	}, nil
 }
 

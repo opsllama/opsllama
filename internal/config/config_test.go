@@ -15,6 +15,7 @@
 package config_test
 
 import (
+	"fmt"
 	"math"
 	"testing"
 	"time"
@@ -246,37 +247,127 @@ func TestLoad_MultiCluster_Single(t *testing.T) {
 }
 
 func TestLoad_PrometheusURLValidation(t *testing.T) {
-	// 1. Missing URL when enable-prometheus is true
-	v := newViper()
-	v.Set("enable-prometheus", true)
-	v.Set("prometheus-url", "")
+	runURLValidationTests(t, "enable-prometheus", "prometheus-url")
+}
+
+func TestLoad_DatadogURLValidation(t *testing.T) {
+	runURLValidationTests(t, "enable-datadog", "datadog-url")
+}
+
+func TestLoad_NewRelicURLValidation(t *testing.T) {
+	runURLValidationTests(t, "enable-newrelic", "newrelic-url")
+}
+
+func runURLValidationTests(t *testing.T, enableFlag, urlFlag string) {
+	t.Helper()
+
+	// Helper to create viper with headers if needed
+	setupViper := func() *viper.Viper {
+		v := newViper()
+		switch enableFlag {
+		case "enable-datadog":
+			v.Set("datadog-headers", "DD-API-KEY=xxx")
+		case "enable-newrelic":
+			v.Set("newrelic-headers", "API-Key=yyy")
+		}
+		return v
+	}
+
+	// 1. Missing URL when enabled
+	v := setupViper()
+	v.Set(enableFlag, true)
+	v.Set(urlFlag, "")
 	_, err := config.Load(v)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "--prometheus-url is required")
+	assert.Contains(t, err.Error(), fmt.Sprintf("--%s is required", urlFlag))
 
 	// 2. Invalid URL scheme (non-http/https)
-	v2 := newViper()
-	v2.Set("enable-prometheus", true)
-	v2.Set("prometheus-url", "ftp://localhost:9090")
+	v2 := setupViper()
+	v2.Set(enableFlag, true)
+	v2.Set(urlFlag, "ftp://localhost")
 	_, err = config.Load(v2)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "must use http or https scheme")
 
 	// 3. Unparseable URL
-	v3 := newViper()
-	v3.Set("enable-prometheus", true)
-	v3.Set("prometheus-url", "::invalid-url::")
+	v3 := setupViper()
+	v3.Set(enableFlag, true)
+	v3.Set(urlFlag, "::invalid-url::")
 	_, err = config.Load(v3)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "invalid --prometheus-url")
+	assert.Contains(t, err.Error(), fmt.Sprintf("invalid --%s", urlFlag))
 
 	// 4. Missing Host in URL
-	v4 := newViper()
-	v4.Set("enable-prometheus", true)
-	v4.Set("prometheus-url", "http://")
+	v4 := setupViper()
+	v4.Set(enableFlag, true)
+	v4.Set(urlFlag, "http://")
 	_, err = config.Load(v4)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "missing host")
+
+	// 5. Userinfo in URL (only for Datadog and NewRelic)
+	if urlFlag == "datadog-url" || urlFlag == "newrelic-url" {
+		v5 := setupViper()
+		v5.Set(enableFlag, true)
+		v5.Set(urlFlag, "https://user:pass@localhost")
+		_, err = config.Load(v5)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "must not contain userinfo/credentials")
+
+		// 6. Query parameter in URL
+		v6 := setupViper()
+		v6.Set(enableFlag, true)
+		v6.Set(urlFlag, "https://localhost/?token=secret")
+		_, err = config.Load(v6)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "must not contain query parameters or fragments")
+
+		// 7. Fragment in URL
+		v7 := setupViper()
+		v7.Set(enableFlag, true)
+		v7.Set(urlFlag, "https://localhost/#secret")
+		_, err = config.Load(v7)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "must not contain query parameters or fragments")
+	}
+}
+
+func TestLoad_DatadogMissingHeaders(t *testing.T) {
+	v := newViper()
+	v.Set("enable-datadog", true)
+	v.Set("datadog-headers", "")
+	_, err := config.Load(v)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "--datadog-headers is required")
+}
+
+func TestLoad_NewRelicMissingHeaders(t *testing.T) {
+	v := newViper()
+	v.Set("enable-newrelic", true)
+	v.Set("newrelic-headers", "")
+	_, err := config.Load(v)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "--newrelic-headers is required")
+}
+
+func TestLoad_DatadogMalformedHeaders(t *testing.T) {
+	v := newViper()
+	v.Set("enable-datadog", true)
+	v.Set("datadog-headers", "badpair") // no "=" → ParseHeaders returns nil
+	v.Set("datadog-url", "https://api.datadoghq.com")
+	_, err := config.Load(v)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "--datadog-headers contains no valid key=value pairs")
+}
+
+func TestLoad_NewRelicMalformedHeaders(t *testing.T) {
+	v := newViper()
+	v.Set("enable-newrelic", true)
+	v.Set("newrelic-headers", "badpair") // no "=" → ParseHeaders returns nil
+	v.Set("newrelic-url", "https://api.newrelic.com")
+	_, err := config.Load(v)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "--newrelic-headers contains no valid key=value pairs")
 }
 
 // ─── Inference parameters ─────────────────────────────────────────────────────

@@ -176,6 +176,60 @@ func TestRegisterStandard_HelmRollbackEnabled(t *testing.T) {
 	assert.True(t, ok)
 }
 
+func TestRegisterStandard_DatadogToolsGated(t *testing.T) {
+	reg := tools.NewRegistry()
+	registry.RegisterStandard(reg, registry.StandardOptions{EnableDatadog: false})
+
+	_, ok := reg.Lookup("datadog_query_metrics")
+	assert.False(t, ok, "datadog_query_metrics must be absent without EnableDatadog")
+	_, ok = reg.Lookup("datadog_list_monitors")
+	assert.False(t, ok, "datadog_list_monitors must be absent without EnableDatadog")
+}
+
+func TestRegisterStandard_DatadogToolsEnabled(t *testing.T) {
+	reg := tools.NewRegistry()
+	registry.RegisterStandard(reg, registry.StandardOptions{EnableDatadog: true})
+
+	_, ok := reg.Lookup("datadog_query_metrics")
+	assert.True(t, ok)
+	_, ok = reg.Lookup("datadog_list_monitors")
+	assert.True(t, ok)
+}
+
+func TestRegisterStandard_NewRelicToolsGated(t *testing.T) {
+	reg := tools.NewRegistry()
+	registry.RegisterStandard(reg, registry.StandardOptions{EnableNewRelic: false})
+
+	_, ok := reg.Lookup("newrelic_nrql_query")
+	assert.False(t, ok, "newrelic_nrql_query must be absent without EnableNewRelic")
+}
+
+func TestRegisterStandard_NewRelicToolsEnabled(t *testing.T) {
+	reg := tools.NewRegistry()
+	registry.RegisterStandard(reg, registry.StandardOptions{EnableNewRelic: true})
+
+	_, ok := reg.Lookup("newrelic_nrql_query")
+	assert.True(t, ok)
+}
+
+func TestRegisterStandard_PrometheusToolsGated(t *testing.T) {
+	reg := tools.NewRegistry()
+	registry.RegisterStandard(reg, registry.StandardOptions{EnablePrometheus: false})
+
+	_, ok := reg.Lookup("prometheus_query")
+	assert.False(t, ok, "prometheus_query must be absent without EnablePrometheus")
+}
+
+func TestRegisterStandard_PrometheusToolsEnabled(t *testing.T) {
+	reg := tools.NewRegistry()
+	registry.RegisterStandard(reg, registry.StandardOptions{EnablePrometheus: true})
+
+	_, ok := reg.Lookup("prometheus_query")
+	assert.True(t, ok)
+	_, ok = reg.Lookup("prometheus_list_metrics")
+	assert.True(t, ok)
+}
+
 func TestRegisterStandard_AllGatesEnabled(t *testing.T) {
 	reg := tools.NewRegistry()
 	registry.RegisterStandard(reg, registry.StandardOptions{
@@ -186,6 +240,9 @@ func TestRegisterStandard_AllGatesEnabled(t *testing.T) {
 		EnableFlux:           true,
 		EnableKEDA:           true,
 		EnableKarpenter:      true,
+		EnablePrometheus:     true,
+		EnableDatadog:        true,
+		EnableNewRelic:       true,
 	})
 	assert.Greater(t, reg.Len(), 14)
 }
