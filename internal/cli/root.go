@@ -147,6 +147,24 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 	if err != nil {
 		return err
 	}
+
+	// Load the instruction file and apply front-matter overrides before anything
+	// consumes cfg — the OLLAMA_HOST export and Ollama client construction below
+	// both read it — so overrides like model, ollama-host, num-ctx, and sampling
+	// params actually take effect for the run.
+	instr, err := instructions.Load(v.GetString("instructions"))
+	if err != nil {
+		return fmt.Errorf("instructions: %w", err)
+	}
+	if instr != nil {
+		applyFrontMatter(cmd, cfg, instr.FrontMatter)
+		// Re-validate so front-matter overrides are subject to the same
+		// constraints as CLI/env/config values (e.g. max-iterations >= 1).
+		if err := cfg.Validate(); err != nil {
+			return fmt.Errorf("instructions %s: %w", instr.Path, err)
+		}
+	}
+
 	if cfg.OllamaHost != "" {
 		_ = os.Setenv("OLLAMA_HOST", cfg.OllamaHost)
 	}
@@ -172,6 +190,9 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 		tel.Shutdown(shutCtx)
 	}()
 	logger := tel.Logger.With("run_id", runID)
+	if instr != nil {
+		logger.Info("loaded instruction file", "path", instr.Path)
+	}
 
 	ollamaClient, err := newOllamaClient(ctx, cfg, logger)
 	if err != nil {
@@ -192,20 +213,6 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 			logger.Error("audit close", "error", cerr)
 		}
 	}()
-
-	instr, err := instructions.Load(v.GetString("instructions"))
-	if err != nil {
-		return fmt.Errorf("instructions: %w", err)
-	}
-	if instr != nil {
-		logger.Info("loaded instruction file", "path", instr.Path)
-		applyFrontMatter(cmd, cfg, instr.FrontMatter)
-		// Re-validate so front-matter overrides are subject to the same
-		// constraints as CLI/env/config values (e.g. max-iterations >= 1).
-		if err := cfg.Validate(); err != nil {
-			return fmt.Errorf("instructions %s: %w", instr.Path, err)
-		}
-	}
 
 	systemPrompt := buildSystemPrompt(prompt.SystemPrompt, instr)
 
