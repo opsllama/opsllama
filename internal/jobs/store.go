@@ -207,7 +207,7 @@ func (s *Store) Submit(
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	goroutineCtx, cancel := context.WithCancel(ctx) //nolint:gosec // G118: cancel is stored in e.cancel and called by Close()
+	goroutineCtx, cancel := context.WithCancel(ctx) //nolint:gosec // G118: cancel is deferred in the job goroutine and also stored in e.cancel for Close()
 
 	e := &entry{
 		id:        id,
@@ -243,6 +243,10 @@ func (s *Store) Submit(
 
 	go func() {
 		defer s.wg.Done()
+		// Always release the per-job context when the goroutine exits, including
+		// normal completion. Close() may cancel earlier via e.cancel; a second
+		// cancel is a safe no-op.
+		defer cancel()
 
 		result, fnErr := fn(goroutineCtx)
 
@@ -292,8 +296,9 @@ func (s *Store) Poll(id string) (tools.AsyncJobSnapshot, bool) {
 }
 
 // Close cancels all running jobs and waits for their goroutines to exit.
-// This ensures all goroutines have persisted their final state before the
-// process continues. After Close returns, Submit will return an error.
+// Each goroutine attempts to persist its final state before exiting, but that
+// persist is best-effort and may fail (e.g. a read-only directory), so durable
+// final state is not guaranteed. After Close returns, Submit will return an error.
 func (s *Store) Close() {
 	s.mu.Lock()
 	s.closed = true // prevent new Submit calls from registering goroutines
@@ -310,7 +315,7 @@ func (s *Store) Close() {
 	for _, cancel := range cancels {
 		cancel()
 	}
-	s.wg.Wait() // wait for all goroutines to persist their final state
+	s.wg.Wait() // wait for all goroutines to exit (their final persist is best-effort)
 }
 
 // persist writes e's current state to <dir>/<id>.json atomically via a
