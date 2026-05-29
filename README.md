@@ -274,7 +274,7 @@ namespace first. Focus on OOMKilled pods and pending PVCs before networking.
 
 The Markdown body (everything after the front-matter) is appended to the system prompt under a `## Project Instructions` heading. The instructions are injected once at startup and persist for every turn of the run.
 
-**Front-matter precedence:** a key is applied only when the matching flag is **not** passed explicitly on the command line — an explicit CLI flag always overrides the file. Supported keys (matching the CLI flag names):
+**Front-matter precedence:** a key is applied only when the matching flag is **not** passed explicitly on the command line. An explicit CLI flag always overrides the file, but front-matter **does** take precedence over the same value supplied via an `OPSLLAMA_*` env var or `opsllama.yaml` (only explicit command-line flags are treated as higher priority). The effective order for keys present in an instruction file is therefore: **CLI flag → front-matter → env var → config file → compiled default**. Supported keys (matching the CLI flag names):
 
 | Key | Maps to |
 |-----|---------|

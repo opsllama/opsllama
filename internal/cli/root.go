@@ -143,26 +143,29 @@ func registerFlags(root *cobra.Command) {
 }
 
 func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
-	cfg, err := config.Load(v)
-	if err != nil {
-		return err
-	}
+	// Parse without validating: instruction front-matter is applied before the
+	// single validation pass below, so a valid override can supersede an invalid
+	// lower-precedence env/config value (effective precedence: CLI flag >
+	// front-matter > env/config > default). Applying overrides here — before the
+	// OLLAMA_HOST export and Ollama client construction that read cfg — also
+	// ensures model, ollama-host, num-ctx, and sampling params take effect.
+	cfg := config.Parse(v)
 
-	// Load the instruction file and apply front-matter overrides before anything
-	// consumes cfg — the OLLAMA_HOST export and Ollama client construction below
-	// both read it — so overrides like model, ollama-host, num-ctx, and sampling
-	// params actually take effect for the run.
 	instr, err := instructions.Load(v.GetString("instructions"))
 	if err != nil {
 		return fmt.Errorf("instructions: %w", err)
 	}
 	if instr != nil {
-		applyFrontMatter(cmd, cfg, instr.FrontMatter)
-		// Re-validate so front-matter overrides are subject to the same
-		// constraints as CLI/env/config values (e.g. max-iterations >= 1).
-		if err := cfg.Validate(); err != nil {
+		if err := applyFrontMatter(cmd, cfg, instr.FrontMatter); err != nil {
 			return fmt.Errorf("instructions %s: %w", instr.Path, err)
 		}
+	}
+
+	if err := cfg.Validate(); err != nil {
+		if instr != nil {
+			return fmt.Errorf("instructions %s: %w", instr.Path, err)
+		}
+		return err
 	}
 
 	if cfg.OllamaHost != "" {
@@ -411,7 +414,7 @@ func buildSystemPrompt(base string, instr *instructions.File) string {
 // compiled default. cobra/viper offer no reliable signal to distinguish an
 // env/config value from a compiled default once bound, so Changed is the only
 // dependable discriminator here.
-func applyFrontMatter(cmd *cobra.Command, cfg *config.Config, fm instructions.FrontMatter) {
+func applyFrontMatter(cmd *cobra.Command, cfg *config.Config, fm instructions.FrontMatter) error {
 	changed := func(name string) bool { return cmd.Flags().Changed(name) }
 
 	if fm.Model != "" && !changed("model") {
@@ -445,9 +448,11 @@ func applyFrontMatter(cmd *cobra.Command, cfg *config.Config, fm instructions.Fr
 		cfg.Budget.MaxRepeatedKey = fm.MaxRepeated
 	}
 	if fm.MaxDuration != "" && !changed("max-duration") {
-		if d, err := time.ParseDuration(fm.MaxDuration); err == nil {
-			cfg.Budget.MaxWallClock = d
+		d, err := time.ParseDuration(fm.MaxDuration)
+		if err != nil {
+			return fmt.Errorf("invalid max-duration %q: %w", fm.MaxDuration, err)
 		}
+		cfg.Budget.MaxWallClock = d
 	}
 	if fm.MaxToolBytes != 0 && !changed("max-tool-bytes") {
 		cfg.Budget.MaxToolBytes = fm.MaxToolBytes
@@ -455,6 +460,7 @@ func applyFrontMatter(cmd *cobra.Command, cfg *config.Config, fm instructions.Fr
 	if fm.MaxCtxTokens != 0 && !changed("max-context-tokens") {
 		cfg.Budget.MaxContextTokens = fm.MaxCtxTokens
 	}
+	return nil
 }
 
 // nonZeroFloat64Ptr returns a pointer to v when v != 0, and nil otherwise.

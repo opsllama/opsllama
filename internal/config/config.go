@@ -85,8 +85,19 @@ type Config struct {
 	Budget guard.BudgetConfig
 }
 
-// Load reads config from viper (which already merges flags → env → file → defaults).
+// Load reads config from viper (which already merges flags → env → file →
+// defaults) and validates the result.
 func Load(v *viper.Viper) (*Config, error) {
+	cfg := Parse(v)
+	return cfg, cfg.Validate()
+}
+
+// Parse builds a Config from viper without validating it. Use this when the
+// config will be mutated after loading (e.g. applying instruction-file
+// front-matter overrides); call Validate once the final values are in place so
+// overrides are checked consistently and a valid override can supersede an
+// invalid lower-precedence env/config value.
+func Parse(v *viper.Viper) *Config {
 	rawCluster := v.GetString("cluster")
 	cfg := &Config{
 		Model:          v.GetString("model"),
@@ -164,7 +175,7 @@ func Load(v *viper.Viper) (*Config, error) {
 		cfg.Budget.MaxContextTokens = def.MaxContextTokens
 	}
 
-	return cfg, cfg.Validate()
+	return cfg
 }
 
 // Validate checks that all resolved config values satisfy their constraints.

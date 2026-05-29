@@ -15,6 +15,7 @@
 package cli
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -70,7 +71,9 @@ func TestApplyFrontMatter_AppliesWhenFlagUnset(t *testing.T) {
 	cmd := newTestCmd(t)
 	cfg := &config.Config{}
 
-	applyFrontMatter(cmd, cfg, fullFrontMatter())
+	if err := applyFrontMatter(cmd, cfg, fullFrontMatter()); err != nil {
+		t.Fatalf("applyFrontMatter: %v", err)
+	}
 
 	if cfg.Model != "fm-model" {
 		t.Errorf("model: got %q", cfg.Model)
@@ -146,7 +149,9 @@ func TestApplyFrontMatter_FlagWins(t *testing.T) {
 	cfg.Budget.MaxToolBytes = 1024
 	cfg.Budget.MaxContextTokens = 2048
 
-	applyFrontMatter(cmd, cfg, fullFrontMatter())
+	if err := applyFrontMatter(cmd, cfg, fullFrontMatter()); err != nil {
+		t.Fatalf("applyFrontMatter: %v", err)
+	}
 
 	if cfg.Model != "cli-model" {
 		t.Errorf("model should keep CLI value, got %q", cfg.Model)
@@ -182,7 +187,9 @@ func TestApplyFrontMatter_EmptyFrontMatterNoChange(t *testing.T) {
 	cfg := &config.Config{Model: "original"}
 	cfg.Budget.MaxIterations = 12
 
-	applyFrontMatter(cmd, cfg, instructions.FrontMatter{})
+	if err := applyFrontMatter(cmd, cfg, instructions.FrontMatter{}); err != nil {
+		t.Fatalf("applyFrontMatter: %v", err)
+	}
 
 	if cfg.Model != "original" {
 		t.Errorf("model should be unchanged, got %q", cfg.Model)
@@ -192,15 +199,17 @@ func TestApplyFrontMatter_EmptyFrontMatterNoChange(t *testing.T) {
 	}
 }
 
-func TestApplyFrontMatter_InvalidDurationIgnored(t *testing.T) {
+func TestApplyFrontMatter_InvalidDurationRejected(t *testing.T) {
 	cmd := newTestCmd(t)
 	cfg := &config.Config{}
 	cfg.Budget.MaxWallClock = 5 * time.Minute
 
-	applyFrontMatter(cmd, cfg, instructions.FrontMatter{MaxDuration: "not-a-duration"})
-
-	if cfg.Budget.MaxWallClock != 5*time.Minute {
-		t.Errorf("invalid duration should be ignored, got %v", cfg.Budget.MaxWallClock)
+	err := applyFrontMatter(cmd, cfg, instructions.FrontMatter{MaxDuration: "20minutes"})
+	if err == nil {
+		t.Fatal("expected error for invalid max-duration")
+	}
+	if !strings.Contains(err.Error(), "max-duration") {
+		t.Errorf("error should mention max-duration, got %v", err)
 	}
 }
 
@@ -210,7 +219,9 @@ func TestApplyFrontMatter_NumCtxZeroApplied(t *testing.T) {
 	cmd := newTestCmd(t)
 	cfg := &config.Config{NumCtx: 32768}
 
-	applyFrontMatter(cmd, cfg, instructions.FrontMatter{NumCtx: intPtr(0)})
+	if err := applyFrontMatter(cmd, cfg, instructions.FrontMatter{NumCtx: intPtr(0)}); err != nil {
+		t.Fatalf("applyFrontMatter: %v", err)
+	}
 
 	if cfg.NumCtx != 0 {
 		t.Errorf("num-ctx: got %d, want 0 (server default applied)", cfg.NumCtx)
@@ -226,7 +237,9 @@ func TestApplyFrontMatter_InvalidValueRejectedByValidate(t *testing.T) {
 		t.Fatalf("load defaults: %v", err)
 	}
 
-	applyFrontMatter(cmd, cfg, instructions.FrontMatter{MaxIterations: -1})
+	if err := applyFrontMatter(cmd, cfg, instructions.FrontMatter{MaxIterations: -1}); err != nil {
+		t.Fatalf("applyFrontMatter: %v", err)
+	}
 
 	if err := cfg.Validate(); err == nil {
 		t.Fatal("expected Validate to reject max-iterations: -1 from front-matter")
