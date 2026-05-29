@@ -569,10 +569,17 @@ func (s *runState) resolvePending(
 			return tools.Envelope{}, nil, fmt.Errorf("marshal poll args: %w", err)
 		}
 		var execErr error
+		pollStart := time.Now()
 		env, execErr = executeTool(ctx, "k8s_poll_operation", pollArgs, reg, deps)
+		pollDur := time.Since(pollStart)
 		if execErr != nil {
 			return tools.Envelope{}, nil, execErr
 		}
+		// Record each internal poll like any other tool call so polling time,
+		// output bytes, and call counts are not hidden from telemetry.
+		pollBytes, _ := json.Marshal(env)
+		s.am.recordToolCall(ctx, "k8s_poll_operation", string(env.Outcome), pollDur, len(pollBytes))
+		s.am.setGauges(ctx, budget)
 	}
 	return env, nil, nil
 }
