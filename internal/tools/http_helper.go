@@ -27,7 +27,7 @@ import (
 )
 
 // DoHTTPWithLimit performs an HTTP request, checks the response body size limit, and returns the body and status code.
-// Redirects are rejected (CheckRedirect returns http.ErrUseLastResponse) to prevent custom authentication headers
+// Redirects are not followed (CheckRedirect returns http.ErrUseLastResponse) to prevent custom authentication headers
 // such as DD-API-KEY or API-Key from being forwarded to an attacker-controlled redirect target.
 func DoHTTPWithLimit(req *http.Request, maxToolBytes int, timeout time.Duration) ([]byte, int, error) {
 	client := &http.Client{
@@ -62,11 +62,20 @@ func DoHTTPWithLimit(req *http.Request, maxToolBytes int, timeout time.Duration)
 	return respBody, resp.StatusCode, nil
 }
 
-// MapAPIResponseError converts HTTP errors (4xx, 5xx) from Datadog/NewRelic to an Envelope.
+// MapAPIResponseError converts HTTP errors (4xx, 5xx) or unexpected status codes from Datadog/NewRelic to an Envelope.
 func MapAPIResponseError(apiName string, statusCode int, body []byte) (Envelope, error) {
 	bodyStr := ScrubRedact(string(body))
 	if len(bodyStr) > 512 {
 		bodyStr = bodyStr[:512] + "..."
+	}
+
+	if statusCode >= 300 && statusCode < 400 {
+		return Envelope{
+			Outcome:   OutcomeError,
+			Summary:   fmt.Sprintf("unexpected redirect from %s API (redirects are not followed)", apiName),
+			Error:     fmt.Sprintf("HTTP %d: %s", statusCode, bodyStr),
+			Retryable: false,
+		}, nil
 	}
 
 	if statusCode == http.StatusUnauthorized || statusCode == http.StatusForbidden {

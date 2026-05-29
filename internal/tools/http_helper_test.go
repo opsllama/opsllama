@@ -144,6 +144,15 @@ func TestMapAPIResponseError_ServerError5xx(t *testing.T) {
 	assert.Contains(t, err.Error(), "server error")
 }
 
+func TestMapAPIResponseError_Redirect3xx(t *testing.T) {
+	env, err := tools.MapAPIResponseError("TestAPI", http.StatusMovedPermanently, []byte("redirect"))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	assert.Contains(t, env.Summary, "unexpected redirect")
+	assert.Contains(t, env.Summary, "redirects are not followed")
+	assert.False(t, env.Retryable)
+}
+
 func TestMapAPIResponseError_LongBodyTruncated(t *testing.T) {
 	longBody := []byte(strings.Repeat("x", 1000))
 	env, err := tools.MapAPIResponseError("TestAPI", http.StatusBadRequest, longBody)

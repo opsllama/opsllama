@@ -304,6 +304,16 @@ func runURLValidationTests(t *testing.T, enableFlag, urlFlag string) {
 	_, err = config.Load(v4)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "missing host")
+
+	// 5. Userinfo in URL (only for Datadog and NewRelic)
+	if urlFlag == "datadog-url" || urlFlag == "newrelic-url" {
+		v5 := setupViper()
+		v5.Set(enableFlag, true)
+		v5.Set(urlFlag, "https://user:pass@localhost")
+		_, err = config.Load(v5)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "must not contain userinfo/credentials")
+	}
 }
 
 func TestLoad_DatadogMissingHeaders(t *testing.T) {

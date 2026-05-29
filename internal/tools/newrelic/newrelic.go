@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Package newrelic provides tools for interacting with NewRelic GraphQL APIS.
+// Package newrelic provides tools for interacting with NewRelic GraphQL APIs.
 package newrelic
 
 import (
@@ -42,18 +42,61 @@ var sensitiveNRKeySubstrings = []string{
 	"token", "apikey", "api_key",
 }
 
-// scrubNRStringValue redacts a string NRQL result value.
-// It first checks whether the column key name is inherently sensitive
-// (e.g. "apiKey", "db_password") and if so returns "[REDACTED]" unconditionally.
-// Otherwise it delegates to tools.ScrubRedact for pattern-based detection.
-func scrubNRStringValue(key, value string) string {
+// isSensitiveKey checks whether a column or map key name contains any of the
+// sensitive substrings (e.g. "apiKey", "db_password").
+func isSensitiveKey(key string) bool {
 	lower := strings.ToLower(key)
 	for _, s := range sensitiveNRKeySubstrings {
 		if strings.Contains(lower, s) {
-			return "[REDACTED]"
+			return true
 		}
 	}
+	return false
+}
+
+// scrubNRStringValue redacts a string NRQL result value.
+// It first checks whether the column key name is inherently sensitive
+// and if so returns "[REDACTED]" unconditionally.
+// Otherwise it delegates to tools.ScrubRedact for pattern-based detection.
+func scrubNRStringValue(key, value string) string {
+	if isSensitiveKey(key) {
+		return "[REDACTED]"
+	}
 	return tools.ScrubRedact(value)
+}
+
+// scrubNRValue recursively scrubs any data type returned in NewRelic results.
+// It applies key-aware redaction (propagated down to nested objects) and pattern redaction.
+func scrubNRValue(key string, val any) any {
+	if val == nil {
+		return nil
+	}
+	switch v := val.(type) {
+	case string:
+		return scrubNRStringValue(key, v)
+	case map[string]any:
+		scrubbedMap := make(map[string]any, len(v))
+		for k, valItem := range v {
+			scrubbedK := tools.ScrubRedact(k)
+			childKey := k
+			if isSensitiveKey(key) {
+				childKey = "secret_" + k
+			}
+			scrubbedMap[scrubbedK] = scrubNRValue(childKey, valItem)
+		}
+		return scrubbedMap
+	case []any:
+		scrubbedSlice := make([]any, len(v))
+		for i, valItem := range v {
+			scrubbedSlice[i] = scrubNRValue(key, valItem)
+		}
+		return scrubbedSlice
+	default:
+		if isSensitiveKey(key) {
+			return "[REDACTED]"
+		}
+		return v
+	}
 }
 
 // ─── Shared Helpers ──────────────────────────────────────────────────────────
@@ -287,13 +330,7 @@ func parseAndScrubResults(data json.RawMessage, maxToolBytes int) (tools.Envelop
 		scrubbedRow := make(map[string]any, len(r))
 		for k, v := range r {
 			scrubbedK := tools.ScrubRedact(k)
-			if s, isStr := v.(string); isStr {
-				// Use key-aware redaction: fields like "apiKey" or "token" are
-				// redacted unconditionally, not just when the value looks secret.
-				scrubbedRow[scrubbedK] = scrubNRStringValue(k, s)
-			} else {
-				scrubbedRow[scrubbedK] = v
-			}
+			scrubbedRow[scrubbedK] = scrubNRValue(k, v)
 		}
 		scrubbed[i] = scrubbedRow
 	}

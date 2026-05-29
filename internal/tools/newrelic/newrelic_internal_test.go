@@ -2,6 +2,7 @@ package newrelic
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -100,6 +101,52 @@ func TestParseAndScrubResults_Truncation(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, env.Truncated)
 	assert.Contains(t, env.Summary, "output truncated")
+}
+
+func TestParseAndScrubResults_CompositeScrubbing(t *testing.T) {
+	data := []byte(`{
+		"actor": {
+			"account": {
+				"nrql": {
+					"results": [
+						{
+							"safe_key": "safe_value",
+							"sensitive_secret_key": {
+								"nested_key": "some-secret-token-12345",
+								"another_nested": 123
+							},
+							"some_slice": [
+								"regular_string",
+								"password=secret123"
+							],
+							"null_key": null
+						}
+					]
+				}
+			}
+		}
+	}`)
+	env, err := parseAndScrubResults(data, 1000)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+
+	// Verify that composite fields were scrubbed correctly
+	var scrubbed []map[string]any
+	err = json.Unmarshal(env.Data, &scrubbed)
+	require.NoError(t, err)
+	require.Len(t, scrubbed, 1)
+
+	row := scrubbed[0]
+	assert.Equal(t, "safe_value", row["safe_key"])
+	assert.Nil(t, row["null_key"])
+
+	nested := row["sensitive_secret_key"].(map[string]any)
+	assert.Equal(t, "[REDACTED]", nested["nested_key"])
+	assert.Equal(t, "[REDACTED]", nested["another_nested"])
+
+	slice := row["some_slice"].([]any)
+	assert.Equal(t, "regular_string", slice[0])
+	assert.Equal(t, "password=[REDACTED]", slice[1])
 }
 
 func TestExecuteNRQLRequest_500Error(t *testing.T) {

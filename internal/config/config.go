@@ -303,6 +303,8 @@ func (c *Config) validateDatadog(errs *[]string) {
 				*errs = append(*errs, fmt.Sprintf("--datadog-url must use http or https scheme (got %q)", u.Scheme))
 			} else if u.Host == "" {
 				*errs = append(*errs, fmt.Sprintf("invalid --datadog-url: missing host (got %q)", c.DatadogURL))
+			} else if u.User != nil {
+				*errs = append(*errs, "invalid --datadog-url: url must not contain userinfo/credentials")
 			}
 		}
 	}
@@ -325,6 +327,8 @@ func (c *Config) validateNewRelic(errs *[]string) {
 				*errs = append(*errs, fmt.Sprintf("--newrelic-url must use http or https scheme (got %q)", u.Scheme))
 			} else if u.Host == "" {
 				*errs = append(*errs, fmt.Sprintf("invalid --newrelic-url: missing host (got %q)", c.NewRelicURL))
+			} else if u.User != nil {
+				*errs = append(*errs, "invalid --newrelic-url: url must not contain userinfo/credentials")
 			}
 		}
 	}
