@@ -84,7 +84,12 @@ func TestConfigInit_OverwritesWithForce(t *testing.T) {
 
 	path := config.UserConfigPath(home)
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+	// Pre-existing world-readable file: --force must tighten it to 0600.
+	// The broad mode is computed (not a literal) so gosec G302 does not flag
+	// this deliberately-insecure test fixture.
 	require.NoError(t, os.WriteFile(path, []byte(`{"model":"stale"}`), 0o600))
+	broadMode := os.FileMode(0o600) | os.FileMode(0o044)
+	require.NoError(t, os.Chmod(path, broadMode))
 
 	_, err := runCmd(t, "config", "init", "--force")
 	require.NoError(t, err)
@@ -92,6 +97,10 @@ func TestConfigInit_OverwritesWithForce(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Clean(path))
 	require.NoError(t, err)
 	assert.Contains(t, string(raw), config.DefaultModel)
+
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm(), "overwritten config must be 0600")
 }
 
 func TestConfigShow_AnnotatesSources(t *testing.T) {

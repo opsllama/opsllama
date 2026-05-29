@@ -71,6 +71,12 @@ func newConfigInitCmd() *cobra.Command {
 			if err := os.WriteFile(path, scaffoldJSON(), 0o600); err != nil {
 				return fmt.Errorf("cannot write config: %w", err)
 			}
+			// WriteFile keeps the existing mode when overwriting (--force), so an
+			// already world-readable file would stay readable. Enforce 0600
+			// explicitly since the config may hold secret auth headers.
+			if err := os.Chmod(path, 0o600); err != nil {
+				return fmt.Errorf("cannot set config permissions: %w", err)
+			}
 			_, err = fmt.Fprintf(c.OutOrStdout(),
 				"Wrote default config to %s\nEnvironment variables (OPSLLAMA_*) and CLI flags still override file values.\n",
 				path)
