@@ -36,6 +36,7 @@ import (
 	"github.com/devops-thiago/opsllama/internal/clients"
 	"github.com/devops-thiago/opsllama/internal/config"
 	"github.com/devops-thiago/opsllama/internal/guard"
+	"github.com/devops-thiago/opsllama/internal/instructions"
 	"github.com/devops-thiago/opsllama/internal/ollama"
 	"github.com/devops-thiago/opsllama/internal/prompt"
 	"github.com/devops-thiago/opsllama/internal/registry"
@@ -118,6 +119,8 @@ func registerFlags(root *cobra.Command) {
 	f.Bool("enable-prometheus", false, "Enable Prometheus tools: list_metrics, get_label_names, get_label_values, list_alerts, list_rules, query, query_range (off by default)")
 	f.String("prometheus-url", "", "Prometheus base URL, e.g. http://prometheus.monitoring.svc:9090 (required with --enable-prometheus)")
 
+	f.String("instructions", "", "Path to an agent instruction file (default: auto-discover OLLAMA.md, CLAUDE.md, GEMINI.md, AGENTS.md, AGENT.md)")
+
 	f.Bool("json", false, "Output final report as JSON")
 	f.String("audit-file", "", "Optional JSONL audit file path (also written to stderr)")
 	f.String("log-format", "json", "Log format: json or text")
@@ -190,6 +193,17 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 		}
 	}()
 
+	instr, err := instructions.Load(v.GetString("instructions"))
+	if err != nil {
+		return fmt.Errorf("instructions: %w", err)
+	}
+	if instr != nil {
+		logger.Info("loaded instruction file", "path", instr.Path)
+		applyFrontMatter(cmd, cfg, instr.FrontMatter)
+	}
+
+	systemPrompt := buildSystemPrompt(prompt.SystemPrompt, instr)
+
 	reg := buildToolRegistry(cfg, logger)
 	deps, err := buildDeps(cfg, runID, allClusters, awsClients, auditWriter, tel)
 	if err != nil {
@@ -198,7 +212,7 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 
 	runCfg := agentpkg.RunConfig{
 		Task:           task,
-		SystemPrompt:   prompt.SystemPrompt,
+		SystemPrompt:   systemPrompt,
 		Budget:         cfg.Budget,
 		JSONOutput:     cfg.JSONOutput,
 		Out:            cmd.OutOrStdout(),
@@ -359,6 +373,69 @@ func buildDeps(
 		Meter:      tel.Meter,
 		Logger:     tel.Logger.With("run_id", runID),
 	}, nil
+}
+
+// buildSystemPrompt appends an instruction file's Markdown body to the base
+// system prompt under a dedicated heading. The base is returned unchanged when
+// no instruction file was loaded or its body is empty.
+func buildSystemPrompt(base string, instr *instructions.File) string {
+	if instr == nil {
+		return base
+	}
+	body := strings.TrimSpace(instr.Body)
+	if body == "" {
+		return base
+	}
+	return base + "\n\n## Project Instructions\n\n" + body
+}
+
+// applyFrontMatter applies instruction file front-matter overrides to cfg for
+// any field that was not explicitly set via a CLI flag or env var.
+// Precedence: CLI flag > env var > front-matter > compiled default.
+func applyFrontMatter(cmd *cobra.Command, cfg *config.Config, fm instructions.FrontMatter) {
+	changed := func(name string) bool { return cmd.Flags().Changed(name) }
+
+	if fm.Model != "" && !changed("model") {
+		cfg.Model = fm.Model
+	}
+	if fm.OllamaHost != "" && !changed("ollama-host") {
+		cfg.OllamaHost = fm.OllamaHost
+	}
+	if fm.NumCtx != 0 && !changed("num-ctx") {
+		cfg.NumCtx = fm.NumCtx
+	}
+	if fm.Temperature != nil && !changed("temperature") {
+		cfg.Temperature = *fm.Temperature
+	}
+	if fm.TopK != nil && !changed("top-k") {
+		cfg.TopK = *fm.TopK
+	}
+	if fm.TopP != nil && !changed("top-p") {
+		cfg.TopP = *fm.TopP
+	}
+	if fm.RepeatPenalty != nil && !changed("repeat-penalty") {
+		cfg.RepeatPenalty = *fm.RepeatPenalty
+	}
+	if fm.MaxIterations != 0 && !changed("max-iterations") {
+		cfg.Budget.MaxIterations = fm.MaxIterations
+	}
+	if fm.MaxToolCalls != 0 && !changed("max-tool-calls") {
+		cfg.Budget.MaxToolCalls = fm.MaxToolCalls
+	}
+	if fm.MaxRepeated != 0 && !changed("max-repeated-calls") {
+		cfg.Budget.MaxRepeatedKey = fm.MaxRepeated
+	}
+	if fm.MaxDuration != "" && !changed("max-duration") {
+		if d, err := time.ParseDuration(fm.MaxDuration); err == nil {
+			cfg.Budget.MaxWallClock = d
+		}
+	}
+	if fm.MaxToolBytes != 0 && !changed("max-tool-bytes") {
+		cfg.Budget.MaxToolBytes = fm.MaxToolBytes
+	}
+	if fm.MaxCtxTokens != 0 && !changed("max-context-tokens") {
+		cfg.Budget.MaxContextTokens = fm.MaxCtxTokens
+	}
 }
 
 // nonZeroFloat64Ptr returns a pointer to v when v != 0, and nil otherwise.
