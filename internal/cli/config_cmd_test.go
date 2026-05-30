@@ -169,3 +169,36 @@ func TestConfigPath_MarksExistingFile(t *testing.T) {
 	assert.Contains(t, out, "found")
 	assert.Contains(t, out, config.UserConfigPath(home))
 }
+
+func TestConfigPath_JSON(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	_, err := runCmd(t, "config", "init")
+	require.NoError(t, err)
+
+	out, err := runCmd(t, "config", "path", "--json")
+	require.NoError(t, err)
+
+	var entries []struct {
+		Path   string `json:"path"`
+		Format string `json:"format"`
+		Scope  string `json:"scope"`
+		Legacy bool   `json:"legacy"`
+		Exists bool   `json:"exists"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &entries))
+	require.Len(t, entries, 4, "all four candidate files reported")
+
+	// The user JSON config we just created must be reported as existing.
+	var found bool
+	for _, e := range entries {
+		if e.Path == config.UserConfigPath(home) {
+			found = true
+			assert.True(t, e.Exists)
+			assert.Equal(t, "json", e.Format)
+			assert.Equal(t, "user", e.Scope)
+		}
+	}
+	assert.True(t, found, "user config path present in output")
+}

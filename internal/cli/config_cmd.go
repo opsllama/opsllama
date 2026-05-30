@@ -55,9 +55,9 @@ func newConfigInitCmd() *cobra.Command {
 		Short: "Write a default JSON config file to ~/.opsllama/config.json",
 		Args:  cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
-			home, err := os.UserHomeDir()
+			home, err := userHome()
 			if err != nil {
-				return fmt.Errorf("cannot determine home directory: %w", err)
+				return err
 			}
 			path := config.UserConfigPath(home)
 			if _, err := os.Stat(path); err == nil && !force {
@@ -147,16 +147,35 @@ takes highest precedence over env, file, and default.`,
 	return cmd
 }
 
+// userHome returns the user's home directory, wrapping the error with context.
+func userHome() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("cannot determine home directory: %w", err)
+	}
+	return home, nil
+}
+
+// configLocations returns the home and working directories used for config
+// file discovery.
+func configLocations() (home, wd string, err error) {
+	home, err = userHome()
+	if err != nil {
+		return "", "", err
+	}
+	wd, err = os.Getwd()
+	if err != nil {
+		return "", "", fmt.Errorf("cannot determine working directory: %w", err)
+	}
+	return home, wd, nil
+}
+
 // fileOnlyViper builds a viper with only the config files merged (no defaults,
 // env, or flags) so callers can detect which keys originate from a file.
 func fileOnlyViper() (*viper.Viper, error) {
-	home, err := os.UserHomeDir()
+	home, wd, err := configLocations()
 	if err != nil {
-		return nil, fmt.Errorf("cannot determine home directory: %w", err)
-	}
-	wd, err := os.Getwd()
-	if err != nil {
-		return nil, fmt.Errorf("cannot determine working directory: %w", err)
+		return nil, err
 	}
 	fv := viper.New()
 	if err := config.MergeFiles(fv, config.DiscoverFiles(home, wd)); err != nil {
@@ -206,13 +225,9 @@ func newConfigPathCmd() *cobra.Command {
 		Short: "List candidate config files in precedence order and which exist",
 		Args:  cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
-			home, err := os.UserHomeDir()
+			home, wd, err := configLocations()
 			if err != nil {
-				return fmt.Errorf("cannot determine home directory: %w", err)
-			}
-			wd, err := os.Getwd()
-			if err != nil {
-				return fmt.Errorf("cannot determine working directory: %w", err)
+				return err
 			}
 			candidates := config.CandidateFiles(home, wd)
 			if asJSON {

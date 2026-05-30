@@ -80,6 +80,7 @@ func Fields() []Field {
 		{"model", KindString, DefaultModel, groupModel, "Ollama model name"},
 		{"ollama-host", KindString, "http://localhost:11434", groupModel, "Ollama server URL"},
 		{"enable-thinking", KindBool, false, groupModel, "Enable thinking for all turns (default: off for tool turns, on for final)"},
+		{"instructions", KindString, "", groupModel, "Path to an agent instruction file (default: auto-discover OLLAMA.md, CLAUDE.md, GEMINI.md, AGENTS.md, AGENT.md)"},
 
 		// Inference
 		{"num-ctx", KindInt, DefaultNumCtx, groupInference, "Context window size in tokens (0 = server default)"},
