@@ -390,25 +390,62 @@ The default of `32768` is a safe middle ground — large enough for typical SRE 
 
 `--cluster` and `--kubeconfig`/`--context` are mutually exclusive. Use `--cluster` for EKS and `--kubeconfig` for any other cluster accessible via a kubeconfig file.
 
+**Multi-cluster:** `--cluster` accepts a comma-separated list (e.g. `--cluster prod-east,prod-west`). The first entry is the primary target; the agent can route individual tool calls to any of the named clusters, so a single run can correlate findings across several EKS clusters. The first cluster is used wherever a tool does not specify one explicitly.
+
 ### Capability gates
 
-| Flag | Env | Default |
-|------|-----|---------|
-| `--enable-rollout-restart` | `OPSLLAMA_ENABLE_ROLLOUT_RESTART` | `false` |
-| `--enable-rollout-undo` | `OPSLLAMA_ENABLE_ROLLOUT_UNDO` | `false` |
+All gates are **off by default**. Each one registers an additional set of tools
+(see [Available tools](#available-tools)); the integration gates also require the
+matching endpoint flag.
 
-`--enable-rollout-restart` — off by default. Opt in to register the
-`k8s_rollout_restart` and `k8s_watch_rollout_status` tools and allow the
+| Flag | Env | Default | Registers |
+|------|-----|---------|-----------|
+| `--enable-rollout-restart` | `OPSLLAMA_ENABLE_ROLLOUT_RESTART` | `false` | `k8s_rollout_restart`, `k8s_watch_rollout_status`, `k8s_poll_operation` |
+| `--enable-rollout-undo` | `OPSLLAMA_ENABLE_ROLLOUT_UNDO` | `false` | `k8s_rollout_undo` |
+| `--enable-helm-rollback` | `OPSLLAMA_ENABLE_HELM_ROLLBACK` | `false` | `helm_rollback` |
+| `--enable-argocd` | `OPSLLAMA_ENABLE_ARGOCD` | `false` | `argo_list_apps`, `argo_get_app` |
+| `--enable-flux` | `OPSLLAMA_ENABLE_FLUX` | `false` | `flux_list_kustomizations`, `flux_list_helmreleases` |
+| `--enable-keda` | `OPSLLAMA_ENABLE_KEDA` | `false` | KEDA ScaledObject/ScaledJob tools |
+| `--enable-karpenter` | `OPSLLAMA_ENABLE_KARPENTER` | `false` | Karpenter NodePool/NodeClaim tools |
+| `--enable-prometheus` | `OPSLLAMA_ENABLE_PROMETHEUS` | `false` | 7 Prometheus tools (requires `--prometheus-url`) |
+| `--enable-datadog` | `OPSLLAMA_ENABLE_DATADOG` | `false` | Datadog tools (requires `--datadog-url`) |
+| `--enable-newrelic` | `OPSLLAMA_ENABLE_NEWRELIC` | `false` | NewRelic tool (requires `--newrelic-url`) |
+
+`--enable-rollout-restart` — opt in to register the `k8s_rollout_restart`,
+`k8s_watch_rollout_status`, and `k8s_poll_operation` tools and allow the
 agent to trigger rolling restarts. Requires the recovery RBAC role described
 above and should only be enabled when you have reviewed the RBAC and are
 comfortable with the agent autonomously restarting workloads.
 
-`--enable-rollout-undo` — off by default. Opt in to register the
+`--enable-rollout-undo` — opt in to register the
 `k8s_rollout_undo` tool and allow the agent to roll back a Deployment,
 DaemonSet, or StatefulSet to a previous revision. Requires the recovery
 RBAC role described above (including `list` on `replicasets` and
 `list` on `controllerrevisions`). Only enable after confirming the current
 rollout is degraded.
+
+`--enable-helm-rollback` — opt in to register the `helm_rollback` tool, which
+rolls a Helm release back to a previous or specific revision. Only enable after
+confirming the current release is degraded.
+
+The remaining gates register **read-only** integrations: Argo CD and Flux
+(GitOps reconciliation status), KEDA (autoscaler health), Karpenter (node
+provisioning), and the Prometheus / Datadog / NewRelic observability tools. The
+observability integrations require an endpoint flag (and optional auth headers),
+configured under [Integration endpoints](#integration-endpoints) below.
+
+### Integration endpoints
+
+Supplied alongside the matching `--enable-*` gate. Header flags hold secrets and
+are redacted by `config show`.
+
+| Flag | Env | Default | Description |
+|------|-----|---------|-------------|
+| `--prometheus-url` | `OPSLLAMA_PROMETHEUS_URL` | — | Prometheus base URL, e.g. `http://prometheus.monitoring.svc:9090` (required with `--enable-prometheus`) |
+| `--datadog-url` | `OPSLLAMA_DATADOG_URL` | — | Datadog API base URL (required with `--enable-datadog`) |
+| `--datadog-headers` | `OPSLLAMA_DATADOG_HEADERS` | — | Comma-separated `key=value` auth headers (e.g. `DD-API-KEY=…,DD-APPLICATION-KEY=…`) |
+| `--newrelic-url` | `OPSLLAMA_NEWRELIC_URL` | — | NewRelic GraphQL endpoint (required with `--enable-newrelic`) |
+| `--newrelic-headers` | `OPSLLAMA_NEWRELIC_HEADERS` | — | Comma-separated `key=value` auth headers (e.g. `API-Key=…`) |
 
 ### Output
 
@@ -477,8 +514,10 @@ All tools below are registered at startup. Recovery tools are **off by default**
 
 | Tool | Description |
 |------|-------------|
+| `k8s_cluster_overview` | High-level cluster (or namespace) health summary: aggregate status counts plus names of degraded nodes, workloads, and pods, and warning event counts |
 | `k8s_list_unhealthy_pods` | List pods not in Running/Succeeded: CrashLoopBackOff, ImagePullBackOff, Pending, Failed, OOMKilled, etc. |
 | `k8s_list_restarted_pods` | List pods with high restart counts, with last exit reason and owner |
+| `k8s_list_failing_workloads` | List Deployments, StatefulSets, and DaemonSets not at desired replica count or carrying a failed condition |
 | `k8s_get_pod` | Fetch full pod spec and status |
 | `k8s_get_pod_logs` | Fetch bounded container logs (supports `previous`, `tail_lines`, `since_seconds`) |
 | `k8s_get_pod_events` | Get Kubernetes events for a specific pod |
@@ -490,6 +529,18 @@ All tools below are registered at startup. Recovery tools are **off by default**
 | `k8s_list_nodes` | List all cluster nodes with conditions (Ready, MemoryPressure, DiskPressure, PIDPressure, NetworkUnavailable), allocatable vs capacity, taints, and kubelet version |
 | `k8s_describe_node` | Get full detail for a single node: all conditions, capacity, allocatable resources, taints, OS image, architecture, kernel version, and kubelet version |
 | `k8s_get_node_events` | Get Warning-type Kubernetes events for a specific node |
+| `k8s_get_resource_quotas` | List ResourceQuotas in a namespace (or all namespaces): hard limits and current usage for CPU, memory, pods, and other quota-controlled resources |
+| `k8s_list_pending_pvcs` | List PersistentVolumeClaims in Pending or Lost phase — pods stuck waiting for storage to be provisioned or attached |
+| `k8s_check_endpoints` | Check service endpoint health: without a service name, lists services with zero ready endpoints (traffic blackholes); with one, returns ready/not-ready address detail |
+
+### Helm — inspection (read-only, always on)
+
+| Tool | Description |
+|------|-------------|
+| `helm_list_releases` | List Helm releases in a namespace (name, chart, version, status, last deployed) |
+| `helm_get_values` | Return the user-supplied values for a release |
+| `helm_get_manifest` | Return the rendered manifests for a release |
+| `helm_release_history` | Return the revision history for a Helm release |
 
 ### Kubernetes — recovery (opt-in via `--enable-rollout-restart`)
 
@@ -497,12 +548,76 @@ All tools below are registered at startup. Recovery tools are **off by default**
 |------|-------------|
 | `k8s_rollout_restart` | Trigger a rolling restart by patching the `restartedAt` annotation. Non-destructive. |
 | `k8s_watch_rollout_status` | Poll rollout progress until complete or timed out |
+| `k8s_poll_operation` | Poll an async operation started by a previous tool call; returns the final result when done, or `next_poll_after` while still running |
 
 ### Kubernetes — rollback (opt-in via `--enable-rollout-undo`)
 
 | Tool | Description |
 |------|-------------|
 | `k8s_rollout_undo` | Roll back a Deployment, DaemonSet, or StatefulSet to a previous or specific revision. |
+
+### Helm — rollback (opt-in via `--enable-helm-rollback`)
+
+| Tool | Description |
+|------|-------------|
+| `helm_rollback` | Roll back a Helm release to a previous or specific revision. Use only after confirming the current release is degraded. |
+
+### Argo CD (opt-in via `--enable-argocd`)
+
+| Tool | Description |
+|------|-------------|
+| `argo_list_apps` | List Argo CD applications and their sync/health status |
+| `argo_get_app` | Get detailed sync status, resource health, and recent sync history for an application |
+
+### Flux (opt-in via `--enable-flux`)
+
+| Tool | Description |
+|------|-------------|
+| `flux_list_kustomizations` | List Flux Kustomization resources and their ready/suspended status |
+| `flux_list_helmreleases` | List Flux HelmRelease resources and their ready/suspended status |
+
+### KEDA (opt-in via `--enable-keda`)
+
+| Tool | Description |
+|------|-------------|
+| `keda_list_scaledobjects` | List KEDA ScaledObjects and their conditions, replica counts, and scaling status |
+| `keda_list_scaledjobs` | List KEDA ScaledJobs and their conditions and last active time |
+| `keda_get_scaledobject` | Get full detail for a ScaledObject: triggers, replica bounds, conditions, and fallback config |
+
+### Karpenter (opt-in via `--enable-karpenter`)
+
+| Tool | Description |
+|------|-------------|
+| `karpenter_list_nodepools` | List NodePools with scheduling constraints, resource limits, and ready status |
+| `karpenter_list_nodeclaims` | List NodeClaims with phase, bound node name, and failure conditions (filterable by NodePool) |
+| `karpenter_get_nodepool` | Get full detail for a single NodePool: disruption budgets, expiry TTL, weight, limits, and conditions |
+
+### Prometheus (opt-in via `--enable-prometheus`, requires `--prometheus-url`)
+
+Discovery-first workflow: use `prometheus_list_metrics` → `prometheus_get_label_names` → `prometheus_get_label_values` before writing PromQL.
+
+| Tool | Description |
+|------|-------------|
+| `prometheus_list_metrics` | Discover metric names with type (counter/gauge/histogram/summary) and help text |
+| `prometheus_get_label_names` | Discover which label names are attached to a metric |
+| `prometheus_get_label_values` | Fetch the values a label takes on a given metric |
+| `prometheus_list_alerts` | List active alerts (firing and pending), optionally filtered by severity or state |
+| `prometheus_list_rules` | List alerting and recording rules currently loaded |
+| `prometheus_query` | Execute a PromQL instant query |
+| `prometheus_query_range` | Execute a PromQL range query (range capped at 1 hour, step ≥ 30s) |
+
+### Datadog (opt-in via `--enable-datadog`, requires `--datadog-url`)
+
+| Tool | Description |
+|------|-------------|
+| `datadog_query_metrics` | Query timeseries metrics from Datadog API v1 (RFC3339 start/end). Read-only. |
+| `datadog_list_monitors` | List currently triggered monitors (Alert, Warn, or No Data), optionally filtered by tags or scope |
+
+### NewRelic (opt-in via `--enable-newrelic`, requires `--newrelic-url`)
+
+| Tool | Description |
+|------|-------------|
+| `newrelic_nrql_query` | Execute a read-only NRQL query against the NewRelic GraphQL API |
 
 ### Internal
 
@@ -527,6 +642,16 @@ All tools below are registered at startup. Recovery tools are **off by default**
 
 `no_findings` does **not** mean the application is healthy — it means no evidence of
 known failure patterns was found within the inspected scope and time window.
+
+## Async operations
+
+Long-running tools (e.g. `k8s_watch_rollout_status`) return immediately with an
+`operation_id` and a `next_poll_after` hint instead of blocking. The agent calls
+`k8s_poll_operation` with that `operation_id` after the suggested delay, and
+keeps polling until the operation reports a terminal result. This keeps the
+agent loop responsive and within its iteration budget while a rollout converges
+in the background. The polling tool is registered together with the recovery
+tools under `--enable-rollout-restart`.
 
 ## Known limitations
 
