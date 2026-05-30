@@ -130,6 +130,15 @@ func TestConfigCmd_NoSubcommandShowsHelp(t *testing.T) {
 	assert.Contains(t, out, "Available Commands:")
 }
 
+func TestConfigCmd_UnknownSubcommandErrors(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	// A mistyped subcommand must error, not silently show parent help.
+	_, err := runCmd(t, "config", "shwo")
+	require.Error(t, err)
+}
+
 func TestConfigCmds_ErrorWhenHomeUnresolvable(t *testing.T) {
 	// Empty HOME makes os.UserHomeDir fail; init/show/path must surface it.
 	t.Setenv("HOME", "")

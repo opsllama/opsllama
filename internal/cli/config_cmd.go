@@ -40,6 +40,9 @@ func newConfigCmd(v *viper.Viper) *cobra.Command {
 opsllama reads configuration from (lowest to highest precedence):
   ~/opsllama.yaml, ~/.opsllama/config.json, ./opsllama.yaml, ./.opsllama/config.json
 then environment variables (OPSLLAMA_*), then CLI flags.`,
+		// NoArgs so a mistyped subcommand (e.g. "config shwo") errors instead of
+		// silently falling through to the parent help.
+		Args: cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
 			return c.Help()
 		},
