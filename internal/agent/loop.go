@@ -454,6 +454,11 @@ func (s *runState) runOneToolCall(
 	}
 	if pollReport != nil {
 		origBytes, _ := json.Marshal(origEnv)
+		// Account the original output against the byte budget so the ToolBytes
+		// gauge stays consistent with the recorded tool-call bytes. The error is
+		// ignored: pollReport is already a terminal report, so exceeding the byte
+		// budget here cannot change the outcome.
+		_ = budget.AddToolBytes(len(origBytes))
 		setToolSpanAttrs(span, string(origEnv.Outcome), toolDur.Milliseconds())
 		s.am.recordToolCall(ctx, toolLabel, string(origEnv.Outcome), toolDur, len(origBytes))
 		s.am.setGauges(ctx, budget)
