@@ -55,13 +55,14 @@ func NewRootCmd() *cobra.Command {
 	v.SetEnvKeyReplacer(strings.NewReplacer("-", "_"))
 	v.AutomaticEnv()
 
-	v.SetConfigName("opsllama")
-	v.SetConfigType("yaml")
-	if home, err := os.UserHomeDir(); err == nil {
-		v.AddConfigPath(home)
-	}
-	v.AddConfigPath(".")
-	_ = v.ReadInConfig()
+	// cfgErr holds any config-file parse error so the task path can fail loudly
+	// instead of silently running with defaults/lower-precedence settings.
+	// Home and working dir are resolved independently: if HOME cannot be
+	// resolved we still load project-scoped files (CandidateFiles skips the
+	// scope whose base directory is empty).
+	home, _ := os.UserHomeDir()
+	wd, _ := os.Getwd()
+	cfgErr := config.MergeFiles(v, config.DiscoverFiles(home, wd))
 
 	root := &cobra.Command{
 		Use:   "opsllama <task>",
@@ -72,9 +73,20 @@ to diagnose EKS/Kubernetes issues without running arbitrary shell commands.
 Example:
   opsllama "Why is checkout-api crashlooping?" --cluster prod --region us-east-1
   opsllama "Check all unhealthy pods" --kubeconfig ~/.kube/config --namespace sre-demo`,
-		Args:         cobra.ExactArgs(1),
+		Args: func(_ *cobra.Command, args []string) error {
+			if len(args) > 1 {
+				return fmt.Errorf("accepts at most 1 task argument, received %d", len(args))
+			}
+			return nil
+		},
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 0 {
+				return cmd.Help()
+			}
+			if cfgErr != nil {
+				return cfgErr
+			}
 			return runAsk(cmd, v, args[0])
 		},
 	}
@@ -82,6 +94,7 @@ Example:
 	root.CompletionOptions.DisableDefaultCmd = true
 	registerFlags(root)
 	_ = v.BindPFlags(root.Flags())
+	root.AddCommand(newConfigCmd(v))
 	return root
 }
 

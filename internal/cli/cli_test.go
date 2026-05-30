@@ -17,6 +17,7 @@ package cli_test
 import (
 	"testing"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -27,7 +28,23 @@ func TestRootCmd_UsesPositionalArg(t *testing.T) {
 	root := cli.NewRootCmd()
 
 	assert.Equal(t, "opsllama <task>", root.Use)
-	assert.Equal(t, 0, len(root.Commands()), "root should have no subcommands")
+
+	var configCmd *cobra.Command
+	for _, c := range root.Commands() {
+		if c.Name() == "config" {
+			configCmd = c
+			break
+		}
+	}
+	require.NotNil(t, configCmd, "root should have a config subcommand")
+
+	subs := make(map[string]bool)
+	for _, c := range configCmd.Commands() {
+		subs[c.Name()] = true
+	}
+	assert.True(t, subs["init"], "config should have an init subcommand")
+	assert.True(t, subs["show"], "config should have a show subcommand")
+	assert.True(t, subs["path"], "config should have a path subcommand")
 }
 
 func TestRootCmd_DefaultFlags(t *testing.T) {
