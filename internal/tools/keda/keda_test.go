@@ -31,6 +31,7 @@ import (
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	k8stesting "k8s.io/client-go/testing"
 
+	"github.com/devops-thiago/opsllama/internal/testutil"
 	"github.com/devops-thiago/opsllama/internal/tools"
 	"github.com/devops-thiago/opsllama/internal/tools/keda"
 	"github.com/sony/gobreaker/v2"
@@ -57,19 +58,7 @@ func serverNotFoundErr() error {
 }
 
 func makeDynDeps(gvr schema.GroupVersionResource, listKind string, maxItems int, objs ...runtime.Object) tools.Deps {
-	s := runtime.NewScheme()
-	s.AddKnownTypeWithName(
-		schema.GroupVersionKind{Group: gvr.Group, Version: gvr.Version, Kind: listKind},
-		&unstructured.UnstructuredList{},
-	)
-	dc := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(s,
-		map[schema.GroupVersionResource]string{gvr: listKind},
-		objs...,
-	)
-	return tools.Deps{
-		Dynamic: dc,
-		Limits:  tools.Limits{MaxToolBytes: 1024 * 1024, MaxItems: maxItems},
-	}
+	return testutil.DynamicDeps(gvr, listKind, maxItems, objs...)
 }
 
 func makeCRDAbsentDeps(gvr schema.GroupVersionResource, listKind, resource string) tools.Deps {

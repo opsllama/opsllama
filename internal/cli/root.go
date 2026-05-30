@@ -165,22 +165,24 @@ func registerFlags(root *cobra.Command) {
 	f.Int("max-context-tokens", 0, "Max context tokens before summarisation (0 = default)")
 }
 
-func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
-	// Parse without validating: instruction front-matter is applied before the
-	// single validation pass below, so a valid override can supersede an invalid
-	// lower-precedence env/config value (effective precedence: CLI flag >
-	// front-matter > env/config > default). Applying overrides here — before the
-	// OLLAMA_HOST export and Ollama client construction that read cfg — also
-	// ensures model, ollama-host, num-ctx, and sampling params take effect.
+// resolveRunConfig parses config, applies instruction-file front-matter, and runs
+// the single merged validation pass. The returned instruction may be nil.
+//
+// Front-matter is applied before validation so a valid override can supersede an
+// invalid lower-precedence env/config value (effective precedence: CLI flag >
+// front-matter > env/config > default). Applying overrides here — before the
+// OLLAMA_HOST export and Ollama client construction that read cfg — also ensures
+// model, ollama-host, num-ctx, and sampling params take effect.
+func resolveRunConfig(cmd *cobra.Command, v *viper.Viper) (*config.Config, *instructions.File, error) {
 	cfg := config.Parse(v)
 
 	instr, err := instructions.Load(v.GetString("instructions"))
 	if err != nil {
-		return fmt.Errorf("instructions: %w", err)
+		return nil, nil, fmt.Errorf("instructions: %w", err)
 	}
 	if instr != nil {
 		if err := applyFrontMatter(cmd, cfg, instr.FrontMatter); err != nil {
-			return fmt.Errorf("instructions %s: %w", instr.Path, err)
+			return nil, nil, fmt.Errorf("instructions %s: %w", instr.Path, err)
 		}
 		// Re-resolve any budget field reset to 0 by front-matter back to its
 		// compiled default, consistent with the CLI "0 = default" convention.
@@ -191,6 +193,14 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 	// attributed to the instruction file, since Validate checks values from all
 	// sources (CLI/env/config/front-matter) and cannot tell which one is at fault.
 	if err := cfg.Validate(); err != nil {
+		return nil, nil, err
+	}
+	return cfg, instr, nil
+}
+
+func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
+	cfg, instr, err := resolveRunConfig(cmd, v)
+	if err != nil {
 		return err
 	}
 
@@ -472,13 +482,25 @@ func buildSystemPrompt(base string, instr *instructions.File) string {
 // dependable discriminator here.
 func applyFrontMatter(cmd *cobra.Command, cfg *config.Config, fm instructions.FrontMatter) error {
 	changed := func(name string) bool { return cmd.Flags().Changed(name) }
+	applyModelFrontMatter(changed, cfg, fm)
+	applySamplingFrontMatter(changed, cfg, fm)
+	return applyBudgetFrontMatter(changed, cfg, fm)
+}
 
+// applyModelFrontMatter applies the model/host front-matter overrides that are
+// not explicitly set on the command line.
+func applyModelFrontMatter(changed func(string) bool, cfg *config.Config, fm instructions.FrontMatter) {
 	if fm.Model != "" && !changed("model") {
 		cfg.Model = fm.Model
 	}
 	if fm.OllamaHost != "" && !changed("ollama-host") {
 		cfg.OllamaHost = fm.OllamaHost
 	}
+}
+
+// applySamplingFrontMatter applies the inference sampling front-matter overrides
+// that are not explicitly set on the command line.
+func applySamplingFrontMatter(changed func(string) bool, cfg *config.Config, fm instructions.FrontMatter) {
 	if fm.NumCtx != nil && !changed("num-ctx") {
 		cfg.NumCtx = *fm.NumCtx
 	}
@@ -494,10 +516,14 @@ func applyFrontMatter(cmd *cobra.Command, cfg *config.Config, fm instructions.Fr
 	if fm.RepeatPenalty != nil && !changed("repeat-penalty") {
 		cfg.RepeatPenalty = *fm.RepeatPenalty
 	}
-	// Budget fields follow the CLI "0 = default" convention. We write the
-	// explicit value here (including 0); cfg.ApplyBudgetDefaults later in runAsk
-	// resolves any 0 back to the compiled default, so `max-iterations: 0` in an
-	// instruction file overrides an env/config value just like the flag does.
+}
+
+// applyBudgetFrontMatter applies the run-budget front-matter overrides that are
+// not explicitly set on the command line. Budget fields follow the CLI
+// "0 = default" convention: the explicit value (including 0) is written here and
+// cfg.ApplyBudgetDefaults later resolves any 0 back to the compiled default, so
+// `max-iterations: 0` in an instruction file overrides env/config like the flag.
+func applyBudgetFrontMatter(changed func(string) bool, cfg *config.Config, fm instructions.FrontMatter) error {
 	if fm.MaxIterations != nil && !changed("max-iterations") {
 		cfg.Budget.MaxIterations = *fm.MaxIterations
 	}
