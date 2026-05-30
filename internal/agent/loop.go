@@ -442,12 +442,21 @@ func (s *runState) runOneToolCall(
 	// Auto-poll: resolve async pending results when both OperationID and a
 	// valid NextPollAfter are present. On malformed timestamps or missing
 	// fields the pending envelope is returned unchanged (best-effort).
+	//
+	// Capture the original execution's outcome/bytes first: when auto-poll
+	// short-circuits with a terminal report, resolvePending returns a zero
+	// envelope, so without this the original tool call would go unrecorded.
+	origEnv := env
 	var pollReport *FinalReport
 	env, pollReport, execErr = s.resolvePending(ctx, env, reg, deps, budget)
 	if execErr != nil {
 		return tools.Envelope{}, nil, execErr
 	}
 	if pollReport != nil {
+		origBytes, _ := json.Marshal(origEnv)
+		setToolSpanAttrs(span, string(origEnv.Outcome), toolDur.Milliseconds())
+		s.am.recordToolCall(ctx, toolLabel, string(origEnv.Outcome), toolDur, len(origBytes))
+		s.am.setGauges(ctx, budget)
 		return tools.Envelope{}, pollReport, nil
 	}
 

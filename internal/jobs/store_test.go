@@ -459,6 +459,46 @@ func TestStore_Submit_NilContext(t *testing.T) {
 	}, 2*time.Second, 20*time.Millisecond)
 }
 
+func TestStore_Poll_SnapshotDataIsDeepCopied(t *testing.T) {
+	// A caller mutating snap.Result.Data must not reach into the store's retained
+	// result; two independent polls must observe the original bytes.
+	s, _ := newTestStore(t)
+	want := tools.Envelope{
+		Outcome: tools.OutcomeOK,
+		Summary: "with data",
+		Data:    json.RawMessage(`{"k":"v"}`),
+	}
+	started := make(chan struct{})
+	id, _, err := s.Submit(context.Background(), func(_ context.Context) (tools.Envelope, error) {
+		close(started)
+		return want, nil
+	}, time.Second)
+	require.NoError(t, err)
+	<-started
+
+	var first tools.AsyncJobSnapshot
+	require.Eventually(t, func() bool {
+		snap, ok := s.Poll(id)
+		if ok && snap.State == "done" && snap.Result != nil {
+			first = snap
+			return true
+		}
+		return false
+	}, 5*time.Second, 50*time.Millisecond)
+
+	// Mutate the first snapshot's Data in place.
+	require.NotEmpty(t, first.Result.Data)
+	for i := range first.Result.Data {
+		first.Result.Data[i] = 'X'
+	}
+
+	// A fresh poll must still see the original, unmutated bytes.
+	second, ok := s.Poll(id)
+	require.True(t, ok)
+	require.NotNil(t, second.Result)
+	assert.Equal(t, `{"k":"v"}`, string(second.Result.Data), "store result must be immutable to callers")
+}
+
 func TestStore_Poll_TraversalID_DoesNotDeleteOutsideDir(t *testing.T) {
 	// Defense in depth: a job file whose stored id is a path-traversal string
 	// must be evicted from memory on expiry, but must NOT cause Poll to remove a

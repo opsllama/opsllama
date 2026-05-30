@@ -63,6 +63,12 @@ func (e *entry) snapshot() tools.AsyncJobSnapshot {
 	}
 	if e.result != nil {
 		cp := *e.result
+		// Deep-copy the Data byte slice so a caller mutating snap.Result.Data
+		// cannot reach into the store's retained result (and so concurrent pollers
+		// never share a mutable backing array).
+		if e.result.Data != nil {
+			cp.Data = append(json.RawMessage(nil), e.result.Data...)
+		}
 		snap.Result = &cp
 	}
 	if e.state == "running" {
