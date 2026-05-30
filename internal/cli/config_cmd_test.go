@@ -17,6 +17,8 @@ package cli_test
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -40,6 +42,21 @@ func runCmd(t *testing.T, args ...string) (string, error) {
 	root.SetArgs(args)
 	err := root.Execute()
 	return out.String(), err
+}
+
+// failWriter always fails, used to exercise output error paths.
+type failWriter struct{}
+
+func (failWriter) Write([]byte) (int, error) { return 0, errors.New("write boom") }
+
+// runCmdOut runs the root command writing to the given output writer.
+func runCmdOut(t *testing.T, out io.Writer, args ...string) error {
+	t.Helper()
+	root := cli.NewRootCmd()
+	root.SetOut(out)
+	root.SetErr(io.Discard)
+	root.SetArgs(args)
+	return root.Execute()
 }
 
 func TestConfigInit_WritesValidRoundTrippableJSON(t *testing.T) {
@@ -103,6 +120,31 @@ func TestConfigInit_OverwritesWithForce(t *testing.T) {
 	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm(), "overwritten config must be 0600")
 }
 
+func TestConfigCmd_NoSubcommandShowsHelp(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	out, err := runCmd(t, "config")
+	require.NoError(t, err)
+	assert.Contains(t, out, "Manage the opsllama configuration file.")
+	assert.Contains(t, out, "Available Commands:")
+}
+
+func TestConfigCmds_ErrorWhenHomeUnresolvable(t *testing.T) {
+	// Empty HOME makes os.UserHomeDir fail; init/show/path must surface it.
+	t.Setenv("HOME", "")
+
+	for _, args := range [][]string{
+		{"config", "init"},
+		{"config", "show"},
+		{"config", "path"},
+	} {
+		_, err := runCmd(t, args...)
+		require.Error(t, err, "args=%v", args)
+		assert.Contains(t, err.Error(), "home directory", "args=%v", args)
+	}
+}
+
 func TestConfigInit_TightensDirPermissions(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -119,6 +161,45 @@ func TestConfigInit_TightensDirPermissions(t *testing.T) {
 	info, err := os.Stat(dir)
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0o700), info.Mode().Perm(), "config dir must be 0700")
+}
+
+func TestConfigCmds_OutputWriteErrorsPropagate(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	// init first so show/path have content to render to the failing writer.
+	require.NoError(t, runCmdOut(t, io.Discard, "config", "init"))
+
+	for _, args := range [][]string{
+		{"config", "init", "--force"}, // success message Fprintf fails
+		{"config", "show"},            // table writer fails
+		{"config", "path"},            // table writer fails
+	} {
+		err := runCmdOut(t, failWriter{}, args...)
+		require.Error(t, err, "args=%v", args)
+	}
+}
+
+func TestConfigInit_ErrorsWhenDirPathIsFile(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	// Create a regular file where the ~/.opsllama directory should be so
+	// MkdirAll fails.
+	require.NoError(t, os.WriteFile(filepath.Join(home, ".opsllama"), []byte("x"), 0o600))
+
+	_, err := runCmd(t, "config", "init")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "config directory")
+}
+
+func TestConfigInit_ErrorsWhenConfigPathIsDir(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	// Make the config.json path a directory so os.WriteFile fails.
+	require.NoError(t, os.MkdirAll(config.UserConfigPath(home), 0o700))
+
+	_, err := runCmd(t, "config", "init", "--force")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "cannot write config")
 }
 
 func TestConfigShow_AnnotatesSources(t *testing.T) {
@@ -154,6 +235,18 @@ func TestConfigShow_RedactsSecretHeaders(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, out, "[REDACTED]")
 	assert.NotContains(t, out, "topsecret")
+}
+
+func TestConfigShow_MalformedConfigErrors(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	path := config.UserConfigPath(home)
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+	require.NoError(t, os.WriteFile(path, []byte(`{not valid json`), 0o600))
+
+	_, err := runCmd(t, "config", "show")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "config")
 }
 
 func TestRun_MalformedConfigSurfacesOnTaskPath(t *testing.T) {
