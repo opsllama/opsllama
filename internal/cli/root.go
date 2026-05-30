@@ -57,11 +57,12 @@ func NewRootCmd() *cobra.Command {
 
 	// cfgErr holds any config-file parse error so the task path can fail loudly
 	// instead of silently running with defaults/lower-precedence settings.
-	var cfgErr error
-	if home, err := os.UserHomeDir(); err == nil {
-		wd, _ := os.Getwd()
-		cfgErr = config.MergeFiles(v, config.DiscoverFiles(home, wd))
-	}
+	// Home and working dir are resolved independently: if HOME cannot be
+	// resolved we still load project-scoped files (CandidateFiles skips the
+	// scope whose base directory is empty).
+	home, _ := os.UserHomeDir()
+	wd, _ := os.Getwd()
+	cfgErr := config.MergeFiles(v, config.DiscoverFiles(home, wd))
 
 	root := &cobra.Command{
 		Use:   "opsllama <task>",

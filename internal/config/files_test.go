@@ -30,7 +30,7 @@ func TestCandidateFiles_OrderAndAttributes(t *testing.T) {
 	c := config.CandidateFiles("/home/u", "/proj")
 	require.Len(t, c, 4)
 
-	assert.Equal(t, filepath.Join("/home/u", ".opsllama.yaml"), c[0].Path)
+	assert.Equal(t, filepath.Join("/home/u", "opsllama.yaml"), c[0].Path)
 	assert.True(t, c[0].Legacy)
 	assert.Equal(t, config.ScopeUser, c[0].Scope)
 	assert.Equal(t, config.FormatYAML, c[0].Format)
@@ -47,6 +47,24 @@ func TestCandidateFiles_OrderAndAttributes(t *testing.T) {
 	assert.Equal(t, filepath.Join("/proj", ".opsllama", "config.json"), c[3].Path)
 	assert.Equal(t, config.ScopeProject, c[3].Scope)
 	assert.Equal(t, config.FormatJSON, c[3].Format)
+}
+
+func TestCandidateFiles_SkipsScopeWithEmptyBaseDir(t *testing.T) {
+	// No home: only project-scope candidates are returned.
+	noHome := config.CandidateFiles("", "/proj")
+	require.Len(t, noHome, 2)
+	for _, c := range noHome {
+		assert.Equal(t, config.ScopeProject, c.Scope)
+	}
+
+	// No working dir: only user-scope candidates.
+	noWd := config.CandidateFiles("/home/u", "")
+	require.Len(t, noWd, 2)
+	for _, c := range noWd {
+		assert.Equal(t, config.ScopeUser, c.Scope)
+	}
+
+	assert.Empty(t, config.CandidateFiles("", ""))
 }
 
 func TestDiscoverFiles_FiltersToExisting(t *testing.T) {
@@ -67,7 +85,7 @@ func TestMergeFiles_ProjectJSONOverridesUserYAML(t *testing.T) {
 	home := t.TempDir()
 	wd := t.TempDir()
 
-	require.NoError(t, os.WriteFile(filepath.Join(home, ".opsllama.yaml"), []byte("model: from-user-yaml\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(home, "opsllama.yaml"), []byte("model: from-user-yaml\n"), 0o600))
 	projDir := filepath.Join(wd, ".opsllama")
 	require.NoError(t, os.MkdirAll(projDir, 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(projDir, "config.json"), []byte(`{"model":"from-project-json"}`), 0o600))
@@ -83,7 +101,7 @@ func TestMergeFiles_FullPrecedenceChain(t *testing.T) {
 
 	// Each file overrides "model" but sets a unique key too, so we can verify
 	// all four merged while the highest-precedence "model" wins.
-	require.NoError(t, os.WriteFile(filepath.Join(home, ".opsllama.yaml"),
+	require.NoError(t, os.WriteFile(filepath.Join(home, "opsllama.yaml"),
 		[]byte("model: a\nregion: r1\n"), 0o600))
 	userDir := filepath.Join(home, ".opsllama")
 	require.NoError(t, os.MkdirAll(userDir, 0o750))

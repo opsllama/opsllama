@@ -63,13 +63,29 @@ func UserConfigPath(home string) string {
 // check existence; use DiscoverFiles for that.
 //
 // Order: legacy user YAML < user JSON < legacy project YAML < project JSON.
+//
+// User-scope candidates are only included when home is non-empty, and
+// project-scope candidates only when wd is non-empty, so config loading still
+// works (for project files) even if the home directory cannot be resolved.
+//
+// The legacy user YAML is $HOME/opsllama.yaml — the path the previous
+// viper.SetConfigName("opsllama") loader actually read — so existing user
+// configs keep working.
 func CandidateFiles(home, wd string) []File {
-	return []File{
-		{Path: filepath.Join(home, ".opsllama.yaml"), Format: FormatYAML, Scope: ScopeUser, Legacy: true},
-		{Path: UserConfigPath(home), Format: FormatJSON, Scope: ScopeUser},
-		{Path: filepath.Join(wd, "opsllama.yaml"), Format: FormatYAML, Scope: ScopeProject, Legacy: true},
-		{Path: filepath.Join(wd, UserConfigDir, FileName), Format: FormatJSON, Scope: ScopeProject},
+	var out []File
+	if home != "" {
+		out = append(out,
+			File{Path: filepath.Join(home, "opsllama.yaml"), Format: FormatYAML, Scope: ScopeUser, Legacy: true},
+			File{Path: UserConfigPath(home), Format: FormatJSON, Scope: ScopeUser},
+		)
 	}
+	if wd != "" {
+		out = append(out,
+			File{Path: filepath.Join(wd, "opsllama.yaml"), Format: FormatYAML, Scope: ScopeProject, Legacy: true},
+			File{Path: filepath.Join(wd, UserConfigDir, FileName), Format: FormatJSON, Scope: ScopeProject},
+		)
+	}
+	return out
 }
 
 // DiscoverFiles returns the candidate files that exist, in increasing

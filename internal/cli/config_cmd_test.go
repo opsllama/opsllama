@@ -103,6 +103,24 @@ func TestConfigInit_OverwritesWithForce(t *testing.T) {
 	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm(), "overwritten config must be 0600")
 }
 
+func TestConfigInit_TightensDirPermissions(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	// Pre-existing broad ~/.opsllama directory: init must tighten it to 0700.
+	dir := filepath.Dir(config.UserConfigPath(home))
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	broadMode := os.FileMode(0o700) | os.FileMode(0o055)
+	require.NoError(t, os.Chmod(dir, broadMode))
+
+	_, err := runCmd(t, "config", "init")
+	require.NoError(t, err)
+
+	info, err := os.Stat(dir)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o700), info.Mode().Perm(), "config dir must be 0700")
+}
+
 func TestConfigShow_AnnotatesSources(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

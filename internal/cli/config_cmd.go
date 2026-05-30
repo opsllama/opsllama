@@ -38,7 +38,7 @@ func newConfigCmd(v *viper.Viper) *cobra.Command {
 		Long: `Manage the opsllama configuration file.
 
 opsllama reads configuration from (lowest to highest precedence):
-  ~/.opsllama.yaml, ~/.opsllama/config.json, ./opsllama.yaml, ./.opsllama/config.json
+  ~/opsllama.yaml, ~/.opsllama/config.json, ./opsllama.yaml, ./.opsllama/config.json
 then environment variables (OPSLLAMA_*), then CLI flags.`,
 		RunE: func(c *cobra.Command, _ []string) error {
 			return c.Help()
@@ -65,8 +65,15 @@ func newConfigInitCmd() *cobra.Command {
 			}
 			// 0o700/0o600: the config may hold secret auth headers
 			// (datadog-headers, newrelic-headers), so keep it user-only.
-			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			dir := filepath.Dir(path)
+			if err := os.MkdirAll(dir, 0o700); err != nil {
 				return fmt.Errorf("cannot create config directory: %w", err)
+			}
+			// MkdirAll only applies the mode when it creates the directory. If
+			// ~/.opsllama already existed with group/other access, strip those
+			// bits so the directory stays user-only.
+			if err := stripNonOwnerPerms(dir); err != nil {
+				return err
 			}
 			if err := os.WriteFile(path, scaffoldJSON(), 0o600); err != nil {
 				return fmt.Errorf("cannot write config: %w", err)
@@ -145,6 +152,24 @@ takes highest precedence over env, file, and default.`,
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Output as JSON")
 	return cmd
+}
+
+// stripNonOwnerPerms removes group and other permission bits from path,
+// keeping the owner bits intact. Used to tighten an already-existing config
+// directory so secret-bearing config stays user-only.
+func stripNonOwnerPerms(path string) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return fmt.Errorf("cannot stat config directory: %w", err)
+	}
+	perm := info.Mode().Perm()
+	if perm&0o077 == 0 {
+		return nil // already owner-only
+	}
+	if err := os.Chmod(path, perm&0o700); err != nil {
+		return fmt.Errorf("cannot set config directory permissions: %w", err)
+	}
+	return nil
 }
 
 // userHome returns the user's home directory, wrapping the error with context.

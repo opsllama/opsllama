@@ -302,7 +302,7 @@ and CLI flags override all files:
 
 | # | Path | Scope | Notes |
 |---|------|-------|-------|
-| 1 | `~/.opsllama.yaml` | user | legacy YAML (still read) |
+| 1 | `~/opsllama.yaml` | user | legacy YAML (still read) |
 | 2 | `~/.opsllama/config.json` | user | primary user config |
 | 3 | `./opsllama.yaml` | project | legacy YAML (still read) |
 | 4 | `./.opsllama/config.json` | project | per-project overrides |
