@@ -40,6 +40,7 @@ func resolvedByKey(rs []config.Resolved, key string) config.Resolved {
 }
 
 func TestResolveAll_Default(t *testing.T) {
+	t.Setenv("OPSLLAMA_MODEL", "") // hermetic: ignore any ambient OPSLLAMA_MODEL
 	v := newViper()
 	rs := config.ResolveAll(v, nil, nil)
 	assert.Equal(t, config.SourceDefault, resolvedByKey(rs, "model").Source)
@@ -53,6 +54,7 @@ func TestResolveAll_Env(t *testing.T) {
 }
 
 func TestResolveAll_File(t *testing.T) {
+	t.Setenv("OPSLLAMA_MODEL", "") // hermetic: env is checked before file in source()
 	fv := viper.New()
 	fv.Set("model", "file-model")
 
@@ -74,6 +76,9 @@ func TestResolveAll_EmptyEnvIsNotASource(t *testing.T) {
 }
 
 func TestResolveAll_RedactsSecretHeaders(t *testing.T) {
+	// hermetic: ignore any ambient header env vars so source stays "file".
+	t.Setenv("OPSLLAMA_DATADOG_HEADERS", "")
+	t.Setenv("OPSLLAMA_NEWRELIC_HEADERS", "")
 	fv := viper.New()
 	fv.Set("datadog-headers", "DD-API-KEY=supersecret")
 

@@ -319,9 +319,13 @@ Keys are the kebab-case flag names without the leading `--` (e.g. `ollama-host`,
 }
 ```
 
-> Note: JSON has no comments, so per-key documentation lives in this table and in
-> `opsllama config show`. The file is written with `0600` permissions because it may
-> hold secret auth headers (`datadog-headers`, `newrelic-headers`).
+> Note: JSON has no comments, so per-key documentation lives in the flag tables
+> below (each key is the corresponding `--flag` without the leading `--`); run
+> `opsllama --help` for the one-line description of every key. `opsllama config
+> show` prints the resolved key/value/source, not descriptions. The file is
+> written with `0600` permissions because it may hold secret auth headers
+> (`datadog-headers`, `newrelic-headers`, `otel-headers`), which `config show`
+> redacts.
 
 ### `config` subcommands
 
