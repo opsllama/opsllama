@@ -443,21 +443,24 @@ func (s *runState) runOneToolCall(
 	// valid NextPollAfter are present. On malformed timestamps or missing
 	// fields the pending envelope is returned unchanged (best-effort).
 	//
-	// Capture the original execution's outcome/bytes first: when auto-poll
-	// short-circuits with a terminal report, resolvePending returns a zero
-	// envelope, so without this the original tool call would go unrecorded.
+	// origEnv is the tool's own output (OutcomePending for async tools). The
+	// k8s_poll_operation calls — including the final resolving one — are recorded
+	// and byte-counted inside resolvePending, so when polled is true we account
+	// only origEnv here to avoid double-counting and misattributing the original
+	// tool call as the post-poll result.
 	origEnv := env
 	var pollReport *FinalReport
-	env, pollReport, execErr = s.resolvePending(ctx, env, reg, deps, budget)
+	var polled bool
+	env, pollReport, polled, execErr = s.resolvePending(ctx, env, reg, deps, budget)
 	if execErr != nil {
 		return tools.Envelope{}, nil, execErr
 	}
 	if pollReport != nil {
+		// Auto-poll hit a terminal budget condition. The polls that ran were
+		// already recorded/counted by resolvePending; record the original tool
+		// execution (its own pending output) so it is not lost, then surface the
+		// report. The byte error is ignored: the report already supersedes it.
 		origBytes, _ := json.Marshal(origEnv)
-		// Account the original output against the byte budget so the ToolBytes
-		// gauge stays consistent with the recorded tool-call bytes. The error is
-		// ignored: pollReport is already a terminal report, so exceeding the byte
-		// budget here cannot change the outcome.
 		_ = budget.AddToolBytes(len(origBytes))
 		setToolSpanAttrs(span, string(origEnv.Outcome), toolDur.Milliseconds())
 		s.am.recordToolCall(ctx, toolLabel, string(origEnv.Outcome), toolDur, len(origBytes))
@@ -474,6 +477,7 @@ func (s *runState) runOneToolCall(
 		)
 	}
 
+	// The repeated-call breaker keys on the model-visible (final) outcome.
 	preBreakerOutcome := env.Outcome
 	env = applyRepeatedCallBreaker(env, tc, rawArgs, cfg, deps, budget)
 	setToolSpanAttrs(span, string(env.Outcome), toolDur.Milliseconds())
@@ -486,9 +490,18 @@ func (s *runState) runOneToolCall(
 		s.am.addBreakerTrip(ctx, kind)
 	}
 
-	envBytes, _ := json.Marshal(env)
-	toolBytesErr := budget.AddToolBytes(len(envBytes))
-	s.am.recordToolCall(ctx, toolLabel, string(env.Outcome), toolDur, len(envBytes))
+	// Account the model's tool call once. When polling occurred, the poll calls
+	// (including the final result now in env) were already recorded and counted
+	// by resolvePending, so record origEnv's pending output and do not re-count
+	// the final bytes. Without polling, origEnv == env and this is the normal
+	// single tool-call accounting.
+	recEnv := env
+	if polled {
+		recEnv = origEnv
+	}
+	recBytes, _ := json.Marshal(recEnv)
+	toolBytesErr := budget.AddToolBytes(len(recBytes))
+	s.am.recordToolCall(ctx, toolLabel, string(recEnv.Outcome), toolDur, len(recBytes))
 	s.am.setGauges(ctx, budget)
 	if toolBytesErr != nil {
 		s.am.addBudgetExhausted(ctx, "tool_bytes")
@@ -553,42 +566,47 @@ func sleepUntil(ctx context.Context, t time.Time) error {
 // OutcomePending. Resolution is best-effort: the pending envelope is returned
 // unchanged when OperationID or NextPollAfter is absent, or when NextPollAfter
 // cannot be parsed. It is a no-op when env.Outcome is not OutcomePending.
+//
+// polled reports whether at least one k8s_poll_operation ran. Each poll (including
+// the final resolving one) is recorded and byte-counted here, so when polled is
+// true the caller must not re-count the returned envelope's bytes.
 func (s *runState) resolvePending(
 	ctx context.Context,
 	env tools.Envelope,
 	reg *tools.Registry,
 	deps tools.Deps,
 	budget *guard.Budget,
-) (tools.Envelope, *FinalReport, error) {
+) (resolved tools.Envelope, report *FinalReport, polled bool, err error) {
 	// If the poll tool is not registered (async disabled at runtime), return the
 	// pending envelope unchanged rather than surfacing a spurious InvalidArgs error.
 	if _, ok := reg.Lookup("k8s_poll_operation"); !ok {
-		return env, nil, nil
+		return env, nil, false, nil
 	}
 	for env.Outcome == tools.OutcomePending && env.NextPollAfter != nil && env.OperationID != nil {
 		nextPoll, parseErr := time.Parse(time.RFC3339, *env.NextPollAfter)
 		if parseErr != nil {
 			break // malformed timestamp; surface pending envelope as-is
 		}
-		if err := sleepUntil(ctx, nextPoll); err != nil {
-			return tools.Envelope{}, nil, err
+		if serr := sleepUntil(ctx, nextPoll); serr != nil {
+			return tools.Envelope{}, nil, polled, serr
 		}
-		if err := budget.CheckToolCall(); err != nil {
+		if cerr := budget.CheckToolCall(); cerr != nil {
 			s.am.addBudgetExhausted(ctx, "tool_calls")
-			r := forceReport(StatusBudgetExhausted, err.Error(), s.scope)
-			return tools.Envelope{}, &r, nil
+			r := forceReport(StatusBudgetExhausted, cerr.Error(), s.scope)
+			return tools.Envelope{}, &r, polled, nil
 		}
-		pollArgs, err := json.Marshal(map[string]string{"operation_id": *env.OperationID})
-		if err != nil {
-			return tools.Envelope{}, nil, fmt.Errorf("marshal poll args: %w", err)
+		pollArgs, merr := json.Marshal(map[string]string{"operation_id": *env.OperationID})
+		if merr != nil {
+			return tools.Envelope{}, nil, polled, fmt.Errorf("marshal poll args: %w", merr)
 		}
 		var execErr error
 		pollStart := time.Now()
 		env, execErr = executeTool(ctx, "k8s_poll_operation", pollArgs, reg, deps)
 		pollDur := time.Since(pollStart)
 		if execErr != nil {
-			return tools.Envelope{}, nil, execErr
+			return tools.Envelope{}, nil, polled, execErr
 		}
+		polled = true
 		// Record each internal poll like any other tool call so polling time,
 		// output bytes, and call counts are not hidden from telemetry.
 		pollBytes, _ := json.Marshal(env)
@@ -598,10 +616,10 @@ func (s *runState) resolvePending(
 		if pollBytesErr != nil {
 			s.am.addBudgetExhausted(ctx, "tool_bytes")
 			r := forceReport(StatusBudgetExhausted, pollBytesErr.Error(), s.scope)
-			return tools.Envelope{}, &r, nil
+			return tools.Envelope{}, &r, polled, nil
 		}
 	}
-	return env, nil, nil
+	return env, nil, polled, nil
 }
 
 func (s *runState) updateScopeFromTool(tc ollamaapi.ToolCall, env tools.Envelope) {

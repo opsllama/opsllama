@@ -62,12 +62,21 @@ func (e *entry) snapshot() tools.AsyncJobSnapshot {
 		Error: e.errStr,
 	}
 	if e.result != nil {
-		cp := *e.result
-		// Deep-copy the Data byte slice so a caller mutating snap.Result.Data
+		// Deep-copy every reference-typed field so a caller mutating the snapshot
 		// cannot reach into the store's retained result (and so concurrent pollers
-		// never share a mutable backing array).
+		// never share mutable state). cp := *e.result only copies the slice header
+		// and pointer values, so Data, OperationID, and NextPollAfter are cloned.
+		cp := *e.result
 		if e.result.Data != nil {
 			cp.Data = append(json.RawMessage(nil), e.result.Data...)
+		}
+		if e.result.OperationID != nil {
+			v := *e.result.OperationID
+			cp.OperationID = &v
+		}
+		if e.result.NextPollAfter != nil {
+			v := *e.result.NextPollAfter
+			cp.NextPollAfter = &v
 		}
 		snap.Result = &cp
 	}

@@ -460,13 +460,17 @@ func TestStore_Submit_NilContext(t *testing.T) {
 }
 
 func TestStore_Poll_SnapshotDataIsDeepCopied(t *testing.T) {
-	// A caller mutating snap.Result.Data must not reach into the store's retained
-	// result; two independent polls must observe the original bytes.
+	// A caller mutating snap.Result.Data or its pointer fields must not reach into
+	// the store's retained result; independent polls must observe the originals.
 	s, _ := newTestStore(t)
+	opID := "op-123"
+	npa := "2026-01-01T00:00:00Z"
 	want := tools.Envelope{
-		Outcome: tools.OutcomeOK,
-		Summary: "with data",
-		Data:    json.RawMessage(`{"k":"v"}`),
+		Outcome:       tools.OutcomeOK,
+		Summary:       "with data",
+		Data:          json.RawMessage(`{"k":"v"}`),
+		OperationID:   &opID,
+		NextPollAfter: &npa,
 	}
 	started := make(chan struct{})
 	id, _, err := s.Submit(context.Background(), func(_ context.Context) (tools.Envelope, error) {
@@ -486,17 +490,25 @@ func TestStore_Poll_SnapshotDataIsDeepCopied(t *testing.T) {
 		return false
 	}, 5*time.Second, 50*time.Millisecond)
 
-	// Mutate the first snapshot's Data in place.
+	// Mutate the first snapshot's Data and pointer fields in place / by target.
 	require.NotEmpty(t, first.Result.Data)
 	for i := range first.Result.Data {
 		first.Result.Data[i] = 'X'
 	}
+	require.NotNil(t, first.Result.OperationID)
+	*first.Result.OperationID = "mutated"
+	require.NotNil(t, first.Result.NextPollAfter)
+	*first.Result.NextPollAfter = "mutated"
 
-	// A fresh poll must still see the original, unmutated bytes.
+	// A fresh poll must still see the original, unmutated values.
 	second, ok := s.Poll(id)
 	require.True(t, ok)
 	require.NotNil(t, second.Result)
-	assert.Equal(t, `{"k":"v"}`, string(second.Result.Data), "store result must be immutable to callers")
+	assert.Equal(t, `{"k":"v"}`, string(second.Result.Data), "store Data must be immutable to callers")
+	require.NotNil(t, second.Result.OperationID)
+	assert.Equal(t, "op-123", *second.Result.OperationID, "store OperationID must be immutable to callers")
+	require.NotNil(t, second.Result.NextPollAfter)
+	assert.Equal(t, "2026-01-01T00:00:00Z", *second.Result.NextPollAfter, "store NextPollAfter must be immutable to callers")
 }
 
 func TestStore_Poll_TraversalID_DoesNotDeleteOutsideDir(t *testing.T) {
