@@ -427,3 +427,37 @@ func TestRunAsk_AgentRunError(t *testing.T) {
 	assert.Contains(t, output, "blocked")
 	assert.Contains(t, output, "Ollama returned an error")
 }
+
+func TestInitRunContext_BuildDepsErrorResourceCleanup(t *testing.T) {
+	// 1. Setup Fake Ollama Server
+	fakeSrv := testutil.NewFakeOllamaServer(t, nil)
+	t.Setenv("OLLAMA_HOST", fakeSrv.URL)
+
+	// 2. Setup a valid kubeconfig file
+	dir := t.TempDir()
+	kf := filepath.Join(dir, "kubeconfig")
+	require.NoError(t, os.WriteFile(kf, []byte(validKubeconfigYAML), 0o600))
+
+	// Setup audit file path and home env for jobs
+	auditPath := filepath.Join(dir, "audit.json")
+	t.Setenv("HOME", dir)
+
+	// 3. Setup a Config with invalid prometheus url to trigger buildDeps error
+	cfg := &config.Config{
+		Model:                "test-model",
+		OllamaHost:           fakeSrv.URL,
+		Kubeconfig:           kf,
+		AuditFile:            auditPath,
+		EnableRolloutRestart: true,
+		EnablePrometheus:     true,
+		PrometheusURL:        "http://invalid URL", // Bypasses cfg.Validate() since we call initRunContext directly, but triggers error inside buildDeps via promapi.NewClient
+	}
+
+	tel := telemetry.Setup(context.Background(), telemetry.Config{ServiceName: "test"})
+	defer tel.Shutdown(context.Background())
+
+	// Call initRunContext directly
+	_, err := initRunContext(context.Background(), cfg, "test-run", nil, tel, slog.Default())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "prometheus: failed to build client")
+}

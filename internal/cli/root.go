@@ -243,6 +243,12 @@ func initRunContext(
 
 	deps, err := buildDeps(cfg, runID, allClusters, awsClients, auditWriter, tel, jobStore)
 	if err != nil {
+		if cerr := auditWriter.Close(); cerr != nil {
+			logger.Error("audit close during initialization failure", "error", cerr)
+		}
+		if jobStore != nil {
+			jobStore.Close()
+		}
 		return nil, err
 	}
 

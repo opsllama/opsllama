@@ -359,3 +359,4 @@ Task description`), 0o600))
 		assert.Contains(t, err.Error(), "instructions")
 	})
 }
+
