@@ -1,10 +1,10 @@
 name: CodeQL
 
-# NOTE: CodeQL is temporarily disabled while this repository is private.
-# Code scanning reports are not accessible/updated on private repos under the
-# current plan (the analyze step fails with "Resource not accessible by
-# integration"), so the automatic triggers are removed. Re-enable the push/
-# pull_request/schedule triggers below once the project is open-sourced.
+# NOTE: CodeQL is temporarily disabled while this repository is private (without GHAS/code scanning).
+# Code scanning reports are not accessible/updated under the current plan (the
+# analyze step fails with "Resource not accessible by integration"), so the
+# automatic triggers are commented out. Re-enable the push/pull_request/schedule
+# triggers below once the repo is public or GHAS/code scanning is enabled.
 # The workflow can still be run manually via the Actions tab in the meantime.
 on:
   workflow_dispatch:
