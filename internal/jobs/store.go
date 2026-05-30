@@ -289,7 +289,12 @@ func (s *Store) Poll(id string) (tools.AsyncJobSnapshot, bool) {
 		s.mu.Lock()
 		delete(s.entries, id)
 		s.mu.Unlock()
-		_ = os.Remove(filepath.Join(s.dir, id+".json"))
+		// Defense in depth: only touch the filesystem for a well-formed UUID id so
+		// a crafted/non-UUID entry key (e.g. loaded from a malicious job file)
+		// cannot escape s.dir via path traversal such as "../".
+		if _, err := uuid.Parse(id); err == nil {
+			_ = os.Remove(filepath.Join(s.dir, id+".json"))
+		}
 		return tools.AsyncJobSnapshot{}, false
 	}
 	return e.snapshot(), true

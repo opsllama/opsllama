@@ -459,6 +459,43 @@ func TestStore_Submit_NilContext(t *testing.T) {
 	}, 2*time.Second, 20*time.Millisecond)
 }
 
+func TestStore_Poll_TraversalID_DoesNotDeleteOutsideDir(t *testing.T) {
+	// Defense in depth: a job file whose stored id is a path-traversal string
+	// must be evicted from memory on expiry, but must NOT cause Poll to remove a
+	// file outside the store directory.
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "jobs")
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+
+	// A sentinel the traversal would target: filepath.Join(dir, "../sentinel.json").
+	sentinel := filepath.Join(parent, "sentinel.json")
+	require.NoError(t, os.WriteFile(sentinel, []byte("keep me"), 0o600))
+
+	// Craft a job file inside dir whose internal id escapes the directory and
+	// whose TTL has nearly elapsed, so the first Poll hits the eviction branch.
+	jf := jobs.JobFile{
+		ID:        "../sentinel",
+		State:     "done",
+		StartedAt: time.Now().Add(-time.Minute),
+		ExpiresAt: time.Now().Add(40 * time.Millisecond),
+	}
+	data, err := json.Marshal(jf)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "malicious.json"), data, 0o600))
+
+	s, err := jobs.NewStore(jobs.Options{Dir: dir, TTL: time.Hour})
+	require.NoError(t, err)
+	t.Cleanup(func() { s.Close() })
+
+	time.Sleep(70 * time.Millisecond) // let the crafted entry expire
+
+	_, ok := s.Poll("../sentinel")
+	assert.False(t, ok, "expired entry should be evicted from memory")
+
+	_, statErr := os.Stat(sentinel)
+	assert.NoError(t, statErr, "sentinel outside the store dir must not be deleted")
+}
+
 func TestStore_Poll_EvictsExpiredEntry_DeletesFile(t *testing.T) {
 	dir := t.TempDir()
 	const shortTTL = 50 * time.Millisecond
