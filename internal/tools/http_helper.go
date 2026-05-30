@@ -26,6 +26,10 @@ import (
 	"github.com/devops-thiago/opsllama/internal/guard"
 )
 
+// httpStatusErrFmt is the shared format for the Envelope.Error field built from
+// an HTTP status code and (scrubbed, truncated) response body.
+const httpStatusErrFmt = "HTTP %d: %s"
+
 // DoHTTPWithLimit performs an HTTP request, checks the response body size limit, and returns the body and status code.
 // Redirects are not followed (CheckRedirect returns http.ErrUseLastResponse) to prevent custom authentication headers
 // such as DD-API-KEY or API-Key from being forwarded to an attacker-controlled redirect target.
@@ -73,7 +77,7 @@ func MapAPIResponseError(apiName string, statusCode int, body []byte) (Envelope,
 		return Envelope{
 			Outcome:   OutcomeError,
 			Summary:   fmt.Sprintf("unexpected successful status from %s API (HTTP %d)", apiName, statusCode),
-			Error:     fmt.Sprintf("HTTP %d: %s", statusCode, bodyStr),
+			Error:     fmt.Sprintf(httpStatusErrFmt, statusCode, bodyStr),
 			Retryable: false,
 		}, nil
 	}
@@ -82,7 +86,7 @@ func MapAPIResponseError(apiName string, statusCode int, body []byte) (Envelope,
 		return Envelope{
 			Outcome:   OutcomeError,
 			Summary:   fmt.Sprintf("unexpected redirect from %s API (redirects are not followed)", apiName),
-			Error:     fmt.Sprintf("HTTP %d: %s", statusCode, bodyStr),
+			Error:     fmt.Sprintf(httpStatusErrFmt, statusCode, bodyStr),
 			Retryable: false,
 		}, nil
 	}
@@ -91,7 +95,7 @@ func MapAPIResponseError(apiName string, statusCode int, body []byte) (Envelope,
 		return Envelope{
 			Outcome:   OutcomeBlocked,
 			Summary:   fmt.Sprintf("access denied to %s API (verify headers)", apiName),
-			Error:     fmt.Sprintf("HTTP %d: %s", statusCode, bodyStr),
+			Error:     fmt.Sprintf(httpStatusErrFmt, statusCode, bodyStr),
 			Retryable: false,
 		}, nil
 	}
@@ -100,7 +104,7 @@ func MapAPIResponseError(apiName string, statusCode int, body []byte) (Envelope,
 		return Envelope{
 			Outcome:   OutcomeError,
 			Summary:   fmt.Sprintf("%s rate limit exceeded (HTTP 429)", apiName),
-			Error:     fmt.Sprintf("HTTP %d: %s", statusCode, bodyStr),
+			Error:     fmt.Sprintf(httpStatusErrFmt, statusCode, bodyStr),
 			Retryable: true,
 		}, nil
 	}
@@ -109,7 +113,7 @@ func MapAPIResponseError(apiName string, statusCode int, body []byte) (Envelope,
 		return Envelope{
 			Outcome:   OutcomeError,
 			Summary:   fmt.Sprintf("%s client error (HTTP %d)", apiName, statusCode),
-			Error:     fmt.Sprintf("HTTP %d: %s", statusCode, bodyStr),
+			Error:     fmt.Sprintf(httpStatusErrFmt, statusCode, bodyStr),
 			Retryable: false,
 		}, nil
 	}

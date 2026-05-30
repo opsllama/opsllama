@@ -258,8 +258,29 @@ func withKubeBreaker(deps tools.Deps, fn func() (any, error)) (any, error) {
 	return fn()
 }
 
-// applyManifest server-side-applies each resource in the YAML multi-document
-// manifest. Empty manifests (no resources) are a no-op.
+// validateResourceScope checks that obj's metadata.namespace is consistent with
+// its REST scope (cluster-scoped vs namespace-scoped) and the target namespace.
+func validateResourceScope(mapping *apimeta.RESTMapping, obj unstructured.Unstructured, namespace string) error {
+	gvk := obj.GroupVersionKind()
+	if mapping.Scope.Name() == apimeta.RESTScopeNameRoot {
+		if objNS := obj.GetNamespace(); objNS != "" {
+			return fmt.Errorf("%s %q is cluster-scoped but targets namespace %q; cluster-scoped resources must not set namespace",
+				gvk.Kind, obj.GetName(), objNS)
+		}
+		return nil
+	}
+	// Reject objects whose metadata.namespace differs from the requested
+	// namespace. Allowing a manifest to target an arbitrary namespace would
+	// silently mutate resources outside the operator's intended scope, which
+	// is a security-boundary violation.
+	if objNS := obj.GetNamespace(); objNS != "" && objNS != namespace {
+		return fmt.Errorf("%s %q targets namespace %q but rollback was requested for %q; cross-namespace rollback is not permitted",
+			gvk.Kind, obj.GetName(), objNS, namespace)
+	}
+	return nil
+}
+
+// applyOneResource server-side-applies a single resource from the manifest.
 func applyOneResource(ctx context.Context, mapper apimeta.RESTMapper, deps tools.Deps, namespace string, obj unstructured.Unstructured, force bool) error {
 	gvk := obj.GroupVersionKind()
 	if gvk.Kind == "" {
@@ -274,20 +295,8 @@ func applyOneResource(ctx context.Context, mapper apimeta.RESTMapper, deps tools
 		return fmt.Errorf("resolve GVR for %s: %w", gvk.Kind, err)
 	}
 
-	if mapping.Scope.Name() == apimeta.RESTScopeNameRoot {
-		if objNS := obj.GetNamespace(); objNS != "" {
-			return fmt.Errorf("%s %q is cluster-scoped but targets namespace %q; cluster-scoped resources must not set namespace",
-				gvk.Kind, obj.GetName(), objNS)
-		}
-	} else {
-		// Reject objects whose metadata.namespace differs from the requested
-		// namespace. Allowing a manifest to target an arbitrary namespace would
-		// silently mutate resources outside the operator's intended scope, which
-		// is a security-boundary violation.
-		if objNS := obj.GetNamespace(); objNS != "" && objNS != namespace {
-			return fmt.Errorf("%s %q targets namespace %q but rollback was requested for %q; cross-namespace rollback is not permitted",
-				gvk.Kind, obj.GetName(), objNS, namespace)
-		}
+	if err := validateResourceScope(mapping, obj, namespace); err != nil {
+		return err
 	}
 
 	ns := obj.GetNamespace()

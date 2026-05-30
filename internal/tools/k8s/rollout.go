@@ -27,6 +27,12 @@ import (
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
+// rollout summary format strings shared across sync and async paths.
+const (
+	rolloutCompleteFormat   = "%s %s/%s rollout complete: %d/%d ready"
+	rolloutIncompleteFormat = "%s %s/%s rollout not complete after %ds: %d/%d ready"
+)
+
 // RolloutRestartArgs holds the arguments for the k8s_rollout_restart tool.
 type RolloutRestartArgs struct {
 	Namespace string `json:"namespace"`
@@ -175,15 +181,100 @@ func (WatchRolloutStatusTool) Validate(raw json.RawMessage) (any, *tools.Envelop
 }
 
 // Execute runs the tool and returns an envelope.
+// If deps.Jobs is non-nil the rollout is watched asynchronously: the tool
+// returns immediately with an operation_id and next_poll_after, and the agent
+// loop transparently calls k8s_poll_operation until the rollout completes.
+// When deps.Jobs is nil the original blocking behaviour is preserved.
 func (WatchRolloutStatusTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(WatchRolloutStatusArgs)
 	deps, clusterEnv := deps.ForCluster(a.Cluster)
 	if clusterEnv != nil {
 		return *clusterEnv, nil
 	}
+
+	// Fast-path: check once before deciding whether to block or go async.
+	ready, desired, current, err := rolloutReady(ctx, deps, a.Kind, a.Namespace, a.Name)
+	if err != nil {
+		return tools.TryMapKubeError(err)
+	}
+	if ready {
+		return tools.Envelope{
+			Outcome: tools.OutcomeOK,
+			Summary: fmt.Sprintf(rolloutCompleteFormat, a.Kind, a.Namespace, a.Name, current, desired),
+		}, nil
+	}
+
+	if deps.Jobs != nil {
+		return watchRolloutAsync(ctx, a, deps)
+	}
+	return watchRolloutSync(ctx, a, deps)
+}
+
+// watchRolloutAsync submits a background goroutine and returns an operation ID
+// immediately. The agent loop transparently polls k8s_poll_operation until done.
+func watchRolloutAsync(ctx context.Context, a WatchRolloutStatusArgs, deps tools.Deps) (tools.Envelope, error) {
+	interval := time.Duration(a.PollIntervalSecs) * time.Second
+	id, nextPollAfter, submitErr := deps.Jobs.Submit(ctx, asyncRolloutFn(a, deps), interval)
+	if submitErr != nil {
+		return tools.Envelope{
+			Outcome:   tools.OutcomeError,
+			Summary:   fmt.Sprintf("failed to start async rollout watch: %v", submitErr),
+			Error:     submitErr.Error(),
+			Retryable: false,
+		}, nil
+	}
+	nextStr := nextPollAfter.UTC().Format(time.RFC3339)
+	return tools.Envelope{
+		Outcome:       tools.OutcomePending,
+		Summary:       fmt.Sprintf("%s %s/%s rollout not yet ready; watching asynchronously (operation_id=%s, poll after %s)", a.Kind, a.Namespace, a.Name, id, nextStr),
+		OperationID:   &id,
+		NextPollAfter: &nextStr,
+	}, nil
+}
+
+// asyncRolloutFn returns the goroutine body passed to Jobs.Submit. It polls
+// the rollout status until ready, timed out, or the goroutine context is cancelled.
+func asyncRolloutFn(a WatchRolloutStatusArgs, deps tools.Deps) func(context.Context) (tools.Envelope, error) {
+	return func(goroutineCtx context.Context) (tools.Envelope, error) {
+		deadline := deps.Clock.Now().Add(time.Duration(a.TimeoutSecs) * time.Second)
+		ticker := time.NewTicker(time.Duration(a.PollIntervalSecs) * time.Second)
+		defer ticker.Stop()
+		for {
+			r, des, cur, rerr := rolloutReady(goroutineCtx, deps, a.Kind, a.Namespace, a.Name)
+			if rerr != nil {
+				env, execErr := tools.TryMapKubeError(rerr)
+				if execErr != nil {
+					return tools.Envelope{}, execErr
+				}
+				return env, nil
+			}
+			if r {
+				return tools.Envelope{
+					Outcome: tools.OutcomeOK,
+					Summary: fmt.Sprintf(rolloutCompleteFormat, a.Kind, a.Namespace, a.Name, cur, des),
+				}, nil
+			}
+			if deps.Clock.Now().After(deadline) {
+				return tools.Envelope{
+					Outcome:   tools.OutcomeError,
+					Summary:   fmt.Sprintf(rolloutIncompleteFormat, a.Kind, a.Namespace, a.Name, a.TimeoutSecs, cur, des),
+					Retryable: false,
+				}, nil
+			}
+			select {
+			case <-goroutineCtx.Done():
+				return tools.Envelope{}, goroutineCtx.Err()
+			case <-ticker.C:
+			}
+		}
+	}
+}
+
+// watchRolloutSync is the blocking fallback used when deps.Jobs is nil.
+// time.NewTicker uses real wall-clock time; deps.Clock.Now() is used only
+// to evaluate the deadline so tests can control timeout behaviour.
+func watchRolloutSync(ctx context.Context, a WatchRolloutStatusArgs, deps tools.Deps) (tools.Envelope, error) {
 	deadline := deps.Clock.Now().Add(time.Duration(a.TimeoutSecs) * time.Second)
-	// time.NewTicker uses real wall-clock time; deps.Clock.Now() is used only
-	// to evaluate the deadline so tests can control timeout behaviour.
 	ticker := time.NewTicker(time.Duration(a.PollIntervalSecs) * time.Second)
 	defer ticker.Stop()
 	for {
@@ -194,13 +285,13 @@ func (WatchRolloutStatusTool) Execute(ctx context.Context, args any, deps tools.
 		if ready {
 			return tools.Envelope{
 				Outcome: tools.OutcomeOK,
-				Summary: fmt.Sprintf("%s %s/%s rollout complete: %d/%d ready", a.Kind, a.Namespace, a.Name, current, desired),
+				Summary: fmt.Sprintf(rolloutCompleteFormat, a.Kind, a.Namespace, a.Name, current, desired),
 			}, nil
 		}
 		if deps.Clock.Now().After(deadline) {
 			return tools.Envelope{
 				Outcome:   tools.OutcomeError,
-				Summary:   fmt.Sprintf("%s %s/%s rollout not complete after %ds: %d/%d ready", a.Kind, a.Namespace, a.Name, a.TimeoutSecs, current, desired),
+				Summary:   fmt.Sprintf(rolloutIncompleteFormat, a.Kind, a.Namespace, a.Name, a.TimeoutSecs, current, desired),
 				Retryable: false,
 			}, nil
 		}

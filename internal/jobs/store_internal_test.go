@@ -1,0 +1,89 @@
+// Copyright 2026 Thiago Gonzaga
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// Package-internal tests for unexported helpers.
+package jobs
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/devops-thiago/opsllama/internal/tools"
+)
+
+func TestFirstErr(t *testing.T) {
+	a := errors.New("error a")
+	b := errors.New("error b")
+
+	if got := firstErr(a, b); !errors.Is(got, a) {
+		t.Errorf("firstErr(a, b): expected a, got %v", got)
+	}
+	if got := firstErr(nil, b); !errors.Is(got, b) {
+		t.Errorf("firstErr(nil, b): expected b, got %v", got)
+	}
+}
+
+func TestStore_Submit_ZeroInterval(t *testing.T) {
+	// A zero or negative interval must be clamped to 1 s so the agent
+	// auto-poll loop cannot spin without waiting.
+	dir := t.TempDir()
+	s, err := NewStore(Options{Dir: dir, TTL: time.Hour})
+	require.NoError(t, err)
+	t.Cleanup(func() { s.Close() })
+
+	before := time.Now()
+	id, nextPoll, err := s.Submit(context.Background(), func(_ context.Context) (tools.Envelope, error) {
+		return tools.Envelope{Outcome: tools.OutcomeOK}, nil
+	}, 0) // zero interval must be clamped to >= 1 s
+	require.NoError(t, err)
+	require.NotEmpty(t, id)
+	require.False(t, nextPoll.Before(before.Add(time.Second)),
+		"nextPollAfter must be >= 1 s from now when interval is 0; got %v from before", nextPoll.Sub(before))
+}
+
+func TestStore_Persist_RenameRetryFails(t *testing.T) {
+	// Place a non-empty directory where the job file should land.
+	// os.Rename to an existing path returns EEXIST on macOS/Linux, so persist
+	// enters the retry branch: it calls os.Remove(finalPath) — which silently
+	// fails on a non-empty directory — then retries the rename. The retry
+	// fails again (the dir is still there), covering the retry-error path.
+	dir := t.TempDir()
+	s, err := NewStore(Options{Dir: dir, TTL: time.Hour})
+	require.NoError(t, err)
+	t.Cleanup(func() { s.Close() })
+
+	e := &entry{
+		id:        "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+		state:     "done",
+		startedAt: time.Now(),
+		expiresAt: time.Now().Add(time.Hour),
+		cancel:    func() {},
+	}
+
+	// Create a NON-EMPTY directory at the final path; os.Remove cannot delete
+	// a non-empty directory, so the rename retry also fails.
+	finalPath := filepath.Join(dir, e.id+".json")
+	require.NoError(t, os.MkdirAll(finalPath, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(finalPath, "child.txt"), []byte("x"), 0o600))
+
+	err = s.persist(e)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "rename job file")
+}

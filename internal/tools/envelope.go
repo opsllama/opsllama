@@ -22,6 +22,7 @@ type Outcome string
 // Outcome values for tool results.
 const (
 	OutcomeOK          Outcome = "ok"
+	OutcomePending     Outcome = "pending"
 	OutcomeInvalidArgs Outcome = "invalid_args"
 	OutcomeBlocked     Outcome = "blocked"
 	OutcomeNotFound    Outcome = "not_found"
@@ -32,8 +33,10 @@ const (
 // Envelope is the shared result type returned by every tool.
 // Use status (reserved) only in final_report; use Outcome here.
 // When Truncated is true, Summary must describe what was elided.
-// OperationID and NextPollAfter are omitted from JSON output (omitempty)
-// and reserved for future async operations.
+// When Outcome is OutcomePending, OperationID identifies the background
+// operation and NextPollAfter is an RFC3339 timestamp after which the
+// caller should poll via k8s_poll_operation. Both fields are omitted from
+// JSON output when empty.
 type Envelope struct {
 	Outcome       Outcome         `json:"outcome"`
 	Summary       string          `json:"summary"`

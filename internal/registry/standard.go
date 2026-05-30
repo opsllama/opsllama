@@ -60,6 +60,7 @@ func RegisterStandard(reg *tools.Registry, opts StandardOptions) {
 	if opts.EnableRolloutRestart {
 		reg.Register(k8stools.RolloutRestartTool{})
 		reg.Register(k8stools.WatchRolloutStatusTool{})
+		reg.Register(k8stools.PollOperationTool{})
 	}
 	if opts.EnableRolloutUndo {
 		reg.Register(k8stools.RolloutUndoTool{})

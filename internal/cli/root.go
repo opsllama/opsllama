@@ -16,12 +16,14 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -37,6 +39,7 @@ import (
 	"github.com/devops-thiago/opsllama/internal/config"
 	"github.com/devops-thiago/opsllama/internal/guard"
 	"github.com/devops-thiago/opsllama/internal/instructions"
+	"github.com/devops-thiago/opsllama/internal/jobs"
 	"github.com/devops-thiago/opsllama/internal/ollama"
 	"github.com/devops-thiago/opsllama/internal/prompt"
 	"github.com/devops-thiago/opsllama/internal/registry"
@@ -95,6 +98,7 @@ Example:
 	registerFlags(root)
 	_ = v.BindPFlags(root.Flags())
 	root.AddCommand(newConfigCmd(v))
+	root.AddCommand(newPollCmd())
 	return root
 }
 
@@ -161,22 +165,24 @@ func registerFlags(root *cobra.Command) {
 	f.Int("max-context-tokens", 0, "Max context tokens before summarisation (0 = default)")
 }
 
-func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
-	// Parse without validating: instruction front-matter is applied before the
-	// single validation pass below, so a valid override can supersede an invalid
-	// lower-precedence env/config value (effective precedence: CLI flag >
-	// front-matter > env/config > default). Applying overrides here — before the
-	// OLLAMA_HOST export and Ollama client construction that read cfg — also
-	// ensures model, ollama-host, num-ctx, and sampling params take effect.
+// resolveRunConfig parses config, applies instruction-file front-matter, and runs
+// the single merged validation pass. The returned instruction may be nil.
+//
+// Front-matter is applied before validation so a valid override can supersede an
+// invalid lower-precedence env/config value (effective precedence: CLI flag >
+// front-matter > env/config > default). Applying overrides here — before the
+// OLLAMA_HOST export and Ollama client construction that read cfg — also ensures
+// model, ollama-host, num-ctx, and sampling params take effect.
+func resolveRunConfig(cmd *cobra.Command, v *viper.Viper) (*config.Config, *instructions.File, error) {
 	cfg := config.Parse(v)
 
 	instr, err := instructions.Load(v.GetString("instructions"))
 	if err != nil {
-		return fmt.Errorf("instructions: %w", err)
+		return nil, nil, fmt.Errorf("instructions: %w", err)
 	}
 	if instr != nil {
 		if err := applyFrontMatter(cmd, cfg, instr.FrontMatter); err != nil {
-			return fmt.Errorf("instructions %s: %w", instr.Path, err)
+			return nil, nil, fmt.Errorf("instructions %s: %w", instr.Path, err)
 		}
 		// Re-resolve any budget field reset to 0 by front-matter back to its
 		// compiled default, consistent with the CLI "0 = default" convention.
@@ -187,6 +193,14 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 	// attributed to the instruction file, since Validate checks values from all
 	// sources (CLI/env/config/front-matter) and cannot tell which one is at fault.
 	if err := cfg.Validate(); err != nil {
+		return nil, nil, err
+	}
+	return cfg, instr, nil
+}
+
+func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
+	cfg, instr, err := resolveRunConfig(cmd, v)
+	if err != nil {
 		return err
 	}
 
@@ -242,7 +256,19 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 	systemPrompt := buildSystemPrompt(prompt.SystemPrompt, instr)
 
 	reg := buildToolRegistry(cfg, logger)
-	deps, err := buildDeps(cfg, runID, allClusters, awsClients, auditWriter, tel)
+
+	// Only create the async job store when an async-capable tool is enabled.
+	// initJobStore is non-fatal: errors are logged and nil is returned so the
+	// run continues in synchronous mode.
+	var jobStore tools.AsyncJobStore
+	if cfg.EnableRolloutRestart {
+		jobStore = initJobStore(ctx, logger)
+		if jobStore != nil {
+			defer jobStore.Close()
+		}
+	}
+
+	deps, err := buildDeps(cfg, runID, allClusters, awsClients, auditWriter, tel, jobStore)
 	if err != nil {
 		return err
 	}
@@ -368,6 +394,7 @@ func buildDeps(
 	cfg *config.Config, runID string,
 	allClusters map[string]*clients.KubeClients, awsClients *clients.AWSClients,
 	auditWriter audit.Emitter, tel telemetry.Providers,
+	jobStore tools.AsyncJobStore,
 ) (tools.Deps, error) {
 	breakers := guard.NewBreakers()
 	state := &tools.ToolState{}
@@ -422,6 +449,7 @@ func buildDeps(
 		DatadogHeaders:  telemetry.ParseHeaders(cfg.DatadogHeaders),
 		NewRelicURL:     cfg.NewRelicURL,
 		NewRelicHeaders: telemetry.ParseHeaders(cfg.NewRelicHeaders),
+		Jobs:            jobStore,
 		Tracer:          tel.Tracer,
 		Meter:           tel.Meter,
 		Logger:          tel.Logger.With("run_id", runID),
@@ -454,13 +482,25 @@ func buildSystemPrompt(base string, instr *instructions.File) string {
 // dependable discriminator here.
 func applyFrontMatter(cmd *cobra.Command, cfg *config.Config, fm instructions.FrontMatter) error {
 	changed := func(name string) bool { return cmd.Flags().Changed(name) }
+	applyModelFrontMatter(changed, cfg, fm)
+	applySamplingFrontMatter(changed, cfg, fm)
+	return applyBudgetFrontMatter(changed, cfg, fm)
+}
 
+// applyModelFrontMatter applies the model/host front-matter overrides that are
+// not explicitly set on the command line.
+func applyModelFrontMatter(changed func(string) bool, cfg *config.Config, fm instructions.FrontMatter) {
 	if fm.Model != "" && !changed("model") {
 		cfg.Model = fm.Model
 	}
 	if fm.OllamaHost != "" && !changed("ollama-host") {
 		cfg.OllamaHost = fm.OllamaHost
 	}
+}
+
+// applySamplingFrontMatter applies the inference sampling front-matter overrides
+// that are not explicitly set on the command line.
+func applySamplingFrontMatter(changed func(string) bool, cfg *config.Config, fm instructions.FrontMatter) {
 	if fm.NumCtx != nil && !changed("num-ctx") {
 		cfg.NumCtx = *fm.NumCtx
 	}
@@ -476,10 +516,14 @@ func applyFrontMatter(cmd *cobra.Command, cfg *config.Config, fm instructions.Fr
 	if fm.RepeatPenalty != nil && !changed("repeat-penalty") {
 		cfg.RepeatPenalty = *fm.RepeatPenalty
 	}
-	// Budget fields follow the CLI "0 = default" convention. We write the
-	// explicit value here (including 0); cfg.ApplyBudgetDefaults later in runAsk
-	// resolves any 0 back to the compiled default, so `max-iterations: 0` in an
-	// instruction file overrides an env/config value just like the flag does.
+}
+
+// applyBudgetFrontMatter applies the run-budget front-matter overrides that are
+// not explicitly set on the command line. Budget fields follow the CLI
+// "0 = default" convention: the explicit value (including 0) is written here and
+// cfg.ApplyBudgetDefaults later resolves any 0 back to the compiled default, so
+// `max-iterations: 0` in an instruction file overrides env/config like the flag.
+func applyBudgetFrontMatter(changed func(string) bool, cfg *config.Config, fm instructions.FrontMatter) error {
 	if fm.MaxIterations != nil && !changed("max-iterations") {
 		cfg.Budget.MaxIterations = *fm.MaxIterations
 	}
@@ -513,4 +557,97 @@ func nonZeroFloat64Ptr(v float64) *float64 {
 		return nil
 	}
 	return &v
+}
+
+// initJobStore creates a job store under the default dir. Errors are non-fatal:
+// a warning is logged and nil is returned so callers fall back to sync mode.
+func initJobStore(ctx context.Context, logger *slog.Logger) tools.AsyncJobStore {
+	jobsDir, dirErr := defaultJobsDir()
+	if dirErr != nil {
+		logger.WarnContext(ctx, "async operations disabled; cannot determine jobs dir", "error", dirErr)
+		return nil
+	}
+	store, storeErr := jobs.NewStore(jobs.Options{Dir: jobsDir, TTL: time.Hour})
+	if storeErr != nil {
+		logger.WarnContext(ctx, "async operations disabled; job store init failed", "error", storeErr)
+		return nil
+	}
+	return store
+}
+
+// defaultJobsDir returns ~/.opsllama/jobs as the directory for async job files.
+func defaultJobsDir() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("cannot determine home directory: %w", err)
+	}
+	return filepath.Join(home, ".opsllama", "jobs"), nil
+}
+
+// newPollCmd returns the "poll" subcommand that reads a completed async job
+// result from disk without requiring Kubernetes connectivity or Ollama.
+func newPollCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:          "poll <operation-id>",
+		Short:        "Retrieve the result of a completed async operation",
+		SilenceUsage: true,
+		Args:         cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runPoll(cmd, args[0])
+		},
+	}
+}
+
+func runPoll(cmd *cobra.Command, id string) error {
+	parsed, err := uuid.Parse(id)
+	if err != nil {
+		return fmt.Errorf("invalid operation id %q: must be a UUID", id)
+	}
+	// Canonicalize to the lowercase-hyphenated form used when writing job files so
+	// that non-canonical input (uppercase, URN, no-hyphen) still resolves correctly.
+	id = parsed.String()
+	jobsDir, err := defaultJobsDir()
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(jobsDir, id+".json")
+	data, err := os.ReadFile(path) //nolint:gosec // G304: id is a validated UUID; path is under ~/.opsllama/jobs
+	if errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("operation %s not found (may have expired or never existed)", id)
+	}
+	if err != nil {
+		return err
+	}
+	var jf jobs.JobFile
+	if err := json.Unmarshal(data, &jf); err != nil {
+		return fmt.Errorf("corrupt job file: %w", err)
+	}
+	// Validate that the stored ID matches what was requested. The normal flow
+	// always matches, but a tampered file could contain a different ID.
+	if jf.ID != id {
+		return fmt.Errorf("job file ID mismatch: file contains %q but %q was requested", jf.ID, id)
+	}
+	// Check TTL expiry. jobs.Store evicts on load/poll, but opsllama poll reads
+	// the file directly, bypassing the in-process eviction logic.
+	if !jf.ExpiresAt.IsZero() && time.Now().After(jf.ExpiresAt) {
+		return fmt.Errorf("operation %s has expired", id)
+	}
+	// A cross-invocation poll cannot distinguish a genuinely running job from one
+	// that was interrupted by a process crash (ExpiresAt is zero while running so
+	// the TTL check above won't fire). Apply the same stale-running repair as
+	// jobs.Store.loadOneJob: rewrite the file to "failed" with a fresh TTL so
+	// subsequent polls return a terminal state rather than looping forever.
+	if jf.State == "running" {
+		now := time.Now()
+		jf.State = "failed"
+		jf.Error = "job interrupted by process restart"
+		jf.ExpiresAt = now.Add(time.Hour)
+		if repaired, merr := json.Marshal(jf); merr == nil {
+			_ = os.WriteFile(path, repaired, 0o600)
+		}
+		return fmt.Errorf("operation %s was interrupted before completing", id)
+	}
+	enc := json.NewEncoder(cmd.OutOrStdout())
+	enc.SetIndent("", "  ")
+	return enc.Encode(jf)
 }

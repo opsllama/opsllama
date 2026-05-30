@@ -113,6 +113,10 @@ type Deps struct {
 	NewRelicURL     string
 	NewRelicHeaders map[string]string
 
+	// Jobs is the optional async job store. Nil when async is disabled.
+	// Tools that support async mode check for nil and fall back to sync behaviour.
+	Jobs AsyncJobStore
+
 	// Observability — all may be nil; tools must nil-check before using.
 	Tracer trace.Tracer
 	Meter  metric.Meter
@@ -145,6 +149,27 @@ type RealClocker struct{}
 
 // Now returns the current system time.
 func (RealClocker) Now() time.Time { return time.Now() }
+
+// AsyncJobSnapshot is a point-in-time view of a running or completed async job.
+type AsyncJobSnapshot struct {
+	ID            string
+	State         string // "running", "done", "failed"
+	Result        *Envelope
+	Error         string
+	NextPollAfter time.Time
+}
+
+// AsyncJobStore manages async background jobs. Implemented by internal/jobs.
+// Nil on Deps means async operations are not enabled.
+type AsyncJobStore interface {
+	// Submit starts fn in a background goroutine and returns immediately.
+	// interval is the suggested polling interval; nextPollAfter is time.Now()+interval.
+	Submit(ctx context.Context, fn func(context.Context) (Envelope, error), interval time.Duration) (id string, nextPollAfter time.Time, err error)
+	// Poll returns the current snapshot for id. ok is false when id is unknown or expired.
+	Poll(id string) (AsyncJobSnapshot, bool)
+	// Close cancels all running jobs and waits for goroutines to exit.
+	Close()
+}
 
 // ForCluster returns a shallow copy of deps with Kube/Metrics/Dynamic/RESTConfig swapped
 // to the clients registered for the named cluster. It also resets State so each cluster-

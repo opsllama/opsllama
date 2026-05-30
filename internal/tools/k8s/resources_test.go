@@ -94,6 +94,24 @@ func TestGetResourceQuotas_AllNamespaces(t *testing.T) {
 	testToolAllNamespaces(t, k8stools.GetResourceQuotasTool{})
 }
 
+// runQuotaTool executes GetResourceQuotasTool against quota in namespace
+// "default", asserts a single-quota OK result, and returns the envelope and the
+// decoded resource entries for further per-test assertions.
+func runQuotaTool(t *testing.T, quota *corev1.ResourceQuota) (tools.Envelope, []map[string]any) {
+	t.Helper()
+	kube := fake.NewSimpleClientset(quota)
+	tool := k8stools.GetResourceQuotasTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+
+	var entries []map[string]any
+	require.NoError(t, json.Unmarshal(env.Data, &entries))
+	require.Len(t, entries, 1)
+	return env, entries
+}
+
 func TestGetResourceQuotas_ShowsUsage(t *testing.T) {
 	quota := &corev1.ResourceQuota{
 		ObjectMeta: metav1.ObjectMeta{Name: "compute-quota", Namespace: "default"},
@@ -110,17 +128,8 @@ func TestGetResourceQuotas_ShowsUsage(t *testing.T) {
 			},
 		},
 	}
-	kube := fake.NewSimpleClientset(quota)
-	tool := k8stools.GetResourceQuotasTool{}
-	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
-	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	env, entries := runQuotaTool(t, quota)
 	assert.Contains(t, env.Summary, "1 quota(s)")
-
-	var entries []map[string]any
-	require.NoError(t, json.Unmarshal(env.Data, &entries))
-	require.Len(t, entries, 1)
 	assert.Equal(t, "compute-quota", entries[0]["name"])
 
 	resources, ok := entries[0]["resources"].([]any)
@@ -158,16 +167,7 @@ func TestGetResourceQuotas_SpecAndStatusMerge(t *testing.T) {
 			},
 		},
 	}
-	kube := fake.NewSimpleClientset(quota)
-	tool := k8stools.GetResourceQuotasTool{}
-	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
-	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-
-	var entries []map[string]any
-	require.NoError(t, json.Unmarshal(env.Data, &entries))
-	require.Len(t, entries, 1)
+	_, entries := runQuotaTool(t, quota)
 
 	resources, ok := entries[0]["resources"].([]any)
 	require.True(t, ok)

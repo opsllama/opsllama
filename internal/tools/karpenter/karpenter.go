@@ -241,21 +241,32 @@ func (ListNodeClaimsTool) Execute(ctx context.Context, args any, deps tools.Deps
 		return *clusterEnv, nil
 	}
 	limit, pageSize := crd.EffectiveLimit(deps)
-	var results []nodeClaimSummary
-	var itemTruncated bool
 
 	opts := metav1.ListOptions{Limit: pageSize}
 	if a.NodePool != "" {
 		opts.LabelSelector = labels.Set{"karpenter.sh/nodepool": a.NodePool}.String()
 	}
 
+	errEnv, results, itemTruncated, err := paginateNodeClaims(ctx, deps, opts, limit)
+	if err != nil {
+		return tools.Envelope{}, err
+	}
+	if errEnv != nil {
+		return *errEnv, nil
+	}
+	return crd.WrapListResult(results, len(results), "Karpenter NodeClaim(s)", deps.Limits.MaxToolBytes, itemTruncated)
+}
+
+// paginateNodeClaims fetches all NodeClaim pages up to limit items.
+// errEnv is non-nil when the CRD is not installed or another non-context list error occurs.
+func paginateNodeClaims(ctx context.Context, deps tools.Deps, opts metav1.ListOptions, limit int) (errEnv *tools.Envelope, results []nodeClaimSummary, itemTruncated bool, err error) {
 	for {
 		list, env, ctxErr := crd.ListDynamic(ctx, deps, nodeClaimGVR, "", opts, "Karpenter NodeClaim CRD not installed")
 		if ctxErr != nil {
-			return tools.Envelope{}, ctxErr
+			return nil, nil, false, ctxErr
 		}
 		if env != nil {
-			return *env, nil
+			return env, nil, false, nil
 		}
 		for _, item := range list.Items {
 			if len(results) >= limit {
@@ -264,16 +275,12 @@ func (ListNodeClaimsTool) Execute(ctx context.Context, args any, deps tools.Deps
 			}
 			results = append(results, buildNodeClaimSummary(item))
 		}
-		if itemTruncated {
-			break
-		}
-		if list.GetContinue() == "" {
+		if itemTruncated || list.GetContinue() == "" {
 			break
 		}
 		opts.Continue = list.GetContinue()
 	}
-
-	return crd.WrapListResult(results, len(results), "Karpenter NodeClaim(s)", deps.Limits.MaxToolBytes, itemTruncated)
+	return nil, results, itemTruncated, nil
 }
 
 // ── karpenter_get_nodepool ────────────────────────────────────────────────────

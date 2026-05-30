@@ -70,63 +70,66 @@ func (ListMetricsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 // Execute runs the tool and returns an envelope.
 func (ListMetricsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	return withPrometheus(deps, func() (tools.Envelope, error) {
-		a := args.(ListMetricsArgs)
-
-		tctx, cancel := context.WithTimeout(ctx, defaultToolTimeout)
-		defer cancel()
-
-		// For unfiltered requests, pass the limit server-side so Prometheus bounds
-		// the response itself and the agent avoids holding the full metric catalogue
-		// in memory before truncating. For filtered requests we fetch everything
-		// and filter/truncate locally, accepting the higher initial payload.
-		filter := strings.ToLower(a.Filter)
-		serverLimit := ""
-		if filter == "" {
-			serverLimit = fmt.Sprintf("%d", a.Limit)
-		}
-		meta, err := deps.Prometheus.Metadata(tctx, "", serverLimit)
-		if err != nil {
-			return mapPrometheusError(ctx, err)
-		}
-		rows := make([]metricRow, 0, len(meta))
-		for name, entries := range meta {
-			if row, ok := buildMetricRow(filter, name, entries); ok {
-				rows = append(rows, row)
-			}
-		}
-
-		// Stable ordering so the model gets consistent output.
-		sort.Slice(rows, func(i, j int) bool { return rows[i].Name < rows[j].Name })
-
-		// Apply limit and detect truncation.
-		// For unfiltered requests the server was already capped at a.Limit; if it
-		// returned exactly a.Limit rows Prometheus may have had more — treat as
-		// truncated so the model knows the list could be incomplete.
-		// For filtered requests the server returned everything and we truncate
-		// locally, so len(rows) > a.Limit is the correct check there.
-		truncated := filter == "" && len(rows) >= a.Limit
-		if len(rows) > a.Limit {
-			rows = rows[:a.Limit]
-			truncated = true
-		}
-
-		data, dataTrunc := tools.TruncateForModel(rows, deps.Limits.MaxToolBytes)
-		sumText := fmt.Sprintf("%d metric(s) found", len(rows))
-		if filter != "" {
-			sumText += fmt.Sprintf(" matching %q", a.Filter)
-		}
-		truncated = truncated || dataTrunc
-		if truncated {
-			sumText += fmt.Sprintf(" (limited to %d; use filter or increase limit)", a.Limit)
-		}
-
-		return tools.Envelope{
-			Outcome:   tools.OutcomeOK,
-			Summary:   sumText,
-			Data:      data,
-			Truncated: truncated,
-		}, nil
+		return listMetrics(ctx, args.(ListMetricsArgs), deps)
 	})
+}
+
+// listMetrics fetches, filters, and formats the metric catalogue.
+func listMetrics(ctx context.Context, a ListMetricsArgs, deps tools.Deps) (tools.Envelope, error) {
+	tctx, cancel := context.WithTimeout(ctx, defaultToolTimeout)
+	defer cancel()
+
+	// For unfiltered requests, pass the limit server-side so Prometheus bounds
+	// the response itself and the agent avoids holding the full metric catalogue
+	// in memory before truncating. For filtered requests we fetch everything
+	// and filter/truncate locally, accepting the higher initial payload.
+	filter := strings.ToLower(a.Filter)
+	serverLimit := ""
+	if filter == "" {
+		serverLimit = fmt.Sprintf("%d", a.Limit)
+	}
+	meta, err := deps.Prometheus.Metadata(tctx, "", serverLimit)
+	if err != nil {
+		return mapPrometheusError(ctx, err)
+	}
+	rows := make([]metricRow, 0, len(meta))
+	for name, entries := range meta {
+		if row, ok := buildMetricRow(filter, name, entries); ok {
+			rows = append(rows, row)
+		}
+	}
+
+	// Stable ordering so the model gets consistent output.
+	sort.Slice(rows, func(i, j int) bool { return rows[i].Name < rows[j].Name })
+
+	// Apply limit and detect truncation.
+	// For unfiltered requests the server was already capped at a.Limit; if it
+	// returned exactly a.Limit rows Prometheus may have had more — treat as
+	// truncated so the model knows the list could be incomplete.
+	// For filtered requests the server returned everything and we truncate
+	// locally, so len(rows) > a.Limit is the correct check there.
+	truncated := filter == "" && len(rows) >= a.Limit
+	if len(rows) > a.Limit {
+		rows = rows[:a.Limit]
+		truncated = true
+	}
+
+	data, dataTrunc := tools.TruncateForModel(rows, deps.Limits.MaxToolBytes)
+	sumText := fmt.Sprintf("%d metric(s) found", len(rows))
+	if filter != "" {
+		sumText += fmt.Sprintf(" matching %q", a.Filter)
+	}
+	truncated = truncated || dataTrunc
+	if truncated {
+		sumText += fmt.Sprintf(" (limited to %d; use filter or increase limit)", a.Limit)
+	}
+
+	return tools.Envelope{
+		Outcome:   tools.OutcomeOK,
+		Summary:   sumText,
+		Data:      data,
+		Truncated: truncated,
+	}, nil
 }
 
 // ─── prometheus_get_label_names ──────────────────────────────────────────────

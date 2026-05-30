@@ -307,56 +307,52 @@ func parseClusters(raw string) []string {
 	return out
 }
 
-func (c *Config) validateDatadog(errs *[]string) {
-	if c.EnableDatadog {
-		if strings.TrimSpace(c.DatadogHeaders) == "" {
-			*errs = append(*errs, "--datadog-headers is required when --enable-datadog is set")
-		} else if len(telemetry.ParseHeaders(c.DatadogHeaders)) == 0 {
-			*errs = append(*errs, "--datadog-headers contains no valid key=value pairs (expected format: Key=Value,Key2=Value2)")
-		}
-		if strings.TrimSpace(c.DatadogURL) == "" {
-			*errs = append(*errs, "--datadog-url is required when --enable-datadog is set")
-		} else {
-			u, err := url.Parse(c.DatadogURL)
-			if err != nil {
-				*errs = append(*errs, fmt.Sprintf("invalid --datadog-url: %s", err))
-			} else if u.Scheme != "http" && u.Scheme != "https" {
-				*errs = append(*errs, fmt.Sprintf("--datadog-url must use http or https scheme (got %q)", u.Scheme))
-			} else if u.Host == "" {
-				*errs = append(*errs, fmt.Sprintf("invalid --datadog-url: missing host (got %q)", c.DatadogURL))
-			} else if u.User != nil {
-				*errs = append(*errs, "invalid --datadog-url: url must not contain userinfo/credentials")
-			} else if u.RawQuery != "" || u.Fragment != "" {
-				*errs = append(*errs, "invalid --datadog-url: url must not contain query parameters or fragments")
-			}
-		}
+// validateProviderHeaders checks that a required provider headers flag is present
+// and contains at least one valid key=value pair.
+func validateProviderHeaders(raw, headersFlag, enableFlag string, errs *[]string) {
+	if strings.TrimSpace(raw) == "" {
+		*errs = append(*errs, fmt.Sprintf("%s is required when %s is set", headersFlag, enableFlag))
+	} else if len(telemetry.ParseHeaders(raw)) == 0 {
+		*errs = append(*errs, fmt.Sprintf("%s contains no valid key=value pairs (expected format: Key=Value,Key2=Value2)", headersFlag))
 	}
 }
 
-func (c *Config) validateNewRelic(errs *[]string) {
-	if c.EnableNewRelic {
-		if strings.TrimSpace(c.NewRelicHeaders) == "" {
-			*errs = append(*errs, "--newrelic-headers is required when --enable-newrelic is set")
-		} else if len(telemetry.ParseHeaders(c.NewRelicHeaders)) == 0 {
-			*errs = append(*errs, "--newrelic-headers contains no valid key=value pairs (expected format: Key=Value,Key2=Value2)")
-		}
-		if strings.TrimSpace(c.NewRelicURL) == "" {
-			*errs = append(*errs, "--newrelic-url is required when --enable-newrelic is set")
-		} else {
-			u, err := url.Parse(c.NewRelicURL)
-			if err != nil {
-				*errs = append(*errs, fmt.Sprintf("invalid --newrelic-url: %s", err))
-			} else if u.Scheme != "http" && u.Scheme != "https" {
-				*errs = append(*errs, fmt.Sprintf("--newrelic-url must use http or https scheme (got %q)", u.Scheme))
-			} else if u.Host == "" {
-				*errs = append(*errs, fmt.Sprintf("invalid --newrelic-url: missing host (got %q)", c.NewRelicURL))
-			} else if u.User != nil {
-				*errs = append(*errs, "invalid --newrelic-url: url must not contain userinfo/credentials")
-			} else if u.RawQuery != "" || u.Fragment != "" {
-				*errs = append(*errs, "invalid --newrelic-url: url must not contain query parameters or fragments")
-			}
-		}
+// validateProviderURL checks that a required provider URL flag is present and is a
+// safe http/https URL with no embedded credentials, query, or fragment.
+func validateProviderURL(raw, urlFlag, enableFlag string, errs *[]string) {
+	if strings.TrimSpace(raw) == "" {
+		*errs = append(*errs, fmt.Sprintf("%s is required when %s is set", urlFlag, enableFlag))
+		return
 	}
+	u, err := url.Parse(raw)
+	switch {
+	case err != nil:
+		*errs = append(*errs, fmt.Sprintf("invalid %s: %s", urlFlag, err))
+	case u.Scheme != "http" && u.Scheme != "https":
+		*errs = append(*errs, fmt.Sprintf("%s must use http or https scheme (got %q)", urlFlag, u.Scheme))
+	case u.Host == "":
+		*errs = append(*errs, fmt.Sprintf("invalid %s: missing host (got %q)", urlFlag, raw))
+	case u.User != nil:
+		*errs = append(*errs, fmt.Sprintf("invalid %s: url must not contain userinfo/credentials", urlFlag))
+	case u.RawQuery != "" || u.Fragment != "":
+		*errs = append(*errs, fmt.Sprintf("invalid %s: url must not contain query parameters or fragments", urlFlag))
+	}
+}
+
+func (c *Config) validateDatadog(errs *[]string) {
+	if !c.EnableDatadog {
+		return
+	}
+	validateProviderHeaders(c.DatadogHeaders, "--datadog-headers", "--enable-datadog", errs)
+	validateProviderURL(c.DatadogURL, "--datadog-url", "--enable-datadog", errs)
+}
+
+func (c *Config) validateNewRelic(errs *[]string) {
+	if !c.EnableNewRelic {
+		return
+	}
+	validateProviderHeaders(c.NewRelicHeaders, "--newrelic-headers", "--enable-newrelic", errs)
+	validateProviderURL(c.NewRelicURL, "--newrelic-url", "--enable-newrelic", errs)
 }
 
 // SetDefaults registers viper defaults from the canonical field registry

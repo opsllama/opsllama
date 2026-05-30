@@ -192,6 +192,7 @@ Prefer the payments namespace.
 		{"max-tool-bytes", fm.MaxToolBytes, 2097152},
 		{"max-context-tokens", fm.MaxCtxTokens, 65536},
 		{"num-ctx", fm.NumCtx, 16384},
+		{"top-k", fm.TopK, 20},
 	}
 	for _, c := range intChecks {
 		if c.got == nil || *c.got != c.want {
@@ -199,17 +200,19 @@ Prefer the payments namespace.
 		}
 	}
 
-	if fm.Temperature == nil || *fm.Temperature != 0.2 {
-		t.Errorf("temperature: got %v, want 0.2", fm.Temperature)
+	floatChecks := []struct {
+		name string
+		got  *float64
+		want float64
+	}{
+		{"temperature", fm.Temperature, 0.2},
+		{"top-p", fm.TopP, 0.8},
+		{"repeat-penalty", fm.RepeatPenalty, 1.2},
 	}
-	if fm.TopK == nil || *fm.TopK != 20 {
-		t.Errorf("top-k: got %v, want 20", fm.TopK)
-	}
-	if fm.TopP == nil || *fm.TopP != 0.8 {
-		t.Errorf("top-p: got %v, want 0.8", fm.TopP)
-	}
-	if fm.RepeatPenalty == nil || *fm.RepeatPenalty != 1.2 {
-		t.Errorf("repeat-penalty: got %v, want 1.2", fm.RepeatPenalty)
+	for _, c := range floatChecks {
+		if c.got == nil || *c.got != c.want {
+			t.Errorf("%s: got %v, want %v", c.name, c.got, c.want)
+		}
 	}
 
 	if f.Body != "## Context\nPrefer the payments namespace." {
