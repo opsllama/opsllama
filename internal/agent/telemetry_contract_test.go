@@ -257,25 +257,7 @@ func TestTelemetryContract_MetricNamesAndLabels(t *testing.T) {
 		collectedRM = testutil.CollectMetrics(t, reader)
 	}
 
-	metricNames := make(map[string]bool)
-	var toolCallSum metricdata.Sum[int64]
-	var llmCallSum metricdata.Sum[int64]
-
-	for _, scope := range collectedRM.ScopeMetrics {
-		for _, m := range scope.Metrics {
-			metricNames[m.Name] = true
-			if m.Name == "opsllama.tool_calls" {
-				if d, ok := m.Data.(metricdata.Sum[int64]); ok {
-					toolCallSum = d
-				}
-			}
-			if m.Name == "opsllama.llm_calls" {
-				if d, ok := m.Data.(metricdata.Sum[int64]); ok {
-					llmCallSum = d
-				}
-			}
-		}
-	}
+	metricNames, toolCallSum, llmCallSum := extractMetricSums(collectedRM)
 
 	// 4. Stable opsllama.* metric names assertion
 	expectedMetrics := []string{
@@ -300,6 +282,29 @@ func TestTelemetryContract_MetricNamesAndLabels(t *testing.T) {
 	// Allowed label keys assertions to prevent cardinality explosion
 	assertMetricLabels(t, toolCallSum.DataPoints, []string{"tool", "outcome"}, "opsllama.tool_calls")
 	assertMetricLabels(t, llmCallSum.DataPoints, []string{"model", "outcome"}, "opsllama.llm_calls")
+}
+
+// extractMetricSums collects metric names and extracts the Sum data for
+// opsllama.tool_calls and opsllama.llm_calls from the collected resource metrics.
+func extractMetricSums(rm metricdata.ResourceMetrics) (map[string]bool, metricdata.Sum[int64], metricdata.Sum[int64]) {
+	names := make(map[string]bool)
+	var toolCallSum, llmCallSum metricdata.Sum[int64]
+
+	for _, scope := range rm.ScopeMetrics {
+		for _, m := range scope.Metrics {
+			names[m.Name] = true
+			if d, ok := m.Data.(metricdata.Sum[int64]); ok {
+				switch m.Name {
+				case "opsllama.tool_calls":
+					toolCallSum = d
+				case "opsllama.llm_calls":
+					llmCallSum = d
+				}
+			}
+		}
+	}
+
+	return names, toolCallSum, llmCallSum
 }
 
 // assertMetricLabels checks that every data point in sum only uses keys from

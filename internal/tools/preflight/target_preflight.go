@@ -82,66 +82,96 @@ func (Tool) Validate(_ json.RawMessage) (any, *tools.Envelope) { return struct{}
 // Execute runs the tool and returns an envelope.
 func (Tool) Execute(ctx context.Context, _ any, deps tools.Deps) (tools.Envelope, error) {
 	result := Result{
-		Cluster:   deps.Target.Cluster,
-		Region:    deps.Target.Region,
-		Profile:   deps.Target.Profile,
-		Namespace: coalesceNS(deps.Target.Namespace),
-		AWSOk:     deps.AWS != nil,
+		Cluster:          deps.Target.Cluster,
+		Region:           deps.Target.Region,
+		Profile:          deps.Target.Profile,
+		Namespace:        coalesceNS(deps.Target.Namespace),
+		AWSOk:            deps.AWS != nil,
+		Source:           resolveSource(deps),
+		APIServerVersion: discoverAPIServerVersion(deps),
 	}
 
-	if deps.AWS != nil {
-		result.Source = "eks"
-	} else {
-		result.Source = "kubeconfig"
+	available, err := probeMetricsAvailability(ctx, deps)
+	if err != nil {
+		return tools.Envelope{}, err
 	}
+	result.MetricsAvailable = available
 
-	if deps.Kube != nil {
-		ver, err := deps.Kube.Discovery().ServerVersion()
-		if err == nil && ver != nil {
-			result.APIServerVersion = ver.GitVersion
-		}
-	}
-
-	if deps.Metrics != nil {
-		_, err := deps.Metrics.MetricsV1beta1().NodeMetricses().List(ctx, metav1.ListOptions{Limit: 1})
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return tools.Envelope{}, err
-		}
-		result.MetricsAvailable = err == nil
-		if deps.State != nil {
-			v := result.MetricsAvailable
-			deps.State.MetricsAvailable = &v
-		}
-	}
-
-	// Probe API server versions for all clusters in a multi-cluster run.
-	if len(deps.Target.Clusters) > 1 {
-		result.Clusters = make([]ClusterInfo, 0, len(deps.Target.Clusters))
-		for _, name := range deps.Target.Clusters {
-			result.Clusters = append(result.Clusters, probeClusterInfo(name, deps))
-		}
-	}
+	result.Clusters = probeMultiClusters(deps)
 
 	data, _ := json.Marshal(result)
-	ns := result.Namespace
-	if ns == "(all)" {
-		ns = "all namespaces"
-	}
-
-	var summary string
-	if len(result.Clusters) > 1 {
-		summary = fmt.Sprintf("Target: source=%s clusters=%d region=%q namespace=%s metrics=%v primary-api=%s",
-			result.Source, len(result.Clusters), result.Region, ns, result.MetricsAvailable, result.APIServerVersion)
-	} else {
-		summary = fmt.Sprintf("Target: source=%s cluster=%q region=%q namespace=%s metrics=%v api=%s",
-			result.Source, result.Cluster, result.Region, ns, result.MetricsAvailable, result.APIServerVersion)
-	}
 
 	return tools.Envelope{
 		Outcome: tools.OutcomeOK,
-		Summary: summary,
+		Summary: buildSummary(result),
 		Data:    json.RawMessage(data),
 	}, nil
+}
+
+// resolveSource returns "eks" when an AWS client is configured, "kubeconfig" otherwise.
+func resolveSource(deps tools.Deps) string {
+	if deps.AWS != nil {
+		return "eks"
+	}
+	return "kubeconfig"
+}
+
+// discoverAPIServerVersion returns the Kubernetes server version string,
+// or an empty string if the discovery client is unavailable or the call fails.
+func discoverAPIServerVersion(deps tools.Deps) string {
+	if deps.Kube == nil {
+		return ""
+	}
+	ver, err := deps.Kube.Discovery().ServerVersion()
+	if err != nil || ver == nil {
+		return ""
+	}
+	return ver.GitVersion
+}
+
+// probeMetricsAvailability checks whether the metrics.k8s.io API group is
+// reachable and updates deps.State accordingly. It returns (false, nil) when
+// no metrics client is configured.
+func probeMetricsAvailability(ctx context.Context, deps tools.Deps) (bool, error) {
+	if deps.Metrics == nil {
+		return false, nil
+	}
+	_, err := deps.Metrics.MetricsV1beta1().NodeMetricses().List(ctx, metav1.ListOptions{Limit: 1})
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false, err
+	}
+	available := err == nil
+	if deps.State != nil {
+		deps.State.MetricsAvailable = &available
+	}
+	return available, nil
+}
+
+// probeMultiClusters returns API-server version info for every cluster when
+// more than one cluster is registered; otherwise it returns nil.
+func probeMultiClusters(deps tools.Deps) []ClusterInfo {
+	if len(deps.Target.Clusters) <= 1 {
+		return nil
+	}
+	infos := make([]ClusterInfo, 0, len(deps.Target.Clusters))
+	for _, name := range deps.Target.Clusters {
+		infos = append(infos, probeClusterInfo(name, deps))
+	}
+	return infos
+}
+
+// buildSummary formats a human-readable one-line summary of the preflight result.
+func buildSummary(r Result) string {
+	ns := r.Namespace
+	if ns == "(all)" {
+		ns = "all namespaces"
+	}
+	if len(r.Clusters) > 1 {
+		return fmt.Sprintf("Target: source=%s clusters=%d region=%q namespace=%s metrics=%v primary-api=%s",
+			r.Source, len(r.Clusters), r.Region, ns, r.MetricsAvailable, r.APIServerVersion)
+	}
+	return fmt.Sprintf("Target: source=%s cluster=%q region=%q namespace=%s metrics=%v api=%s",
+		r.Source, r.Cluster, r.Region, ns, r.MetricsAvailable, r.APIServerVersion)
 }
 
 func coalesceNS(ns string) string {

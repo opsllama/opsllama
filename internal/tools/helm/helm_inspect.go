@@ -428,11 +428,11 @@ func (ReleaseHistoryTool) Execute(ctx context.Context, args any, deps tools.Deps
 	a := args.(ReleaseHistoryArgs)
 
 	store, err := helmStoreFn(deps, a.Namespace)
-	if err != nil {
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return tools.Envelope{}, err
+	if env, ctxErr := classifyStoreError(err, a.Namespace, a.Release); env != nil || ctxErr != nil {
+		if ctxErr != nil {
+			return tools.Envelope{}, ctxErr
 		}
-		return mapHelmError(err, a.Namespace, a.Release), nil
+		return *env, nil
 	}
 
 	if err := ctx.Err(); err != nil {
@@ -440,29 +440,18 @@ func (ReleaseHistoryTool) Execute(ctx context.Context, args any, deps tools.Deps
 	}
 
 	hist, err := store.History(a.Release)
-	if err != nil {
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return tools.Envelope{}, err
+	if env, ctxErr := classifyStoreError(err, a.Namespace, a.Release); env != nil || ctxErr != nil {
+		if ctxErr != nil {
+			return tools.Envelope{}, ctxErr
 		}
-		return mapHelmError(err, a.Namespace, a.Release), nil
+		return *env, nil
 	}
 
 	if err := ctx.Err(); err != nil {
 		return tools.Envelope{}, err
 	}
 
-	var activeHist []*helmrelease.Release
-	for _, rel := range hist {
-		if rel != nil {
-			activeHist = append(activeHist, rel)
-		}
-	}
-	sort.Slice(activeHist, func(i, j int) bool { return activeHist[i].Version < activeHist[j].Version })
-
-	var summaries []HistorySummary
-	for _, rel := range activeHist {
-		summaries = append(summaries, buildHistorySummary(rel))
-	}
+	summaries := collectHistorySummaries(hist)
 
 	data, truncated := tools.TruncateForModel(summaries, deps.Limits.MaxToolBytes)
 	sum := fmt.Sprintf("%d revision(s) in history for release %s/%s", len(summaries), a.Namespace, a.Release)
@@ -471,6 +460,38 @@ func (ReleaseHistoryTool) Execute(ctx context.Context, args any, deps tools.Deps
 	}
 
 	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
+}
+
+// classifyStoreError distinguishes context errors from Helm storage errors.
+// It returns (nil, nil) when err is nil, (*Envelope, nil) for a mapped Helm
+// error, and (nil, err) for context cancellation/deadline.
+func classifyStoreError(err error, namespace, release string) (*tools.Envelope, error) {
+	if err == nil {
+		return nil, nil
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return nil, err
+	}
+	env := mapHelmError(err, namespace, release)
+	return &env, nil
+}
+
+// collectHistorySummaries filters nil releases, sorts by version, and builds
+// a HistorySummary slice.
+func collectHistorySummaries(hist []*helmrelease.Release) []HistorySummary {
+	var active []*helmrelease.Release
+	for _, rel := range hist {
+		if rel != nil {
+			active = append(active, rel)
+		}
+	}
+	sort.Slice(active, func(i, j int) bool { return active[i].Version < active[j].Version })
+
+	summaries := make([]HistorySummary, 0, len(active))
+	for _, rel := range active {
+		summaries = append(summaries, buildHistorySummary(rel))
+	}
+	return summaries
 }
 
 // buildHistorySummary converts a single Helm release into a HistorySummary.
