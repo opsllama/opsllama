@@ -22,6 +22,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -154,6 +155,26 @@ func TestConnectKubernetes_EKSPath_ReturnsError(t *testing.T) {
 	require.Error(t, err)
 	require.ErrorIs(t, err, sentinel)
 	assert.Contains(t, err.Error(), "test-cluster")
+}
+
+func TestConnectKubernetes_EKSPath_NoDuplicateDescribeClusterPrefix(t *testing.T) {
+	// The inner aws.DescribeCluster already prefixes errors with
+	// "eks: describe cluster"; the outer connect wrap must not repeat
+	// "describe cluster" so CLI error messages stay readable.
+	sentinel := errors.New("access denied")
+	orig := newAWSClients
+	t.Cleanup(func() { newAWSClients = orig })
+	newAWSClients = func(_ context.Context, _, _ string) (*clients.AWSClients, error) {
+		return &clients.AWSClients{EKS: &stubEKS{describeErr: sentinel}}, nil
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cfg := &config.Config{Cluster: "test-cluster", Region: "us-east-1"}
+	_, _, err := connectKubernetes(ctx, cfg, slog.Default())
+	require.Error(t, err)
+	assert.Equal(t, 1, strings.Count(err.Error(), "describe cluster"),
+		"error message should not repeat 'describe cluster': %q", err.Error())
 }
 
 func TestConnectKubernetes_EKSPath_DecodeError(t *testing.T) {
