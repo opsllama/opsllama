@@ -31,10 +31,26 @@ opsllama "Why are pods in the 'payments' namespace failing?" --cluster prod-east
 
 ## Installation
 
-### Homebrew (macOS / Linux)
+### Homebrew (macOS)
 
 ```bash
 brew install devops-thiago/tap/opsllama
+```
+
+> **Linux users:** Homebrew Casks require macOS. Use the `.deb`/`.rpm` packages
+> or prebuilt tar.gz archives below, or install via `go install`.
+
+### Linux packages (deb / rpm)
+
+Download the `.deb` or `.rpm` for your architecture from the
+[latest release](https://github.com/devops-thiago/opsllama/releases/latest).
+
+```bash
+# Debian / Ubuntu
+sudo dpkg -i opsllama_*_linux_amd64.deb
+
+# RHEL / Fedora
+sudo rpm -i opsllama_*_linux_amd64.rpm
 ```
 
 ### Prebuilt binaries

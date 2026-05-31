@@ -7,6 +7,9 @@ project_name: opsllama
 before:
   hooks:
     - go mod tidy
+    # Fail if tidy mutated anything — ensures the tag is already tidy and
+    # the release is reproducible from source without hidden module changes.
+    - git diff --exit-code go.mod go.sum
     - go mod verify
 
 builds:
