@@ -12,11 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//go:build !windows
+//go:build unix
 
 package telemetry
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -31,13 +32,23 @@ func openLogFileWriter(cfg Config, base io.Writer, cleanup func()) (io.Writer, f
 		return base, cleanup, nil, nil
 	}
 
-	// Open the file atomically with O_NOFOLLOW to avoid symlink swap TOCTOU attacks
-	fd, err := unix.Open(cfg.LogFile, unix.O_WRONLY|unix.O_CREAT|unix.O_APPEND|unix.O_NOFOLLOW, 0o600)
+	// Open the file atomically:
+	// - O_NOFOLLOW avoids symlink swap TOCTOU attacks.
+	// - O_NONBLOCK prevents indefinite hanging if the path points to a FIFO.
+	// - O_CLOEXEC prevents fd leaks to child processes.
+	fd, err := unix.Open(cfg.LogFile, unix.O_WRONLY|unix.O_CREAT|unix.O_APPEND|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0o600)
 	if err != nil {
+		if errors.Is(err, unix.ELOOP) {
+			return base, cleanup, fmt.Errorf("log file path is a symlink; use a regular file path"), nil
+		}
 		return base, cleanup, err, nil
 	}
 
 	f := os.NewFile(uintptr(fd), cfg.LogFile)
+	if f == nil {
+		_ = unix.Close(fd)
+		return base, cleanup, fmt.Errorf("log file path: invalid file descriptor"), nil
+	}
 
 	// Post-open defense-in-depth: assert that the file descriptor is a regular file
 	fi, err := f.Stat()
@@ -50,10 +61,19 @@ func openLogFileWriter(cfg Config, base io.Writer, cleanup func()) (io.Writer, f
 		return base, cleanup, fmt.Errorf("log file path is not a regular file"), nil
 	}
 
-	chmodErr := f.Chmod(0o600)
+	// Clear O_NONBLOCK so that subsequent log writes are blocking
+	if err := unix.SetNonblock(fd, false); err != nil {
+		_ = f.Close()
+		return base, cleanup, err, nil
+	}
+
+	if chmodErr := chmodFile(f, 0o600); chmodErr != nil {
+		_ = f.Close()
+		return base, cleanup, nil, chmodErr
+	}
 	newCleanup := func() {
 		cleanup()
 		_ = f.Close()
 	}
-	return io.MultiWriter(base, f), newCleanup, nil, chmodErr
+	return io.MultiWriter(base, f), newCleanup, nil, nil
 }

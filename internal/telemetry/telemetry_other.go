@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//go:build windows
+//go:build !unix && !windows
 
 package telemetry
 
@@ -39,14 +39,17 @@ func openLogFileWriter(cfg Config, base io.Writer, cleanup func()) (io.Writer, f
 	if fileOpenErr != nil {
 		return base, cleanup, fileOpenErr, nil
 	}
-	f, err := os.OpenFile(cfg.LogFile, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600) //nolint:gosec // G304: user-configured path validated above
+	f, err := os.OpenFile(cfg.LogFile, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600) //nolint:gosec // G304: user-configured path, pre-validated if the file exists
 	if err != nil {
 		return base, cleanup, err, nil
 	}
-	chmodErr := f.Chmod(0o600)
+	if chmodErr := chmodFile(f, 0o600); chmodErr != nil {
+		_ = f.Close()
+		return base, cleanup, nil, chmodErr
+	}
 	newCleanup := func() {
 		cleanup()
 		_ = f.Close()
 	}
-	return io.MultiWriter(base, f), newCleanup, nil, chmodErr
+	return io.MultiWriter(base, f), newCleanup, nil, nil
 }
