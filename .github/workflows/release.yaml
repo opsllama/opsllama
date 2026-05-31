@@ -7,6 +7,9 @@ on:
 
 permissions:
   contents: write
+  # pull-requests: write is needed by the release-summary step, which uses
+  # GITHUB_TOKEN to comment on the originating release-please PR.
+  pull-requests: write
   # id-token: write is required for keyless cosign signing (see #66).
   id-token: write
 

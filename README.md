@@ -41,8 +41,8 @@ brew install devops-thiago/tap/opsllama
 
 Download a binary for your platform from the
 [latest release](https://github.com/devops-thiago/opsllama/releases/latest).
-Archives are published for linux, macOS, and Windows (amd64/arm64), along with
-`.deb`/`.rpm` packages for Linux and a `checksums.txt` for verification.
+Archives are published for linux and macOS (amd64/arm64) and Windows (amd64),
+along with `.deb`/`.rpm` packages for Linux and a `checksums.txt` for verification.
 
 ```bash
 # Verify the version of an installed binary
