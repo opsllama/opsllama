@@ -194,13 +194,23 @@ func openLogFileWriter(cfg Config, base io.Writer, cleanup func()) (io.Writer, f
 	if err != nil {
 		return base, cleanup, err, nil
 	}
-	chmodErr := f.Chmod(0o600)
+	if chmodErr := chmodFile(f, 0o600); chmodErr != nil {
+		// The documented contract is that the log file is always 0600. If the
+		// mode cannot be enforced, discard the file writer and fall back to the
+		// base (stderr) writer rather than write potentially world-readable logs.
+		_ = f.Close()
+		return base, cleanup, nil, chmodErr
+	}
 	newCleanup := func() {
 		cleanup()
 		_ = f.Close()
 	}
-	return io.MultiWriter(base, f), newCleanup, nil, chmodErr
+	return io.MultiWriter(base, f), newCleanup, nil, nil
 }
+
+// chmodFile enforces the log file mode. It is a package-level indirection so
+// tests can exercise the chmod-failure fallback path.
+var chmodFile = (*os.File).Chmod
 
 func newLogger(cfg Config) (*slog.Logger, func()) {
 	lvl, unknownLevel := parseLogLevel(cfg.LogLevel)
@@ -223,7 +233,7 @@ func newLogger(cfg Config) (*slog.Logger, func()) {
 			"path", cfg.LogFile, "error", fileOpenErr)
 	}
 	if chmodErr != nil {
-		logger.Warn("log-file: chmod 0600 failed; file may have broader permissions",
+		logger.Error("log-file: chmod 0600 failed; logging to stderr only",
 			"path", cfg.LogFile, "error", chmodErr)
 	}
 	if unknownLevel != "" {
