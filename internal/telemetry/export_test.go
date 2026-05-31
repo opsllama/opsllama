@@ -24,3 +24,11 @@ func SetChmodFileForTest(fn func(*os.File, os.FileMode) error) func() {
 	chmodFile = fn
 	return func() { chmodFile = prev }
 }
+
+// SetScrubRedactForTest overrides the scrubbing function so tests can count
+// or intercept scrubbing calls. It returns a function that restores the original.
+func SetScrubRedactForTest(fn func(string) string) func() {
+	prev := scrubRedact
+	scrubRedact = fn
+	return func() { scrubRedact = prev }
+}

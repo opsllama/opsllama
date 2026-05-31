@@ -428,3 +428,33 @@ func TestScrubbingHandler_ScrubsSecrets(t *testing.T) {
 	assert.Contains(t, out, `"int_val":42`)
 	assert.Contains(t, out, `"non_secret_field":100`)
 }
+
+func TestSetup_OTelLogs_NoDoubleScrubbing(t *testing.T) {
+	var count int
+	restoreScrub := telemetry.SetScrubRedactForTest(func(s string) string {
+		if strings.Contains(s, "password=") {
+			count++
+		}
+		return "scrubbed-" + s
+	})
+	defer restoreScrub()
+
+	var buf bytes.Buffer
+	p := telemetry.Setup(context.Background(), telemetry.Config{
+		ServiceName:  "test-scrub",
+		OTelEndpoint: "localhost:19999",
+		Writer:       &buf,
+	})
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		p.Shutdown(ctx)
+	}()
+
+	p.Logger.Info("test message with password=123")
+
+	out := buf.String()
+	assert.Contains(t, out, "scrubbed-test message with password=123")
+	assert.NotContains(t, out, "scrubbed-scrubbed-test message with password=123")
+	assert.Equal(t, 1, count, "Message must be scrubbed exactly once")
+}

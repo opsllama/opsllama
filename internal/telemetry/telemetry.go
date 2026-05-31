@@ -100,8 +100,14 @@ func Setup(ctx context.Context, cfg Config) Providers {
 
 	lp, logShutdown := buildLogProvider(ctx, cfg, res, logger)
 	if lp != nil {
+		localHandler := logger.Handler()
+		if sh, ok := localHandler.(scrubbingHandler); ok {
+			localHandler = sh.next
+		} else if shPtr, ok := localHandler.(*scrubbingHandler); ok {
+			localHandler = shPtr.next
+		}
 		bridged := fanoutHandler{
-			primary:    []slog.Handler{logger.Handler()},
+			primary:    []slog.Handler{localHandler},
 			bestEffort: []slog.Handler{otelslog.NewHandler(cfg.ServiceName, otelslog.WithLoggerProvider(lp))},
 		}
 		logger = slog.New(scrubbingHandler{next: bridged})
@@ -490,6 +496,8 @@ func makeShutdown(shutdowns []func(context.Context) error, logger *slog.Logger) 
 	}
 }
 
+var scrubRedact = sanitize.ScrubRedact
+
 type scrubbingHandler struct {
 	next slog.Handler
 }
@@ -499,7 +507,7 @@ func (h scrubbingHandler) Enabled(ctx context.Context, l slog.Level) bool {
 }
 
 func (h scrubbingHandler) Handle(ctx context.Context, r slog.Record) error {
-	r.Message = sanitize.ScrubRedact(r.Message)
+	r.Message = scrubRedact(r.Message)
 
 	newRecord := slog.NewRecord(r.Time, r.Level, r.Message, r.PC)
 	r.Attrs(func(a slog.Attr) bool {
@@ -525,13 +533,13 @@ func scrubVal(val slog.Value) slog.Value {
 	val = val.Resolve()
 	switch val.Kind() {
 	case slog.KindString:
-		return slog.StringValue(sanitize.ScrubRedact(val.String()))
+		return slog.StringValue(scrubRedact(val.String()))
 	case slog.KindAny:
 		if err, ok := val.Any().(error); ok {
-			return slog.StringValue(sanitize.ScrubRedact(err.Error()))
+			return slog.StringValue(scrubRedact(err.Error()))
 		}
 		if s, ok := val.Any().(string); ok {
-			return slog.StringValue(sanitize.ScrubRedact(s))
+			return slog.StringValue(scrubRedact(s))
 		}
 		return val
 	default:
