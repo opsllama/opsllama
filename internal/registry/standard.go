@@ -4,6 +4,7 @@ package registry
 import (
 	agentpkg "github.com/devops-thiago/opsllama/internal/agent"
 	"github.com/devops-thiago/opsllama/internal/tools"
+	cloudwatchtools "github.com/devops-thiago/opsllama/internal/tools/cloudwatch"
 	datadogtools "github.com/devops-thiago/opsllama/internal/tools/datadog"
 	ekstools "github.com/devops-thiago/opsllama/internal/tools/eks"
 	gitopstools "github.com/devops-thiago/opsllama/internal/tools/gitops"
@@ -32,6 +33,7 @@ type StandardOptions struct {
 	EnablePrometheus              bool
 	EnableDatadog                 bool
 	EnableNewRelic                bool
+	EnableCloudWatch              bool
 }
 
 // RegisterStandard registers the baseline opsllama tool set on reg.
@@ -105,6 +107,11 @@ func RegisterStandard(reg *tools.Registry, opts StandardOptions) {
 	}
 	if opts.EnableNewRelic {
 		reg.Register(newrelictools.NRQLQueryTool{})
+	}
+	if opts.EnableCloudWatch {
+		reg.Register(cloudwatchtools.GetMetricTool{})
+		reg.Register(cloudwatchtools.DescribeAlarmsTool{})
+		reg.Register(cloudwatchtools.LogsQueryTool{})
 	}
 	reg.Register(agentpkg.FinalReportTool{})
 }

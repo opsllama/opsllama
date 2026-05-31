@@ -392,6 +392,25 @@ func TestLoad_NewRelicMissingHeaders(t *testing.T) {
 	assert.Contains(t, err.Error(), "--newrelic-headers is required")
 }
 
+func TestLoad_CloudWatchMissingRegion(t *testing.T) {
+	v := newViper()
+	v.Set("enable-cloudwatch", true)
+	v.Set("region", "")
+	_, err := config.Load(v)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "--region is required when --enable-cloudwatch is set")
+}
+
+func TestLoad_CloudWatchWithRegion(t *testing.T) {
+	v := newViper()
+	v.Set("enable-cloudwatch", true)
+	v.Set("region", "us-east-1")
+	cfg, err := config.Load(v)
+	require.NoError(t, err)
+	assert.True(t, cfg.EnableCloudWatch)
+	assert.Equal(t, "us-east-1", cfg.Region)
+}
+
 func TestLoad_DatadogMalformedHeaders(t *testing.T) {
 	v := newViper()
 	v.Set("enable-datadog", true)

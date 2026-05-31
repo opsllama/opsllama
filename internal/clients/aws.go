@@ -20,6 +20,8 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/service/cloudwatch"
+	"github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs"
 	"github.com/aws/aws-sdk-go-v2/service/eks"
 	eksTypes "github.com/aws/aws-sdk-go-v2/service/eks/types"
 	"go.opentelemetry.io/contrib/instrumentation/github.com/aws/aws-sdk-go-v2/otelaws"
@@ -33,10 +35,30 @@ type EKSAPI interface {
 	ListClusters(ctx context.Context, in *eks.ListClustersInput, optFns ...func(*eks.Options)) (*eks.ListClustersOutput, error)
 }
 
-// AWSClients bundles the AWS SDK clients needed for EKS discovery.
+// CloudWatchAPI is the read-only subset of the CloudWatch client used by the
+// AWS provider metric and alarm tools. Declaring it as an interface lets tests
+// inject a fake without reaching the AWS SDK or the network.
+type CloudWatchAPI interface {
+	GetMetricData(ctx context.Context, in *cloudwatch.GetMetricDataInput, optFns ...func(*cloudwatch.Options)) (*cloudwatch.GetMetricDataOutput, error)
+	DescribeAlarms(ctx context.Context, in *cloudwatch.DescribeAlarmsInput, optFns ...func(*cloudwatch.Options)) (*cloudwatch.DescribeAlarmsOutput, error)
+}
+
+// CloudWatchLogsAPI is the read-only subset of the CloudWatch Logs client used
+// by the logs-query tool (Logs Insights). Declaring it as an interface lets
+// tests inject a fake without reaching the AWS SDK or the network.
+type CloudWatchLogsAPI interface {
+	StartQuery(ctx context.Context, in *cloudwatchlogs.StartQueryInput, optFns ...func(*cloudwatchlogs.Options)) (*cloudwatchlogs.StartQueryOutput, error)
+	GetQueryResults(ctx context.Context, in *cloudwatchlogs.GetQueryResultsInput, optFns ...func(*cloudwatchlogs.Options)) (*cloudwatchlogs.GetQueryResultsOutput, error)
+	StopQuery(ctx context.Context, in *cloudwatchlogs.StopQueryInput, optFns ...func(*cloudwatchlogs.Options)) (*cloudwatchlogs.StopQueryOutput, error)
+}
+
+// AWSClients bundles the AWS SDK clients needed for EKS discovery and the AWS
+// provider observability tools.
 type AWSClients struct {
-	EKS    EKSAPI
-	Config aws.Config
+	EKS            EKSAPI
+	CloudWatch     CloudWatchAPI
+	CloudWatchLogs CloudWatchLogsAPI
+	Config         aws.Config
 }
 
 // NewAWSClients loads AWS config from the shared credential chain and
@@ -64,8 +86,10 @@ func NewAWSClients(ctx context.Context, profile, region string) (*AWSClients, er
 	}
 
 	return &AWSClients{
-		EKS:    eks.NewFromConfig(cfg),
-		Config: cfg,
+		EKS:            eks.NewFromConfig(cfg),
+		CloudWatch:     cloudwatch.NewFromConfig(cfg),
+		CloudWatchLogs: cloudwatchlogs.NewFromConfig(cfg),
+		Config:         cfg,
 	}, nil
 }
 
