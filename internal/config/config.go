@@ -274,13 +274,14 @@ func (c *Config) validateLogging(errs *[]string) {
 }
 
 func (c *Config) validateOTel(errs *[]string) {
-	validProtocols := map[string]bool{"grpc": true, "http/protobuf": true}
-	if p := strings.ToLower(c.OTelProtocol); p != "" {
-		if !validProtocols[p] {
-			*errs = append(*errs, fmt.Sprintf("otel-protocol: unrecognized value %q; must be grpc or http/protobuf", c.OTelProtocol))
-		} else {
+	p := strings.ToLower(c.OTelProtocol)
+	switch p {
+	case "", "grpc", "http/protobuf":
+		if p != "" {
 			c.OTelProtocol = p
 		}
+	default:
+		*errs = append(*errs, fmt.Sprintf("otel-protocol: unrecognized value %q; must be grpc or http/protobuf", c.OTelProtocol))
 	}
 }
 
