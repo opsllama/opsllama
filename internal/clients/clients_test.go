@@ -76,7 +76,7 @@ func TestNewAWSClients_OtelMiddleware_Attached(t *testing.T) {
 	// Hermetic AWS endpoint: a local httptest server returning a valid
 	// ListClusters response. No real AWS calls are made.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/x-amz-json-1.1")
+		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"clusters":[]}`))
 	}))
@@ -96,17 +96,21 @@ func TestNewAWSClients_OtelMiddleware_Attached(t *testing.T) {
 	require.NoError(t, err)
 
 	// Assert that the otelaws middleware specifically recorded a span for the
-	// EKS ListClusters operation. This fails if otelaws.AppendMiddlewares is
-	// removed from NewAWSClients, even if another APIOptions entry is added.
+	// EKS ListClusters operation. We require both the operation name *and* the
+	// otelaws instrumentation scope so the assertion can't be satisfied by a
+	// span from a different tracer/instrumentation. This fails if
+	// otelaws.AppendMiddlewares is removed from NewAWSClients, even if another
+	// APIOptions entry is added.
 	var found bool
 	for _, span := range recorder.Ended() {
-		if strings.Contains(span.Name(), "ListClusters") {
+		if strings.Contains(span.Name(), "ListClusters") &&
+			strings.Contains(span.InstrumentationScope().Name, "otelaws") {
 			found = true
 			break
 		}
 	}
 	assert.True(t, found,
-		"NewAWSClients must append the otelaws middleware: expected a recorded span for the EKS ListClusters operation")
+		"NewAWSClients must append the otelaws middleware: expected a span for the EKS ListClusters operation recorded by the otelaws instrumentation scope")
 }
 
 func TestNewAWSClients_EmptyRegion_ReturnsError(t *testing.T) {
