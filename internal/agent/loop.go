@@ -786,7 +786,7 @@ func handlePanic(ctx context.Context, name string, deps tools.Deps, r any) (tool
 		lg = slog.Default()
 	}
 	lg.ErrorContext(ctx, "tool panicked", "tool_name", name, "panic", panicVal, "stack", string(debug.Stack()))
-	msg := fmt.Sprintf("tool %q panicked (type: %T)", name, r)
+	msg := runeHead(fmt.Sprintf("tool %q panicked (type: %T)", name, r), maxPanicSummaryLen)
 	return tools.Envelope{
 		Outcome:   tools.OutcomeError,
 		Summary:   msg,
@@ -822,6 +822,12 @@ func rawArgsFor(tc ollamaapi.ToolCall) json.RawMessage {
 
 const maxLogBodyBytes = 4096
 const maxLogSummaryBytes = 512
+
+// maxPanicSummaryLen caps the model-facing panic summary (in runes) so that a
+// panicking tool can never inject an unbounded amount of text (such as a raw
+// panic payload) into the conversation. The summary only carries the tool name
+// and the panic value's type, both of which are well within this limit.
+const maxPanicSummaryLen = 160
 
 // scrubMarginBytes is the minimum headroom scrubbed past maxLogBodyBytes. The
 // scrub window is at least maxLogBodyBytes+scrubMarginBytes and is then extended
