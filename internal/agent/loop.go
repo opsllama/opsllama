@@ -1041,6 +1041,21 @@ func (s *runState) summarizeHistory(
 
 	s.am.setGauges(ctx, s.budget)
 
+	// Excluding the summarisation call from the budget lets compression run,
+	// but the compressed result must still be able to fit. The summary's own
+	// output (EvalCount) becomes part of every future prompt, so if it alone
+	// exceeds MaxContextTokens no amount of further compression can recover —
+	// stop with a budget error instead of looping into another over-budget
+	// LLM call. A merely estimated overshoot is left to the next call's real
+	// AddTokens accounting, which re-measures and recovers or fails precisely.
+	if s.cfg.Budget.MaxContextTokens > 0 && turn.Usage.EvalCount > s.cfg.Budget.MaxContextTokens {
+		s.am.addBudgetExhausted(ctx, "context_tokens")
+		return false, &guard.BudgetError{Reason: fmt.Sprintf(
+			"max context tokens (%d) exceeded after summarisation (summary output: %d)",
+			s.cfg.Budget.MaxContextTokens, turn.Usage.EvalCount,
+		)}
+	}
+
 	s.logger.DebugContext(ctx, "context summarisation completed")
 	s.lastLLMMsgCount = len(s.msgs)
 	return true, nil
