@@ -965,6 +965,7 @@ func TestReleaseHistoryTool_Execute_HelmStoreFnContextError(t *testing.T) {
 
 func TestReleaseHistoryTool_Execute_ContextCancelledMidExecution(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 
 	helmtools.SetHelmStoreFn(func(_ tools.Deps, _ string) (*helmstorage.Storage, error) {
 		cancel()
@@ -995,6 +996,7 @@ func (d cancelMidHistoryDriver) Query(_ map[string]string) ([]*helmrelease.Relea
 
 func TestReleaseHistoryTool_Execute_ContextCancelledDuringHistory(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	drv := cancelMidHistoryDriver{Driver: helmdriver.NewMemory(), cancel: cancel}
 	store := helmstorage.Init(drv)
 

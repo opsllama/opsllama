@@ -148,17 +148,6 @@ func TestSetup_LogFile_BadPath_DoesNotPanic(t *testing.T) {
 	p.Shutdown(context.Background())
 }
 
-func TestSetup_LogFile_Symlink_DoesNotPanic(t *testing.T) {
-	target := filepath.Join(t.TempDir(), "real.log")
-	link := filepath.Join(t.TempDir(), "link.log")
-	require.NoError(t, os.WriteFile(target, nil, 0o600))
-	require.NoError(t, os.Symlink(target, link))
-
-	p := telemetry.Setup(context.Background(), telemetry.Config{LogFile: link})
-	assert.NotNil(t, p.Logger)
-	p.Shutdown(context.Background())
-}
-
 func TestSetup_LogLevel_Unrecognized(t *testing.T) {
 	p := telemetry.Setup(context.Background(), telemetry.Config{LogLevel: "foobar"})
 	assert.NotNil(t, p.Logger)

@@ -177,9 +177,13 @@ func buildSlogHandler(format string, w io.Writer, opts *slog.HandlerOptions) slo
 	return slog.NewJSONHandler(w, opts)
 }
 
-// openLogFileWriter appends cfg.LogFile to base when set. Returns the combined writer,
+// chmodFile enforces the log file mode. It is a package-level indirection so
+// tests can exercise the chmod-failure fallback path.
+var chmodFile = (*os.File).Chmod
+
+// openLogFileWriterFallback appends cfg.LogFile to base when set. Returns the combined writer,
 // an updated cleanup func, and any non-fatal open/chmod errors for logging.
-func openLogFileWriter(cfg Config, base io.Writer, cleanup func()) (io.Writer, func(), error, error) {
+func openLogFileWriterFallback(cfg Config, base io.Writer, cleanup func()) (io.Writer, func(), error, error) {
 	if cfg.LogFile == "" {
 		return base, cleanup, nil, nil
 	}
@@ -194,14 +198,11 @@ func openLogFileWriter(cfg Config, base io.Writer, cleanup func()) (io.Writer, f
 	if fileOpenErr != nil {
 		return base, cleanup, fileOpenErr, nil
 	}
-	f, err := os.OpenFile(cfg.LogFile, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600) //nolint:gosec // G304: user-configured path validated above
+	f, err := os.OpenFile(cfg.LogFile, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600) //nolint:gosec // G304: user-configured path, pre-validated if the file exists
 	if err != nil {
 		return base, cleanup, err, nil
 	}
 	if chmodErr := chmodFile(f, 0o600); chmodErr != nil {
-		// The documented contract is that the log file is always 0600. If the
-		// mode cannot be enforced, discard the file writer and fall back to the
-		// base (stderr) writer rather than write potentially world-readable logs.
 		_ = f.Close()
 		return base, cleanup, nil, chmodErr
 	}
@@ -211,10 +212,6 @@ func openLogFileWriter(cfg Config, base io.Writer, cleanup func()) (io.Writer, f
 	}
 	return io.MultiWriter(base, f), newCleanup, nil, nil
 }
-
-// chmodFile enforces the log file mode. It is a package-level indirection so
-// tests can exercise the chmod-failure fallback path.
-var chmodFile = (*os.File).Chmod
 
 // newLogger builds the local slog logger and returns, in addition to the
 // scrubbed logger and its cleanup func, the unscrubbed base handler. Setup uses
