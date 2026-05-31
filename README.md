@@ -726,6 +726,12 @@ Contributions are welcome. Please open an issue before starting significant work
 can be discussed. All PRs must pass `bash scripts/check.sh` (or `pwsh scripts/check.ps1` on
 Windows) and maintain test coverage above 80% on agent/tools/guard packages.
 
+To run the checks automatically before every `git push`, activate the included hook once after cloning:
+
+```bash
+git config core.hooksPath .githooks
+```
+
 The [no-exec safety constraint](#adding-a-new-tool) is non-negotiable — any PR that introduces
 `os/exec`, shell invocation, kubeconfig exec plugins, or a free-form command/URL/path field
 accepted from the model will be rejected.

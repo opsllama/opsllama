@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -e
+ROOT="$(git rev-parse --show-toplevel)"
+
+if command -v pwsh >/dev/null 2>&1 && [[ "$OSTYPE" == "msys"* || "$OSTYPE" == "cygwin"* || "$OS" == "Windows_NT" ]]; then
+  exec pwsh -File "$ROOT/scripts/check.ps1"
+else
+  exec bash "$ROOT/scripts/check.sh"
+fi
