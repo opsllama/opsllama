@@ -65,6 +65,69 @@ func TestTruncateLogBody_RuneBoundary(t *testing.T) {
 	assert.Contains(t, result, "bytes truncated")
 }
 
+// TestTruncateLogBody_NeverExceedsCap verifies the returned string, including
+// the appended truncation suffix, never exceeds maxLogBodyBytes regardless of
+// how far the input overshoots the cap.
+func TestTruncateLogBody_NeverExceedsCap(t *testing.T) {
+	for _, extra := range []int{1, 100, 1000, 1_000_000} {
+		s := strings.Repeat("a", maxLogBodyBytes+extra)
+		result := truncateLogBody(s)
+		assert.LessOrEqualf(t, len(result), maxLogBodyBytes,
+			"result (incl. suffix) must stay within cap for extra=%d", extra)
+		assert.Contains(t, result, "bytes truncated")
+	}
+}
+
+// TestScrubLogBody_CapsOversizedBody verifies scrubLogBody enforces the final
+// size cap on an oversized payload.
+func TestScrubLogBody_CapsOversizedBody(t *testing.T) {
+	s := strings.Repeat("a", maxLogBodyBytes+scrubMarginBytes+5000)
+	result := scrubLogBody(s)
+	assert.LessOrEqual(t, len(result), maxLogBodyBytes)
+	assert.Contains(t, result, "bytes truncated")
+}
+
+// TestScrubLogBody_RedactsSecretWithinWindow verifies a secret comfortably
+// inside the logged window is redacted (scrub runs before truncation).
+func TestScrubLogBody_RedactsSecretWithinWindow(t *testing.T) {
+	// Synthetic 20-byte AWS access key id (matches the AKIA[0-9A-Z]{16} pattern),
+	// built at runtime so it is not flagged as a hardcoded credential.
+	secret := "AKIA" + strings.Repeat("Q", 16)
+	body := strings.Repeat("a", maxLogBodyBytes-200) + secret +
+		strings.Repeat("b", scrubMarginBytes+2000)
+
+	result := scrubLogBody(body)
+
+	assert.NotContains(t, result, secret, "raw secret must not leak")
+	assert.Contains(t, result, "[REDACTED]", "secret should be redacted")
+	assert.LessOrEqual(t, len(result), maxLogBodyBytes)
+}
+
+// TestScrubLogBody_SecretNeverLeaksAcrossBoundary sweeps a secret across the
+// maxLogBodyBytes cut point. The scrub margin guarantees ScrubRedact always sees
+// the key in full (it sits within the cap+margin window), so neither the full
+// key nor any raw prefix of it may appear in the logged output — covering the
+// case of a secret straddling the truncation boundary.
+func TestScrubLogBody_SecretNeverLeaksAcrossBoundary(t *testing.T) {
+	// Synthetic 20-byte AWS access key id (matches the AKIA[0-9A-Z]{16} pattern),
+	// built at runtime so it is not flagged as a hardcoded credential.
+	secret := "AKIA" + strings.Repeat("Q", 16)
+	// A short prefix of the key (< the 16 trailing chars AKIA requires) would not
+	// match the pattern on its own — exactly what could leak if the key were cut
+	// before scrubbing.
+	rawPrefix := secret[:12]
+
+	for start := maxLogBodyBytes - 40; start <= maxLogBodyBytes+10; start++ {
+		body := strings.Repeat("a", start) + secret +
+			strings.Repeat("b", scrubMarginBytes+2000)
+		result := scrubLogBody(body)
+
+		assert.NotContainsf(t, result, secret, "raw secret leaked at start=%d", start)
+		assert.NotContainsf(t, result, rawPrefix, "raw secret prefix leaked at start=%d", start)
+		assert.LessOrEqualf(t, len(result), maxLogBodyBytes, "cap exceeded at start=%d", start)
+	}
+}
+
 // ─── newAgentMetrics error paths ─────────────────────────────────────────────
 
 // countingMeter is a metric.Meter that returns an error on exactly the Nth

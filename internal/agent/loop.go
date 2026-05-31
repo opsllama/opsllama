@@ -580,7 +580,7 @@ func (s *runState) runOneToolCall(
 	if s.cfg.LogToolBodies && s.logger.Enabled(ctx, slog.LevelDebug) {
 		s.logger.DebugContext(ctx, "tool input",
 			"tool_name", tc.Function.Name,
-			"args", truncateLogBody(tools.ScrubRedact(string(rawArgs))),
+			"args", scrubLogBody(string(rawArgs)),
 		)
 	}
 	toolStart := time.Now()
@@ -625,7 +625,7 @@ func (s *runState) runOneToolCall(
 			"tool_name", tc.Function.Name,
 			"outcome", env.Outcome,
 			"summary", tools.ScrubRedact(env.Summary),
-			"data", truncateLogBody(tools.ScrubRedact(string(env.Data))),
+			"data", scrubLogBody(string(env.Data)),
 		)
 	}
 
@@ -823,7 +823,16 @@ func rawArgsFor(tc ollamaapi.ToolCall) json.RawMessage {
 const maxLogBodyBytes = 4096
 const maxLogSummaryBytes = 512
 
-func truncateLogString(s string, limit int) string {
+// scrubMarginBytes is extra headroom scrubbed past maxLogBodyBytes so a secret
+// straddling the cap boundary is still seen in full by ScrubRedact (and thus
+// redacted) before the final size cap is enforced. It comfortably exceeds the
+// fixed-length secret patterns (e.g. 20-byte AKIA keys); the open-ended patterns
+// (password/token assignments, Bearer headers) match on their prefix and so stay
+// redacted even when their value extends past the window.
+const scrubMarginBytes = 512
+
+// truncateToUTF8 returns at most limit bytes of s, cut back to a UTF-8 boundary.
+func truncateToUTF8(s string, limit int) string {
 	if len(s) <= limit {
 		return s
 	}
@@ -831,11 +840,39 @@ func truncateLogString(s string, limit int) string {
 	for cut > 0 && s[cut]&0xC0 == 0x80 {
 		cut--
 	}
-	return s[:cut] + fmt.Sprintf("…[%d bytes truncated]", len(s)-cut)
+	return s[:cut]
+}
+
+func truncateLogString(s string, limit int) string {
+	if len(s) <= limit {
+		return s
+	}
+	// Reserve room for the suffix so prefix+suffix never exceeds limit. The
+	// suffix embeds the truncated byte count (len(s)-cut <= len(s)); sizing it
+	// with len(s) yields a stable upper bound on the suffix's byte length.
+	suffix := func(truncated int) string {
+		return fmt.Sprintf("…[%d bytes truncated]", truncated)
+	}
+	cut := limit - len(suffix(len(s)))
+	if cut < 0 {
+		cut = 0
+	}
+	for cut > 0 && s[cut]&0xC0 == 0x80 {
+		cut--
+	}
+	return s[:cut] + suffix(len(s)-cut)
 }
 
 func truncateLogBody(s string) string {
 	return truncateLogString(s, maxLogBodyBytes)
+}
+
+// scrubLogBody truncates a tool body to a bounded scrub window before redacting,
+// so ScrubRedact only runs over the bytes that can actually be logged rather than
+// the full (potentially large) payload, then enforces the final size cap.
+func scrubLogBody(s string) string {
+	window := truncateToUTF8(s, maxLogBodyBytes+scrubMarginBytes)
+	return truncateLogBody(tools.ScrubRedact(window))
 }
 
 func truncateLogSummary(s string) string {
