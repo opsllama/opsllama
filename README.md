@@ -93,8 +93,10 @@ The image is a distroless build that runs as a non-root user (uid `65532`).
 ### Verifying supply-chain provenance
 
 Every published image is keyless-signed with [cosign](https://github.com/sigstore/cosign)
-(GitHub OIDC, no stored keys), ships an SPDX SBOM attestation, and carries
-[SLSA Build L3](https://slsa.dev/) provenance.
+(GitHub OIDC, no stored keys) and ships an SPDX SBOM attestation. Tagged releases
+on `ghcr.io/devops-thiago/opsllama` additionally carry [SLSA Build L3](https://slsa.dev/)
+provenance — the `:edge` tag and the Docker Hub mirror do not, so
+`verify-attestation --type slsaprovenance` only applies to `ghcr.io` release tags.
 
 ```sh
 # Verify the cosign signature
@@ -108,7 +110,7 @@ cosign verify-attestation ghcr.io/devops-thiago/opsllama:vX.Y.Z \
   --certificate-identity-regexp 'https://github.com/devops-thiago/opsllama/.*' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 
-# Verify the SLSA provenance
+# Verify the SLSA provenance (ghcr.io release tags only)
 cosign verify-attestation ghcr.io/devops-thiago/opsllama:vX.Y.Z \
   --type slsaprovenance \
   --certificate-identity-regexp 'https://github.com/slsa-framework/slsa-github-generator/.*' \
