@@ -432,7 +432,9 @@ confirming the current release is degraded.
 `--enable-helm-rollback-delete-stale` — extends `helm_rollback` with true Helm
 rollback semantics: in addition to re-applying the target revision's resources,
 it **deletes** resources that exist in the current revision but are absent from
-the target revision (matched by GroupVersionKind + namespace + name). This is
+the target revision (matched by Group+Kind + namespace + name — apiVersion is
+intentionally excluded so a chart upgrading an API version across releases does
+not misclassify the same resource as stale). This is
 destructive and off by default; it requires `--enable-helm-rollback`. Without it,
 rollback only re-applies the target manifest and leaves newer resources in place.
 
