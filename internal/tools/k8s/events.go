@@ -172,9 +172,10 @@ func coreEventsToEntries(items []corev1.Event, limit int) []eventEntry {
 			t := e.LastTimestamp.Time
 			entry.LastTime = &t
 		}
-		// When neither FirstTimestamp nor LastTimestamp is set, events are
-		// sorted by CreationTimestamp (see nodeEventEffectiveTime). Surface it
-		// so the sort key is visible in the output instead of being absent.
+		// When neither FirstTimestamp nor LastTimestamp is set, some callers
+		// (e.g. GetNodeEventsTool via nodeEventEffectiveTime) sort by
+		// CreationTimestamp. Surface it so that sort key is visible in the
+		// output instead of the entry having no timestamp field at all.
 		if entry.FirstTime == nil && entry.LastTime == nil && !e.CreationTimestamp.IsZero() {
 			t := e.CreationTimestamp.Time
 			entry.CreatedAt = &t
