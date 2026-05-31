@@ -247,7 +247,7 @@ func (t *kubeTracingTransport) RoundTrip(req *http.Request) (*http.Response, err
 		// credentials if a future modification changes the %T formatting to %v/%s.
 		sanitizedErr := fmt.Errorf("transport error (%T)", err)
 		span.RecordError(scrubErr(sanitizedErr))
-		span.SetStatus(codes.Error, sanitize.ScrubRedact("transport error"))
+		span.SetStatus(codes.Error, "transport error")
 		span.End()
 		return nil, err
 	}
