@@ -34,7 +34,7 @@ opsllama "Why are pods in the 'payments' namespace failing?" --cluster prod-east
 ### Homebrew (macOS)
 
 ```bash
-brew install devops-thiago/tap/opsllama
+brew install --cask devops-thiago/tap/opsllama
 ```
 
 > **Linux users:** Homebrew Casks require macOS. Use the `.deb`/`.rpm` packages

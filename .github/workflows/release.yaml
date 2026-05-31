@@ -60,4 +60,4 @@ jobs:
           fi
           release_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/tag/${TAG}"
           gh pr comment "${pr_number}" --body \
-            "🚀 Release **${TAG}** published with cross-platform binaries, checksums, and Homebrew formula: ${release_url}"
+            "🚀 Release **${TAG}** published with cross-platform binaries, checksums, and Homebrew cask (\`brew install --cask devops-thiago/tap/opsllama\`): ${release_url}"

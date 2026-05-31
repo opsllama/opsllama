@@ -104,14 +104,6 @@ homebrew_casks:
     commit_author:
       name: goreleaser-bot
       email: goreleaser-bot@users.noreply.github.com
-    # The downloaded binaries are not notarized, so strip the macOS quarantine
-    # attribute on install to avoid Gatekeeper blocking the CLI.
-    hooks:
-      post:
-        install: |
-          if system_command("/usr/bin/xattr", args: ["-h"]).exit_status == 0
-            system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{staged_path}/opsllama"]
-          end
 
 release:
   github:
