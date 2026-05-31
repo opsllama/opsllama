@@ -603,3 +603,22 @@ func TestLoad_InfContextSummarizationThresholdRejected(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "context-summarization-threshold")
 }
+
+func TestLoad_ClampMaxContextTokens(t *testing.T) {
+	v := newViper()
+	v.Set("num-ctx", 4096)
+	v.Set("max-context-tokens", 8192)
+	cfg, err := config.Load(v)
+	require.NoError(t, err)
+	assert.Equal(t, 4096, cfg.Budget.MaxContextTokens)
+}
+
+func TestLoad_NoClampWhenNumCtxZero(t *testing.T) {
+	v := newViper()
+	v.Set("num-ctx", 0)
+	v.Set("max-context-tokens", 8192)
+	cfg, err := config.Load(v)
+	require.NoError(t, err)
+	assert.Equal(t, 8192, cfg.Budget.MaxContextTokens)
+}
+

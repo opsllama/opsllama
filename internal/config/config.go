@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"math"
 	"net/url"
+	"os"
 	"strings"
 
 	"github.com/spf13/viper"
@@ -220,6 +221,11 @@ func (c *Config) ApplyBudgetDefaults() {
 // It is exported so callers that mutate the config after Load (e.g. applying
 // instruction-file front-matter overrides) can re-check it consistently.
 func (c *Config) Validate() error {
+	if c.NumCtx > 0 && c.Budget.MaxContextTokens > c.NumCtx {
+		fmt.Fprintf(os.Stderr, "WARNING: max-context-tokens (%d) exceeds num-ctx (%d). Clamping max-context-tokens down to %d to avoid silent context truncation.\n", c.Budget.MaxContextTokens, c.NumCtx, c.NumCtx)
+		c.Budget.MaxContextTokens = c.NumCtx
+	}
+
 	var errs []string
 	c.validateBudget(&errs)
 	c.validateLogging(&errs)
