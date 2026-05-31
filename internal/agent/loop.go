@@ -580,7 +580,7 @@ func (s *runState) runOneToolCall(
 	if s.cfg.LogToolBodies && s.logger.Enabled(ctx, slog.LevelDebug) {
 		s.logger.DebugContext(ctx, "tool input",
 			"tool_name", tc.Function.Name,
-			"args", truncateLogBody(tools.ScrubRedact(string(rawArgs))),
+			"args", truncateAndScrubBody(string(rawArgs)),
 		)
 	}
 	toolStart := time.Now()
@@ -625,7 +625,7 @@ func (s *runState) runOneToolCall(
 			"tool_name", tc.Function.Name,
 			"outcome", env.Outcome,
 			"summary", tools.ScrubRedact(env.Summary),
-			"data", truncateLogBody(tools.ScrubRedact(string(env.Data))),
+			"data", truncateAndScrubBody(string(env.Data)),
 		)
 	}
 
@@ -823,7 +823,7 @@ func rawArgsFor(tc ollamaapi.ToolCall) json.RawMessage {
 const maxLogBodyBytes = 4096
 const maxLogSummaryBytes = 512
 
-func truncateLogString(s string, limit int) string {
+func truncateToUTF8(s string, limit int) string {
 	if len(s) <= limit {
 		return s
 	}
@@ -831,7 +831,39 @@ func truncateLogString(s string, limit int) string {
 	for cut > 0 && s[cut]&0xC0 == 0x80 {
 		cut--
 	}
-	return s[:cut] + fmt.Sprintf("…[%d bytes truncated]", len(s)-cut)
+	return s[:cut]
+}
+
+func truncateLogString(s string, limit int) string {
+	if len(s) <= limit {
+		return s
+	}
+	// We want to find the largest cut such that cut + len(suffix) <= limit.
+	// We start cut at limit - 20 since suffix is at least 21 bytes.
+	cut := limit - 20
+	if cut < 0 {
+		cut = 0
+	}
+	for cut >= 0 {
+		// Adjust cut to a valid UTF-8 boundary
+		for cut > 0 && s[cut]&0xC0 == 0x80 {
+			cut--
+		}
+		suffix := fmt.Sprintf("…[%d bytes truncated]", len(s)-cut)
+		if cut+len(suffix) <= limit {
+			return s[:cut] + suffix
+		}
+		if cut == 0 {
+			break
+		}
+		cut--
+	}
+	// Fallback if limit is extremely small
+	suffix := fmt.Sprintf("…[%d bytes truncated]", len(s))
+	if len(suffix) <= limit {
+		return suffix
+	}
+	return suffix[:limit]
 }
 
 func truncateLogBody(s string) string {
@@ -840,6 +872,16 @@ func truncateLogBody(s string) string {
 
 func truncateLogSummary(s string) string {
 	return truncateLogString(s, maxLogSummaryBytes)
+}
+
+func truncateAndScrubBody(s string) string {
+	// First truncate s to a safe window with a margin of 1024 bytes
+	// to ensure secrets straddling the boundary are not cut in half
+	// before being redacted.
+	window := truncateToUTF8(s, maxLogBodyBytes+1024)
+	scrubbed := tools.ScrubRedact(window)
+	// Now apply the final truncation (which includes suffix if still too long).
+	return truncateLogBody(scrubbed)
 }
 
 func findSummarizationSplitIdx(msgs []ollamaapi.Message) (int, bool) {

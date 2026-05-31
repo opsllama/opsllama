@@ -61,8 +61,36 @@ func TestTruncateLogBody_RuneBoundary(t *testing.T) {
 	prefix := strings.Repeat("a", maxLogBodyBytes-1)
 	s := prefix + "é" + strings.Repeat("b", 100)
 	result := truncateLogBody(s)
-	assert.True(t, len(result) <= maxLogBodyBytes+50, "result should be near cap")
+	assert.True(t, len(result) <= maxLogBodyBytes, "result should be <= maxLogBodyBytes")
 	assert.Contains(t, result, "bytes truncated")
+}
+
+func TestTruncateLogBody_StrictCap(t *testing.T) {
+	sizes := []int{
+		maxLogBodyBytes + 1,
+		maxLogBodyBytes + 10,
+		maxLogBodyBytes + 100,
+		maxLogBodyBytes + 1000,
+		maxLogBodyBytes * 2,
+		maxLogBodyBytes * 10,
+	}
+	for _, sz := range sizes {
+		s := strings.Repeat("a", sz)
+		res := truncateLogBody(s)
+		assert.True(t, len(res) <= maxLogBodyBytes, "For input size %d, output length %d exceeded maxLogBodyBytes (%d)", sz, len(res), maxLogBodyBytes)
+		assert.Contains(t, res, "bytes truncated")
+	}
+}
+
+func TestTruncateAndScrubBody_SecretBoundary(t *testing.T) {
+	jwt := "aaaaaaaaaa.bbbbbbbbbb.cccccccccc" // 32 characters
+	prefix := strings.Repeat("a", maxLogBodyBytes-30)
+	s := prefix + jwt + strings.Repeat("b", 500)
+
+	res := truncateAndScrubBody(s)
+	assert.Contains(t, res, "[REDACT")
+	assert.NotContains(t, res, "bbbbbbbbbb")
+	assert.True(t, len(res) <= maxLogBodyBytes)
 }
 
 // ─── newAgentMetrics error paths ─────────────────────────────────────────────
