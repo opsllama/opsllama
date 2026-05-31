@@ -828,3 +828,45 @@ func TestRolloutUndo_LabelStripping_ControllerRevision(t *testing.T) {
 	assert.NotContains(t, template.Labels, "controller.kubernetes.io/hash")
 	assert.NotContains(t, template.Labels, "pod-template-hash")
 }
+
+func TestRolloutUndo_Deployment_TransientErrorRetryable(t *testing.T) {
+	dep := makeDeployment("dep-uid-transient", "web", "web")
+	rs1 := makeRS("dep-uid-transient", "web-old", "web", "1")
+	rs2 := makeRS("dep-uid-transient", "web-new", "web", "2")
+
+	kube := k8sfake.NewSimpleClientset(dep, rs1, rs2)
+	kube.PrependReactor("patch", "deployments", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, k8serrors.NewServerTimeout(
+			schema.GroupResource{Group: "apps", Resource: "deployments"}, "patch", 5)
+	})
+
+	tool := k8stools.RolloutUndoTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"namespace":"default","kind":"Deployment","name":"web"}`))
+
+	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	assert.True(t, env.Retryable)
+	assert.Equal(t, "transient error", env.Summary)
+}
+
+func TestRolloutUndo_Deployment_NonStatusErrorMapped(t *testing.T) {
+	dep := makeDeployment("dep-uid-nonstatus", "web", "web")
+	rs1 := makeRS("dep-uid-nonstatus", "web-old", "web", "1")
+	rs2 := makeRS("dep-uid-nonstatus", "web-new", "web", "2")
+
+	kube := k8sfake.NewSimpleClientset(dep, rs1, rs2)
+	kube.PrependReactor("patch", "deployments", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, fmt.Errorf("custom non-status database connection failure")
+	})
+
+	tool := k8stools.RolloutUndoTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"namespace":"default","kind":"Deployment","name":"web"}`))
+
+	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	assert.False(t, env.Retryable)
+	assert.Equal(t, "kubernetes error", env.Summary)
+	assert.Equal(t, "custom non-status database connection failure", env.Error)
+}
