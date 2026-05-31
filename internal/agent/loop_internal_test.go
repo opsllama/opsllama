@@ -28,7 +28,35 @@ import (
 	"go.opentelemetry.io/otel/metric/noop"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+
+	"github.com/devops-thiago/opsllama/internal/tools"
 )
+
+func TestHandlePanic_SummaryWithinCap_LongName(t *testing.T) {
+	// A very long tool name forces the summary past maxPanicSummaryLen so the
+	// truncation branch runs; the result must still fit within the rune cap.
+	name := strings.Repeat("n", maxPanicSummaryLen+50)
+	env, err := handlePanic(context.Background(), name, tools.Deps{}, "boom")
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	assert.LessOrEqual(t, utf8.RuneCountInString(env.Summary), maxPanicSummaryLen,
+		"truncated panic summary must not exceed the rune cap")
+	assert.True(t, strings.HasSuffix(env.Summary, "…"),
+		"an over-long summary must be marked as truncated")
+}
+
+func TestHandlePanic_ExactCap_NotTruncated(t *testing.T) {
+	// Pad the tool name so the formatted summary is exactly maxPanicSummaryLen
+	// runes; an inclusive cap must leave it unmodified (no ellipsis).
+	base := utf8.RuneCountInString(fmt.Sprintf("tool %q panicked (type: %T)", "", "x"))
+	name := strings.Repeat("n", maxPanicSummaryLen-base)
+	env, err := handlePanic(context.Background(), name, tools.Deps{}, "x")
+	require.NoError(t, err)
+	assert.Equal(t, maxPanicSummaryLen, utf8.RuneCountInString(env.Summary),
+		"summary should be exactly at the cap")
+	assert.False(t, strings.HasSuffix(env.Summary, "…"),
+		"a summary exactly at the cap must not be truncated")
+}
 
 func TestTruncateLogBody_ShortContent(t *testing.T) {
 	assert.Equal(t, `{"key":"value"}`, truncateLogBody(`{"key":"value"}`))
