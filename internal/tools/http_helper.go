@@ -43,7 +43,9 @@ func DoHTTPWithLimit(req *http.Request, maxToolBytes int, timeout time.Duration)
 		},
 	}
 
-	// #nosec G704
+	// #nosec G704 -- the request URL is built from an operator-configured provider
+	// endpoint (e.g. deps.DatadogURL), not from model or end-user input, and redirects
+	// are disabled above so auth headers cannot leak to an attacker-controlled target.
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, 0, err
