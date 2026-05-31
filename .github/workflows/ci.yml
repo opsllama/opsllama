@@ -174,12 +174,13 @@ jobs:
 
       - name: Install helm and kubeconform
         run: |
-          curl --proto '=https' --tlsv1.2 -fsSL https://get.helm.sh/helm-v3.16.3-linux-amd64.tar.gz | tar xz
-          sudo mv linux-amd64/helm /usr/local/bin/helm
-          curl --proto '=https' --tlsv1.2 -fsSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz | tar xz kubeconform
-          sudo mv kubeconform /usr/local/bin/kubeconform
-          helm version
-          kubeconform -v
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl --proto '=https' --tlsv1.2 -fsSL https://get.helm.sh/helm-v3.16.3-linux-amd64.tar.gz | tar xz -C "$RUNNER_TEMP"
+          mv "$RUNNER_TEMP/linux-amd64/helm" "$RUNNER_TEMP/bin/helm"
+          curl --proto '=https' --tlsv1.2 -fsSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz | tar xz -C "$RUNNER_TEMP/bin" kubeconform
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/bin/helm" version
+          "$RUNNER_TEMP/bin/kubeconform" -v
 
       - name: helm lint
         run: helm lint deploy/helm/opsllama
