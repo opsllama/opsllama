@@ -165,6 +165,44 @@ jobs:
         if: steps.govulncheck.outcome == 'failure'
         run: echo "vulnerabilities found — see job output"
 
+  # ─── Helm chart ──────────────────────────────────────────────────────────────
+  helm:
+    name: Helm chart
+    runs-on: ${{ (vars.RUNNER && startsWith(vars.RUNNER, '[') && fromJSON(vars.RUNNER)) || vars.RUNNER || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Install helm and kubeconform
+        run: |
+          curl -fsSL https://get.helm.sh/helm-v3.16.3-linux-amd64.tar.gz | tar xz
+          sudo mv linux-amd64/helm /usr/local/bin/helm
+          curl -fsSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz | tar xz kubeconform
+          sudo mv kubeconform /usr/local/bin/kubeconform
+          helm version
+          kubeconform -v
+
+      - name: helm lint
+        run: helm lint deploy/helm/opsllama
+
+      - name: helm template + kubeconform
+        run: |
+          set -euo pipefail
+          # Default values
+          helm template opsllama deploy/helm/opsllama \
+            | kubeconform -strict -summary -kubernetes-version 1.30.0
+          # Full feature surface: IRSA, recovery RBAC, bundled Ollama, AGENTS.md
+          helm template opsllama deploy/helm/opsllama \
+            --set serviceAccount.identity=irsa \
+            --set serviceAccount.roleArn=arn:aws:iam::111122223333:role/opsllama \
+            --set rbac.recovery.enabled=true \
+            --set 'rbac.recovery.namespaces={payments,checkout}' \
+            --set ollama.mode=bundled \
+            --set ollama.bundled.persistence.enabled=true \
+            --set agentsContent='# rules' \
+            | kubeconform -strict -summary -kubernetes-version 1.30.0
+
+  # ─── SonarQube ──────────────────────────────────────────────────────────────
+  # Runs after `test` so it can ingest the Go coverage profile produced there.
   sonarqube:
     name: SonarQube
     runs-on: ${{ (vars.RUNNER && startsWith(vars.RUNNER, '[') && fromJSON(vars.RUNNER)) || vars.RUNNER || 'ubuntu-latest' }}

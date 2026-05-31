@@ -1,0 +1,86 @@
+{{- if eq .Values.ollama.mode "bundled" -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "opsllama.ollama.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "opsllama.labels" . | nindent 4 }}
+    app.kubernetes.io/component: ollama
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "opsllama.ollama.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "opsllama.ollama.selectorLabels" . | nindent 8 }}
+    spec:
+      containers:
+        - name: ollama
+          image: {{ .Values.ollama.bundled.image | quote }}
+          imagePullPolicy: {{ .Values.ollama.bundled.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.ollama.bundled.port }}
+          resources:
+            {{- toYaml .Values.ollama.bundled.resources | nindent 12 }}
+          volumeMounts:
+            - name: models
+              mountPath: /root/.ollama
+      volumes:
+        - name: models
+          {{- if .Values.ollama.bundled.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ include "opsllama.ollama.fullname" . }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+      {{- with .Values.ollama.bundled.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.ollama.bundled.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "opsllama.ollama.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "opsllama.labels" . | nindent 4 }}
+    app.kubernetes.io/component: ollama
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "opsllama.ollama.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.ollama.bundled.port }}
+      targetPort: http
+      protocol: TCP
+{{- if .Values.ollama.bundled.persistence.enabled }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "opsllama.ollama.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "opsllama.labels" . | nindent 4 }}
+    app.kubernetes.io/component: ollama
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: {{ .Values.ollama.bundled.persistence.size | quote }}
+  {{- with .Values.ollama.bundled.persistence.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+{{- end }}
+{{- end }}
