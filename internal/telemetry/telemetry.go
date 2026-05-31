@@ -544,9 +544,8 @@ func scrubVal(val slog.Value) slog.Value {
 		if err, ok := val.Any().(error); ok {
 			return slog.StringValue(scrubFn(err.Error()))
 		}
-		if s, ok := val.Any().(string); ok {
-			return slog.StringValue(scrubFn(s))
-		}
+		// Note: a plain string is never KindAny (slog normalizes it to
+		// KindString, handled above), so there is no string case here.
 		return val
 	default:
 		return val
