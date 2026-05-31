@@ -65,12 +65,17 @@ func TestBuildClients_ChainsExistingWrapTransport(t *testing.T) {
 }
 
 func TestBuildClients_WiresKubeTracingTransport(t *testing.T) {
+	// The pre-existing wrapper returns a transport (prevReturn) distinct from the
+	// base it receives, so the assertions can prove kubeTracingTransport wraps the
+	// *result* of prev — not the base. A regression that called prev(rt) but
+	// ignored its return value would then leave kt.inner == base and fail.
+	prevReturn := responseTransport{body: io.NopCloser(strings.NewReader(""))}
 	var prevInner http.RoundTripper
 	restCfg := &rest.Config{
 		Host: "https://127.0.0.1:1",
 		WrapTransport: func(rt http.RoundTripper) http.RoundTripper {
 			prevInner = rt
-			return rt
+			return prevReturn
 		},
 	}
 
@@ -87,8 +92,8 @@ func TestBuildClients_WiresKubeTracingTransport(t *testing.T) {
 
 	kt, ok := wrapped.(*kubeTracingTransport)
 	require.True(t, ok, "kubeTracingTransport must be the outermost transport in the chain")
-	assert.Equal(t, base, kt.inner, "pre-existing WrapTransport must be chained beneath kubeTracingTransport")
-	assert.NotNil(t, prevInner, "pre-existing WrapTransport must be invoked")
+	assert.Equal(t, prevReturn, kt.inner, "kubeTracingTransport must wrap the transport returned by the pre-existing WrapTransport")
+	assert.Equal(t, base, prevInner, "pre-existing WrapTransport must receive the base transport")
 }
 
 // ─── getEKSToken ──────────────────────────────────────────────────────────────
