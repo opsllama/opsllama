@@ -17,10 +17,18 @@ spec:
       labels:
         {{- include "opsllama.ollama.selectorLabels" . | nindent 8 }}
     spec:
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: ollama
           image: {{ .Values.ollama.bundled.image | quote }}
           imagePullPolicy: {{ .Values.ollama.bundled.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
           ports:
             - name: http
               containerPort: {{ .Values.ollama.bundled.port }}

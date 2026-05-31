@@ -38,7 +38,7 @@ namespace-scoped recovery Role, and a ServiceAccount with configurable workload
 identity (IRSA, EKS Pod Identity, static Secret, or none):
 
 ```bash
-helm install opsllama oci://ghcr.io/devops-thiago/charts/opsllama \
+helm install opsllama ./deploy/helm/opsllama \
   --namespace opsllama --create-namespace
 ```
 
