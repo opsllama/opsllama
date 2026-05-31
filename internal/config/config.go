@@ -91,6 +91,7 @@ type Config struct {
 	LogLevel      string
 	LogFile       string
 	LogToolBodies bool
+	OTelProtocol  string
 
 	ContextSummarizationThreshold float64
 	NoContextSummarization        bool
@@ -161,6 +162,7 @@ func Parse(v *viper.Viper) *Config {
 		LogLevel:      v.GetString("log-level"),
 		LogFile:       v.GetString("log-file"),
 		LogToolBodies: v.GetBool("log-tool-bodies"),
+		OTelProtocol:  v.GetString("otel-protocol"),
 
 		ContextSummarizationThreshold: v.GetFloat64(contextSummarizationThresholdKey),
 		NoContextSummarization:        v.GetBool("no-context-summarization"),
@@ -225,6 +227,7 @@ func (c *Config) Validate() error {
 	c.validateInference(&errs)
 	c.validateDatadog(&errs)
 	c.validateNewRelic(&errs)
+	c.validateOTel(&errs)
 
 	if math.IsNaN(c.ContextSummarizationThreshold) || math.IsInf(c.ContextSummarizationThreshold, 0) || c.ContextSummarizationThreshold <= 0 || c.ContextSummarizationThreshold > 1 {
 		errs = append(errs, "context-summarization-threshold must be greater than 0.0 and less than or equal to 1.0")
@@ -267,6 +270,18 @@ func (c *Config) validateLogging(errs *[]string) {
 	case "", "json", "text":
 	default:
 		*errs = append(*errs, fmt.Sprintf("log-format must be json or text; got %q", c.LogFormat))
+	}
+}
+
+func (c *Config) validateOTel(errs *[]string) {
+	p := strings.ToLower(c.OTelProtocol)
+	switch p {
+	case "", "grpc", "http/protobuf":
+		if p != "" {
+			c.OTelProtocol = p
+		}
+	default:
+		*errs = append(*errs, fmt.Sprintf("otel-protocol: unrecognized value %q; must be grpc or http/protobuf", c.OTelProtocol))
 	}
 }
 

@@ -285,7 +285,7 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 		LogFile:      cfg.LogFile,
 		OTelEndpoint: v.GetString("otel-endpoint"),
 		Insecure:     v.GetBool("otel-insecure"),
-		Protocol:     v.GetString("otel-protocol"),
+		Protocol:     cfg.OTelProtocol,
 		Headers:      telemetry.ParseHeaders(v.GetString("otel-headers")),
 		SampleRatio:  &sampleRatio,
 	})
