@@ -163,6 +163,28 @@ func TestLoad_InvalidLogFormat(t *testing.T) {
 	assert.Contains(t, err.Error(), "log-format")
 }
 
+func TestLoad_InvalidOTelProtocol(t *testing.T) {
+	v := newViper()
+	v.Set("otel-protocol", "grpc/http")
+	_, err := config.Load(v)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "otel-protocol")
+}
+
+func TestLoad_ValidOTelProtocol(t *testing.T) {
+	v := newViper()
+	v.Set("otel-protocol", "http/protobuf")
+	cfg, err := config.Load(v)
+	require.NoError(t, err)
+	assert.Equal(t, "http/protobuf", cfg.OTelProtocol)
+
+	v = newViper()
+	v.Set("otel-protocol", "grpc")
+	cfg, err = config.Load(v)
+	require.NoError(t, err)
+	assert.Equal(t, "grpc", cfg.OTelProtocol)
+}
+
 func TestSetDefaults_RegistersAllBudgetFields(t *testing.T) {
 	v := viper.New()
 	config.SetDefaults(v)
