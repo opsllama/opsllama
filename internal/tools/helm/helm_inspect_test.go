@@ -965,6 +965,7 @@ func TestReleaseHistoryTool_Execute_HelmStoreFnContextError(t *testing.T) {
 
 func TestReleaseHistoryTool_Execute_ContextCancelledMidExecution(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 
 	helmtools.SetHelmStoreFn(func(_ tools.Deps, _ string) (*helmstorage.Storage, error) {
 		cancel()
