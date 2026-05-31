@@ -40,9 +40,15 @@ jobs:
 
       - name: Provision kind cluster
         run: |
-          # The helper prints `export KUBECONFIG=...` on stdout; forward it to
-          # subsequent steps via GITHUB_ENV.
-          line="$(scripts/integration-cluster.sh up | tail -n1)"
+          # The helper prints `export KUBECONFIG=...` on stdout. Match that exact
+          # prefix (rather than trusting the last line) so a stray diagnostic
+          # line can never write a malformed entry to GITHUB_ENV, and fail the
+          # step if the line is missing.
+          line="$(scripts/integration-cluster.sh up | grep -E '^export KUBECONFIG=' | tail -n1)"
+          if [[ -z "$line" ]]; then
+            echo "::error::cluster helper did not emit an 'export KUBECONFIG=' line" >&2
+            exit 1
+          fi
           echo "${line#export }" >> "$GITHUB_ENV"
 
       - name: Run integration suite

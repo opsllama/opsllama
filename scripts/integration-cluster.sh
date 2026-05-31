@@ -8,6 +8,11 @@
 #                                          # KUBECONFIG export line on stdout
 #   scripts/integration-cluster.sh down   # delete the cluster
 #
+# Environment knobs:
+#   OPSLLAMA_KIND_CLUSTER   override the cluster name (default opsllama-integration)
+#   OPSLLAMA_KUBECONFIG     explicit kubeconfig path to write (default: mktemp)
+#   OPSLLAMA_KEEP_CLUSTER=1 on `down`, keep the cluster (only remove kubeconfig)
+#
 # Typical local run:
 #   eval "$(scripts/integration-cluster.sh up)"
 #   INTEGRATION=1 go test ./internal/integration/... -timeout 30m
@@ -41,7 +46,13 @@ case "$cmd" in
     echo "export KUBECONFIG=$kubeconfig_out"
     ;;
   down)
-    kind delete cluster --name "$CLUSTER" 1>&2 || true
+    # OPSLLAMA_KEEP_CLUSTER=1 preserves the kind cluster for inspection/debugging
+    # while still cleaning up the isolated kubeconfig.
+    if [[ -n "${OPSLLAMA_KEEP_CLUSTER:-}" ]]; then
+      echo "OPSLLAMA_KEEP_CLUSTER set; leaving cluster '$CLUSTER' running" >&2
+    else
+      kind delete cluster --name "$CLUSTER" 1>&2 || true
+    fi
     # Clean up the isolated kubeconfig minted by `up`, if its path was carried
     # over via the active environment.
     kubeconfig_out="${OPSLLAMA_KUBECONFIG:-${KUBECONFIG:-}}"

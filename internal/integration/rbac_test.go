@@ -38,8 +38,10 @@ func TestRBACDeniedReturnsBlocked(t *testing.T) {
 	}
 
 	cfg := rest.CopyConfig(env.clients.RESTConfig)
-	// A service account that has no RoleBinding in the test namespace: any
-	// list/get is denied by RBAC.
+	// Impersonate a service account identity that is granted no RBAC in the
+	// cluster. The ServiceAccount object itself need not exist: RBAC authorizes
+	// the impersonated *identity*, so any list/get it attempts is denied with
+	// Forbidden regardless of whether a matching SA or RoleBinding is present.
 	cfg.Impersonate = rest.ImpersonationConfig{
 		UserName: "system:serviceaccount:" + testNamespace + ":opsllama-no-access",
 	}

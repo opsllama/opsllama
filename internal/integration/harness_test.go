@@ -114,11 +114,19 @@ func setup() (*harness, error) {
 		return nil, fmt.Errorf("build kube clients: %w", err)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	if _, err := kc.Kube.Discovery().ServerVersion(); err != nil {
+	// Probe reachability with a short, context-bound request so an unreachable
+	// API server fails fast instead of blocking on client-go's default timeout.
+	probeCtx, probeCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer probeCancel()
+	if err := kc.Kube.Discovery().RESTClient().Get().AbsPath("/version").Do(probeCtx).Error(); err != nil {
 		return nil, fmt.Errorf("cluster not reachable: %w", err)
 	}
+
+	// Fixtures run against a freshly-created kind cluster (discovery warm-up plus
+	// several multi-document manifests), so give them their own, more generous
+	// budget instead of sharing the short reachability deadline.
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
 
 	h := &harness{clients: kc, scenariosDir: scenariosDir}
 	if err := h.applyFixtures(ctx); err != nil {
@@ -146,6 +154,10 @@ func (h *harness) applyFixtures(ctx context.Context) error {
 	}
 	for _, e := range entries {
 		if e.IsDir() || filepath.Ext(e.Name()) != ".yaml" {
+			continue
+		}
+		// namespace.yaml was already applied above; skip the duplicate apply.
+		if e.Name() == "namespace.yaml" {
 			continue
 		}
 		path := filepath.Join(h.scenariosDir, e.Name())

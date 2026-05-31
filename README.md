@@ -739,6 +739,9 @@ Useful environment variables:
   (default `opsllama-integration`).
 - `OPSLLAMA_KEEP_FIXTURES=1` — keep the `sre-demo` fixture namespace after the
   run for debugging instead of deleting it.
+- `OPSLLAMA_KEEP_CLUSTER=1` — when running `scripts/integration-cluster.sh down`,
+  preserve the kind cluster (only the temporary kubeconfig is removed) so you can
+  inspect it before tearing it down manually.
 
 This suite is **not** part of the standard CI run. It executes only via the
 manually-triggered **Integration (kind)** GitHub Actions workflow
