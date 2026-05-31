@@ -226,9 +226,12 @@ func TestKubeTracingTransport_SetsErrorStatusOnTransportFailure(t *testing.T) {
 }
 
 func TestKubeTracingTransport_ScrubsSecretsFromErrors(t *testing.T) {
-	t.Run("transport failure scrubs password from url", func(t *testing.T) {
+	t.Run("transport failure records type-only sanitized error", func(t *testing.T) {
 		exp, tr := newTracingTransport(t)
-		// Simulating a transport failure that wraps a url.Error containing embedded password credentials
+		// A transport failure whose raw error embeds credentials in the URL. On
+		// this path RoundTrip records only the error *type* (via the %T format),
+		// so the raw string — and the embedded password — must never reach the
+		// span status description or the exception event.
 		urlErr := errors.New("Get \"https://user:mysecretpassword@host/api/v1/pods\": dial tcp: connection refused")
 		tr.inner = errTransport{err: urlErr}
 
@@ -246,11 +249,31 @@ func TestKubeTracingTransport_ScrubsSecretsFromErrors(t *testing.T) {
 		require.Len(t, spans, 1)
 		span := spans[0]
 		assert.Equal(t, codes.Error, span.Status.Code)
-		assert.NotContains(t, span.Status.Description, "mysecretpassword")
+		assert.Equal(t, "transport error", span.Status.Description)
 
+		// Assert positively that the recorded message is exactly the type-only
+		// sanitized form. This fails if the %T sanitization is ever replaced by a
+		// value-formatting verb such as %v/%s (which would leak the raw URL and the
+		// embedded password) or removed entirely — the credential safety on this
+		// path comes from the %T format, not from ScrubRedact.
 		msgs := exceptionMessages(span)
 		require.Len(t, msgs, 1)
+		assert.Equal(t, fmt.Sprintf("transport error (%T)", urlErr), msgs[0])
 		assert.NotContains(t, msgs[0], "mysecretpassword")
+		assert.NotContains(t, msgs[0], "connection refused")
+	})
+
+	t.Run("scrubErr redacts credentials in value-formatted errors", func(t *testing.T) {
+		// Exercise the redaction path directly: a %v-formatted error carrying
+		// scrubbable credentials must come back with those credentials redacted.
+		// This guards the scrubErr/ScrubRedact defense-in-depth layer that backs
+		// the transport-failure path should its formatting ever change.
+		raw := errors.New("dial failed: password=mysecretpassword token=abc123xyz789")
+		scrubbed := scrubErr(raw)
+		require.Error(t, scrubbed)
+		assert.Contains(t, scrubbed.Error(), "[REDACTED]")
+		assert.NotContains(t, scrubbed.Error(), "mysecretpassword")
+		assert.NotContains(t, scrubbed.Error(), "abc123xyz789")
 	})
 
 	t.Run("body read error scrubs secrets", func(t *testing.T) {
