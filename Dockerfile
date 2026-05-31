@@ -17,12 +17,15 @@ COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod \
     go mod download
 
-COPY . .
+# Copy only the source needed to build the binary (keeps the build context
+# minimal and avoids pulling in unrelated files).
+COPY cmd ./cmd
+COPY internal ./internal
 
 # Build a fully static binary (CGO disabled) so it runs on distroless static.
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
+    CGO_ENABLED=0 GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" \
     go build \
       -trimpath \
       -ldflags "-s -w -X github.com/devops-thiago/opsllama/internal/build.Version=${VERSION}" \
