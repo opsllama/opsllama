@@ -665,7 +665,7 @@ func (s *runState) runOneToolCall(
 	s.logger.InfoContext(ctx, "tool executed",
 		"tool_name", tc.Function.Name,
 		"outcome", env.Outcome,
-		"summary", tools.ScrubRedact(runeHead(env.Summary, 512)),
+		"summary", truncateLogSummary(tools.ScrubRedact(env.Summary)),
 		"retryable", env.Retryable,
 		"truncated", env.Truncated,
 		"iteration", s.budget.Iterations,
@@ -821,12 +821,24 @@ func rawArgsFor(tc ollamaapi.ToolCall) json.RawMessage {
 }
 
 const maxLogBodyBytes = 4096
+const maxLogSummaryBytes = 512
 
 func truncateLogBody(s string) string {
 	if len(s) <= maxLogBodyBytes {
 		return s
 	}
 	cut := maxLogBodyBytes
+	for cut > 0 && s[cut]&0xC0 == 0x80 {
+		cut--
+	}
+	return s[:cut] + fmt.Sprintf("…[%d bytes truncated]", len(s)-cut)
+}
+
+func truncateLogSummary(s string) string {
+	if len(s) <= maxLogSummaryBytes {
+		return s
+	}
+	cut := maxLogSummaryBytes
 	for cut > 0 && s[cut]&0xC0 == 0x80 {
 		cut--
 	}
