@@ -20,6 +20,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -63,6 +64,135 @@ func TestTruncateLogBody_RuneBoundary(t *testing.T) {
 	result := truncateLogBody(s)
 	assert.True(t, len(result) <= maxLogBodyBytes+50, "result should be near cap")
 	assert.Contains(t, result, "bytes truncated")
+}
+
+// TestTruncateLogBody_NeverExceedsCap verifies the returned string, including
+// the appended truncation suffix, never exceeds maxLogBodyBytes regardless of
+// how far the input overshoots the cap.
+func TestTruncateLogBody_NeverExceedsCap(t *testing.T) {
+	for _, extra := range []int{1, 100, 1000, 1_000_000} {
+		s := strings.Repeat("a", maxLogBodyBytes+extra)
+		result := truncateLogBody(s)
+		assert.LessOrEqualf(t, len(result), maxLogBodyBytes,
+			"result (incl. suffix) must stay within cap for extra=%d", extra)
+		assert.Contains(t, result, "bytes truncated")
+	}
+}
+
+// TestScrubLogBody_CapsOversizedBody verifies scrubLogBody enforces the final
+// size cap on an oversized payload.
+func TestScrubLogBody_CapsOversizedBody(t *testing.T) {
+	s := strings.Repeat("a", maxLogBodyBytes+scrubMarginBytes+5000)
+	result := scrubLogBody(s)
+	assert.LessOrEqual(t, len(result), maxLogBodyBytes)
+	assert.Contains(t, result, "bytes truncated")
+}
+
+// TestScrubLogBody_RedactsSecretWithinWindow verifies a secret comfortably
+// inside the logged window is redacted (scrub runs before truncation).
+func TestScrubLogBody_RedactsSecretWithinWindow(t *testing.T) {
+	// Synthetic 20-byte AWS access key id (matches the AKIA[0-9A-Z]{16} pattern),
+	// built at runtime so it is not flagged as a hardcoded credential.
+	secret := "AKIA" + strings.Repeat("Q", 16)
+	body := strings.Repeat("a", maxLogBodyBytes-200) + secret +
+		strings.Repeat("b", scrubMarginBytes+2000)
+
+	result := scrubLogBody(body)
+
+	assert.NotContains(t, result, secret, "raw secret must not leak")
+	assert.Contains(t, result, "[REDACTED]", "secret should be redacted")
+	assert.LessOrEqual(t, len(result), maxLogBodyBytes)
+}
+
+// TestScrubLogBody_SecretNeverLeaksAcrossBoundary sweeps a secret across the
+// maxLogBodyBytes cut point. The scrub margin guarantees ScrubRedact always sees
+// the key in full (it sits within the cap+margin window), so neither the full
+// key nor any raw prefix of it may appear in the logged output — covering the
+// case of a secret straddling the truncation boundary.
+func TestScrubLogBody_SecretNeverLeaksAcrossBoundary(t *testing.T) {
+	// Synthetic 20-byte AWS access key id (matches the AKIA[0-9A-Z]{16} pattern),
+	// built at runtime so it is not flagged as a hardcoded credential.
+	secret := "AKIA" + strings.Repeat("Q", 16)
+	// A short prefix of the key (< the 16 trailing chars AKIA requires) would not
+	// match the pattern on its own — exactly what could leak if the key were cut
+	// before scrubbing.
+	rawPrefix := secret[:12]
+
+	for start := maxLogBodyBytes - 40; start <= maxLogBodyBytes+10; start++ {
+		body := strings.Repeat("a", start) + secret +
+			strings.Repeat("b", scrubMarginBytes+2000)
+		result := scrubLogBody(body)
+
+		assert.NotContainsf(t, result, secret, "raw secret leaked at start=%d", start)
+		assert.NotContainsf(t, result, rawPrefix, "raw secret prefix leaked at start=%d", start)
+		assert.LessOrEqualf(t, len(result), maxLogBodyBytes, "cap exceeded at start=%d", start)
+	}
+}
+
+// TestTruncateLogStringOrig_Branches exercises the origLen-aware truncation
+// helper directly, including the defensive bounds the body-path cap never hits.
+func TestTruncateLogStringOrig_Branches(t *testing.T) {
+	// Nothing dropped: returned unchanged.
+	assert.Equal(t, "hello", truncateLogStringOrig("hello", 4096, 5))
+
+	// Scrubbed window shorter than the reserved cut, but the original body was
+	// larger (tail dropped before scrubbing): keep all of s, report against orig.
+	got := truncateLogStringOrig("short", 4096, 100_000)
+	assert.True(t, strings.HasPrefix(got, "short"))
+	assert.Contains(t, got, "[99995 bytes truncated]")
+
+	// limit smaller than the suffix forces cut to clamp at 0.
+	got = truncateLogStringOrig("hello world", 5, 100)
+	assert.Equal(t, "…[100 bytes truncated]", got)
+
+	// Cut landing on a multibyte rune steps back to the UTF-8 boundary so no
+	// partial rune is emitted. The suffix for origLen=100 reserves 24 bytes, so a
+	// limit of 30 leaves cut=6 — the second byte of "é" — forcing a step back to 5.
+	s := strings.Repeat("a", 5) + "é" + strings.Repeat("b", 1000)
+	got = truncateLogStringOrig(s, 30, 100)
+	assert.True(t, utf8.ValidString(got), "result must be valid UTF-8")
+	assert.True(t, strings.HasPrefix(got, "aaaaa…["), "should cut before the é")
+}
+
+// TestScrubLogBody_JWTNeverLeaksAcrossBoundary covers the non-prefix JWT matcher:
+// a token whose first segment is long enough to span the cap+margin window must
+// still be redacted, since scrubWindow extends to the next whitespace and never
+// bisects the token. A bisected JWT would hide the later dot/segment from the
+// regex and leak raw token bytes.
+func TestScrubLogBody_JWTNeverLeaksAcrossBoundary(t *testing.T) {
+	// Long first segment so the token crosses cap+margin; valid 3-part JWT shape.
+	seg1 := strings.Repeat("A", scrubMarginBytes+2000)
+	jwt := seg1 + ".bbbbbbbbbb.cccccccccc"
+	// The first segment alone (no dots) is not matched by any pattern, so it is
+	// exactly what would leak if the token were cut before scrubbing.
+	rawSegPrefix := seg1[:64]
+
+	body := strings.Repeat("a", maxLogBodyBytes-32) + jwt
+	result := scrubLogBody(body)
+
+	assert.NotContains(t, result, rawSegPrefix, "raw JWT segment leaked")
+	assert.Contains(t, result, "[REDACTED]", "JWT should be redacted")
+	assert.LessOrEqual(t, len(result), maxLogBodyBytes)
+}
+
+// TestScrubLogBody_SuffixReportsOriginalSize verifies the truncation suffix
+// reports bytes omitted relative to the original body, not the scrub window, so
+// large bodies are not under-reported.
+func TestScrubLogBody_SuffixReportsOriginalSize(t *testing.T) {
+	// Whitespace-separated so the scrub window stops near cap+margin rather than
+	// scanning the whole body.
+	body := strings.Repeat("a ", 200_000) // ~400 KB, all whitespace-delimited
+	result := scrubLogBody(body)
+
+	require.Contains(t, result, "bytes truncated")
+	assert.LessOrEqual(t, len(result), maxLogBodyBytes)
+
+	var omitted int
+	_, err := fmt.Sscanf(result[strings.LastIndex(result, "…"):], "…[%d bytes truncated]", &omitted)
+	require.NoError(t, err)
+	// Must reflect the original ~400 KB body, far beyond the scrub window size.
+	assert.Greater(t, omitted, len(body)-maxLogBodyBytes-scrubMarginBytes-100,
+		"omitted count should be relative to the original body")
 }
 
 // ─── newAgentMetrics error paths ─────────────────────────────────────────────
