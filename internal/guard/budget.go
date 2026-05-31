@@ -113,6 +113,17 @@ func (b *Budget) AddTokens(prompt, eval int) error {
 	return nil
 }
 
+// AddTokensUnbounded accumulates context token estimates for cumulative
+// tracking without enforcing the MaxContextTokens limit. It is intended for
+// the history-summarisation LLM call, whose purpose is to reduce future
+// context usage; counting it against the same limit it relieves would
+// otherwise cause the summarisation to abort itself. ActiveContextSize is
+// left untouched because the caller recomputes it from the compressed
+// history after summarisation completes.
+func (b *Budget) AddTokensUnbounded(prompt, eval int) {
+	b.ContextToks += prompt + eval
+}
+
 // CheckWallClock returns an error if the run has exceeded the wall-clock limit.
 func (b *Budget) CheckWallClock() error {
 	if b.cfg.MaxWallClock > 0 && time.Since(b.startTime) > b.cfg.MaxWallClock {

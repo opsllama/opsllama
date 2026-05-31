@@ -994,7 +994,6 @@ func (s *runState) summarizeHistory(
 	}
 
 	origActiveContextSize := s.budget.ActiveContextSize
-	origContextToks := s.budget.ContextToks
 
 	llmStart := time.Now()
 	turn, err := s.client.Chat(ctx, summarizationMsgs, nil, false)
@@ -1013,15 +1012,11 @@ func (s *runState) summarizeHistory(
 		return false, fmt.Errorf("summarisation returned empty text")
 	}
 
-	tokenErr := s.budget.AddTokens(turn.Usage.PromptEvalCount, turn.Usage.EvalCount)
-	if tokenErr != nil {
-		s.budget.ActiveContextSize = origActiveContextSize
-		s.budget.ContextToks = origContextToks
-		s.am.setGauges(ctx, s.budget)
-
-		s.am.addBudgetExhausted(ctx, "context_tokens")
-		return false, tokenErr
-	}
+	// The summarisation call is an implementation detail that reduces future
+	// context usage, so its tokens are tracked cumulatively but excluded from
+	// the context-budget limit. Otherwise the call would push cumulative usage
+	// over MaxContextTokens and abort the very compression it performs.
+	s.budget.AddTokensUnbounded(turn.Usage.PromptEvalCount, turn.Usage.EvalCount)
 
 	if s.deps.Audit != nil {
 		errStr, runHash, traceID, spanID := s.deps.ParseAuditParams(ctx, nil)
@@ -1045,6 +1040,21 @@ func (s *runState) summarizeHistory(
 	s.estimateSummarizedContextSize(summaryMsg, splitIdx, origActiveContextSize, turn.Usage.EvalCount)
 
 	s.am.setGauges(ctx, s.budget)
+
+	// Excluding the summarisation call from the budget lets compression run,
+	// but the compressed result must still be able to fit. The summary's own
+	// output (EvalCount) becomes part of every future prompt, so if it alone
+	// exceeds MaxContextTokens no amount of further compression can recover —
+	// stop with a budget error instead of looping into another over-budget
+	// LLM call. A merely estimated overshoot is left to the next call's real
+	// AddTokens accounting, which re-measures and recovers or fails precisely.
+	if s.cfg.Budget.MaxContextTokens > 0 && turn.Usage.EvalCount > s.cfg.Budget.MaxContextTokens {
+		s.am.addBudgetExhausted(ctx, "context_tokens")
+		return false, &guard.BudgetError{Reason: fmt.Sprintf(
+			"max context tokens (%d) exceeded after summarisation (summary output: %d)",
+			s.cfg.Budget.MaxContextTokens, turn.Usage.EvalCount,
+		)}
+	}
 
 	s.logger.DebugContext(ctx, "context summarisation completed")
 	s.lastLLMMsgCount = len(s.msgs)

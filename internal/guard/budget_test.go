@@ -80,6 +80,17 @@ func TestBudget_Tokens(t *testing.T) {
 	assert.Contains(t, err.Error(), "max context tokens")
 }
 
+func TestBudget_AddTokensUnbounded(t *testing.T) {
+	b := guard.NewBudget(guard.BudgetConfig{MaxContextTokens: 10})
+	require.NoError(t, b.AddTokens(3, 2)) // ContextToks → 5, ActiveContextSize → 5
+
+	// A large unbounded add accumulates cumulative tokens without enforcing the
+	// limit or disturbing the active context size.
+	b.AddTokensUnbounded(100, 50)
+	assert.Equal(t, 155, b.ContextToks)
+	assert.Equal(t, 5, b.ActiveContextSize)
+}
+
 func TestBudget_IterationsRemaining(t *testing.T) {
 	t.Run("counts down as iterations are consumed", func(t *testing.T) {
 		b := guard.NewBudget(guard.BudgetConfig{MaxIterations: 3})
