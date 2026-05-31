@@ -704,6 +704,40 @@ go fmt ./...
 go vet ./...
 ```
 
+### Integration tests (kind)
+
+A `kind`-based suite in `internal/integration/` exercises the agent's tools
+against a **real** Kubernetes API server via client-go (no AWS/EKS required).
+It is **skipped by default** and only runs when explicitly enabled:
+
+```bash
+# Requires `kind`, `kubectl`, and a running Docker daemon on PATH.
+# Provisions a throwaway kind cluster, applies deploy/scenarios/*, runs the
+# tools against each failure mode, then deletes the cluster.
+INTEGRATION=1 go test ./internal/integration/... -timeout 30m
+```
+
+What it covers:
+
+- Each scenario under `deploy/scenarios/` (crashloop, ImagePullBackOff,
+  init-fail, OOMKilled, pending) has a corresponding test case asserting the
+  expected unhealthy state and supporting evidence (events, logs).
+- RBAC-denied service accounts return `OutcomeBlocked`.
+- The metrics path degrades gracefully when metrics-server is not installed.
+
+Useful environment variables:
+
+- `KUBECONFIG` — if it points at a reachable cluster, that cluster is reused
+  (and never deleted) instead of provisioning a new kind cluster.
+- `OPSLLAMA_KIND_CLUSTER` — override the kind cluster name
+  (default `opsllama-integration`).
+- `OPSLLAMA_KEEP_CLUSTER=1` — keep the provisioned cluster after the run for
+  debugging.
+
+This suite is **not** part of the standard CI run. It executes only via the
+manually-triggered **Integration (kind)** GitHub Actions workflow
+(`workflow_dispatch`), never on push or merge to `main`.
+
 ### Adding a new tool
 
 1. Create `internal/tools/<provider>/<tool>.go` implementing the `tools.Tool` interface.
