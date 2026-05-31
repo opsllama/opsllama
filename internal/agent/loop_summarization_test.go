@@ -336,25 +336,28 @@ func TestLoop_Summarization_ChatError(t *testing.T) {
 	assert.True(t, foundWarning, "expected warning about summarization client.Chat failure")
 }
 
-func TestLoop_Summarization_AddTokensError(t *testing.T) {
+func TestLoop_Summarization_LargeSummaryCallDoesNotExhaustBudget(t *testing.T) {
+	// Regression test for #189: the summarisation LLM call itself is large
+	// (prompt+eval = 700+150 = 850 tokens, exceeding MaxContextTokens of 800).
+	// Previously this pushed cumulative usage over the limit and aborted with
+	// StatusBudgetExhausted before history was ever compressed. The
+	// summarisation call must now be excluded from the context-budget limit so
+	// compression completes and the run proceeds.
 	turns := []testutil.OllamaTurn{
+		// Turn 1: Uses 700 tokens, exceeding the 0.5 * 800 = 400 threshold.
 		{
 			ToolCalls:    []testutil.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"arg": "first"}}},
-			PromptTokens: 200,
-			EvalTokens:   100,
+			PromptTokens: 400,
+			EvalTokens:   300,
 		},
+		// Summarization turn: prompt+eval = 700+150 = 850 tokens, exceeding
+		// MaxContextTokens of 800, yet it must not abort the compression.
 		{
-			ToolCalls:    []testutil.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"arg": "second"}}},
-			PromptTokens: 600,
-			EvalTokens:   100,
-		},
-		// Summarization turn: returns a summary but prompt+eval = 700+150 = 850 tokens, exceeding MaxContextTokens of 800.
-		{
-			Content:      "Summary: echo twice",
+			Content:      "Summary: first echo call completed",
 			PromptTokens: 700,
 			EvalTokens:   150,
 		},
-		// Turn 4: Completes the run.
+		// Turn 3: Completes the run after successful compression.
 		{
 			ToolCalls:    []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}},
 			PromptTokens: 100,
@@ -362,13 +365,21 @@ func TestLoop_Summarization_AddTokensError(t *testing.T) {
 		},
 	}
 
-	report, _, runErr := runSummarizationTest(t, summarizationTestParams{
+	report, captureH, runErr := runSummarizationTest(t, summarizationTestParams{
 		Turns:     turns,
-		Threshold: 0.8,
+		Threshold: 0.5,
 	})
 	require.NoError(t, runErr)
-	assert.Equal(t, agent.StatusBudgetExhausted, report.Status)
-	assert.Contains(t, report.Summary, "max context tokens (800) exceeded")
+	assert.Equal(t, agent.StatusNoFindings, report.Status)
+	assert.NotContains(t, report.Summary, "max context tokens")
+
+	var foundSummarisation bool
+	for _, rec := range captureH.Records() {
+		if rec.Message == "context summarisation completed" {
+			foundSummarisation = true
+		}
+	}
+	assert.True(t, foundSummarisation, "summarization should complete even when the summarisation call itself is large")
 }
 
 func TestLoop_Summarization_EmptySummary(t *testing.T) {

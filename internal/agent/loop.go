@@ -994,7 +994,6 @@ func (s *runState) summarizeHistory(
 	}
 
 	origActiveContextSize := s.budget.ActiveContextSize
-	origContextToks := s.budget.ContextToks
 
 	llmStart := time.Now()
 	turn, err := s.client.Chat(ctx, summarizationMsgs, nil, false)
@@ -1013,15 +1012,11 @@ func (s *runState) summarizeHistory(
 		return false, fmt.Errorf("summarisation returned empty text")
 	}
 
-	tokenErr := s.budget.AddTokens(turn.Usage.PromptEvalCount, turn.Usage.EvalCount)
-	if tokenErr != nil {
-		s.budget.ActiveContextSize = origActiveContextSize
-		s.budget.ContextToks = origContextToks
-		s.am.setGauges(ctx, s.budget)
-
-		s.am.addBudgetExhausted(ctx, "context_tokens")
-		return false, tokenErr
-	}
+	// The summarisation call is an implementation detail that reduces future
+	// context usage, so its tokens are tracked cumulatively but excluded from
+	// the context-budget limit. Otherwise the call would push cumulative usage
+	// over MaxContextTokens and abort the very compression it performs.
+	s.budget.AddTokensUnbounded(turn.Usage.PromptEvalCount, turn.Usage.EvalCount)
 
 	if s.deps.Audit != nil {
 		errStr, runHash, traceID, spanID := s.deps.ParseAuditParams(ctx, nil)
