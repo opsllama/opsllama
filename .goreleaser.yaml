@@ -1,0 +1,120 @@
+# yaml-language-server: $schema=https://goreleaser.com/static/schema.json
+# Documentation: https://goreleaser.com
+version: 2
+
+project_name: opsllama
+
+before:
+  hooks:
+    - go mod tidy
+    - go mod verify
+
+builds:
+  - id: opsllama
+    main: ./cmd/opsllama
+    binary: opsllama
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+      - -X github.com/devops-thiago/opsllama/internal/build.Version={{ .Version }}
+      - -X github.com/devops-thiago/opsllama/internal/build.Commit={{ .Commit }}
+      - -X github.com/devops-thiago/opsllama/internal/build.Date={{ .Date }}
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    ignore:
+      # Windows on arm64 is not a supported target for releases.
+      - goos: windows
+        goarch: arm64
+
+archives:
+  - id: opsllama
+    ids:
+      - opsllama
+    name_template: >-
+      {{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}
+    formats:
+      - tar.gz
+    format_overrides:
+      - goos: windows
+        formats:
+          - zip
+    files:
+      - LICENSE
+      - README.md
+
+checksum:
+  name_template: "checksums.txt"
+  algorithm: sha256
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-snapshot-{{ .ShortCommit }}"
+
+changelog:
+  # The release body is sourced from the release-please PR, so disable
+  # GoReleaser's own changelog generation.
+  disable: true
+
+nfpms:
+  - id: opsllama
+    package_name: opsllama
+    ids:
+      - opsllama
+    vendor: Thiago Gonzaga
+    homepage: https://github.com/devops-thiago/opsllama
+    maintainer: Thiago Gonzaga <devops-thiago@users.noreply.github.com>
+    description: |-
+      EKS/Kubernetes SRE diagnostic agent powered by Ollama.
+      opsllama is a fully autonomous SRE CLI that uses Ollama tool calling
+      to diagnose EKS/Kubernetes issues without running arbitrary shell commands.
+    license: Apache-2.0
+    formats:
+      - deb
+      - rpm
+    bindir: /usr/bin
+    contents:
+      - src: LICENSE
+        dst: /usr/share/doc/opsllama/LICENSE
+      - src: README.md
+        dst: /usr/share/doc/opsllama/README.md
+
+homebrew_casks:
+  - name: opsllama
+    ids:
+      - opsllama
+    binaries:
+      - opsllama
+    repository:
+      owner: devops-thiago
+      name: homebrew-tap
+      branch: main
+      token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
+    homepage: https://github.com/devops-thiago/opsllama
+    description: EKS/Kubernetes SRE diagnostic agent powered by Ollama
+    commit_author:
+      name: goreleaser-bot
+      email: goreleaser-bot@users.noreply.github.com
+    # The downloaded binaries are not notarized, so strip the macOS quarantine
+    # attribute on install to avoid Gatekeeper blocking the CLI.
+    hooks:
+      post:
+        install: |
+          if system_command("/usr/bin/xattr", args: ["-h"]).exit_status == 0
+            system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{staged_path}/opsllama"]
+          end
+
+release:
+  github:
+    owner: devops-thiago
+    name: opsllama
+  # The release is created by release-please / the tag push; GoReleaser only
+  # uploads the built artifacts to it.
+  mode: append
+  prerelease: auto

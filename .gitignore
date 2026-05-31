@@ -3,6 +3,9 @@
 /sre-agent.exe
 /bin/
 
+# GoReleaser
+/dist/
+
 # Test artifacts
 *.test
 *.out

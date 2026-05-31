@@ -18,4 +18,20 @@ package build
 // Version is set at build time via -ldflags "-X github.com/.../build.Version=v1.2.3".
 // When built without ldflags (e.g. `go install ...@latest`), it falls back to the
 // constant below, which release-please keeps in sync with the latest release.
+//
+// Deliberately declared on its own, not folded into the var block below: both
+// release-please's generic updater and release-override.yaml rewrite this line,
+// and the workflow's sed matches the literal `var Version = "`. Inside a var
+// block that pattern no longer matches and a manual release would silently stop
+// bumping the version.
 var Version = "0.1.0" // x-release-please-version
+
+var (
+	// Commit is the git commit the binary was built from, set at build time via
+	// -ldflags "-X github.com/.../build.Commit=abcdef0".
+	Commit = "none"
+
+	// Date is the build timestamp, set at build time via
+	// -ldflags "-X github.com/.../build.Date=2026-01-02T15:04:05Z".
+	Date = "unknown"
+)

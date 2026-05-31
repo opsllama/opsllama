@@ -35,6 +35,7 @@ import (
 
 	agentpkg "github.com/devops-thiago/opsllama/internal/agent"
 	"github.com/devops-thiago/opsllama/internal/audit"
+	"github.com/devops-thiago/opsllama/internal/build"
 	"github.com/devops-thiago/opsllama/internal/clients"
 	"github.com/devops-thiago/opsllama/internal/config"
 	"github.com/devops-thiago/opsllama/internal/guard"
@@ -71,6 +72,8 @@ func NewRootCmd() *cobra.Command {
 	root := &cobra.Command{
 		Use:   "opsllama <task>",
 		Short: "EKS/Kubernetes SRE diagnostic agent powered by Ollama",
+		Version: fmt.Sprintf("%s (commit %s, built %s)",
+			build.Version, build.Commit, build.Date),
 		Long: `opsllama is a fully autonomous SRE CLI that uses Ollama tool calling
 to diagnose EKS/Kubernetes issues without running arbitrary shell commands.
 
