@@ -258,7 +258,7 @@ func (s *runState) maybeSummarize(ctx context.Context) (bool, error) {
 }
 
 func (s *runState) maybeSummarizeHistory(ctx context.Context) (bool, error) {
-	return s.summarizeHistory(ctx)
+	return s.summarizeHistory(ctx, true)
 }
 
 func (s *runState) checkPreCallBudget(ctx context.Context) (FinalReport, bool) {
@@ -345,7 +345,7 @@ func (s *runState) recoverAndRetryCallModel(
 		return ollama.TurnResult{}, &r, nil
 	}
 
-	_, sumErr := s.summarizeHistory(ctx)
+	_, sumErr := s.summarizeHistory(ctx, false)
 	if sumErr != nil {
 		s.logger.WarnContext(ctx, "failed to summarise history during recovery", "error", sumErr)
 		var budgetErr *guard.BudgetError
@@ -965,6 +965,7 @@ func buildSummarizationMessages(toSummarize []ollamaapi.Message) []ollamaapi.Mes
 
 func (s *runState) summarizeHistory(
 	ctx context.Context,
+	enforceEstimatedBudget bool,
 ) (bool, error) {
 	splitIdx, ok := findSummarizationSplitIdx(s.msgs)
 	if !ok {
@@ -1037,7 +1038,7 @@ func (s *runState) summarizeHistory(
 		Content: fmt.Sprintf("Here is a summary of the older tool interactions and evidence collected so far:\n\n%s", summaryText),
 	}
 
-	s.estimateSummarizedContextSize(summaryMsg, splitIdx, origActiveContextSize, turn.Usage.EvalCount)
+	estimatedActive := s.estimateSummarizedContextSize(summaryMsg, splitIdx, origActiveContextSize, turn.Usage.EvalCount)
 
 	s.am.setGauges(ctx, s.budget)
 
@@ -1046,8 +1047,7 @@ func (s *runState) summarizeHistory(
 	// output (EvalCount) becomes part of every future prompt, so if it alone
 	// exceeds MaxContextTokens no amount of further compression can recover —
 	// stop with a budget error instead of looping into another over-budget
-	// LLM call. A merely estimated overshoot is left to the next call's real
-	// AddTokens accounting, which re-measures and recovers or fails precisely.
+	// LLM call.
 	if s.cfg.Budget.MaxContextTokens > 0 && turn.Usage.EvalCount > s.cfg.Budget.MaxContextTokens {
 		s.am.addBudgetExhausted(ctx, "context_tokens")
 		return false, &guard.BudgetError{Reason: fmt.Sprintf(
@@ -1056,20 +1056,57 @@ func (s *runState) summarizeHistory(
 		)}
 	}
 
+	// Even when the summary output alone fits, the compressed context may still
+	// be over budget. estimatedActive is a conservative whole-prompt estimate
+	// (it counts the system prompt and task, which the stored ActiveContextSize
+	// threshold heuristic deliberately omits) so it does not raise false
+	// budget-exhaustion on runs that actually fit. Enforcing it on the proactive
+	// summarization path stops the loop from issuing another, potentially
+	// expensive, over-budget LLM call only to have the next real AddTokens
+	// accounting reject it. It is intentionally skipped on the recovery path,
+	// where compression of an already-over-budget context is a best-effort
+	// salvage that must still be allowed to retry. The estimate floors at
+	// EvalCount, so this strictly extends the guard above without weakening it.
+	if enforceEstimatedBudget && s.cfg.Budget.MaxContextTokens > 0 && estimatedActive > s.cfg.Budget.MaxContextTokens {
+		s.am.addBudgetExhausted(ctx, "context_tokens")
+		return false, &guard.BudgetError{Reason: fmt.Sprintf(
+			"max context tokens (%d) still exceeded after summarisation (estimated active: %d)",
+			s.cfg.Budget.MaxContextTokens, estimatedActive,
+		)}
+	}
+
 	s.logger.DebugContext(ctx, "context summarisation completed")
 	s.lastLLMMsgCount = len(s.msgs)
 	return true, nil
 }
 
+// estimateSummarizedContextSize replaces the summarized span of the message
+// history with summaryMsg and updates s.budget.ActiveContextSize to an estimate
+// of the compressed active context. It returns a separate, conservative
+// whole-prompt estimate intended for budget enforcement.
+//
+// Two estimates are produced on purpose:
+//   - The stored ActiveContextSize uses a tail-only density (history messages,
+//     excluding the system prompt and task). This preserves the existing
+//     summarization-threshold and gauge behaviour.
+//   - The returned value uses a whole-prompt density (all messages, including
+//     the large and largely incompressible system prompt). Dividing the full
+//     prompt+eval token count by only the tail chars would overstate the
+//     tokens-per-char density and make the post-summary estimate spuriously
+//     large, tripping the budget guard on runs that actually fit. Counting all
+//     chars keeps the budget estimate conservative.
 func (s *runState) estimateSummarizedContextSize(
 	summaryMsg ollamaapi.Message,
 	splitIdx int,
 	origActiveContextSize int,
 	evalCount int,
-) {
-	var totalCharsBefore int
-	for i := 2; i < len(s.msgs); i++ {
-		totalCharsBefore += len(s.msgs[i].Content)
+) int {
+	var tailCharsBefore, allCharsBefore int
+	for i := range s.msgs {
+		allCharsBefore += len(s.msgs[i].Content)
+		if i >= 2 {
+			tailCharsBefore += len(s.msgs[i].Content)
+		}
 	}
 
 	newMsgs := make([]ollamaapi.Message, 0, len(s.msgs))
@@ -1078,19 +1115,31 @@ func (s *runState) estimateSummarizedContextSize(
 	newMsgs = append(newMsgs, s.msgs[splitIdx:]...)
 	s.msgs = newMsgs
 
-	var totalCharsAfter int
-	for i := 2; i < len(s.msgs); i++ {
-		totalCharsAfter += len(s.msgs[i].Content)
+	var tailCharsAfter, allCharsAfter int
+	for i := range s.msgs {
+		allCharsAfter += len(s.msgs[i].Content)
+		if i >= 2 {
+			tailCharsAfter += len(s.msgs[i].Content)
+		}
 	}
 
 	estimatedActiveContext := origActiveContextSize
-	if totalCharsBefore > 0 {
-		estimatedActiveContext = int(float64(totalCharsAfter) * (float64(origActiveContextSize) / float64(totalCharsBefore)))
+	if tailCharsBefore > 0 {
+		estimatedActiveContext = int(float64(tailCharsAfter) * (float64(origActiveContextSize) / float64(tailCharsBefore)))
 	}
 	if estimatedActiveContext < evalCount {
 		estimatedActiveContext = evalCount
 	}
 	s.budget.ActiveContextSize = estimatedActiveContext
+
+	budgetEstimate := origActiveContextSize
+	if allCharsBefore > 0 {
+		budgetEstimate = int(float64(allCharsAfter) * (float64(origActiveContextSize) / float64(allCharsBefore)))
+	}
+	if budgetEstimate < evalCount {
+		budgetEstimate = evalCount
+	}
+	return budgetEstimate
 }
 
 func formatCommas(n int) string {

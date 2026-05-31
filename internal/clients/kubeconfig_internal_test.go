@@ -249,42 +249,10 @@ func TestKubeTracingTransport_RedactsCredentialsFromTransportError(t *testing.T)
 }
 
 func TestKubeTracingTransport_ScrubsSecretsFromErrors(t *testing.T) {
-	t.Run("transport failure records type-only sanitized error", func(t *testing.T) {
-		exp, tr := newTracingTransport(t)
-		// A transport failure whose raw error embeds credentials in the URL. On
-		// this path RoundTrip records only the error *type* (via the %T format),
-		// so the raw string — and the embedded password — must never reach the
-		// span status description or the exception event.
-		urlErr := errors.New("Get \"https://user:mysecretpassword@host/api/v1/pods\": dial tcp: connection refused")
-		tr.inner = errTransport{err: urlErr}
-
-		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet,
-			"https://127.0.0.1:1/api/v1/pods", nil)
-		require.NoError(t, err)
-
-		resp, err := tr.RoundTrip(req)
-		require.Error(t, err)
-		if resp != nil {
-			require.NoError(t, resp.Body.Close())
-		}
-
-		spans := exp.GetSpans()
-		require.Len(t, spans, 1)
-		span := spans[0]
-		assert.Equal(t, codes.Error, span.Status.Code)
-		assert.Equal(t, "transport error", span.Status.Description)
-
-		// Assert positively that the recorded message is exactly the type-only
-		// sanitized form. This fails if the %T sanitization is ever replaced by a
-		// value-formatting verb such as %v/%s (which would leak the raw URL and the
-		// embedded password) or removed entirely — the credential safety on this
-		// path comes from the %T format, not from ScrubRedact.
-		msgs := exceptionMessages(span)
-		require.Len(t, msgs, 1)
-		assert.Equal(t, fmt.Sprintf("transport error (%T)", urlErr), msgs[0])
-		assert.NotContains(t, msgs[0], "mysecretpassword")
-		assert.NotContains(t, msgs[0], "connection refused")
-	})
+	// Note: the transport-failure path's type-only (%T) credential safety is
+	// covered by the dedicated TestKubeTracingTransport_RedactsCredentialsFromTransportError,
+	// which injects a realistic *url.Error. This test focuses on the ScrubRedact
+	// defense-in-depth layer and the body-read / body-close scrubbing paths.
 
 	t.Run("scrubErr redacts credentials in value-formatted errors", func(t *testing.T) {
 		// Exercise the redaction path directly: a %v-formatted error carrying

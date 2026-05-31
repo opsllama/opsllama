@@ -420,6 +420,84 @@ func TestLoop_Summarization_CompressedHistoryStillOverBudget(t *testing.T) {
 	assert.Contains(t, report.Summary, "summary output")
 }
 
+func TestLoop_Summarization_EstimatedOverBudgetSkipsExtraCall(t *testing.T) {
+	// Regression for issue #231: after summarisation, the EvalCount guard only
+	// catches the summary *output* exceeding the budget. When the summary output
+	// fits (EvalCount under the limit) but the *estimated* compressed active
+	// context is still over budget, the loop must stop immediately rather than
+	// issuing one more over-budget LLM call and relying on the next real
+	// AddTokens accounting to recover.
+	//
+	// The estimate is character-based, so a summary whose text is enormous in
+	// characters but whose programmed EvalCount is small reproduces exactly this
+	// case: the EvalCount guard cannot fire, yet the estimated active context
+	// lands far above MaxContextTokens.
+	turns := []testutil.OllamaTurn{
+		// Turn 1: Uses 700 tokens, exceeding the 0.5 * 800 = 400 threshold.
+		{
+			ToolCalls:    []testutil.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"arg": "first"}}},
+			PromptTokens: 400,
+			EvalTokens:   300,
+		},
+		// Summarization turn: EvalCount (50) is well under MaxContextTokens, but
+		// the summary text is huge in characters, so the estimated compressed
+		// active context exceeds the 800-token limit.
+		{
+			Content:      strings.Repeat("x", 8000),
+			PromptTokens: 700,
+			EvalTokens:   50,
+		},
+		// Turn 3 would complete the run, but must never be reached — proving no
+		// extra LLM round-trip is issued.
+		{
+			ToolCalls:    []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}},
+			PromptTokens: 100,
+			EvalTokens:   50,
+		},
+	}
+
+	srv := testutil.NewFakeOllamaServer(t, turns)
+	t.Setenv("OLLAMA_HOST", srv.URL)
+
+	client, err := ollama.New("test-model", ollama.Options{})
+	require.NoError(t, err)
+
+	reg := tools.NewRegistry()
+	reg.Register(newEchoTool("echo"))
+	reg.Register(agent.FinalReportTool{})
+
+	logger, _ := testutil.NewCaptureLogger()
+	deps := buildDeps()
+	deps.Logger = logger
+	deps.RunID = "test-run-estimate-overshoot"
+
+	budget := minBudget()
+	budget.MaxContextTokens = 800
+
+	cfg := agent.RunConfig{
+		Task:                          "test task",
+		SystemPrompt:                  prompt.SystemPrompt,
+		Budget:                        budget,
+		Logger:                        logger,
+		Out:                           io.Discard,
+		ContextSummarizationThreshold: 0.5,
+		NoContextSummarization:        false,
+	}
+
+	report, runErr := agent.Run(context.Background(), cfg, client, reg, deps)
+	require.NoError(t, runErr)
+
+	assert.Equal(t, agent.StatusBudgetExhausted, report.Status)
+	assert.Contains(t, report.Summary, "still exceeded after summarisation")
+	assert.Contains(t, report.Summary, "estimated active")
+
+	// Exactly two chat turns — the initial tool call and the summarisation call —
+	// must have been consumed. A third turn would mean an extra over-budget LLM
+	// round-trip, which is precisely what issue #231 asks us to avoid.
+	assert.Equal(t, 2, srv.TurnsConsumed(),
+		"no extra LLM call must be issued after an estimated over-budget summarisation")
+}
+
 func TestLoop_Summarization_EmptySummary(t *testing.T) {
 	turns := []testutil.OllamaTurn{
 		{
