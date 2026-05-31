@@ -71,9 +71,11 @@ func TestResolveAll_EmptyEnvIsNotASource(t *testing.T) {
 	fv.Set("model", "file-model")
 
 	v := newViper()
+	v.Set("model", "file-model")
 	rs := config.ResolveAll(v, nil, fv)
 
 	resolved := resolvedByKey(rs, "model")
+	assert.Equal(t, "file-model", resolved.Value, "empty env var must not override the file value")
 	assert.Equal(t, config.SourceFile, resolved.Source)
 	assert.NotEqual(t, config.SourceEnv, resolved.Source, "empty env var must not be reported as source")
 }
