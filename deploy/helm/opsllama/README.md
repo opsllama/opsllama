@@ -165,7 +165,7 @@ The file is mounted at `/etc/opsllama/AGENTS.md` and exposed via
 | `serviceAccount.create` | `true` | Create the ServiceAccount. |
 | `serviceAccount.name` | `""` | ServiceAccount name (generated when empty). |
 | `serviceAccount.identity` | `none` | `irsa` \| `podIdentity` \| `secret` \| `none`. |
-| `serviceAccount.roleArn` | `""` | IAM role ARN (required when `identity=irsa`). |
+| `serviceAccount.roleArn` | `""` | IAM role ARN (required when `identity=irsa` and `create=true`). |
 | `serviceAccount.awsCredentialsSecret` | `""` | Existing AWS creds Secret (required when `identity=secret`). |
 | `serviceAccount.annotations` | `{}` | Extra ServiceAccount annotations. |
 | `rbac.create` | `true` | Create RBAC resources. |
@@ -198,7 +198,7 @@ helm template opsllama deploy/helm/opsllama | kubeconform -strict -summary
 The chart fails fast (via `helm template`/`helm install`) when:
 
 - `serviceAccount.identity` is not one of the four supported values,
-- `identity=irsa` without `roleArn`,
+- `identity=irsa` without `roleArn` when `serviceAccount.create=true`,
 - `identity=secret` without `awsCredentialsSecret`,
 - a `rbac.recovery.namespaces` entry is also in `rbac.excludeNamespaces`,
 - `ollama.mode` is neither `external` nor `bundled`.

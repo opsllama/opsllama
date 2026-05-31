@@ -122,8 +122,8 @@ Validate configuration combinations.
 {{- if not (has $id (list "irsa" "podIdentity" "secret" "none")) -}}
 {{- fail (printf "serviceAccount.identity must be one of irsa|podIdentity|secret|none, got %q" $id) -}}
 {{- end -}}
-{{- if and (eq $id "irsa") (not .Values.serviceAccount.roleArn) -}}
-{{- fail "serviceAccount.roleArn is required when serviceAccount.identity=irsa" -}}
+{{- if and (eq $id "irsa") .Values.serviceAccount.create (not .Values.serviceAccount.roleArn) -}}
+{{- fail "serviceAccount.roleArn is required when serviceAccount.identity=irsa and serviceAccount.create=true" -}}
 {{- end -}}
 {{- if and (eq $id "secret") (not .Values.serviceAccount.awsCredentialsSecret) -}}
 {{- fail "serviceAccount.awsCredentialsSecret is required when serviceAccount.identity=secret" -}}

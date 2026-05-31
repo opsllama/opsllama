@@ -21,7 +21,7 @@ imagePullSecrets: []
 
 controller:
   # -- Number of controller replicas. The controller is a singleton today;
-  # leaderelection lands with the controller work (#58/#59).
+  # leader election lands with the controller work (#58/#59).
   replicas: 1
   # -- Entrypoint override for the controller container. Empty uses the image
   # default. The long-running controller mode that watches Diagnosis CRs is
