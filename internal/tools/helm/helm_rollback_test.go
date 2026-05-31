@@ -940,6 +940,26 @@ metadata:
 rules: []
 `
 
+// keepDeploymentV1beta1Manifest and keepDeploymentV1Manifest represent the same
+// Deployment resource at two different apiVersions to exercise version-change safety.
+const keepDeploymentV1beta1Manifest = `
+apiVersion: apps/v1beta1
+kind: Deployment
+metadata:
+  name: keep
+  namespace: default
+spec: {}
+`
+
+const keepDeploymentV1Manifest = `
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: keep
+  namespace: default
+spec: {}
+`
+
 // seedReleaseWithManifests seeds revision 1 (target, superseded) with
 // targetManifest and revision 2 (current, deployed) with currentManifest.
 func seedReleaseWithManifests(store *helmstorage.Storage, namespace, name, targetManifest, currentManifest string) error {
@@ -1204,4 +1224,13 @@ func TestHelmRollbackExecute_DeleteStale_ScopeError(t *testing.T) {
 	assert.Equal(t, tools.OutcomeError, result.Outcome)
 	assert.Contains(t, result.Error, "cross-namespace rollback is not permitted")
 	assert.Empty(t, *deleted)
+}
+
+func TestHelmRollbackExecute_DeleteStale_ApiVersionChangeNotStale(t *testing.T) {
+	// When a chart upgrades a resource's apiVersion across releases (e.g.
+	// apps/v1beta1 → apps/v1), the resource must not be classified as stale.
+	// Kubernetes identity is Group+Kind+namespace+name; version is not part of it.
+	store := newMemStore()
+	require.NoError(t, seedReleaseWithManifests(store, "default", "app", keepDeploymentV1beta1Manifest, keepDeploymentV1Manifest))
+	runDeleteStaleAndAssertEmpty(t, store)
 }

@@ -169,8 +169,8 @@ func classifyRollbackError(err error) (tools.Envelope, error) {
 }
 
 // pruneStaleResources deletes resources present in currentManifest but absent
-// from targetManifest (matched by GVK + namespace + name). It is a no-op when
-// no stale resources exist. Deletion goes through the dynamic client and
+// from targetManifest (matched by Group+Kind + namespace + name). It is a no-op
+// when no stale resources exist. Deletion goes through the dynamic client and
 // respects the Kubernetes circuit breaker. NotFound errors are ignored (the
 // resource is already gone).
 func (t RollbackTool) pruneStaleResources(ctx context.Context, deps tools.Deps, namespace, currentManifest, targetManifest string) (tools.Envelope, error) {
@@ -428,20 +428,23 @@ func applyOneResource(ctx context.Context, mapper apimeta.RESTMapper, deps tools
 }
 
 // resourceKey returns a stable identity for a manifest resource based on its
-// GroupVersionKind, namespace, and name. An empty metadata.namespace is
-// normalized to defaultNamespace (the rollback namespace), matching how
-// apply/delete default the namespace for namespaced resources. This keeps the
-// key stable across revisions when a chart switches between omitting and
-// explicitly setting the namespace, so such a resource is not misclassified as
-// stale. Cluster-scoped resources always carry an empty namespace and are
-// normalized identically on both sides, so their matching is unaffected.
+// Group+Kind, namespace, and name. Version is intentionally excluded: Kubernetes
+// resource identity is Group+Kind+namespace+name, and a chart may change the
+// apiVersion (e.g. apps/v1beta1 → apps/v1) across releases without the resource
+// itself changing. Including version would misclassify that resource as stale and
+// delete it. An empty metadata.namespace is normalized to defaultNamespace (the
+// rollback namespace), matching how apply/delete default the namespace for
+// namespaced resources. This keeps the key stable across revisions when a chart
+// switches between omitting and explicitly setting the namespace. Cluster-scoped
+// resources always carry an empty namespace and are normalized identically on
+// both sides, so their matching is unaffected.
 func resourceKey(obj unstructured.Unstructured, defaultNamespace string) string {
-	gvk := obj.GroupVersionKind()
+	gk := obj.GroupVersionKind().GroupKind()
 	ns := obj.GetNamespace()
 	if ns == "" {
 		ns = defaultNamespace
 	}
-	return strings.Join([]string{gvk.String(), ns, obj.GetName()}, "|")
+	return strings.Join([]string{gk.String(), ns, obj.GetName()}, "|")
 }
 
 // decodeManifestResources decodes a YAML multi-document manifest into a slice of
