@@ -287,7 +287,7 @@ func TestTargetPreflight_DiscoveryError(t *testing.T) {
 func TestTargetPreflight_Execute_MetricsContextCancelled(t *testing.T) {
 	kube := k8sfake.NewSimpleClientset()
 	metrics := metricsfake.NewSimpleClientset()
-	metrics.Fake.PrependReactor("list", "nodes", func(action k8stesting.Action) (handled bool, ret runtime.Object, err error) {
+	metrics.PrependReactor("list", "nodes", func(_ k8stesting.Action) (handled bool, ret runtime.Object, err error) {
 		return true, nil, context.Canceled
 	})
 
