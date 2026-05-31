@@ -100,10 +100,11 @@ rbac:
     # -- Create namespace-scoped recovery Roles granting rollout-restart
     # (patch on Deployments/DaemonSets/StatefulSets). Off by default.
     enabled: false
-    # -- Explicit allow-list of namespaces to grant recovery in. Namespaces
-    # present in excludeNamespaces are skipped.
+    # -- Explicit allow-list of namespaces to grant recovery in. Must be
+    # non-empty when recovery is enabled. Listing a kube-* namespace, the
+    # release namespace, or any namespace in excludeNamespaces is rejected.
     namespaces: []
-  # -- Namespaces excluded from recovery grants (system namespaces by default).
+  # -- Namespaces rejected from recovery grants (system namespaces by default).
   excludeNamespaces:
     - kube-system
     - kube-public

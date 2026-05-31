@@ -136,6 +136,9 @@ Validate configuration combinations.
 {{- fail "rbac.recovery.enabled=true requires a non-empty rbac.recovery.namespaces allow-list" -}}
 {{- end -}}
 {{- range $ns := .Values.rbac.recovery.namespaces -}}
+{{- if not $ns -}}
+{{- fail "rbac.recovery.namespaces must not contain empty namespace names" -}}
+{{- end -}}
 {{- if hasPrefix "kube-" $ns -}}
 {{- fail (printf "rbac.recovery.namespaces must not include system namespace %q (kube-* namespaces are always protected)" $ns) -}}
 {{- end -}}
