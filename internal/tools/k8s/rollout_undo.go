@@ -121,10 +121,7 @@ func (RolloutUndoTool) Execute(ctx context.Context, args any, deps tools.Deps) (
 		}
 		var execErr error
 		env, execErr = tools.TryMapKubeError(undoErr)
-		if execErr != nil {
-			return tools.Envelope{}, execErr
-		}
-		return env, nil
+		return env, execErr
 	}
 
 	env = tools.Envelope{
