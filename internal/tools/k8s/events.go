@@ -37,6 +37,7 @@ type eventEntry struct {
 	Count     int32      `json:"count"`
 	FirstTime *time.Time `json:"first_time,omitempty"`
 	LastTime  *time.Time `json:"last_time,omitempty"`
+	CreatedAt *time.Time `json:"created_at,omitempty"`
 }
 
 // GetPodEventsArgs holds the arguments for the k8s_get_pod_events tool.
@@ -170,6 +171,13 @@ func coreEventsToEntries(items []corev1.Event, limit int) []eventEntry {
 		if !e.LastTimestamp.IsZero() {
 			t := e.LastTimestamp.Time
 			entry.LastTime = &t
+		}
+		// When neither FirstTimestamp nor LastTimestamp is set, events are
+		// sorted by CreationTimestamp (see nodeEventEffectiveTime). Surface it
+		// so the sort key is visible in the output instead of being absent.
+		if entry.FirstTime == nil && entry.LastTime == nil && !e.CreationTimestamp.IsZero() {
+			t := e.CreationTimestamp.Time
+			entry.CreatedAt = &t
 		}
 		out = append(out, entry)
 	}
