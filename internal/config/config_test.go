@@ -621,4 +621,3 @@ func TestLoad_NoClampWhenNumCtxZero(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 8192, cfg.Budget.MaxContextTokens)
 }
-

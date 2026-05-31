@@ -218,6 +218,8 @@ func (c *Config) ApplyBudgetDefaults() {
 }
 
 // Validate checks that all resolved config values satisfy their constraints.
+// It also normalizes and clamps the budget's MaxContextTokens to NumCtx (emitting
+// a warning to stderr) if MaxContextTokens exceeds NumCtx when NumCtx > 0.
 // It is exported so callers that mutate the config after Load (e.g. applying
 // instruction-file front-matter overrides) can re-check it consistently.
 func (c *Config) Validate() error {
