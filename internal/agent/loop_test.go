@@ -20,6 +20,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -449,7 +450,7 @@ func TestLoop_PanicToolLongMessage_ContinuesLoop(t *testing.T) {
 			summary, _ := rec.Attrs["summary"].(string)
 			assert.Contains(t, summary, "(type: string)", "summary must include the panic value type")
 			assert.NotContains(t, summary, strings.Repeat("x", 150), "summary must not contain the raw panic payload")
-			assert.LessOrEqual(t, len(summary), agent.MaxPanicSummaryLen,
+			assert.LessOrEqual(t, utf8.RuneCountInString(summary), agent.MaxPanicSummaryLen,
 				"panic summary must not exceed the declared cap")
 		}
 	}

@@ -786,7 +786,9 @@ func handlePanic(ctx context.Context, name string, deps tools.Deps, r any) (tool
 		lg = slog.Default()
 	}
 	lg.ErrorContext(ctx, "tool panicked", "tool_name", name, "panic", panicVal, "stack", string(debug.Stack()))
-	msg := runeHead(fmt.Sprintf("tool %q panicked (type: %T)", name, r), maxPanicSummaryLen)
+	// runeHead appends an ellipsis when it truncates, so reserve one rune for
+	// it to keep the result within maxPanicSummaryLen runes (inclusive cap).
+	msg := runeHead(fmt.Sprintf("tool %q panicked (type: %T)", name, r), maxPanicSummaryLen-1)
 	return tools.Envelope{
 		Outcome:   tools.OutcomeError,
 		Summary:   msg,
