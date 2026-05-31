@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # ─── Builder ──────────────────────────────────────────────────────────────────
-FROM --platform=$BUILDPLATFORM golang:1.26 AS builder
+FROM --platform=$BUILDPLATFORM golang:1.26.3 AS builder
 
 # TARGETOS/TARGETARCH are provided by buildx for cross-compilation.
 ARG TARGETOS
@@ -33,7 +33,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
       ./cmd/opsllama
 
 # ─── Runtime ──────────────────────────────────────────────────────────────────
-FROM gcr.io/distroless/static-debian12:nonroot
+FROM gcr.io/distroless/static-debian12:nonroot@sha256:d093aa3e30dbadd3efe1310db061a14da60299baff8450a17fe0ccc514a16639
 
 # OCI image metadata. Concrete values (source, revision, version, created) are
 # overridden at build time by docker/metadata-action labels.
