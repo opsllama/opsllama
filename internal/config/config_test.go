@@ -609,12 +609,13 @@ func TestLoad_ClampMaxContextTokens(t *testing.T) {
 	var buf bytes.Buffer
 	oldWriter := config.WarningWriter()
 	config.SetWarningWriter(&buf)
-	defer func() { config.SetWarningWriter(oldWriter) }()
 
 	v := newViper()
 	v.Set("num-ctx", 4096)
 	v.Set("max-context-tokens", 8192)
 	cfg, err := config.Load(v)
+	config.SetWarningWriter(oldWriter)
+
 	require.NoError(t, err)
 	assert.Equal(t, 4096, cfg.Budget.MaxContextTokens)
 	assert.Contains(t, buf.String(), "WARNING: --max-context-tokens (8192) exceeds --num-ctx (4096)")
@@ -624,12 +625,13 @@ func TestLoad_NoClampWhenNumCtxZero(t *testing.T) {
 	var buf bytes.Buffer
 	oldWriter := config.WarningWriter()
 	config.SetWarningWriter(&buf)
-	defer func() { config.SetWarningWriter(oldWriter) }()
 
 	v := newViper()
 	v.Set("num-ctx", 0)
 	v.Set("max-context-tokens", 8192)
 	cfg, err := config.Load(v)
+	config.SetWarningWriter(oldWriter)
+
 	require.NoError(t, err)
 	assert.Equal(t, 8192, cfg.Budget.MaxContextTokens)
 	assert.Empty(t, buf.String())
@@ -639,12 +641,13 @@ func TestLoad_NoClampWhenNumCtxInvalid(t *testing.T) {
 	var buf bytes.Buffer
 	oldWriter := config.WarningWriter()
 	config.SetWarningWriter(&buf)
-	defer func() { config.SetWarningWriter(oldWriter) }()
 
 	v := newViper()
 	v.Set("num-ctx", 512)
 	v.Set("max-context-tokens", 8192)
 	_, err := config.Load(v)
+	config.SetWarningWriter(oldWriter)
+
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "num-ctx")
 	assert.Empty(t, buf.String())
@@ -654,10 +657,11 @@ func TestLoad_ClampMaxContextTokensDefaults(t *testing.T) {
 	var buf bytes.Buffer
 	oldWriter := config.WarningWriter()
 	config.SetWarningWriter(&buf)
-	defer func() { config.SetWarningWriter(oldWriter) }()
 
 	v := newViper()
 	cfg, err := config.Load(v)
+	config.SetWarningWriter(oldWriter)
+
 	require.NoError(t, err)
 	assert.Equal(t, config.DefaultNumCtx, cfg.Budget.MaxContextTokens)
 

@@ -50,6 +50,15 @@ func SetWarningWriter(w io.Writer) {
 	warningWriter = w
 }
 
+// LogWarning formats and writes a warning message to warningWriter in a concurrency-safe manner.
+func LogWarning(format string, args ...any) {
+	warningMu.Lock()
+	defer warningMu.Unlock()
+	if warningWriter != nil {
+		_, _ = fmt.Fprintf(warningWriter, format, args...)
+	}
+}
+
 // DefaultModel is the default Ollama model used when no model flag is provided.
 const DefaultModel = "qwen3.6:35b"
 
@@ -247,10 +256,7 @@ func (c *Config) ApplyBudgetDefaults() {
 // instruction-file front-matter overrides) can re-check it consistently.
 func (c *Config) Validate() error {
 	if c.NumCtx >= 1024 && c.Budget.MaxContextTokens > c.NumCtx {
-		w := WarningWriter()
-		if w != nil {
-			_, _ = fmt.Fprintf(w, "WARNING: --max-context-tokens (%d) exceeds --num-ctx (%d). Clamping --max-context-tokens down to %d to avoid silent context truncation.\n", c.Budget.MaxContextTokens, c.NumCtx, c.NumCtx)
-		}
+		LogWarning("WARNING: --max-context-tokens (%d) exceeds --num-ctx (%d). Clamping --max-context-tokens down to %d to avoid silent context truncation.\n", c.Budget.MaxContextTokens, c.NumCtx, c.NumCtx)
 		c.Budget.MaxContextTokens = c.NumCtx
 	}
 
