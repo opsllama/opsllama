@@ -71,10 +71,53 @@ opsllama --version
 go install github.com/devops-thiago/opsllama/cmd/opsllama@latest
 # or build from source:
 git clone https://github.com/devops-thiago/opsllama && cd opsllama && go build -o opsllama ./cmd/opsllama
+
+---
+
+## Container image
+
+Multi-arch (`linux/amd64`, `linux/arm64`) images are published to both GitHub
+Container Registry and Docker Hub on every release tag. The `:edge` tag (ghcr.io
+only) tracks the latest `main` commit.
+
+```bash
+# GitHub Container Registry
+docker pull ghcr.io/devops-thiago/opsllama:latest
+
+# Docker Hub
+docker pull docker.io/devopsthiago/opsllama:latest
+```
+
+The image is a distroless build that runs as a non-root user (uid `65532`).
+
+### Verifying supply-chain provenance
+
+Every published image is keyless-signed with [cosign](https://github.com/sigstore/cosign)
+(GitHub OIDC, no stored keys), ships an SPDX SBOM attestation, and carries
+[SLSA Build L3](https://slsa.dev/) provenance.
+
+```sh
+# Verify the cosign signature
+cosign verify ghcr.io/devops-thiago/opsllama:vX.Y.Z \
+  --certificate-identity-regexp 'https://github.com/devops-thiago/opsllama/.*' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+
+# Verify the SBOM attestation
+cosign verify-attestation ghcr.io/devops-thiago/opsllama:vX.Y.Z \
+  --type spdxjson \
+  --certificate-identity-regexp 'https://github.com/devops-thiago/opsllama/.*' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+
+# Verify the SLSA provenance
+cosign verify-attestation ghcr.io/devops-thiago/opsllama:vX.Y.Z \
+  --type slsaprovenance \
+  --certificate-identity-regexp 'https://github.com/slsa-framework/slsa-github-generator/.*' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
 ---
 
+<<<<<<< HEAD
 ## In-cluster deployment (Helm)
 
 To run opsllama inside a cluster so it can self-assess with minimal operator
@@ -93,6 +136,8 @@ examples.
 
 ---
 
+=======
+>>>>>>> d9b65fb7 (ci(release): multi-arch image with SBOM, cosign signing, SLSA provenance)
 ## Air-gapped deployment
 
 opsllama talks to a **local Ollama server** by default (`http://localhost:11434`). The Ollama client needs no internet at runtime, but models must be present on disk before you run. Use a build machine with outbound access to run `ollama pull` (contacts `registry.ollama.ai`). On the air-gapped target, install the Ollama binary separately (internal package repo, copied installer, or USB) and import the transferred models.

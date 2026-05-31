@@ -1,0 +1,48 @@
+# syntax=docker/dockerfile:1
+
+# ─── Builder ──────────────────────────────────────────────────────────────────
+FROM --platform=$BUILDPLATFORM golang:1.26 AS builder
+
+# TARGETOS/TARGETARCH are provided by buildx for cross-compilation.
+ARG TARGETOS
+ARG TARGETARCH
+
+# Version injected into github.com/devops-thiago/opsllama/internal/build.Version.
+ARG VERSION=dev
+
+WORKDIR /src
+
+# Cache module downloads independently of source changes.
+COPY go.mod go.sum ./
+RUN --mount=type=cache,target=/go/pkg/mod \
+    go mod download
+
+COPY . .
+
+# Build a fully static binary (CGO disabled) so it runs on distroless static.
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
+    go build \
+      -trimpath \
+      -ldflags "-s -w -X github.com/devops-thiago/opsllama/internal/build.Version=${VERSION}" \
+      -o /out/opsllama \
+      ./cmd/opsllama
+
+# ─── Runtime ──────────────────────────────────────────────────────────────────
+FROM gcr.io/distroless/static-debian12:nonroot
+
+# OCI image metadata. Concrete values (source, revision, version, created) are
+# overridden at build time by docker/metadata-action labels.
+LABEL org.opencontainers.image.title="opsllama" \
+      org.opencontainers.image.description="Kubernetes diagnostic and recovery agent powered by local LLMs" \
+      org.opencontainers.image.source="https://github.com/devops-thiago/opsllama" \
+      org.opencontainers.image.licenses="Apache-2.0" \
+      org.opencontainers.image.vendor="Thiago Gonzaga"
+
+COPY --from=builder /out/opsllama /usr/local/bin/opsllama
+
+# distroless:nonroot already runs as uid 65532; make it explicit.
+USER 65532:65532
+
+ENTRYPOINT ["/usr/local/bin/opsllama"]
