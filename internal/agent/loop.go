@@ -823,56 +823,92 @@ func rawArgsFor(tc ollamaapi.ToolCall) json.RawMessage {
 const maxLogBodyBytes = 4096
 const maxLogSummaryBytes = 512
 
-// scrubMarginBytes is extra headroom scrubbed past maxLogBodyBytes so a secret
-// straddling the cap boundary is still seen in full by ScrubRedact (and thus
-// redacted) before the final size cap is enforced. It comfortably exceeds the
-// fixed-length secret patterns (e.g. 20-byte AKIA keys); the open-ended patterns
-// (password/token assignments, Bearer headers) match on their prefix and so stay
-// redacted even when their value extends past the window.
+// scrubMarginBytes is the minimum headroom scrubbed past maxLogBodyBytes. The
+// scrub window is at least maxLogBodyBytes+scrubMarginBytes and is then extended
+// to the next whitespace boundary (see scrubWindow) so no secret token is ever
+// bisected before redaction.
 const scrubMarginBytes = 512
 
-// truncateToUTF8 returns at most limit bytes of s, cut back to a UTF-8 boundary.
-func truncateToUTF8(s string, limit int) string {
+// isLogWhitespace reports whether b is an ASCII whitespace byte. It is a
+// superset of regexp's \s so that any byte the scrub patterns treat as a token
+// separator (\S boundary) also ends the scrub window.
+func isLogWhitespace(b byte) bool {
+	switch b {
+	case ' ', '\t', '\n', '\r', '\f', '\v':
+		return true
+	default:
+		return false
+	}
+}
+
+// scrubWindow returns the leading portion of s that ScrubRedact must inspect to
+// safely redact everything that can survive into the final maxLogBodyBytes of
+// output. It takes at least `limit` bytes, then extends forward to the next
+// ASCII whitespace (or end of string). Stopping on a whitespace boundary
+// guarantees no non-whitespace run — the broadest secret shape any scrub pattern
+// matches, including the non-prefix JWT matcher — is bisected by the window cut,
+// which would otherwise hide it from redaction and leak raw bytes. Because the
+// cut lands on a single-byte ASCII whitespace (or len(s)), it is also always a
+// valid UTF-8 boundary. For whitespace-free payloads this scans the whole body,
+// the only safe option for an unbroken token.
+func scrubWindow(s string, limit int) string {
 	if len(s) <= limit {
 		return s
 	}
 	cut := limit
-	for cut > 0 && s[cut]&0xC0 == 0x80 {
-		cut--
+	for cut < len(s) && !isLogWhitespace(s[cut]) {
+		cut++
 	}
 	return s[:cut]
 }
 
 func truncateLogString(s string, limit int) string {
-	if len(s) <= limit {
+	return truncateLogStringOrig(s, limit, len(s))
+}
+
+// truncateLogStringOrig truncates s to at most `limit` bytes including the
+// appended "…[N bytes truncated]" suffix. The omitted-byte count is reported
+// relative to origLen, which may exceed len(s) when s is only a scrubbed window
+// of a larger original body — without this the note would under-report how much
+// of the original payload was dropped. origLen must be >= the original body size
+// that s was derived from.
+func truncateLogStringOrig(s string, limit, origLen int) string {
+	if len(s) <= limit && origLen <= limit {
 		return s
 	}
 	// Reserve room for the suffix so prefix+suffix never exceeds limit. The
-	// suffix embeds the truncated byte count (len(s)-cut <= len(s)); sizing it
-	// with len(s) yields a stable upper bound on the suffix's byte length.
+	// reported count (origLen-cut) is <= origLen, so sizing the reservation with
+	// origLen yields a stable upper bound on the suffix's byte length.
 	suffix := func(truncated int) string {
 		return fmt.Sprintf("…[%d bytes truncated]", truncated)
 	}
-	cut := limit - len(suffix(len(s)))
+	cut := limit - len(suffix(origLen))
 	if cut < 0 {
 		cut = 0
 	}
-	for cut > 0 && s[cut]&0xC0 == 0x80 {
+	if cut > len(s) {
+		cut = len(s)
+	}
+	for cut > 0 && cut < len(s) && s[cut]&0xC0 == 0x80 {
 		cut--
 	}
-	return s[:cut] + suffix(len(s)-cut)
+	return s[:cut] + suffix(origLen-cut)
 }
 
 func truncateLogBody(s string) string {
 	return truncateLogString(s, maxLogBodyBytes)
 }
 
-// scrubLogBody truncates a tool body to a bounded scrub window before redacting,
-// so ScrubRedact only runs over the bytes that can actually be logged rather than
-// the full (potentially large) payload, then enforces the final size cap.
+// scrubLogBody redacts and truncates a tool body for debug logging. To avoid
+// running the redaction regexes over the full (potentially huge) payload, it
+// scrubs only a bounded leading window; the window is extended to a whitespace
+// boundary so redaction equivalence is preserved for every configured pattern
+// (see scrubWindow). The returned string never exceeds maxLogBodyBytes, and its
+// truncation suffix reports bytes omitted relative to the original body.
 func scrubLogBody(s string) string {
-	window := truncateToUTF8(s, maxLogBodyBytes+scrubMarginBytes)
-	return truncateLogBody(tools.ScrubRedact(window))
+	window := scrubWindow(s, maxLogBodyBytes+scrubMarginBytes)
+	scrubbed := tools.ScrubRedact(window)
+	return truncateLogStringOrig(scrubbed, maxLogBodyBytes, len(s))
 }
 
 func truncateLogSummary(s string) string {

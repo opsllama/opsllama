@@ -20,6 +20,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -126,6 +127,72 @@ func TestScrubLogBody_SecretNeverLeaksAcrossBoundary(t *testing.T) {
 		assert.NotContainsf(t, result, rawPrefix, "raw secret prefix leaked at start=%d", start)
 		assert.LessOrEqualf(t, len(result), maxLogBodyBytes, "cap exceeded at start=%d", start)
 	}
+}
+
+// TestTruncateLogStringOrig_Branches exercises the origLen-aware truncation
+// helper directly, including the defensive bounds the body-path cap never hits.
+func TestTruncateLogStringOrig_Branches(t *testing.T) {
+	// Nothing dropped: returned unchanged.
+	assert.Equal(t, "hello", truncateLogStringOrig("hello", 4096, 5))
+
+	// Scrubbed window shorter than the reserved cut, but the original body was
+	// larger (tail dropped before scrubbing): keep all of s, report against orig.
+	got := truncateLogStringOrig("short", 4096, 100_000)
+	assert.True(t, strings.HasPrefix(got, "short"))
+	assert.Contains(t, got, "[99995 bytes truncated]")
+
+	// limit smaller than the suffix forces cut to clamp at 0.
+	got = truncateLogStringOrig("hello world", 5, 100)
+	assert.Equal(t, "…[100 bytes truncated]", got)
+
+	// Cut landing on a multibyte rune steps back to the UTF-8 boundary so no
+	// partial rune is emitted. The suffix for origLen=100 reserves 24 bytes, so a
+	// limit of 30 leaves cut=6 — the second byte of "é" — forcing a step back to 5.
+	s := strings.Repeat("a", 5) + "é" + strings.Repeat("b", 1000)
+	got = truncateLogStringOrig(s, 30, 100)
+	assert.True(t, utf8.ValidString(got), "result must be valid UTF-8")
+	assert.True(t, strings.HasPrefix(got, "aaaaa…["), "should cut before the é")
+}
+
+// TestScrubLogBody_JWTNeverLeaksAcrossBoundary covers the non-prefix JWT matcher:
+// a token whose first segment is long enough to span the cap+margin window must
+// still be redacted, since scrubWindow extends to the next whitespace and never
+// bisects the token. A bisected JWT would hide the later dot/segment from the
+// regex and leak raw token bytes.
+func TestScrubLogBody_JWTNeverLeaksAcrossBoundary(t *testing.T) {
+	// Long first segment so the token crosses cap+margin; valid 3-part JWT shape.
+	seg1 := strings.Repeat("A", scrubMarginBytes+2000)
+	jwt := seg1 + ".bbbbbbbbbb.cccccccccc"
+	// The first segment alone (no dots) is not matched by any pattern, so it is
+	// exactly what would leak if the token were cut before scrubbing.
+	rawSegPrefix := seg1[:64]
+
+	body := strings.Repeat("a", maxLogBodyBytes-32) + jwt
+	result := scrubLogBody(body)
+
+	assert.NotContains(t, result, rawSegPrefix, "raw JWT segment leaked")
+	assert.Contains(t, result, "[REDACTED]", "JWT should be redacted")
+	assert.LessOrEqual(t, len(result), maxLogBodyBytes)
+}
+
+// TestScrubLogBody_SuffixReportsOriginalSize verifies the truncation suffix
+// reports bytes omitted relative to the original body, not the scrub window, so
+// large bodies are not under-reported.
+func TestScrubLogBody_SuffixReportsOriginalSize(t *testing.T) {
+	// Whitespace-separated so the scrub window stops near cap+margin rather than
+	// scanning the whole body.
+	body := strings.Repeat("a ", 200_000) // ~400 KB, all whitespace-delimited
+	result := scrubLogBody(body)
+
+	require.Contains(t, result, "bytes truncated")
+	assert.LessOrEqual(t, len(result), maxLogBodyBytes)
+
+	var omitted int
+	_, err := fmt.Sscanf(result[strings.LastIndex(result, "…"):], "…[%d bytes truncated]", &omitted)
+	require.NoError(t, err)
+	// Must reflect the original ~400 KB body, far beyond the scrub window size.
+	assert.Greater(t, omitted, len(body)-maxLogBodyBytes-scrubMarginBytes-100,
+		"omitted count should be relative to the original body")
 }
 
 // ─── newAgentMetrics error paths ─────────────────────────────────────────────
