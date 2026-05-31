@@ -62,7 +62,7 @@ func (ListUnhealthyPodsTool) Validate(raw json.RawMessage) (any, *tools.Envelope
 	if env != nil {
 		return nil, env
 	}
-	if env := validateOptionalNamespaceAndLimit(a.Namespace, &a.Limit, 50, 500); env != nil {
+	if env := validateOptionalNamespaceAndLimit(a.Namespace, &a.Limit, 50, podPageSize); env != nil {
 		return nil, env
 	}
 	if env := validateOptionalClusterName(a.Cluster); env != nil {
@@ -92,7 +92,11 @@ func (t ListUnhealthyPodsTool) Execute(ctx context.Context, args any, deps tools
 
 // collectUnhealthyPods pages through pods in ns and returns up to limit unhealthy summaries.
 func collectUnhealthyPods(ctx context.Context, kube kubernetes.Interface, ns string, limit int) ([]podSummary, error) {
-	opts := metav1.ListOptions{Limit: podPageSize}
+	pageSize := int64(podPageSize)
+	if limit > 0 && int64(limit) < pageSize {
+		pageSize = int64(limit)
+	}
+	opts := metav1.ListOptions{Limit: pageSize}
 	var unhealthy []podSummary
 	for {
 		page, err := kube.CoreV1().Pods(ns).List(ctx, opts)
@@ -146,7 +150,7 @@ func (ListRestartedPodsTool) Validate(raw json.RawMessage) (any, *tools.Envelope
 	if env != nil {
 		return nil, env
 	}
-	if env := validateOptionalNamespaceAndLimit(a.Namespace, &a.Limit, 50, 500); env != nil {
+	if env := validateOptionalNamespaceAndLimit(a.Namespace, &a.Limit, 50, podPageSize); env != nil {
 		return nil, env
 	}
 	if env := validateOptionalClusterName(a.Cluster); env != nil {
@@ -168,15 +172,21 @@ func (t ListRestartedPodsTool) Execute(ctx context.Context, args any, deps tools
 	if env != nil {
 		return *env, nil
 	}
-	opts := metav1.ListOptions{Limit: podPageSize}
+	var opts metav1.ListOptions
 	cutoff := restartCutoff(deps.Clock, a.SinceMinutes)
 	var results []restartedContainer
 	for {
+		remaining := a.Limit - len(results)
+		pageSize := int64(podPageSize)
+		if int64(remaining) < pageSize {
+			pageSize = int64(remaining)
+		}
+		opts.Limit = pageSize
+
 		page, err := deps.Kube.CoreV1().Pods(a.Namespace).List(ctx, opts)
 		if err != nil {
 			return tools.TryMapKubeError(err)
 		}
-		remaining := a.Limit - len(results)
 		results = append(results, collectRestartedContainers(page.Items, a.MinRestarts, remaining, cutoff)...)
 		if page.Continue == "" || len(results) >= a.Limit {
 			break

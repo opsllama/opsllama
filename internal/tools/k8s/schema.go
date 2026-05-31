@@ -1,5 +1,7 @@
 package k8s
 
+import "strconv"
+
 // JSON Schema property and object fragments shared across k8s tools.
 // Schemas exposed to the model are unchanged — only centralised here for Sonar duplication.
 
@@ -27,13 +29,15 @@ const (
 	}`
 
 	schemaNamespaceNameRequired = `{"type":"object","additionalProperties":false,"properties":{"namespace":` + schemaPropNamespaceRequired + `,"name":` + schemaPropDNS1123Name + `,"cluster":` + schemaPropClusterOptional + `},"required":["namespace","name"]}`
+)
 
+var (
 	schemaListUnhealthyPods = `{
 		"type":"object",
 		"additionalProperties":false,
 		"properties":{
 			"namespace":{"type":"string","description":"Kubernetes namespace; empty string means all namespaces","maxLength":63,"pattern":"^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$"},
-			"limit":{"type":"integer","description":"Max number of pods to return (default 50)","minimum":1,"maximum":500},
+			"limit":{"type":"integer","description":"Max number of pods to return (default 50)","minimum":1,"maximum":` + strconv.Itoa(podPageSize) + `},
 			"cluster":` + schemaPropClusterOptional + `
 		},
 		"required":[]
@@ -46,12 +50,14 @@ const (
 			"namespace":{"type":"string","description":"Kubernetes namespace; empty = all","maxLength":63,"pattern":"^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$"},
 			"min_restarts":{"type":"integer","description":"Only include containers with at least this many restarts (default 1)","minimum":1},
 			"since_minutes":{"type":"integer","description":"Only include restarts that finished within this many minutes (0 = any time)","minimum":0},
-			"limit":{"type":"integer","description":"Max results (default 50)","minimum":1,"maximum":500},
+			"limit":{"type":"integer","description":"Max results (default 50)","minimum":1,"maximum":` + strconv.Itoa(podPageSize) + `},
 			"cluster":` + schemaPropClusterOptional + `
 		},
 		"required":[]
 	}`
+)
 
+const (
 	schemaGetPodEvents = `{
 		"type":"object",
 		"additionalProperties":false,

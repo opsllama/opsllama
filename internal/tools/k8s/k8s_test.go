@@ -119,7 +119,10 @@ func TestListUnhealthyPods_PaginatesMultiplePages(t *testing.T) {
 			}, nil
 		}
 		assert.Equal(t, "page2", la.ListOptions.Continue)
-		return true, &corev1.PodList{Items: []corev1.Pod{makeCrashLoopPod("pod3")}}, nil
+		if la.ListOptions.Continue == "page2" {
+			return true, &corev1.PodList{Items: []corev1.Pod{makeCrashLoopPod("pod3")}}, nil
+		}
+		return true, &corev1.PodList{}, nil
 	})
 	tool := k8stools.ListUnhealthyPodsTool{}
 	args, _ := tool.Validate([]byte(`{"namespace":"default","limit":50}`))
@@ -133,8 +136,10 @@ func TestListUnhealthyPods_PaginatesMultiplePages(t *testing.T) {
 func TestListUnhealthyPods_StopsAtLimit(t *testing.T) {
 	kube := fake.NewSimpleClientset()
 	calls := 0
-	kube.PrependReactor("list", "pods", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+	kube.PrependReactor("list", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		la := action.(k8stesting.ListActionImpl)
 		calls++
+		assert.Equal(t, int64(2), la.ListOptions.Limit)
 		return true, &corev1.PodList{
 			ListMeta: metav1.ListMeta{Continue: "more"},
 			Items:    []corev1.Pod{makeCrashLoopPod("pod1"), makeCrashLoopPod("pod2")},
@@ -190,7 +195,10 @@ func TestListRestartedPods_PaginatesMultiplePages(t *testing.T) {
 			}, nil
 		}
 		assert.Equal(t, "page2", la.ListOptions.Continue)
-		return true, &corev1.PodList{Items: []corev1.Pod{makeRestartedPod("pod2")}}, nil
+		if la.ListOptions.Continue == "page2" {
+			return true, &corev1.PodList{Items: []corev1.Pod{makeRestartedPod("pod2")}}, nil
+		}
+		return true, &corev1.PodList{}, nil
 	})
 	tool := k8stools.ListRestartedPodsTool{}
 	args, _ := tool.Validate([]byte(`{"namespace":"default","min_restarts":1,"limit":50}`))
@@ -204,8 +212,10 @@ func TestListRestartedPods_PaginatesMultiplePages(t *testing.T) {
 func TestListRestartedPods_StopsAtLimit(t *testing.T) {
 	kube := fake.NewSimpleClientset()
 	calls := 0
-	kube.PrependReactor("list", "pods", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+	kube.PrependReactor("list", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		la := action.(k8stesting.ListActionImpl)
 		calls++
+		assert.Equal(t, int64(2), la.ListOptions.Limit)
 		return true, &corev1.PodList{
 			ListMeta: metav1.ListMeta{Continue: "more"},
 			Items:    []corev1.Pod{makeRestartedPod("pod1"), makeRestartedPod("pod2")},
