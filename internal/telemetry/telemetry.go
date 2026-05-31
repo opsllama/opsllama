@@ -103,8 +103,6 @@ func Setup(ctx context.Context, cfg Config) Providers {
 		localHandler := logger.Handler()
 		if sh, ok := localHandler.(scrubbingHandler); ok {
 			localHandler = sh.next
-		} else if shPtr, ok := localHandler.(*scrubbingHandler); ok {
-			localHandler = shPtr.next
 		}
 		bridged := fanoutHandler{
 			primary:    []slog.Handler{localHandler},
@@ -533,13 +531,13 @@ func scrubVal(val slog.Value) slog.Value {
 	val = val.Resolve()
 	switch val.Kind() {
 	case slog.KindString:
-		return slog.StringValue(scrubRedact(val.String()))
+		return slog.StringValue(sanitize.ScrubRedact(val.String()))
 	case slog.KindAny:
 		if err, ok := val.Any().(error); ok {
-			return slog.StringValue(scrubRedact(err.Error()))
+			return slog.StringValue(sanitize.ScrubRedact(err.Error()))
 		}
 		if s, ok := val.Any().(string); ok {
-			return slog.StringValue(scrubRedact(s))
+			return slog.StringValue(sanitize.ScrubRedact(s))
 		}
 		return val
 	default:
