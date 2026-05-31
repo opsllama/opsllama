@@ -31,4 +31,9 @@ func TestCaptureAudit_Emit(t *testing.T) {
 	ca.Emit(&audit.Event{Action: "test_action"})
 	require.Len(t, ca.Events, 1)
 	assert.Equal(t, "test_action", ca.Events[0].Action)
+
+	// Nil event must panic by contract
+	assert.PanicsWithValue(t, "audit: Emit received nil event", func() {
+		ca.Emit(nil)
+	})
 }
