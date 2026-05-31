@@ -16,15 +16,48 @@ package config
 
 import (
 	"fmt"
+	"io"
 	"math"
 	"net/url"
+	"os"
 	"strings"
+	"sync"
 
 	"github.com/spf13/viper"
 
 	"github.com/devops-thiago/opsllama/internal/guard"
 	"github.com/devops-thiago/opsllama/internal/telemetry"
 )
+
+var (
+	warningWriter io.Writer = os.Stderr
+	warningMu     sync.RWMutex
+)
+
+// WarningWriter returns the destination for non-fatal configuration warnings.
+// It defaults to os.Stderr and is safe for concurrent access.
+func WarningWriter() io.Writer {
+	warningMu.RLock()
+	defer warningMu.RUnlock()
+	return warningWriter
+}
+
+// SetWarningWriter overrides the destination for non-fatal configuration warnings.
+// Set to nil or io.Discard to disable warning outputs. It is safe for concurrent access.
+func SetWarningWriter(w io.Writer) {
+	warningMu.Lock()
+	defer warningMu.Unlock()
+	warningWriter = w
+}
+
+// LogWarning formats and writes a warning message to warningWriter in a concurrency-safe manner.
+func LogWarning(format string, args ...any) {
+	warningMu.Lock()
+	defer warningMu.Unlock()
+	if warningWriter != nil && warningWriter != io.Discard {
+		_, _ = fmt.Fprintf(warningWriter, format, args...)
+	}
+}
 
 // DefaultModel is the default Ollama model used when no model flag is provided.
 const DefaultModel = "qwen3.6:35b"
@@ -217,9 +250,16 @@ func (c *Config) ApplyBudgetDefaults() {
 }
 
 // Validate checks that all resolved config values satisfy their constraints.
+// It also normalizes and clamps the budget's MaxContextTokens to NumCtx (emitting
+// a warning to WarningWriter) if MaxContextTokens exceeds NumCtx when NumCtx >= 1024.
 // It is exported so callers that mutate the config after Load (e.g. applying
 // instruction-file front-matter overrides) can re-check it consistently.
 func (c *Config) Validate() error {
+	if c.NumCtx >= 1024 && c.Budget.MaxContextTokens > c.NumCtx {
+		LogWarning("WARNING: --max-context-tokens (%d) exceeds --num-ctx (%d). Clamping --max-context-tokens down to %d to avoid silent context truncation.\n", c.Budget.MaxContextTokens, c.NumCtx, c.NumCtx)
+		c.Budget.MaxContextTokens = c.NumCtx
+	}
+
 	var errs []string
 	c.validateBudget(&errs)
 	c.validateLogging(&errs)
