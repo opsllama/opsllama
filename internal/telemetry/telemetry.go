@@ -101,7 +101,7 @@ func Setup(ctx context.Context, cfg Config) Providers {
 	lp, logShutdown := buildLogProvider(ctx, cfg, res, logger)
 	if lp != nil {
 		bridged := fanoutHandler{
-			primary:   []slog.Handler{logger.Handler()},
+			primary:    []slog.Handler{logger.Handler()},
 			bestEffort: []slog.Handler{otelslog.NewHandler(cfg.ServiceName, otelslog.WithLoggerProvider(lp))},
 		}
 		logger = slog.New(scrubbingHandler{next: bridged})
