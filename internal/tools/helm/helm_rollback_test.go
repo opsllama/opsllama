@@ -1100,3 +1100,36 @@ func TestHelmRollbackExecute_DeleteStale_NilDynamic(t *testing.T) {
 	assert.Equal(t, tools.OutcomeError, result.Outcome)
 	assert.Contains(t, result.Summary, "dynamic client unavailable")
 }
+
+// keepConfigMapExplicitNSManifest is the "keep" ConfigMap with an explicit
+// metadata.namespace equal to the rollback namespace. Paired with
+// keepConfigMapManifest (which omits the namespace) it exercises the
+// namespace-normalization keying: the resource must NOT be treated as stale.
+const keepConfigMapExplicitNSManifest = `
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: keep
+  namespace: default
+data:
+  k: v
+`
+
+func TestHelmRollbackExecute_DeleteStale_NamespaceOmittedVsExplicit_NotStale(t *testing.T) {
+	// Target revision omits metadata.namespace; current revision sets it
+	// explicitly to the rollback namespace. The resource exists in both and
+	// must not be deleted.
+	store := newMemStore()
+	require.NoError(t, seedReleaseWithManifests(store, "default", "app", keepConfigMapManifest, keepConfigMapExplicitNSManifest))
+	useStoreAndMapper(t, store, mapperFnWith(configMapMapping()))
+
+	dc, deleted := newDeleteRecordingDynamic(nil)
+	deps := makeHelmDeps(nil)
+	deps.Dynamic = dc
+	args, _ := helmtools.RollbackTool{DeleteStale: true}.Validate(json.RawMessage(`{"namespace":"default","release":"app"}`))
+
+	result, err := helmtools.RollbackTool{DeleteStale: true}.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	assert.Empty(t, *deleted, "resource present in both revisions must not be deleted despite namespace omitted vs explicit")
+}

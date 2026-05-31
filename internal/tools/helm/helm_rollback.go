@@ -185,12 +185,12 @@ func (t RollbackTool) pruneStaleResources(ctx context.Context, deps tools.Deps, 
 
 	targetKeys := make(map[string]struct{}, len(targetRes))
 	for _, obj := range targetRes {
-		targetKeys[resourceKey(obj)] = struct{}{}
+		targetKeys[resourceKey(obj, namespace)] = struct{}{}
 	}
 
 	var stale []unstructured.Unstructured
 	for _, obj := range currentRes {
-		if _, ok := targetKeys[resourceKey(obj)]; !ok {
+		if _, ok := targetKeys[resourceKey(obj, namespace)]; !ok {
 			stale = append(stale, obj)
 		}
 	}
@@ -431,9 +431,21 @@ func applyOneResource(ctx context.Context, mapper apimeta.RESTMapper, deps tools
 // GroupVersionKind, namespace, and name. Both rollback manifests are rendered
 // by Helm with the same conventions, so the raw metadata.namespace is a
 // reliable discriminator for matching resources across revisions.
-func resourceKey(obj unstructured.Unstructured) string {
+// resourceKey returns a stable identity for a manifest resource based on its
+// GroupVersionKind, namespace, and name. An empty metadata.namespace is
+// normalized to defaultNamespace (the rollback namespace), matching how
+// apply/delete default the namespace for namespaced resources. This keeps the
+// key stable across revisions when a chart switches between omitting and
+// explicitly setting the namespace, so such a resource is not misclassified as
+// stale. Cluster-scoped resources always carry an empty namespace and are
+// normalized identically on both sides, so their matching is unaffected.
+func resourceKey(obj unstructured.Unstructured, defaultNamespace string) string {
 	gvk := obj.GroupVersionKind()
-	return strings.Join([]string{gvk.String(), obj.GetNamespace(), obj.GetName()}, "|")
+	ns := obj.GetNamespace()
+	if ns == "" {
+		ns = defaultNamespace
+	}
+	return strings.Join([]string{gvk.String(), ns, obj.GetName()}, "|")
 }
 
 // decodeManifestResources decodes a YAML multi-document manifest into a slice of
