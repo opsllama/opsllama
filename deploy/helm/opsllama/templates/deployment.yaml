@@ -1,3 +1,4 @@
+{{- include "opsllama.validate" . -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -58,14 +59,17 @@ spec:
             {{- with .Values.controller.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
+          {{- $secretEnv := eq .Values.serviceAccount.identity "secret" }}
+          {{- if or $secretEnv .Values.controller.extraEnvFrom }}
           envFrom:
-            {{- if eq .Values.serviceAccount.identity "secret" }}
+            {{- if $secretEnv }}
             - secretRef:
                 name: {{ .Values.serviceAccount.awsCredentialsSecret }}
             {{- end }}
             {{- with .Values.controller.extraEnvFrom }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
+          {{- end }}
           resources:
             {{- toYaml .Values.controller.resources | nindent 12 }}
           volumeMounts:

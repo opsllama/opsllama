@@ -131,4 +131,20 @@ Validate configuration combinations.
 {{- if not (has .Values.ollama.mode (list "external" "bundled")) -}}
 {{- fail (printf "ollama.mode must be external or bundled, got %q" .Values.ollama.mode) -}}
 {{- end -}}
+{{- if and .Values.rbac.create .Values.rbac.recovery.enabled -}}
+{{- if not .Values.rbac.recovery.namespaces -}}
+{{- fail "rbac.recovery.enabled=true requires a non-empty rbac.recovery.namespaces allow-list" -}}
+{{- end -}}
+{{- range $ns := .Values.rbac.recovery.namespaces -}}
+{{- if hasPrefix "kube-" $ns -}}
+{{- fail (printf "rbac.recovery.namespaces must not include system namespace %q (kube-* namespaces are always protected)" $ns) -}}
+{{- end -}}
+{{- if eq $ns $.Release.Namespace -}}
+{{- fail (printf "rbac.recovery.namespaces must not include the chart's own release namespace %q" $ns) -}}
+{{- end -}}
+{{- if has $ns $.Values.rbac.excludeNamespaces -}}
+{{- fail (printf "rbac.recovery.namespaces includes %q which is in rbac.excludeNamespaces" $ns) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- end }}
