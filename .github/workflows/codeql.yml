@@ -17,7 +17,10 @@ on:
 
 permissions:
   contents: read
-  security-events: write
+  # security-events: write is only needed to upload SARIF results. The analyze
+  # step below uses `upload: never`, so it is dropped here for least-privilege.
+  # Re-add it when SARIF uploads are re-enabled (see the NOTE above).
+  # security-events: write
 
 jobs:
   analyze:
