@@ -561,7 +561,7 @@ func TestLoop_LogToolBodies_EmitsDebugEntries(t *testing.T) {
 
 func TestLoop_ToolExecutedSummaryTruncation(t *testing.T) {
 	reg := tools.NewRegistry()
-	
+
 	longSummaryTool := stubTool{
 		name: "long_summary_tool",
 		execute: func(_ context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
@@ -611,4 +611,3 @@ func TestLoop_ToolExecutedSummaryTruncation(t *testing.T) {
 	}
 	assert.True(t, found, "expected 'tool executed' log entry for long_summary_tool")
 }
-

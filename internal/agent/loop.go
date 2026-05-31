@@ -823,26 +823,23 @@ func rawArgsFor(tc ollamaapi.ToolCall) json.RawMessage {
 const maxLogBodyBytes = 4096
 const maxLogSummaryBytes = 512
 
-func truncateLogBody(s string) string {
-	if len(s) <= maxLogBodyBytes {
+func truncateLogString(s string, limit int) string {
+	if len(s) <= limit {
 		return s
 	}
-	cut := maxLogBodyBytes
+	cut := limit
 	for cut > 0 && s[cut]&0xC0 == 0x80 {
 		cut--
 	}
 	return s[:cut] + fmt.Sprintf("…[%d bytes truncated]", len(s)-cut)
 }
 
+func truncateLogBody(s string) string {
+	return truncateLogString(s, maxLogBodyBytes)
+}
+
 func truncateLogSummary(s string) string {
-	if len(s) <= maxLogSummaryBytes {
-		return s
-	}
-	cut := maxLogSummaryBytes
-	for cut > 0 && s[cut]&0xC0 == 0x80 {
-		cut--
-	}
-	return s[:cut] + fmt.Sprintf("…[%d bytes truncated]", len(s)-cut)
+	return truncateLogString(s, maxLogSummaryBytes)
 }
 
 func findSummarizationSplitIdx(msgs []ollamaapi.Message) (int, bool) {
