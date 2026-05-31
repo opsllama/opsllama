@@ -1133,3 +1133,77 @@ func TestHelmRollbackExecute_DeleteStale_NamespaceOmittedVsExplicit_NotStale(t *
 	assert.Equal(t, tools.OutcomeOK, result.Outcome)
 	assert.Empty(t, *deleted, "resource present in both revisions must not be deleted despite namespace omitted vs explicit")
 }
+
+// malformedManifest fails YAML decoding, used to exercise prune decode errors.
+const malformedManifest = "foo: bar: baz"
+
+func TestHelmRollbackExecute_DeleteStale_CurrentDecodeError(t *testing.T) {
+	// Target manifest is empty (apply is skipped), current manifest is malformed
+	// so the prune step's decode of the current revision fails.
+	store := newMemStore()
+	require.NoError(t, seedReleaseWithManifests(store, "default", "app", "", malformedManifest))
+	useStoreAndMapper(t, store, mapperFnWith(configMapMapping()))
+
+	deps := makeHelmDeps(nil)
+	deps.Dynamic = newAcceptAllDynamic()
+	args, _ := helmtools.RollbackTool{DeleteStale: true}.Validate(json.RawMessage(`{"namespace":"default","release":"app"}`))
+
+	result, err := helmtools.RollbackTool{DeleteStale: true}.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, result.Outcome)
+	assert.Contains(t, result.Error, "decode manifest")
+}
+
+func TestHelmRollbackExecute_DeleteStale_SkipsNoNameResource(t *testing.T) {
+	// A stale current resource without metadata.name has nothing addressable to
+	// delete and must be skipped, leaving the rollback successful.
+	store := newMemStore()
+	require.NoError(t, seedReleaseWithManifests(store, "default", "app", "", noNameManifest))
+	useStoreAndMapper(t, store, mapperFnWith(configMapMapping()))
+
+	dc, deleted := newDeleteRecordingDynamic(nil)
+	deps := makeHelmDeps(nil)
+	deps.Dynamic = dc
+	args, _ := helmtools.RollbackTool{DeleteStale: true}.Validate(json.RawMessage(`{"namespace":"default","release":"app"}`))
+
+	result, err := helmtools.RollbackTool{DeleteStale: true}.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	assert.Empty(t, *deleted)
+}
+
+func TestHelmRollbackExecute_DeleteStale_MappingError(t *testing.T) {
+	// The stale resource's GVK cannot be resolved by the mapper, surfacing the
+	// "resolve GVR" error from the delete path.
+	store := newMemStore()
+	require.NoError(t, seedReleaseWithManifests(store, "default", "app", "", configMapManifest))
+	useStoreAndMapper(t, store, noopMapperFn) // nil mapping → RESTMapping returns not found
+
+	deps := makeHelmDeps(nil)
+	deps.Dynamic = newAcceptAllDynamic()
+	args, _ := helmtools.RollbackTool{DeleteStale: true}.Validate(json.RawMessage(`{"namespace":"default","release":"app"}`))
+
+	result, err := helmtools.RollbackTool{DeleteStale: true}.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, result.Outcome)
+	assert.Contains(t, result.Error, "resolve GVR")
+}
+
+func TestHelmRollbackExecute_DeleteStale_ScopeError(t *testing.T) {
+	// A namespaced stale resource targeting a different namespace must be
+	// rejected by the scope guard before any delete is issued.
+	store := newMemStore()
+	require.NoError(t, seedReleaseWithManifests(store, "default", "app", "", crossNamespaceManifest))
+	useStoreAndMapper(t, store, mapperFnWith(configMapMapping()))
+
+	dc, deleted := newDeleteRecordingDynamic(nil)
+	deps := makeHelmDeps(nil)
+	deps.Dynamic = dc
+	args, _ := helmtools.RollbackTool{DeleteStale: true}.Validate(json.RawMessage(`{"namespace":"default","release":"app"}`))
+
+	result, err := helmtools.RollbackTool{DeleteStale: true}.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, result.Outcome)
+	assert.Contains(t, result.Error, "cross-namespace rollback is not permitted")
+	assert.Empty(t, *deleted)
+}
