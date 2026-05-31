@@ -119,10 +119,13 @@ type CaptureAudit struct {
 	Events []audit.Event
 }
 
-// Emit stores the audit event for later inspection.
-func (a *CaptureAudit) Emit(ev audit.Event) {
+// Emit stores the audit event for later inspection. ev must not be nil.
+func (a *CaptureAudit) Emit(ev *audit.Event) {
+	if ev == nil {
+		panic("audit: Emit received nil event")
+	}
 	a.mu.Lock()
-	a.Events = append(a.Events, ev)
+	a.Events = append(a.Events, *ev)
 	a.mu.Unlock()
 }
 

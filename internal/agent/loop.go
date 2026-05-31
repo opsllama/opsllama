@@ -939,7 +939,7 @@ func (s *runState) summarizeHistory(
 
 	if s.deps.Audit != nil {
 		errStr, runHash, traceID, spanID := s.deps.ParseAuditParams(ctx, nil)
-		s.deps.Audit.Emit(audit.Event{
+		s.deps.Audit.Emit(&audit.Event{
 			Action:     "context_summarisation",
 			Cluster:    s.deps.Target.Cluster,
 			Outcome:    "ok",

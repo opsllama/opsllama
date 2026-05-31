@@ -79,10 +79,15 @@ func NewWriter(fileOut string) (*Writer, error) {
 }
 
 // Emit writes an audit event synchronously. It is safe to call from
-// multiple goroutines.
-func (w *Writer) Emit(ev Event) {
-	ev.Timestamp = time.Now().UTC()
-	line, err := json.Marshal(ev)
+// multiple goroutines. ev must not be nil.
+func (w *Writer) Emit(ev *Event) {
+	if ev == nil {
+		panic("audit: Emit received nil event")
+	}
+	// Copy the event to prevent mutation side-effects on the caller's struct;
+	evCopy := *ev
+	evCopy.Timestamp = time.Now().UTC()
+	line, err := json.Marshal(evCopy)
 	if err != nil {
 		return
 	}
@@ -113,7 +118,8 @@ func (w *Writer) Close() error {
 // Emitter is the interface accepted by any component that needs to emit
 // audit events without taking a hard dependency on *Writer.
 type Emitter interface {
-	Emit(ev Event)
+	// Emit writes an audit event. ev must not be nil.
+	Emit(ev *Event)
 }
 
 // Nop is a no-op writer for tests.
@@ -121,10 +127,11 @@ type Nop struct{}
 
 // Emit discards the audit event. Nop exists so callers can depend on
 // audit.Emitter without nil checks when auditing is disabled (e.g. in tests).
-//
-//nolint:gocritic // intentional no-op; do not collapse the body.
-func (Nop) Emit(_ Event) {
-	// Intentionally empty: events are dropped when auditing is disabled.
+// ev must not be nil.
+func (Nop) Emit(ev *Event) {
+	if ev == nil {
+		panic("audit: Emit received nil event")
+	}
 }
 
 // Close is a no-op and always returns nil.

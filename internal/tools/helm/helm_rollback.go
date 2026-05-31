@@ -401,7 +401,7 @@ func emitHelmAudit(ctx context.Context, deps tools.Deps, namespace, release stri
 		return
 	}
 	errStr, runHash, traceID, spanID := deps.ParseAuditParams(ctx, err)
-	deps.Audit.Emit(audit.Event{
+	deps.Audit.Emit(&audit.Event{
 		Action:     "helm_rollback",
 		Cluster:    deps.Target.Cluster,
 		Namespace:  namespace,
