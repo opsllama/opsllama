@@ -21,6 +21,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -216,9 +217,22 @@ func TestKubeTracingTransport_SetsErrorStatusOnBodyReadError(t *testing.T) {
 	assert.Equal(t, codes.Error, spans[0].Status.Code)
 }
 
-func TestKubeTracingTransport_SetsErrorStatusOnTransportFailure(t *testing.T) {
+func TestKubeTracingTransport_RedactsCredentialsFromTransportError(t *testing.T) {
 	exp, tr := newTracingTransport(t)
-	tr.inner = errTransport{err: errors.New("dial: connection refused")}
+	// *url.Error embeds the raw request URL — including any userinfo credentials —
+	// in its Error() string. This is exactly the kind of error the Go HTTP client
+	// returns on a failed round trip, so injecting one proves the transport-failure
+	// path never lets the credentials reach telemetry. The URL is assembled from
+	// parts so the fake secret is not a literal credentials-in-URL string.
+	const secret = "mysecretpassword"
+	urlErr := &url.Error{
+		Op:  "Get",
+		URL: "https://user:" + secret + "@host/api/v1/nodes",
+		Err: errors.New("dial tcp: connection refused"),
+	}
+	require.Contains(t, urlErr.Error(), secret,
+		"sanity: the injected error must actually embed the secret it claims to")
+	tr.inner = errTransport{err: urlErr}
 
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet,
 		"https://127.0.0.1:1/api/v1/nodes", nil)
@@ -233,13 +247,22 @@ func TestKubeTracingTransport_SetsErrorStatusOnTransportFailure(t *testing.T) {
 	spans := exp.GetSpans()
 	require.Len(t, spans, 1)
 	assert.Equal(t, codes.Error, spans[0].Status.Code)
-	// The error must also be recorded via span.RecordError, which OTel surfaces
-	// as an "exception" event. The recorded message must be the sanitized type
-	// string, never the raw error (which can embed namespace/resource names).
+
+	// The error must be recorded via span.RecordError, which OTel surfaces as an
+	// "exception" event. The recorded message must be the type-only sanitized form
+	// — never the raw error string, which embeds the credential above. Asserting
+	// the exact type-only message makes this test fail if the %T sanitization in
+	// kubeTracingTransport.RoundTrip is replaced with %v / the raw error.
 	msgs := exceptionMessages(spans[0])
 	require.Len(t, msgs, 1, "transport error must be recorded via RecordError")
-	assert.Contains(t, msgs[0], "transport error")
+	assert.Equal(t, "transport error (*url.Error)", msgs[0],
+		"recorded error must be the type-only sanitized form")
+	assert.NotContains(t, msgs[0], secret, "credentials must not leak into the span")
 	assert.NotContains(t, msgs[0], "connection refused", "raw error message must not leak into the span")
+
+	// The span status description is likewise a fixed literal, not the raw error.
+	assert.Equal(t, "transport error", spans[0].Status.Description)
+	assert.NotContains(t, spans[0].Status.Description, secret)
 }
 
 func TestKubeTracingTransport_IPv6HostInUrlFull(t *testing.T) {
