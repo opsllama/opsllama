@@ -93,7 +93,23 @@ func (RollbackTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	return a, nil
 }
 
-// Execute runs the tool and returns an envelope.
+// applyManifestIfNotEmpty server-side-applies every resource in manifest,
+// returning early as a no-op when the manifest is empty.
+//
+// Error contract: the returned Envelope always describes the outcome and is
+// safe to surface on its own. The returned error mirrors the underlying
+// failure so callers can distinguish two classes of failure:
+//
+//   - Context cancellation/deadline (context.Canceled, context.DeadlineExceeded):
+//     returned as a non-nil error that callers are expected to propagate to the
+//     agent loop unchanged. The accompanying Envelope only sets Outcome.
+//   - Any other failure (missing dynamic client, REST mapper construction,
+//     manifest decode, GVR lookup, server-side apply): the failure is fully
+//     captured in the returned Envelope (Outcome/Summary/Error) and the same
+//     error is returned for audit/logging. Callers may safely discard the error
+//     and return the Envelope, which is what Execute does.
+//
+// On success both return values are zero: an empty Envelope and a nil error.
 func (RollbackTool) applyManifestIfNotEmpty(ctx context.Context, manifest string, deps tools.Deps, namespace string) (tools.Envelope, error) {
 	if strings.TrimSpace(manifest) == "" {
 		return tools.Envelope{}, nil
