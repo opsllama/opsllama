@@ -403,6 +403,7 @@ matching endpoint flag.
 | `--enable-rollout-restart` | `OPSLLAMA_ENABLE_ROLLOUT_RESTART` | `false` | `k8s_rollout_restart`, `k8s_watch_rollout_status`, `k8s_poll_operation` |
 | `--enable-rollout-undo` | `OPSLLAMA_ENABLE_ROLLOUT_UNDO` | `false` | `k8s_rollout_undo` |
 | `--enable-helm-rollback` | `OPSLLAMA_ENABLE_HELM_ROLLBACK` | `false` | `helm_rollback` |
+| `--enable-helm-rollback-delete-stale` | `OPSLLAMA_ENABLE_HELM_ROLLBACK_DELETE_STALE` | `false` | (modifies `helm_rollback`; requires `--enable-helm-rollback`) |
 | `--enable-argocd` | `OPSLLAMA_ENABLE_ARGOCD` | `false` | `argo_list_apps`, `argo_get_app` |
 | `--enable-flux` | `OPSLLAMA_ENABLE_FLUX` | `false` | `flux_list_kustomizations`, `flux_list_helmreleases` |
 | `--enable-keda` | `OPSLLAMA_ENABLE_KEDA` | `false` | KEDA ScaledObject/ScaledJob tools |
@@ -427,6 +428,15 @@ rollout is degraded.
 `--enable-helm-rollback` — opt in to register the `helm_rollback` tool, which
 rolls a Helm release back to a previous or specific revision. Only enable after
 confirming the current release is degraded.
+
+`--enable-helm-rollback-delete-stale` — extends `helm_rollback` with true Helm
+rollback semantics: in addition to re-applying the target revision's resources,
+it **deletes** resources that exist in the current revision but are absent from
+the target revision (matched by Group+Kind + namespace + name — apiVersion is
+intentionally excluded so a chart upgrading an API version across releases does
+not misclassify the same resource as stale). This is
+destructive and off by default; it requires `--enable-helm-rollback`. Without it,
+rollback only re-applies the target manifest and leaves newer resources in place.
 
 The remaining gates register **read-only** integrations: Argo CD and Flux
 (GitOps reconciliation status), KEDA (autoscaler health), Karpenter (node
@@ -560,7 +570,7 @@ All tools below are registered at startup. Recovery tools are **off by default**
 
 | Tool | Description |
 |------|-------------|
-| `helm_rollback` | Roll back a Helm release to a previous or specific revision. Use only after confirming the current release is degraded. |
+| `helm_rollback` | Roll back a Helm release to a previous or specific revision. Use only after confirming the current release is degraded. With `--enable-helm-rollback-delete-stale`, also deletes resources absent from the target revision (true rollback semantics). |
 
 ### Argo CD (opt-in via `--enable-argocd`)
 

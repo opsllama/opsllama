@@ -901,3 +901,336 @@ func TestRecordRollback(t *testing.T) {
 		assert.Contains(t, latest.Info.Description, "Rollback to 1")
 	})
 }
+
+// ── delete-stale (true rollback semantics) tests ─────────────────────────────
+
+// keepConfigMapManifest renders a single ConfigMap named "keep".
+const keepConfigMapManifest = `
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: keep
+data:
+  k: v
+`
+
+// keepAndStaleConfigMapsManifest renders two ConfigMaps: "keep" and "stale".
+const keepAndStaleConfigMapsManifest = `
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: keep
+data:
+  k: v
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: stale
+data:
+  k: v
+`
+
+// staleClusterRoleManifest renders a single cluster-scoped ClusterRole.
+const staleClusterRoleManifest = `
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: stale-role
+rules: []
+`
+
+// keepDeploymentV1beta1Manifest and keepDeploymentV1Manifest represent the same
+// Deployment resource at two different apiVersions to exercise version-change safety.
+const keepDeploymentV1beta1Manifest = `
+apiVersion: apps/v1beta1
+kind: Deployment
+metadata:
+  name: keep
+  namespace: default
+spec: {}
+`
+
+const keepDeploymentV1Manifest = `
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: keep
+  namespace: default
+spec: {}
+`
+
+// seedReleaseWithManifests seeds revision 1 (target, superseded) with
+// targetManifest and revision 2 (current, deployed) with currentManifest.
+func seedReleaseWithManifests(store *helmstorage.Storage, namespace, name, targetManifest, currentManifest string) error {
+	prev := &helmrelease.Release{
+		Name:      name,
+		Namespace: namespace,
+		Version:   1,
+		Info:      &helmrelease.Info{Status: helmrelease.StatusSuperseded, FirstDeployed: helmtime.Now()},
+		Manifest:  targetManifest,
+	}
+	if err := store.Create(prev); err != nil {
+		return fmt.Errorf("seed revision 1: %w", err)
+	}
+	cur := &helmrelease.Release{
+		Name:      name,
+		Namespace: namespace,
+		Version:   2,
+		Info:      &helmrelease.Info{Status: helmrelease.StatusDeployed, FirstDeployed: helmtime.Now()},
+		Manifest:  currentManifest,
+	}
+	if err := store.Create(cur); err != nil {
+		return fmt.Errorf("seed revision 2: %w", err)
+	}
+	return nil
+}
+
+// newDeleteRecordingDynamic returns a fake dynamic client that accepts patches
+// and records the names passed to Delete, optionally failing deletes with delErr.
+func newDeleteRecordingDynamic(delErr error) (*dynamicfake.FakeDynamicClient, *[]string) {
+	dc := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
+	deleted := &[]string{}
+	dc.PrependReactor("patch", "*", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, nil
+	})
+	dc.PrependReactor("delete", "*", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		da := action.(k8stesting.DeleteAction)
+		*deleted = append(*deleted, da.GetName())
+		return true, nil, delErr
+	})
+	return dc, deleted
+}
+
+// runDeleteStaleAndAssertEmpty wires a configmap mapper against store, executes a
+// DeleteStale rollback for "app" in "default", and asserts OutcomeOK with no
+// deletions. Extracted to eliminate boilerplate shared by multiple test cases.
+func runDeleteStaleAndAssertEmpty(t *testing.T, store *helmstorage.Storage) {
+	t.Helper()
+	useStoreAndMapper(t, store, mapperFnWith(configMapMapping()))
+
+	dc, deleted := newDeleteRecordingDynamic(nil)
+	deps := makeHelmDeps(nil)
+	deps.Dynamic = dc
+	args, _ := helmtools.RollbackTool{DeleteStale: true}.Validate(json.RawMessage(`{"namespace":"default","release":"app"}`))
+
+	result, err := helmtools.RollbackTool{DeleteStale: true}.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	assert.Empty(t, *deleted)
+}
+
+func TestHelmRollbackExecute_DeleteStale_DeletesAbsentResource(t *testing.T) {
+	store := newMemStore()
+	require.NoError(t, seedReleaseWithManifests(store, "default", "app", keepConfigMapManifest, keepAndStaleConfigMapsManifest))
+	useStoreAndMapper(t, store, mapperFnWith(configMapMapping()))
+
+	dc, deleted := newDeleteRecordingDynamic(nil)
+	deps := makeHelmDeps(nil)
+	deps.Dynamic = dc
+	args, _ := helmtools.RollbackTool{DeleteStale: true}.Validate(json.RawMessage(`{"namespace":"default","release":"app"}`))
+
+	result, err := helmtools.RollbackTool{DeleteStale: true}.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	// Only the resource absent from the target revision is deleted.
+	assert.Equal(t, []string{"stale"}, *deleted)
+}
+
+func TestHelmRollbackExecute_DeleteStale_Disabled_NoDelete(t *testing.T) {
+	store := newMemStore()
+	require.NoError(t, seedReleaseWithManifests(store, "default", "app", keepConfigMapManifest, keepAndStaleConfigMapsManifest))
+	useStoreAndMapper(t, store, mapperFnWith(configMapMapping()))
+
+	dc, deleted := newDeleteRecordingDynamic(nil)
+	deps := makeHelmDeps(nil)
+	deps.Dynamic = dc
+	// Default tool: DeleteStale is false.
+	args, _ := helmtools.RollbackTool{}.Validate(json.RawMessage(`{"namespace":"default","release":"app"}`))
+
+	result, err := helmtools.RollbackTool{}.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	assert.Empty(t, *deleted)
+}
+
+func TestHelmRollbackExecute_DeleteStale_NoStaleResources(t *testing.T) {
+	// Current and target are identical: nothing to delete.
+	store := newMemStore()
+	require.NoError(t, seedReleaseWithManifests(store, "default", "app", keepConfigMapManifest, keepConfigMapManifest))
+	runDeleteStaleAndAssertEmpty(t, store)
+}
+
+func TestHelmRollbackExecute_DeleteStale_DeleteForbidden(t *testing.T) {
+	store := newMemStore()
+	require.NoError(t, seedReleaseWithManifests(store, "default", "app", keepConfigMapManifest, keepAndStaleConfigMapsManifest))
+	useStoreAndMapper(t, store, mapperFnWith(configMapMapping()))
+
+	forbidden := k8serrors.NewForbidden(schema.GroupResource{Resource: "configmaps"}, "stale", fmt.Errorf("access denied"))
+	dc, _ := newDeleteRecordingDynamic(forbidden)
+	deps := makeHelmDeps(nil)
+	deps.Dynamic = dc
+	args, _ := helmtools.RollbackTool{DeleteStale: true}.Validate(json.RawMessage(`{"namespace":"default","release":"app"}`))
+
+	result, err := helmtools.RollbackTool{DeleteStale: true}.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeBlocked, result.Outcome)
+}
+
+func TestHelmRollbackExecute_DeleteStale_NotFoundIgnored(t *testing.T) {
+	// A stale resource already gone (NotFound) must not fail the rollback.
+	store := newMemStore()
+	require.NoError(t, seedReleaseWithManifests(store, "default", "app", keepConfigMapManifest, keepAndStaleConfigMapsManifest))
+	useStoreAndMapper(t, store, mapperFnWith(configMapMapping()))
+
+	notFound := k8serrors.NewNotFound(schema.GroupResource{Resource: "configmaps"}, "stale")
+	dc, deleted := newDeleteRecordingDynamic(notFound)
+	deps := makeHelmDeps(nil)
+	deps.Dynamic = dc
+	args, _ := helmtools.RollbackTool{DeleteStale: true}.Validate(json.RawMessage(`{"namespace":"default","release":"app"}`))
+
+	result, err := helmtools.RollbackTool{DeleteStale: true}.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	assert.Equal(t, []string{"stale"}, *deleted)
+}
+
+func TestHelmRollbackExecute_DeleteStale_ClusterScopedResource(t *testing.T) {
+	// A cluster-scoped stale resource is deleted through the non-namespaced branch.
+	store := newMemStore()
+	require.NoError(t, seedReleaseWithManifests(store, "default", "app", "", staleClusterRoleManifest))
+	useStoreAndMapper(t, store, mapperFnWith(clusterRoleMapping()))
+
+	dc, deleted := newDeleteRecordingDynamic(nil)
+	deps := makeHelmDeps(nil)
+	deps.Dynamic = dc
+	args, _ := helmtools.RollbackTool{DeleteStale: true}.Validate(json.RawMessage(`{"namespace":"default","release":"app"}`))
+
+	result, err := helmtools.RollbackTool{DeleteStale: true}.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	assert.Equal(t, []string{"stale-role"}, *deleted)
+}
+
+func TestHelmRollbackExecute_DeleteStale_NilDynamic(t *testing.T) {
+	// Target manifest is empty so apply is a no-op, but the current revision has
+	// a stale resource. With no dynamic client the prune step must error.
+	store := newMemStore()
+	require.NoError(t, seedReleaseWithManifests(store, "default", "app", "", keepAndStaleConfigMapsManifest))
+	useStoreAndMapper(t, store, mapperFnWith(configMapMapping()))
+
+	deps := makeHelmDeps(nil)
+	deps.Dynamic = nil
+	args, _ := helmtools.RollbackTool{DeleteStale: true}.Validate(json.RawMessage(`{"namespace":"default","release":"app"}`))
+
+	result, err := helmtools.RollbackTool{DeleteStale: true}.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, result.Outcome)
+	assert.Contains(t, result.Summary, "dynamic client unavailable")
+}
+
+// keepConfigMapExplicitNSManifest is the "keep" ConfigMap with an explicit
+// metadata.namespace equal to the rollback namespace. Paired with
+// keepConfigMapManifest (which omits the namespace) it exercises the
+// namespace-normalization keying: the resource must NOT be treated as stale.
+const keepConfigMapExplicitNSManifest = `
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: keep
+  namespace: default
+data:
+  k: v
+`
+
+func TestHelmRollbackExecute_DeleteStale_NamespaceOmittedVsExplicit_NotStale(t *testing.T) {
+	// Target revision omits metadata.namespace; current revision sets it
+	// explicitly to the rollback namespace. The resource exists in both and
+	// must not be deleted.
+	store := newMemStore()
+	require.NoError(t, seedReleaseWithManifests(store, "default", "app", keepConfigMapManifest, keepConfigMapExplicitNSManifest))
+	useStoreAndMapper(t, store, mapperFnWith(configMapMapping()))
+
+	dc, deleted := newDeleteRecordingDynamic(nil)
+	deps := makeHelmDeps(nil)
+	deps.Dynamic = dc
+	args, _ := helmtools.RollbackTool{DeleteStale: true}.Validate(json.RawMessage(`{"namespace":"default","release":"app"}`))
+
+	result, err := helmtools.RollbackTool{DeleteStale: true}.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	assert.Empty(t, *deleted, "resource present in both revisions must not be deleted despite namespace omitted vs explicit")
+}
+
+// malformedManifest fails YAML decoding, used to exercise prune decode errors.
+const malformedManifest = "foo: bar: baz"
+
+func TestHelmRollbackExecute_DeleteStale_CurrentDecodeError(t *testing.T) {
+	// Target manifest is empty (apply is skipped), current manifest is malformed
+	// so the prune step's decode of the current revision fails.
+	store := newMemStore()
+	require.NoError(t, seedReleaseWithManifests(store, "default", "app", "", malformedManifest))
+	useStoreAndMapper(t, store, mapperFnWith(configMapMapping()))
+
+	deps := makeHelmDeps(nil)
+	deps.Dynamic = newAcceptAllDynamic()
+	args, _ := helmtools.RollbackTool{DeleteStale: true}.Validate(json.RawMessage(`{"namespace":"default","release":"app"}`))
+
+	result, err := helmtools.RollbackTool{DeleteStale: true}.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, result.Outcome)
+	assert.Contains(t, result.Error, "decode manifest")
+}
+
+func TestHelmRollbackExecute_DeleteStale_SkipsNoNameResource(t *testing.T) {
+	// A stale current resource without metadata.name has nothing addressable to
+	// delete and must be skipped, leaving the rollback successful.
+	store := newMemStore()
+	require.NoError(t, seedReleaseWithManifests(store, "default", "app", "", noNameManifest))
+	runDeleteStaleAndAssertEmpty(t, store)
+}
+
+func TestHelmRollbackExecute_DeleteStale_MappingError(t *testing.T) {
+	// The stale resource's GVK cannot be resolved by the mapper, surfacing the
+	// "resolve GVR" error from the delete path.
+	store := newMemStore()
+	require.NoError(t, seedReleaseWithManifests(store, "default", "app", "", configMapManifest))
+	useStoreAndMapper(t, store, noopMapperFn) // nil mapping → RESTMapping returns not found
+
+	deps := makeHelmDeps(nil)
+	deps.Dynamic = newAcceptAllDynamic()
+	args, _ := helmtools.RollbackTool{DeleteStale: true}.Validate(json.RawMessage(`{"namespace":"default","release":"app"}`))
+
+	result, err := helmtools.RollbackTool{DeleteStale: true}.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, result.Outcome)
+	assert.Contains(t, result.Error, "resolve GVR")
+}
+
+func TestHelmRollbackExecute_DeleteStale_ScopeError(t *testing.T) {
+	// A namespaced stale resource targeting a different namespace must be
+	// rejected by the scope guard before any delete is issued.
+	store := newMemStore()
+	require.NoError(t, seedReleaseWithManifests(store, "default", "app", "", crossNamespaceManifest))
+	useStoreAndMapper(t, store, mapperFnWith(configMapMapping()))
+
+	dc, deleted := newDeleteRecordingDynamic(nil)
+	deps := makeHelmDeps(nil)
+	deps.Dynamic = dc
+	args, _ := helmtools.RollbackTool{DeleteStale: true}.Validate(json.RawMessage(`{"namespace":"default","release":"app"}`))
+
+	result, err := helmtools.RollbackTool{DeleteStale: true}.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, result.Outcome)
+	assert.Contains(t, result.Error, "cross-namespace rollback is not permitted")
+	assert.Empty(t, *deleted)
+}
+
+func TestHelmRollbackExecute_DeleteStale_ApiVersionChangeNotStale(t *testing.T) {
+	// When a chart upgrades a resource's apiVersion across releases (e.g.
+	// apps/v1beta1 → apps/v1), the resource must not be classified as stale.
+	// Kubernetes identity is Group+Kind+namespace+name; version is not part of it.
+	store := newMemStore()
+	require.NoError(t, seedReleaseWithManifests(store, "default", "app", keepDeploymentV1beta1Manifest, keepDeploymentV1Manifest))
+	runDeleteStaleAndAssertEmpty(t, store)
+}

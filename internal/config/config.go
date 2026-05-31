@@ -103,12 +103,15 @@ type Config struct {
 	EnableRolloutRestart bool
 	EnableRolloutUndo    bool
 	EnableHelmRollback   bool
-	EnableArgoCD         bool
-	EnableFlux           bool
-	EnableKEDA           bool
-	EnableKarpenter      bool
-	EnablePrometheus     bool
-	PrometheusURL        string
+	// EnableHelmRollbackDeleteStale enables deletion of resources absent from
+	// the target revision during helm_rollback. Requires EnableHelmRollback.
+	EnableHelmRollbackDeleteStale bool
+	EnableArgoCD                  bool
+	EnableFlux                    bool
+	EnableKEDA                    bool
+	EnableKarpenter               bool
+	EnablePrometheus              bool
+	PrometheusURL                 string
 
 	EnableDatadog  bool
 	DatadogURL     string
@@ -174,12 +177,15 @@ func Parse(v *viper.Viper) *Config {
 		EnableRolloutRestart: v.GetBool("enable-rollout-restart"),
 		EnableRolloutUndo:    v.GetBool("enable-rollout-undo"),
 		EnableHelmRollback:   v.GetBool("enable-helm-rollback"),
-		EnableArgoCD:         v.GetBool("enable-argocd"),
-		EnableFlux:           v.GetBool("enable-flux"),
-		EnableKEDA:           v.GetBool("enable-keda"),
-		EnableKarpenter:      v.GetBool("enable-karpenter"),
-		EnablePrometheus:     v.GetBool("enable-prometheus"),
-		PrometheusURL:        v.GetString("prometheus-url"),
+
+		EnableHelmRollbackDeleteStale: v.GetBool("enable-helm-rollback-delete-stale"),
+
+		EnableArgoCD:     v.GetBool("enable-argocd"),
+		EnableFlux:       v.GetBool("enable-flux"),
+		EnableKEDA:       v.GetBool("enable-keda"),
+		EnableKarpenter:  v.GetBool("enable-karpenter"),
+		EnablePrometheus: v.GetBool("enable-prometheus"),
+		PrometheusURL:    v.GetString("prometheus-url"),
 
 		EnableDatadog:  v.GetBool("enable-datadog"),
 		DatadogURL:     v.GetString("datadog-url"),
@@ -268,6 +274,7 @@ func (c *Config) Validate() error {
 	c.validateDatadog(&errs)
 	c.validateNewRelic(&errs)
 	c.validateOTel(&errs)
+	c.validateCapabilities(&errs)
 
 	if math.IsNaN(c.ContextSummarizationThreshold) || math.IsInf(c.ContextSummarizationThreshold, 0) || c.ContextSummarizationThreshold <= 0 || c.ContextSummarizationThreshold > 1 {
 		errs = append(errs, "context-summarization-threshold must be greater than 0.0 and less than or equal to 1.0")
@@ -343,6 +350,12 @@ func (c *Config) validateInference(errs *[]string) {
 	}
 	if c.Seed < 0 {
 		*errs = append(*errs, "seed must be >= 0")
+	}
+}
+
+func (c *Config) validateCapabilities(errs *[]string) {
+	if c.EnableHelmRollbackDeleteStale && !c.EnableHelmRollback {
+		*errs = append(*errs, "--enable-helm-rollback-delete-stale requires --enable-helm-rollback")
 	}
 }
 

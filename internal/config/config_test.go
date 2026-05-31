@@ -269,6 +269,25 @@ func TestLoad_MultiCluster_Single(t *testing.T) {
 	assert.Equal(t, []string{"my-cluster"}, cfg.Clusters)
 }
 
+func TestLoad_DeleteStaleRequiresHelmRollback(t *testing.T) {
+	v := newViper()
+	v.Set("enable-helm-rollback-delete-stale", true)
+	// enable-helm-rollback intentionally left false.
+	_, err := config.Load(v)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "--enable-helm-rollback-delete-stale requires --enable-helm-rollback")
+}
+
+func TestLoad_DeleteStaleWithHelmRollback_OK(t *testing.T) {
+	v := newViper()
+	v.Set("enable-helm-rollback", true)
+	v.Set("enable-helm-rollback-delete-stale", true)
+	cfg, err := config.Load(v)
+	require.NoError(t, err)
+	assert.True(t, cfg.EnableHelmRollback)
+	assert.True(t, cfg.EnableHelmRollbackDeleteStale)
+}
+
 func TestLoad_PrometheusURLValidation(t *testing.T) {
 	runURLValidationTests(t, "enable-prometheus", "prometheus-url")
 }
