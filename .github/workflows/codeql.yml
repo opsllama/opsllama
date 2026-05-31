@@ -1,16 +1,26 @@
 name: CodeQL
 
+# NOTE: CodeQL is temporarily disabled while this repository is private (without GHAS/code scanning).
+# Code scanning reports are not accessible/updated under the current plan (the
+# analyze step fails with "Resource not accessible by integration"), so the
+# automatic triggers are commented out. Re-enable the push/pull_request/schedule
+# triggers below once the repo is public or GHAS/code scanning is enabled.
+# The workflow can still be run manually via the Actions tab in the meantime.
 on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
-  schedule:
-    - cron: '0 0 * * 0' # weekly
+  workflow_dispatch:
+  # push:
+  #   branches: [main]
+  # pull_request:
+  #   branches: [main]
+  # schedule:
+  #   - cron: '0 0 * * 0' # weekly
 
 permissions:
   contents: read
-  security-events: write
+  # security-events: write is only needed to upload SARIF results. The analyze
+  # step below uses `upload: never`, so it is dropped here for least-privilege.
+  # Re-add it when SARIF uploads are re-enabled (see the NOTE above).
+  # security-events: write
 
 jobs:
   analyze:
