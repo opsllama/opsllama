@@ -41,6 +41,25 @@ func (s stubHandler) Handle(context.Context, slog.Record) error {
 func (s stubHandler) WithAttrs([]slog.Attr) slog.Handler { return s }
 func (s stubHandler) WithGroup(string) slog.Handler      { return s }
 
+// recordingHandler captures the attrs and group propagated to it via WithAttrs
+// and WithGroup, so tests can assert that fan-out reaches a given handler set.
+type recordingHandler struct {
+	attrs []slog.Attr
+	group string
+}
+
+func (r recordingHandler) Enabled(context.Context, slog.Level) bool  { return true }
+func (r recordingHandler) Handle(context.Context, slog.Record) error { return nil }
+
+func (r recordingHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	merged := append(append([]slog.Attr{}, r.attrs...), attrs...)
+	return recordingHandler{attrs: merged, group: r.group}
+}
+
+func (r recordingHandler) WithGroup(name string) slog.Handler {
+	return recordingHandler{attrs: r.attrs, group: name}
+}
+
 func newRecord() slog.Record {
 	return slog.NewRecord(time.Time{}, slog.LevelInfo, "msg", 0)
 }
@@ -78,4 +97,65 @@ func TestFanoutHandler_PrimaryErrorSurfaced(t *testing.T) {
 	if err := f.Handle(context.Background(), newRecord()); !errors.Is(err, wantErr) {
 		t.Fatalf("expected primary error %v, got %v", wantErr, err)
 	}
+}
+
+// TestFanoutHandler_WithAttrs_AppliesToBothSets asserts that WithAttrs fans out
+// to both the primary and best-effort handler sets, so OTLP log records keep
+// logger-scoped attributes. A regression applying attrs to only one set fails.
+func TestFanoutHandler_WithAttrs_AppliesToBothSets(t *testing.T) {
+	f := fanoutHandler{
+		primary:    []slog.Handler{recordingHandler{}},
+		bestEffort: []slog.Handler{recordingHandler{}},
+	}
+
+	attrs := []slog.Attr{slog.String("service", "opsllama")}
+	got, ok := f.WithAttrs(attrs).(fanoutHandler)
+	if !ok {
+		t.Fatalf("WithAttrs did not return a fanoutHandler")
+	}
+
+	assertAttr := func(set string, hs []slog.Handler) {
+		if len(hs) != 1 {
+			t.Fatalf("%s: expected 1 handler, got %d", set, len(hs))
+		}
+		rh, ok := hs[0].(recordingHandler)
+		if !ok {
+			t.Fatalf("%s: handler is not a recordingHandler", set)
+		}
+		if len(rh.attrs) != 1 || rh.attrs[0].Key != "service" {
+			t.Errorf("%s: expected attr 'service' to be applied, got %v", set, rh.attrs)
+		}
+	}
+	assertAttr("primary", got.primary)
+	assertAttr("bestEffort", got.bestEffort)
+}
+
+// TestFanoutHandler_WithGroup_AppliesToBothSets asserts that WithGroup fans out
+// to both the primary and best-effort handler sets, so OTLP logger groups are
+// preserved. A regression applying the group to only one set fails.
+func TestFanoutHandler_WithGroup_AppliesToBothSets(t *testing.T) {
+	f := fanoutHandler{
+		primary:    []slog.Handler{recordingHandler{}},
+		bestEffort: []slog.Handler{recordingHandler{}},
+	}
+
+	got, ok := f.WithGroup("req").(fanoutHandler)
+	if !ok {
+		t.Fatalf("WithGroup did not return a fanoutHandler")
+	}
+
+	assertGroup := func(set string, hs []slog.Handler) {
+		if len(hs) != 1 {
+			t.Fatalf("%s: expected 1 handler, got %d", set, len(hs))
+		}
+		rh, ok := hs[0].(recordingHandler)
+		if !ok {
+			t.Fatalf("%s: handler is not a recordingHandler", set)
+		}
+		if rh.group != "req" {
+			t.Errorf("%s: expected group 'req' to be applied, got %q", set, rh.group)
+		}
+	}
+	assertGroup("primary", got.primary)
+	assertGroup("bestEffort", got.bestEffort)
 }
