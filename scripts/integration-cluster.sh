@@ -27,7 +27,7 @@ case "$cmd" in
     # contexts from) the developer's ~/.kube/config. Use an explicit override
     # when provided, otherwise mint an unpredictable file via mktemp so we never
     # rely on a guessable name in a world-writable directory.
-    if [ -n "${OPSLLAMA_KUBECONFIG:-}" ]; then
+    if [[ -n "${OPSLLAMA_KUBECONFIG:-}" ]]; then
       kubeconfig_out="$OPSLLAMA_KUBECONFIG"
       : >"$kubeconfig_out"
     else
@@ -45,7 +45,7 @@ case "$cmd" in
     # Clean up the isolated kubeconfig minted by `up`, if its path was carried
     # over via the active environment.
     kubeconfig_out="${OPSLLAMA_KUBECONFIG:-${KUBECONFIG:-}}"
-    [ -n "$kubeconfig_out" ] && rm -f "$kubeconfig_out"
+    [[ -n "$kubeconfig_out" ]] && rm -f "$kubeconfig_out"
     ;;
   *)
     echo "usage: $0 {up|down}" >&2

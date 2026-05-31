@@ -24,7 +24,11 @@ jobs:
 
       - name: Install kind
         run: |
-          curl -fsSLo ./kind https://kind.sigs.k8s.io/dl/v0.24.0/kind-linux-amd64
+          # --proto '=https' --tlsv1.2 forces HTTPS for the initial request and
+          # any redirects, so a downgrade to plain HTTP can never serve the
+          # binary we are about to run.
+          curl --proto '=https' --tlsv1.2 -fsSLo ./kind \
+            https://kind.sigs.k8s.io/dl/v0.24.0/kind-linux-amd64
           chmod +x ./kind
           sudo mv ./kind /usr/local/bin/kind
           kind version
