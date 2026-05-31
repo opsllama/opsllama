@@ -52,10 +52,11 @@ type Budget struct {
 	cfg       BudgetConfig
 	startTime time.Time
 
-	Iterations  int
-	ToolCalls   int
-	ToolBytes   int
-	ContextToks int
+	Iterations        int
+	ToolCalls         int
+	ToolBytes         int
+	ContextToks       int // cumulative context tokens tracked (Prompt + Eval across all LLM turns)
+	ActiveContextSize int // active context size of the latest turn (Prompt + Eval of the latest LLM turn)
 
 	// keyCounts tracks how many times each equivalent call key has been seen.
 	keyCounts map[string]int
@@ -105,7 +106,8 @@ func (b *Budget) AddToolBytes(n int) error {
 // AddTokens accumulates context token estimates.
 func (b *Budget) AddTokens(prompt, eval int) error {
 	b.ContextToks += prompt + eval
-	if b.cfg.MaxContextTokens > 0 && b.ContextToks > b.cfg.MaxContextTokens {
+	b.ActiveContextSize = prompt + eval
+	if b.cfg.MaxContextTokens > 0 && b.ActiveContextSize > b.cfg.MaxContextTokens {
 		return &BudgetError{Reason: fmt.Sprintf("max context tokens (%d) exceeded", b.cfg.MaxContextTokens)}
 	}
 	return nil
@@ -149,7 +151,7 @@ func (b *Budget) ContextTokensRemaining() int {
 	if b.cfg.MaxContextTokens <= 0 {
 		return math.MaxInt
 	}
-	remaining := b.cfg.MaxContextTokens - b.ContextToks
+	remaining := b.cfg.MaxContextTokens - b.ActiveContextSize
 	if remaining < 0 {
 		return 0
 	}

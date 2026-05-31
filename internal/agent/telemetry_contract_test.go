@@ -271,6 +271,7 @@ func TestTelemetryContract_MetricNamesAndLabels(t *testing.T) {
 		"opsllama.llm_eval_count",
 		"opsllama.tool_output_bytes",
 		"opsllama.context_tokens_remaining",
+		"opsllama.context_tokens_used",
 		"opsllama.tool_bytes_accumulated",
 		"opsllama.iterations_remaining",
 	}

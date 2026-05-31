@@ -145,7 +145,9 @@ func (c *Client) Chat(ctx context.Context, msgs []ollamaapi.Message, reg *tools.
 	var usage TokenUsage
 
 	err := c.api.Chat(ctx, req, func(r ollamaapi.ChatResponse) error {
-		assembled.Role = r.Message.Role
+		if r.Message.Role != "" {
+			assembled.Role = r.Message.Role
+		}
 		assembled.Content += r.Message.Content
 		assembled.ToolCalls = append(assembled.ToolCalls, r.Message.ToolCalls...)
 		if r.Done {
@@ -196,6 +198,9 @@ type ToolResult struct {
 
 // buildTools converts the registry into the Ollama tool schema format.
 func buildTools(reg *tools.Registry) ollamaapi.Tools {
+	if reg == nil {
+		return nil
+	}
 	out := make(ollamaapi.Tools, 0, reg.Len())
 	for _, t := range reg.All() {
 		var params ollamaapi.ToolFunctionParameters

@@ -529,3 +529,55 @@ func TestSetDefaults_RegistersInferenceFields(t *testing.T) {
 	assert.Equal(t, config.DefaultRepeatPenalty, v.GetFloat64("repeat-penalty"))
 	assert.Equal(t, 0, v.GetInt("seed"))
 }
+
+func TestLoad_InvalidContextSummarizationThreshold_TooLow(t *testing.T) {
+	v := newViper()
+	v.Set("context-summarization-threshold", 0.0)
+	_, err := config.Load(v)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "context-summarization-threshold")
+}
+
+func TestLoad_InvalidContextSummarizationThreshold_TooHigh(t *testing.T) {
+	v := newViper()
+	v.Set("context-summarization-threshold", 1.1)
+	_, err := config.Load(v)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "context-summarization-threshold")
+}
+
+func TestLoad_ContextSummarizationThreshold_Default(t *testing.T) {
+	v := newViper()
+	cfg, err := config.Load(v)
+	require.NoError(t, err)
+	assert.Equal(t, 0.8, cfg.ContextSummarizationThreshold)
+}
+
+func TestLoad_ContextSummarizationThreshold_Valid(t *testing.T) {
+	v := newViper()
+	v.Set("context-summarization-threshold", 0.5)
+	cfg, err := config.Load(v)
+	require.NoError(t, err)
+	assert.Equal(t, 0.5, cfg.ContextSummarizationThreshold)
+
+	v.Set("context-summarization-threshold", 1.0)
+	cfg, err = config.Load(v)
+	require.NoError(t, err)
+	assert.Equal(t, 1.0, cfg.ContextSummarizationThreshold)
+}
+
+func TestLoad_NaNContextSummarizationThresholdRejected(t *testing.T) {
+	v := newViper()
+	v.Set("context-summarization-threshold", math.NaN())
+	_, err := config.Load(v)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "context-summarization-threshold")
+}
+
+func TestLoad_InfContextSummarizationThresholdRejected(t *testing.T) {
+	v := newViper()
+	v.Set("context-summarization-threshold", math.Inf(1))
+	_, err := config.Load(v)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "context-summarization-threshold")
+}

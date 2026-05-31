@@ -82,6 +82,37 @@ func TestChat_PlainTextResponse(t *testing.T) {
 	assert.Equal(t, 10, result.Usage.EvalCount)
 }
 
+func TestChat_StreamingRolePreservation(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/version", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"version": "0.0.0-test"}`))
+	})
+	mux.HandleFunc("/api/chat", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		// Stream first chunk with role
+		_, _ = w.Write([]byte(`{"model":"test-model","message":{"role":"assistant","content":"hello"}}` + "\n"))
+		// Stream second chunk with empty role and done
+		_, _ = w.Write([]byte(`{"model":"test-model","message":{"role":"","content":" world!"},"done":true,"prompt_eval_count":10,"eval_count":5}` + "\n"))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	t.Setenv("OLLAMA_HOST", srv.URL)
+	client, err := ollama.New("test-model", ollama.Options{})
+	require.NoError(t, err)
+
+	reg := tools.NewRegistry()
+	msgs := []ollamaapi.Message{{Role: "user", Content: "Check pods"}}
+
+	result, err := client.Chat(context.Background(), msgs, reg, false)
+	require.NoError(t, err)
+	assert.Equal(t, "assistant", result.Message.Role, "assembled role must be assistant")
+	assert.Equal(t, "hello world!", result.Message.Content)
+	assert.Equal(t, 10, result.Usage.PromptEvalCount)
+	assert.Equal(t, 5, result.Usage.EvalCount)
+}
+
 func TestChat_ToolCallResponse(t *testing.T) {
 	turns := []testutil.OllamaTurn{
 		{

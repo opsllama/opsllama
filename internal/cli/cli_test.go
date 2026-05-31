@@ -307,6 +307,7 @@ func TestRootCmd_HasRequiredFlags(t *testing.T) {
 		"otel-endpoint", "otel-insecure", "otel-protocol", "otel-headers", "otel-sample-ratio",
 		"max-iterations", "max-tool-calls", "max-repeated-calls", "max-duration",
 		"max-tool-bytes", "max-context-tokens",
+		"context-summarization-threshold", "no-context-summarization",
 	}
 	for _, name := range expected {
 		assert.NotNil(t, f.Lookup(name), "flag --%s should be registered", name)

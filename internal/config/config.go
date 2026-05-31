@@ -29,6 +29,8 @@ import (
 // DefaultModel is the default Ollama model used when no model flag is provided.
 const DefaultModel = "qwen3.6:35b"
 
+const contextSummarizationThresholdKey = "context-summarization-threshold"
+
 // Inference parameter defaults.
 const (
 	DefaultNumCtx        = 32768
@@ -89,6 +91,9 @@ type Config struct {
 	LogLevel      string
 	LogFile       string
 	LogToolBodies bool
+
+	ContextSummarizationThreshold float64
+	NoContextSummarization        bool
 
 	Budget guard.BudgetConfig
 }
@@ -157,6 +162,9 @@ func Parse(v *viper.Viper) *Config {
 		LogFile:       v.GetString("log-file"),
 		LogToolBodies: v.GetBool("log-tool-bodies"),
 
+		ContextSummarizationThreshold: v.GetFloat64(contextSummarizationThresholdKey),
+		NoContextSummarization:        v.GetBool("no-context-summarization"),
+
 		Budget: guard.BudgetConfig{
 			MaxIterations:    v.GetInt("max-iterations"),
 			MaxToolCalls:     v.GetInt("max-tool-calls"),
@@ -169,6 +177,10 @@ func Parse(v *viper.Viper) *Config {
 
 	if cfg.Model == "" {
 		cfg.Model = DefaultModel
+	}
+
+	if cfg.ContextSummarizationThreshold == 0 && !v.IsSet(contextSummarizationThresholdKey) {
+		cfg.ContextSummarizationThreshold = 0.8
 	}
 
 	cfg.ApplyBudgetDefaults()
@@ -213,6 +225,10 @@ func (c *Config) Validate() error {
 	c.validateInference(&errs)
 	c.validateDatadog(&errs)
 	c.validateNewRelic(&errs)
+
+	if math.IsNaN(c.ContextSummarizationThreshold) || math.IsInf(c.ContextSummarizationThreshold, 0) || c.ContextSummarizationThreshold <= 0 || c.ContextSummarizationThreshold > 1 {
+		errs = append(errs, "context-summarization-threshold must be greater than 0.0 and less than or equal to 1.0")
+	}
 
 	if len(errs) > 0 {
 		return fmt.Errorf("config: %s", strings.Join(errs, "; "))
@@ -307,52 +323,49 @@ func parseClusters(raw string) []string {
 	return out
 }
 
-// validateProviderHeaders checks that a required provider headers flag is present
-// and contains at least one valid key=value pair.
-func validateProviderHeaders(raw, headersFlag, enableFlag string, errs *[]string) {
-	if strings.TrimSpace(raw) == "" {
-		*errs = append(*errs, fmt.Sprintf("%s is required when %s is set", headersFlag, enableFlag))
-	} else if len(telemetry.ParseHeaders(raw)) == 0 {
-		*errs = append(*errs, fmt.Sprintf("%s contains no valid key=value pairs (expected format: Key=Value,Key2=Value2)", headersFlag))
-	}
-}
-
-// validateProviderURL checks that a required provider URL flag is present and is a
-// safe http/https URL with no embedded credentials, query, or fragment.
-func validateProviderURL(raw, urlFlag, enableFlag string, errs *[]string) {
-	if strings.TrimSpace(raw) == "" {
-		*errs = append(*errs, fmt.Sprintf("%s is required when %s is set", urlFlag, enableFlag))
-		return
-	}
-	u, err := url.Parse(raw)
-	switch {
-	case err != nil:
-		*errs = append(*errs, fmt.Sprintf("invalid %s: %s", urlFlag, err))
-	case u.Scheme != "http" && u.Scheme != "https":
-		*errs = append(*errs, fmt.Sprintf("%s must use http or https scheme (got %q)", urlFlag, u.Scheme))
-	case u.Host == "":
-		*errs = append(*errs, fmt.Sprintf("invalid %s: missing host (got %q)", urlFlag, raw))
-	case u.User != nil:
-		*errs = append(*errs, fmt.Sprintf("invalid %s: url must not contain userinfo/credentials", urlFlag))
-	case u.RawQuery != "" || u.Fragment != "":
-		*errs = append(*errs, fmt.Sprintf("invalid %s: url must not contain query parameters or fragments", urlFlag))
-	}
-}
-
 func (c *Config) validateDatadog(errs *[]string) {
-	if !c.EnableDatadog {
-		return
+	if c.EnableDatadog {
+		if strings.TrimSpace(c.DatadogHeaders) == "" {
+			*errs = append(*errs, "--datadog-headers is required when --enable-datadog is set")
+		} else if len(telemetry.ParseHeaders(c.DatadogHeaders)) == 0 {
+			*errs = append(*errs, "--datadog-headers contains no valid key=value pairs (expected format: Key=Value,Key2=Value2)")
+		}
+		if strings.TrimSpace(c.DatadogURL) == "" {
+			*errs = append(*errs, "--datadog-url is required when --enable-datadog is set")
+		} else {
+			validateTelemetryTarget("datadog", c.DatadogURL, errs)
+		}
 	}
-	validateProviderHeaders(c.DatadogHeaders, "--datadog-headers", "--enable-datadog", errs)
-	validateProviderURL(c.DatadogURL, "--datadog-url", "--enable-datadog", errs)
 }
 
 func (c *Config) validateNewRelic(errs *[]string) {
-	if !c.EnableNewRelic {
-		return
+	if c.EnableNewRelic {
+		if strings.TrimSpace(c.NewRelicHeaders) == "" {
+			*errs = append(*errs, "--newrelic-headers is required when --enable-newrelic is set")
+		} else if len(telemetry.ParseHeaders(c.NewRelicHeaders)) == 0 {
+			*errs = append(*errs, "--newrelic-headers contains no valid key=value pairs (expected format: Key=Value,Key2=Value2)")
+		}
+		if strings.TrimSpace(c.NewRelicURL) == "" {
+			*errs = append(*errs, "--newrelic-url is required when --enable-newrelic is set")
+		} else {
+			validateTelemetryTarget("newrelic", c.NewRelicURL, errs)
+		}
 	}
-	validateProviderHeaders(c.NewRelicHeaders, "--newrelic-headers", "--enable-newrelic", errs)
-	validateProviderURL(c.NewRelicURL, "--newrelic-url", "--enable-newrelic", errs)
+}
+
+func validateTelemetryTarget(name, rawURL string, errs *[]string) {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		*errs = append(*errs, fmt.Sprintf("invalid --%s-url: %s", name, err))
+	} else if u.Scheme != "http" && u.Scheme != "https" {
+		*errs = append(*errs, fmt.Sprintf("--%s-url must use http or https scheme (got %q)", name, u.Scheme))
+	} else if u.Host == "" {
+		*errs = append(*errs, fmt.Sprintf("invalid --%s-url: missing host (got %q)", name, rawURL))
+	} else if u.User != nil {
+		*errs = append(*errs, fmt.Sprintf("invalid --%s-url: url must not contain userinfo/credentials", name))
+	} else if u.RawQuery != "" || u.Fragment != "" {
+		*errs = append(*errs, fmt.Sprintf("invalid --%s-url: url must not contain query parameters or fragments", name))
+	}
 }
 
 // SetDefaults registers viper defaults from the canonical field registry
