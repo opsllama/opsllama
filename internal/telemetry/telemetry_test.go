@@ -156,7 +156,16 @@ func TestSetup_LogFile_Symlink_DoesNotPanic(t *testing.T) {
 
 	p := telemetry.Setup(context.Background(), telemetry.Config{LogFile: link})
 	assert.NotNil(t, p.Logger)
+	p.Logger.Error("should not reach symlink target")
 	p.Shutdown(context.Background())
+
+	// On Unix the O_NOFOLLOW open rejects the symlink atomically (no pre-Lstat
+	// check), so the symlink must not be followed and the target stays empty.
+	if runtime.GOOS != "windows" {
+		data, err := os.ReadFile(filepath.Clean(target))
+		require.NoError(t, err)
+		assert.Empty(t, data, "symlink target must not be written through the symlink")
+	}
 }
 
 func TestSetup_LogLevel_Unrecognized(t *testing.T) {

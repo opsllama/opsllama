@@ -179,20 +179,21 @@ func openLogFileWriter(cfg Config, base io.Writer, cleanup func()) (io.Writer, f
 	if cfg.LogFile == "" {
 		return base, cleanup, nil, nil
 	}
-	var fileOpenErr error
-	if fi, err := os.Lstat(cfg.LogFile); err == nil {
-		if fi.Mode()&os.ModeSymlink != 0 {
-			fileOpenErr = fmt.Errorf("log file path is a symlink; use a regular file path")
-		} else if !fi.Mode().IsRegular() {
-			fileOpenErr = fmt.Errorf("log file path is not a regular file")
-		}
-	}
-	if fileOpenErr != nil {
-		return base, cleanup, fileOpenErr, nil
-	}
-	f, err := os.OpenFile(cfg.LogFile, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600) //nolint:gosec // G304: user-configured path validated above
+	// Open atomically with O_NOFOLLOW so a symlink swap between any check and
+	// the open cannot redirect the logger to an unintended target (TOCTOU).
+	// The open itself is the guard; there is no pre-open Lstat to race against.
+	f, err := openLogFileNoFollow(cfg.LogFile)
 	if err != nil {
 		return base, cleanup, err, nil
+	}
+	// Defence-in-depth: assert the opened fd refers to a regular file, guarding
+	// against the path being a non-regular file (FIFO, device, directory, ...).
+	if fi, statErr := f.Stat(); statErr != nil {
+		_ = f.Close()
+		return base, cleanup, statErr, nil
+	} else if !fi.Mode().IsRegular() {
+		_ = f.Close()
+		return base, cleanup, fmt.Errorf("log file path is not a regular file"), nil
 	}
 	if chmodErr := chmodFile(f, 0o600); chmodErr != nil {
 		// The documented contract is that the log file is always 0600. If the
