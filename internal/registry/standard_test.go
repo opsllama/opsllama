@@ -4,9 +4,11 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/registry"
 	"github.com/devops-thiago/opsllama/internal/tools"
+	helmtools "github.com/devops-thiago/opsllama/internal/tools/helm"
 )
 
 func TestRegisterStandard_BaselineTools(t *testing.T) {
@@ -172,8 +174,25 @@ func TestRegisterStandard_HelmRollbackEnabled(t *testing.T) {
 	reg := tools.NewRegistry()
 	registry.RegisterStandard(reg, registry.StandardOptions{EnableHelmRollback: true})
 
-	_, ok := reg.Lookup("helm_rollback")
+	tool, ok := reg.Lookup("helm_rollback")
 	assert.True(t, ok)
+	rb, isRollback := tool.(helmtools.RollbackTool)
+	require.True(t, isRollback, "helm_rollback must be a RollbackTool")
+	assert.False(t, rb.DeleteStale, "DeleteStale must be off unless explicitly enabled")
+}
+
+func TestRegisterStandard_HelmRollbackDeleteStaleEnabled(t *testing.T) {
+	reg := tools.NewRegistry()
+	registry.RegisterStandard(reg, registry.StandardOptions{
+		EnableHelmRollback:            true,
+		EnableHelmRollbackDeleteStale: true,
+	})
+
+	tool, ok := reg.Lookup("helm_rollback")
+	require.True(t, ok)
+	rb, isRollback := tool.(helmtools.RollbackTool)
+	require.True(t, isRollback, "helm_rollback must be a RollbackTool")
+	assert.True(t, rb.DeleteStale, "DeleteStale must be set when EnableHelmRollbackDeleteStale is true")
 }
 
 func TestRegisterStandard_DatadogToolsGated(t *testing.T) {

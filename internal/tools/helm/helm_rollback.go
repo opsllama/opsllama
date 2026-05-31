@@ -53,7 +53,13 @@ type RollbackArgs struct {
 }
 
 // RollbackTool implements tools.Tool for helm_rollback.
-type RollbackTool struct{}
+type RollbackTool struct {
+	// DeleteStale enables deletion of resources present in the current release
+	// revision but absent from the target revision, giving true Helm rollback
+	// semantics. It is destructive and defaults to false; the CLI sets it from
+	// --enable-helm-rollback-delete-stale.
+	DeleteStale bool
+}
 
 // Name returns the tool identifier.
 func (RollbackTool) Name() string { return "helm_rollback" }
@@ -127,18 +133,75 @@ func (RollbackTool) applyManifestIfNotEmpty(ctx context.Context, manifest string
 
 	rollbackErr := applyManifest(ctx, mapper, deps, namespace, manifest)
 	if rollbackErr != nil {
-		// Context errors propagate to the agent loop unchanged.
-		if errors.Is(rollbackErr, context.Canceled) || errors.Is(rollbackErr, context.DeadlineExceeded) {
-			return tools.Envelope{Outcome: tools.OutcomeError}, rollbackErr
+		return classifyRollbackError(rollbackErr)
+	}
+
+	return tools.Envelope{}, nil
+}
+
+// classifyRollbackError maps an error raised while applying or deleting
+// resources into the (Envelope, error) pair Execute expects. Context errors
+// propagate unchanged; real Kubernetes API StatusErrors are classified via
+// TryMapKubeError; everything else carries its own message.
+func classifyRollbackError(err error) (tools.Envelope, error) {
+	// Context errors propagate to the agent loop unchanged.
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return tools.Envelope{Outcome: tools.OutcomeError}, err
+	}
+	// Only real Kubernetes API StatusErrors are classified via TryMapKubeError.
+	// Non-API failures (YAML decode, GVR lookup, etc.) carry their own message.
+	var statusErr *k8serrors.StatusError
+	if errors.As(err, &statusErr) {
+		env, _ := tools.TryMapKubeError(err)
+		return env, err
+	}
+	return tools.Envelope{Outcome: tools.OutcomeError, Summary: err.Error(), Error: err.Error()}, err
+}
+
+// pruneStaleResources deletes resources present in currentManifest but absent
+// from targetManifest (matched by GVK + namespace + name). It is a no-op when
+// DeleteStale is disabled or no stale resources exist. Deletion goes through the
+// dynamic client and respects the Kubernetes circuit breaker. NotFound errors
+// are ignored (the resource is already gone).
+func (t RollbackTool) pruneStaleResources(ctx context.Context, deps tools.Deps, namespace, currentManifest, targetManifest string) (tools.Envelope, error) {
+	currentRes, err := decodeManifestResources(currentManifest)
+	if err != nil {
+		return classifyRollbackError(err)
+	}
+	targetRes, err := decodeManifestResources(targetManifest)
+	if err != nil {
+		return classifyRollbackError(err)
+	}
+
+	targetKeys := make(map[string]struct{}, len(targetRes))
+	for _, obj := range targetRes {
+		targetKeys[resourceKey(obj)] = struct{}{}
+	}
+
+	var stale []unstructured.Unstructured
+	for _, obj := range currentRes {
+		if _, ok := targetKeys[resourceKey(obj)]; !ok {
+			stale = append(stale, obj)
 		}
-		// Only real Kubernetes API StatusErrors are classified via TryMapKubeError.
-		// Non-API failures (YAML decode, GVR lookup, etc.) carry their own message.
-		var statusErr *k8serrors.StatusError
-		if errors.As(rollbackErr, &statusErr) {
-			env, _ := tools.TryMapKubeError(rollbackErr)
-			return env, rollbackErr
+	}
+	if len(stale) == 0 {
+		return tools.Envelope{}, nil
+	}
+
+	if deps.Dynamic == nil {
+		err := fmt.Errorf("kubernetes dynamic client unavailable")
+		return tools.Envelope{Outcome: tools.OutcomeError, Summary: err.Error(), Error: err.Error()}, err
+	}
+
+	mapper, mapperErr := buildRESTMapper(deps)
+	if mapperErr != nil {
+		return tools.Envelope{Outcome: tools.OutcomeError, Summary: fmt.Sprintf("build REST mapper: %v", mapperErr), Error: mapperErr.Error()}, mapperErr
+	}
+
+	for _, obj := range stale {
+		if delErr := deleteOneResource(ctx, mapper, deps, namespace, obj); delErr != nil {
+			return classifyRollbackError(delErr)
 		}
-		return tools.Envelope{Outcome: tools.OutcomeError, Summary: rollbackErr.Error(), Error: rollbackErr.Error()}, rollbackErr
 	}
 
 	return tools.Envelope{}, nil
@@ -166,7 +229,7 @@ func (t RollbackTool) Execute(ctx context.Context, args any, deps tools.Deps) (t
 		return env, nil
 	}
 
-	targetRev, manifest, rollbackErr := findTargetManifest(store, a.Release, a.Revision)
+	targetRev, manifest, currentManifest, rollbackErr := findTargetManifest(store, a.Release, a.Revision)
 	if rollbackErr != nil {
 		env = mapHelmError(rollbackErr, a.Namespace, a.Release)
 		return env, nil
@@ -180,6 +243,18 @@ func (t RollbackTool) Execute(ctx context.Context, args any, deps tools.Deps) (t
 			return tools.Envelope{}, rollbackErr
 		}
 		return env, nil
+	}
+
+	if t.DeleteStale {
+		env, rollbackErr = t.pruneStaleResources(ctx, deps, a.Namespace, currentManifest, manifest)
+		if rollbackErr != nil {
+			// If it's a context error, propagate it
+			if errors.Is(rollbackErr, context.Canceled) || errors.Is(rollbackErr, context.DeadlineExceeded) {
+				env.Outcome = tools.OutcomeError
+				return tools.Envelope{}, rollbackErr
+			}
+			return env, nil
+		}
 	}
 
 	if storeErr := recordRollbackFn(store, a.Release, targetRev); storeErr != nil {
@@ -235,34 +310,35 @@ func defaultBuildRESTMapper(deps tools.Deps) (apimeta.RESTMapper, error) {
 	return restmapper.NewDeferredDiscoveryRESTMapper(memorycache.NewMemCacheClient(dc)), nil
 }
 
-// findTargetManifest returns the revision number and rendered manifest of the
-// target release. revision=0 means "previous" (current version − 1).
-func findTargetManifest(store *helmstorage.Storage, name string, revision int) (int, string, error) {
+// findTargetManifest returns the revision number, rendered manifest of the
+// target release, and the rendered manifest of the current release.
+// revision=0 means "previous" (current version − 1).
+func findTargetManifest(store *helmstorage.Storage, name string, revision int) (int, string, string, error) {
 	current, err := store.Last(name)
 	if err != nil {
-		return 0, "", err
+		return 0, "", "", err
 	}
 
 	targetRev := revision
 	if targetRev == 0 {
 		targetRev = current.Version - 1
 		if targetRev < 1 {
-			return 0, "", fmt.Errorf("no previous revision exists: %w", errNoSuchRevision)
+			return 0, "", "", fmt.Errorf("no previous revision exists: %w", errNoSuchRevision)
 		}
 	}
 
 	hist, err := store.History(name)
 	if err != nil {
-		return 0, "", err
+		return 0, "", "", err
 	}
 	sort.Slice(hist, func(i, j int) bool { return hist[i].Version < hist[j].Version })
 
 	for _, rel := range hist {
 		if rel.Version == targetRev {
-			return targetRev, rel.Manifest, nil
+			return targetRev, rel.Manifest, current.Manifest, nil
 		}
 	}
-	return 0, "", fmt.Errorf("revision %d: %w", targetRev, errNoSuchRevision)
+	return 0, "", "", fmt.Errorf("revision %d: %w", targetRev, errNoSuchRevision)
 }
 
 // withKubeBreaker wraps fn in the Kubernetes circuit breaker when one is
@@ -346,25 +422,87 @@ func applyOneResource(ctx context.Context, mapper apimeta.RESTMapper, deps tools
 	return nil
 }
 
-// applyManifest server-side-applies each resource in the YAML multi-document
-// manifest. Empty manifests (no resources) are a no-op.
-func applyManifest(ctx context.Context, mapper apimeta.RESTMapper, deps tools.Deps, namespace, manifest string) error {
+// resourceKey returns a stable identity for a manifest resource based on its
+// GroupVersionKind, namespace, and name. Both rollback manifests are rendered
+// by Helm with the same conventions, so the raw metadata.namespace is a
+// reliable discriminator for matching resources across revisions.
+func resourceKey(obj unstructured.Unstructured) string {
+	gvk := obj.GroupVersionKind()
+	return strings.Join([]string{gvk.String(), obj.GetNamespace(), obj.GetName()}, "|")
+}
+
+// decodeManifestResources decodes a YAML multi-document manifest into a slice of
+// unstructured resources. Empty documents (decoded to a nil Object) are skipped.
+func decodeManifestResources(manifest string) ([]unstructured.Unstructured, error) {
+	var out []unstructured.Unstructured
 	if strings.TrimSpace(manifest) == "" {
-		return nil
+		return out, nil
 	}
 	decoder := yaml.NewYAMLOrJSONDecoder(bytes.NewBufferString(manifest), 4096)
-	force := true
 	for {
 		var obj unstructured.Unstructured
 		if err := decoder.Decode(&obj); err != nil {
 			if errors.Is(err, io.EOF) {
 				break
 			}
-			return fmt.Errorf("decode manifest: %w", err)
+			return nil, fmt.Errorf("decode manifest: %w", err)
 		}
 		if obj.Object == nil {
 			continue
 		}
+		out = append(out, obj)
+	}
+	return out, nil
+}
+
+// deleteOneResource deletes a single resource that is no longer present in the
+// target revision. Resources without a Kind or name are skipped (nothing
+// addressable to delete). NotFound errors are treated as success.
+func deleteOneResource(ctx context.Context, mapper apimeta.RESTMapper, deps tools.Deps, namespace string, obj unstructured.Unstructured) error {
+	gvk := obj.GroupVersionKind()
+	if gvk.Kind == "" || obj.GetName() == "" {
+		return nil
+	}
+
+	mapping, err := mapper.RESTMapping(gvk.GroupKind(), gvk.Version)
+	if err != nil {
+		return fmt.Errorf("resolve GVR for %s: %w", gvk.Kind, err)
+	}
+
+	if err := validateResourceScope(mapping, obj, namespace); err != nil {
+		return err
+	}
+
+	ns := obj.GetNamespace()
+	if ns == "" && mapping.Scope.Name() == apimeta.RESTScopeNameNamespace {
+		ns = namespace
+	}
+
+	var delErr error
+	if mapping.Scope.Name() == apimeta.RESTScopeNameNamespace {
+		_, delErr = withKubeBreaker(deps, func() (any, error) {
+			return nil, deps.Dynamic.Resource(mapping.Resource).Namespace(ns).Delete(ctx, obj.GetName(), metav1.DeleteOptions{})
+		})
+	} else {
+		_, delErr = withKubeBreaker(deps, func() (any, error) {
+			return nil, deps.Dynamic.Resource(mapping.Resource).Delete(ctx, obj.GetName(), metav1.DeleteOptions{})
+		})
+	}
+	if delErr != nil && !k8serrors.IsNotFound(delErr) {
+		return fmt.Errorf("delete %s %s: %w", gvk.Kind, obj.GetName(), delErr)
+	}
+	return nil
+}
+
+// applyManifest server-side-applies each resource in the YAML multi-document
+// manifest. Empty manifests (no resources) are a no-op.
+func applyManifest(ctx context.Context, mapper apimeta.RESTMapper, deps tools.Deps, namespace, manifest string) error {
+	resources, err := decodeManifestResources(manifest)
+	if err != nil {
+		return err
+	}
+	force := true
+	for _, obj := range resources {
 		if err := applyOneResource(ctx, mapper, deps, namespace, obj, force); err != nil {
 			return err
 		}

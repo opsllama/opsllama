@@ -103,6 +103,7 @@ var baseFields = []Field{
 	{"enable-rollout-restart", KindBool, false, groupCapabilities, "Enable the k8s_rollout_restart and k8s_watch_rollout_status tools (off by default)"},
 	{"enable-rollout-undo", KindBool, false, groupCapabilities, "Enable the k8s_rollout_undo tool (off by default)"},
 	{"enable-helm-rollback", KindBool, false, groupCapabilities, "Enable the helm_rollback tool (off by default)"},
+	{"enable-helm-rollback-delete-stale", KindBool, false, groupCapabilities, "Delete resources absent from the target revision during helm_rollback; destructive, requires --enable-helm-rollback (off by default)"},
 	{"enable-argocd", KindBool, false, groupCapabilities, "Enable argo_list_apps and argo_get_app tools (off by default)"},
 	{"enable-flux", KindBool, false, groupCapabilities, "Enable flux_list_kustomizations and flux_list_helmreleases tools (off by default)"},
 	{"enable-keda", KindBool, false, groupCapabilities, "Enable keda_list_scaledobjects, keda_list_scaledjobs, and keda_get_scaledobject tools (off by default)"},

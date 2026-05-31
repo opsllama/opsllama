@@ -129,6 +129,7 @@ func registerFlags(root *cobra.Command) {
 	f.Bool("enable-rollout-restart", false, "Enable the k8s_rollout_restart and k8s_watch_rollout_status tools (off by default)")
 	f.Bool("enable-rollout-undo", false, "Enable the k8s_rollout_undo tool (off by default)")
 	f.Bool("enable-helm-rollback", false, "Enable the helm_rollback tool (off by default)")
+	f.Bool("enable-helm-rollback-delete-stale", false, "Delete resources absent from the target revision during helm_rollback; destructive, requires --enable-helm-rollback (off by default)")
 	f.Bool("enable-argocd", false, "Enable argo_list_apps and argo_get_app tools (off by default)")
 	f.Bool("enable-flux", false, "Enable flux_list_kustomizations and flux_list_helmreleases tools (off by default)")
 	f.Bool("enable-keda", false, "Enable keda_list_scaledobjects, keda_list_scaledjobs, and keda_get_scaledobject tools (off by default)")
@@ -376,16 +377,17 @@ func newOllamaClient(ctx context.Context, cfg *config.Config, logger *slog.Logge
 func buildToolRegistry(cfg *config.Config, logger *slog.Logger) *tools.Registry {
 	reg := tools.NewRegistry()
 	registry.RegisterStandard(reg, registry.StandardOptions{
-		EnableRolloutRestart: cfg.EnableRolloutRestart,
-		EnableRolloutUndo:    cfg.EnableRolloutUndo,
-		EnableHelmRollback:   cfg.EnableHelmRollback,
-		EnableArgoCD:         cfg.EnableArgoCD,
-		EnableFlux:           cfg.EnableFlux,
-		EnableKEDA:           cfg.EnableKEDA,
-		EnableKarpenter:      cfg.EnableKarpenter,
-		EnablePrometheus:     cfg.EnablePrometheus,
-		EnableDatadog:        cfg.EnableDatadog,
-		EnableNewRelic:       cfg.EnableNewRelic,
+		EnableRolloutRestart:          cfg.EnableRolloutRestart,
+		EnableRolloutUndo:             cfg.EnableRolloutUndo,
+		EnableHelmRollback:            cfg.EnableHelmRollback,
+		EnableHelmRollbackDeleteStale: cfg.EnableHelmRollbackDeleteStale,
+		EnableArgoCD:                  cfg.EnableArgoCD,
+		EnableFlux:                    cfg.EnableFlux,
+		EnableKEDA:                    cfg.EnableKEDA,
+		EnableKarpenter:               cfg.EnableKarpenter,
+		EnablePrometheus:              cfg.EnablePrometheus,
+		EnableDatadog:                 cfg.EnableDatadog,
+		EnableNewRelic:                cfg.EnableNewRelic,
 	})
 	logEnabledCapabilities(cfg, logger)
 	return reg
@@ -400,6 +402,9 @@ func logEnabledCapabilities(cfg *config.Config, logger *slog.Logger) {
 	}
 	if cfg.EnableHelmRollback {
 		logger.Info("helm-rollback capability enabled")
+		if cfg.EnableHelmRollbackDeleteStale {
+			logger.Info("helm-rollback delete-stale enabled")
+		}
 	}
 	if cfg.EnableArgoCD {
 		logger.Info("argocd capability enabled")

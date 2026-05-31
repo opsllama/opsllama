@@ -21,13 +21,17 @@ type StandardOptions struct {
 	EnableRolloutRestart bool
 	EnableRolloutUndo    bool
 	EnableHelmRollback   bool
-	EnableArgoCD         bool
-	EnableFlux           bool
-	EnableKEDA           bool
-	EnableKarpenter      bool
-	EnablePrometheus     bool
-	EnableDatadog        bool
-	EnableNewRelic       bool
+	// EnableHelmRollbackDeleteStale enables deletion of resources absent from
+	// the target revision during helm_rollback. Only effective together with
+	// EnableHelmRollback.
+	EnableHelmRollbackDeleteStale bool
+	EnableArgoCD                  bool
+	EnableFlux                    bool
+	EnableKEDA                    bool
+	EnableKarpenter               bool
+	EnablePrometheus              bool
+	EnableDatadog                 bool
+	EnableNewRelic                bool
 }
 
 // RegisterStandard registers the baseline opsllama tool set on reg.
@@ -66,7 +70,7 @@ func RegisterStandard(reg *tools.Registry, opts StandardOptions) {
 		reg.Register(k8stools.RolloutUndoTool{})
 	}
 	if opts.EnableHelmRollback {
-		reg.Register(helmtools.RollbackTool{})
+		reg.Register(helmtools.RollbackTool{DeleteStale: opts.EnableHelmRollbackDeleteStale})
 	}
 	if opts.EnableArgoCD {
 		reg.Register(gitopstools.ArgoListAppsTool{})
