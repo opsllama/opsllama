@@ -860,10 +860,7 @@ func truncateLogString(s string, limit int) string {
 	}
 	// Fallback if limit is extremely small
 	suffix := fmt.Sprintf("…[%d bytes truncated]", len(s))
-	if len(suffix) <= limit {
-		return suffix
-	}
-	return suffix[:limit]
+	return truncateToUTF8(suffix, limit)
 }
 
 func truncateLogBody(s string) string {

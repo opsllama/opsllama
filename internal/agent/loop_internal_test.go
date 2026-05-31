@@ -20,6 +20,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -91,6 +92,15 @@ func TestTruncateAndScrubBody_SecretBoundary(t *testing.T) {
 	assert.Contains(t, res, "[REDACT")
 	assert.NotContains(t, res, "bbbbbbbbbb")
 	assert.True(t, len(res) <= maxLogBodyBytes)
+}
+
+func TestTruncateLogString_ExtremelySmallLimit(t *testing.T) {
+	s := strings.Repeat("a", 100)
+	for limit := 0; limit <= 10; limit++ {
+		res := truncateLogString(s, limit)
+		assert.True(t, len(res) <= limit, "For limit %d, output length %d exceeded limit", limit, len(res))
+		assert.True(t, utf8.ValidString(res), "For limit %d, output was not valid UTF-8", limit)
+	}
 }
 
 // ─── newAgentMetrics error paths ─────────────────────────────────────────────
