@@ -86,3 +86,12 @@ func TestWriter_NoFile(t *testing.T) {
 	w.Emit(&audit.Event{Action: "test", Outcome: "ok"})
 	require.NoError(t, w.Close())
 }
+
+func TestWriter_NilEvent(t *testing.T) {
+	w, err := audit.NewWriter("")
+	require.NoError(t, err)
+	require.NotPanics(t, func() {
+		w.Emit(nil)
+	})
+	require.NoError(t, w.Close())
+}
