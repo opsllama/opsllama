@@ -173,13 +173,13 @@ func TestLoad_InvalidOTelProtocol(t *testing.T) {
 
 func TestLoad_ValidOTelProtocol(t *testing.T) {
 	v := newViper()
-	v.Set("otel-protocol", "http/protobuf")
+	v.Set("otel-protocol", "Http/Protobuf")
 	cfg, err := config.Load(v)
 	require.NoError(t, err)
 	assert.Equal(t, "http/protobuf", cfg.OTelProtocol)
 
 	v = newViper()
-	v.Set("otel-protocol", "grpc")
+	v.Set("otel-protocol", "GRPC")
 	cfg, err = config.Load(v)
 	require.NoError(t, err)
 	assert.Equal(t, "grpc", cfg.OTelProtocol)
