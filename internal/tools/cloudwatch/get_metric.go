@@ -39,6 +39,13 @@ const (
 	// must be a multiple of 60 (one minute) within this range.
 	minPeriod = 60
 	maxPeriod = 86400
+
+	// Bounds enforced in Validate (the runtime does not enforce JSON Schema).
+	maxNamespaceLen  = 255
+	maxMetricNameLen = 255
+	maxDimensions    = 30
+	maxDimNameLen    = 255
+	maxDimValueLen   = 1024
 )
 
 // validStatistics is the set of standard CloudWatch statistics. Extended
@@ -121,15 +128,32 @@ func (GetMetricTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	if a.Namespace == "" {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "namespace is required"}
 	}
+	if len(a.Namespace) > maxNamespaceLen {
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: fmt.Sprintf("namespace must be ≤%d characters", maxNamespaceLen)}
+	}
 	if a.MetricName == "" {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "metric_name is required"}
+	}
+	if len(a.MetricName) > maxMetricNameLen {
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: fmt.Sprintf("metric_name must be ≤%d characters", maxMetricNameLen)}
 	}
 	if len(a.Dimensions) == 0 {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "at least one dimension is required"}
 	}
-	for _, d := range a.Dimensions {
-		if strings.TrimSpace(d.Name) == "" || strings.TrimSpace(d.Value) == "" {
+	if len(a.Dimensions) > maxDimensions {
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: fmt.Sprintf("at most %d dimensions are allowed", maxDimensions)}
+	}
+	for i := range a.Dimensions {
+		a.Dimensions[i].Name = strings.TrimSpace(a.Dimensions[i].Name)
+		a.Dimensions[i].Value = strings.TrimSpace(a.Dimensions[i].Value)
+		if a.Dimensions[i].Name == "" || a.Dimensions[i].Value == "" {
 			return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "each dimension requires a non-empty name and value"}
+		}
+		if len(a.Dimensions[i].Name) > maxDimNameLen {
+			return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: fmt.Sprintf("dimension name must be ≤%d characters", maxDimNameLen)}
+		}
+		if len(a.Dimensions[i].Value) > maxDimValueLen {
+			return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: fmt.Sprintf("dimension value must be ≤%d characters", maxDimValueLen)}
 		}
 	}
 	if !validStatistics[a.Statistic] && !percentileRe.MatchString(a.Statistic) {

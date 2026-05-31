@@ -31,6 +31,7 @@ import (
 
 const (
 	maxLogGroups      = 20
+	maxLogGroupNameL  = 512
 	maxQueryStringLen = 4096
 	defaultLogLimit   = 100
 	maxLogLimit       = 1000
@@ -93,9 +94,14 @@ func (LogsQueryTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	}
 	groups := make([]string, 0, len(a.LogGroupNames))
 	for _, g := range a.LogGroupNames {
-		if s := strings.TrimSpace(g); s != "" {
-			groups = append(groups, s)
+		s := strings.TrimSpace(g)
+		if s == "" {
+			continue
 		}
+		if len(s) > maxLogGroupNameL {
+			return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: fmt.Sprintf("log group name must be ≤%d characters", maxLogGroupNameL)}
+		}
+		groups = append(groups, s)
 	}
 	if len(groups) == 0 {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "at least one log group name is required"}

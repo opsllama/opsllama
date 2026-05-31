@@ -127,6 +127,33 @@ func TestGetMetric_Validate_MissingMetricName(t *testing.T) {
 	assert.Contains(t, failEnv.Summary, "metric_name")
 }
 
+// TestGetMetric_Validate_Bounds enforces the limits the runtime does NOT derive
+// from the JSON Schema (which is advisory only).
+func TestGetMetric_Validate_Bounds(t *testing.T) {
+	tool := cwtools.GetMetricTool{}
+	long := strings.Repeat("x", 300)
+	longVal := strings.Repeat("v", 1100)
+	manyDims := make([]map[string]string, 31)
+	for i := range manyDims {
+		manyDims[i] = map[string]string{"name": "n", "value": "v"}
+	}
+	manyDimsRaw, _ := json.Marshal(manyDims)
+	cases := map[string]string{
+		"namespace too long":   `{"namespace":"` + long + `","metric_name":"x","dimensions":[{"name":"a","value":"b"}],"statistic":"Average","period":60}`,
+		"metric_name too long": `{"namespace":"n","metric_name":"` + long + `","dimensions":[{"name":"a","value":"b"}],"statistic":"Average","period":60}`,
+		"too many dimensions":  `{"namespace":"n","metric_name":"x","dimensions":` + string(manyDimsRaw) + `,"statistic":"Average","period":60}`,
+		"dim name too long":    `{"namespace":"n","metric_name":"x","dimensions":[{"name":"` + long + `","value":"b"}],"statistic":"Average","period":60}`,
+		"dim value too long":   `{"namespace":"n","metric_name":"x","dimensions":[{"name":"a","value":"` + longVal + `"}],"statistic":"Average","period":60}`,
+	}
+	for name, raw := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, failEnv := tool.Validate(json.RawMessage(raw))
+			require.NotNil(t, failEnv)
+			assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+		})
+	}
+}
+
 // withCloudWatchBreaker fallback path: Breakers nil → fn() called directly.
 func TestGetMetric_Execute_NoBreakers(t *testing.T) {
 	cw := &fakeCW{getOut: &cloudwatch.GetMetricDataOutput{}}
@@ -181,6 +208,28 @@ func TestDescribeAlarms_Execute_PrefixAndTruncate(t *testing.T) {
 	assert.Equal(t, "alarm-", aws.ToString(cw.lastAlarms.AlarmNamePrefix))
 }
 
+func TestDescribeAlarms_Validate_PrefixTooLong(t *testing.T) {
+	tool := cwtools.DescribeAlarmsTool{}
+	raw, _ := json.Marshal(map[string]any{"alarm_name_prefix": strings.Repeat("p", 300)})
+	_, failEnv := tool.Validate(raw)
+	require.NotNil(t, failEnv)
+	assert.Contains(t, failEnv.Summary, "alarm_name_prefix")
+}
+
+func TestDescribeAlarms_Execute_MorePages(t *testing.T) {
+	cw := &fakeCW{alarmsOut: &cloudwatch.DescribeAlarmsOutput{
+		NextToken:    aws.String("more"),
+		MetricAlarms: []cwtypes.MetricAlarm{{AlarmName: aws.String("a"), StateValue: cwtypes.StateValueOk}},
+	}}
+	tool := cwtools.DescribeAlarmsTool{}
+	args, _ := tool.Validate(json.RawMessage(`{}`))
+	env, err := tool.Execute(context.Background(), args, depsWithCW(cw, nil))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.True(t, env.Truncated)
+	assert.Contains(t, env.Summary, "more alarms exist")
+}
+
 func TestDescribeAlarms_Execute_APIError(t *testing.T) {
 	tool := cwtools.DescribeAlarmsTool{}
 	args, _ := tool.Validate(json.RawMessage(`{}`))
@@ -209,6 +258,22 @@ func TestLogsQuery_Validate_TooManyGroups(t *testing.T) {
 	_, failEnv := tool.Validate(raw)
 	require.NotNil(t, failEnv)
 	assert.Contains(t, failEnv.Summary, "at most")
+}
+
+func TestLogsQuery_Validate_SkipsBlankGroups(t *testing.T) {
+	tool := cwtools.LogsQueryTool{}
+	args, failEnv := tool.Validate(json.RawMessage(`{"log_group_names":["  ","/aws/lambda/fn"],"query_string":"x"}`))
+	require.Nil(t, failEnv)
+	a := args.(cwtools.LogsQueryArgs)
+	assert.Equal(t, []string{"/aws/lambda/fn"}, a.LogGroupNames)
+}
+
+func TestLogsQuery_Validate_GroupNameTooLong(t *testing.T) {
+	tool := cwtools.LogsQueryTool{}
+	raw, _ := json.Marshal(map[string]any{"log_group_names": []string{strings.Repeat("g", 600)}, "query_string": "x"})
+	_, failEnv := tool.Validate(raw)
+	require.NotNil(t, failEnv)
+	assert.Contains(t, failEnv.Summary, "log group name")
 }
 
 func TestLogsQuery_Validate_QueryTooLong(t *testing.T) {

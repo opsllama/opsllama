@@ -30,6 +30,7 @@ import (
 const (
 	defaultAlarmRecords = 50
 	maxAlarmRecords     = 100
+	maxAlarmPrefixLen   = 255
 )
 
 // validAlarmStates is the set of allowed state_value filters.
@@ -79,6 +80,9 @@ func (DescribeAlarmsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	}
 	a.AlarmNamePrefix = strings.TrimSpace(a.AlarmNamePrefix)
 	a.StateValue = strings.TrimSpace(a.StateValue)
+	if len(a.AlarmNamePrefix) > maxAlarmPrefixLen {
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: fmt.Sprintf("alarm_name_prefix must be ≤%d characters", maxAlarmPrefixLen)}
+	}
 	if a.StateValue != "" && !validAlarmStates[a.StateValue] {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "state_value must be OK, ALARM, or INSUFFICIENT_DATA"}
 	}
@@ -148,13 +152,22 @@ func (DescribeAlarmsTool) Execute(ctx context.Context, args any, deps tools.Deps
 		alarms = append(alarms, s)
 	}
 
-	data, truncated := tools.TruncateForModel(alarms, deps.Limits.MaxToolBytes)
+	data, byteTruncated := tools.TruncateForModel(alarms, deps.Limits.MaxToolBytes)
+	// AWS returns a NextToken when more alarms exist beyond this single page;
+	// we intentionally read only one bounded page, so surface that as truncation
+	// rather than letting the model treat the result as exhaustive.
+	morePages := out.NextToken != nil
+	truncated := byteTruncated || morePages
+
 	summary := fmt.Sprintf("Found %d metric alarm(s)", len(alarms))
 	if a.StateValue != "" {
 		summary += " in state " + a.StateValue
 	}
-	if truncated {
+	if byteTruncated {
 		summary += " (output truncated to byte limit)"
+	}
+	if morePages {
+		summary += " (more alarms exist beyond the page cap; narrow alarm_name_prefix or state_value)"
 	}
 	return tools.Envelope{
 		Outcome:   tools.OutcomeOK,
