@@ -22,6 +22,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -96,6 +97,9 @@ func TestSetup_LogFile_TeesToFile(t *testing.T) {
 }
 
 func TestSetup_LogFile_ChmodEnforced(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX permission bits do not map cleanly to 0600 on non-POSIX platforms")
+	}
 	logPath := filepath.Join(t.TempDir(), "run.log")
 	f, err := os.Create(filepath.Clean(logPath))
 	require.NoError(t, err)
@@ -107,6 +111,29 @@ func TestSetup_LogFile_ChmodEnforced(t *testing.T) {
 	info, err := os.Stat(logPath)
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+}
+
+func TestSetup_LogFile_ChmodFailure_FallsBackToStderr(t *testing.T) {
+	restore := telemetry.SetChmodFileForTest(func(*os.File, os.FileMode) error {
+		return fmt.Errorf("forced chmod failure")
+	})
+	defer restore()
+
+	logPath := filepath.Join(t.TempDir(), "run.log")
+	var buf bytes.Buffer
+	p := telemetry.Setup(context.Background(), telemetry.Config{LogFile: logPath, Writer: &buf})
+	p.Logger.Info("should not reach file")
+	p.Shutdown(context.Background())
+
+	// The file writer must be discarded: the log line must not land in the file.
+	data, err := os.ReadFile(filepath.Clean(logPath))
+	require.NoError(t, err)
+	assert.NotContains(t, string(data), "should not reach file")
+
+	// The stderr (Writer) path keeps working and the failure is surfaced.
+	out := buf.String()
+	assert.Contains(t, out, "should not reach file")
+	assert.Contains(t, out, "logging to stderr only")
 }
 
 func TestSetup_LogFile_BadPath_DoesNotPanic(t *testing.T) {
