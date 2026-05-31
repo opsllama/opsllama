@@ -17,6 +17,7 @@ package telemetry
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"math"
@@ -179,6 +180,38 @@ func buildSlogHandler(format string, w io.Writer, opts *slog.HandlerOptions) slo
 // chmodFile enforces the log file mode. It is a package-level indirection so
 // tests can exercise the chmod-failure fallback path.
 var chmodFile = (*os.File).Chmod
+
+// openLogFileWriterFallback appends cfg.LogFile to base when set. Returns the combined writer,
+// an updated cleanup func, and any non-fatal open/chmod errors for logging.
+func openLogFileWriterFallback(cfg Config, base io.Writer, cleanup func()) (io.Writer, func(), error, error) {
+	if cfg.LogFile == "" {
+		return base, cleanup, nil, nil
+	}
+	var fileOpenErr error
+	if fi, err := os.Lstat(cfg.LogFile); err == nil {
+		if fi.Mode()&os.ModeSymlink != 0 {
+			fileOpenErr = fmt.Errorf("log file path is a symlink; use a regular file path")
+		} else if !fi.Mode().IsRegular() {
+			fileOpenErr = fmt.Errorf("log file path is not a regular file")
+		}
+	}
+	if fileOpenErr != nil {
+		return base, cleanup, fileOpenErr, nil
+	}
+	f, err := os.OpenFile(cfg.LogFile, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600) //nolint:gosec // G304: user-configured path, pre-validated if the file exists
+	if err != nil {
+		return base, cleanup, err, nil
+	}
+	if chmodErr := chmodFile(f, 0o600); chmodErr != nil {
+		_ = f.Close()
+		return base, cleanup, nil, chmodErr
+	}
+	newCleanup := func() {
+		cleanup()
+		_ = f.Close()
+	}
+	return io.MultiWriter(base, f), newCleanup, nil, nil
+}
 
 // newLogger builds the local slog logger and returns, in addition to the
 // scrubbed logger and its cleanup func, the unscrubbed base handler. Setup uses

@@ -27,3 +27,6 @@ Thumbs.db
 
 # Plan files (internal — never commit)
 *.plan.md
+
+# Local env files
+.env
