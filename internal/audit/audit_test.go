@@ -34,7 +34,7 @@ func TestWriter_EmitsJSONL(t *testing.T) {
 	w, err := audit.NewWriter(path)
 	require.NoError(t, err)
 
-	w.Emit(audit.Event{
+	w.Emit(&audit.Event{
 		Action:    "k8s_rollout_restart",
 		Cluster:   "prod",
 		Namespace: "payments",
@@ -83,6 +83,6 @@ func TestWriter_NoFile(t *testing.T) {
 	// Without a file path, Write only goes to stderr — no error
 	w, err := audit.NewWriter("")
 	require.NoError(t, err)
-	w.Emit(audit.Event{Action: "test", Outcome: "ok"})
+	w.Emit(&audit.Event{Action: "test", Outcome: "ok"})
 	require.NoError(t, w.Close())
 }

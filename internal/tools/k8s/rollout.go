@@ -329,7 +329,7 @@ func emitRolloutAudit(ctx context.Context, deps tools.Deps, p auditParams) {
 		return
 	}
 	errStr, runHash, traceID, spanID := deps.ParseAuditParams(ctx, p.err)
-	deps.Audit.Emit(audit.Event{
+	deps.Audit.Emit(&audit.Event{
 		Action:     p.action,
 		Cluster:    deps.Target.Cluster,
 		Namespace:  p.namespace,

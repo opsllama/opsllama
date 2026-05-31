@@ -879,7 +879,7 @@ func TestRolloutRestart_WithAudit_NotFound(t *testing.T) {
 // auditNop is a no-op audit.Emitter for tests that just need the audit path exercised.
 type auditNop struct{}
 
-func (auditNop) Emit(_ audit.Event) {}
+func (auditNop) Emit(_ *audit.Event) {}
 
 // (rollout_audit_test.go covers the audit path for RolloutRestart)
 
