@@ -16,6 +16,7 @@ package config_test
 
 import (
 	"fmt"
+	"io"
 	"math"
 	"testing"
 	"time"
@@ -605,6 +606,10 @@ func TestLoad_InfContextSummarizationThresholdRejected(t *testing.T) {
 }
 
 func TestLoad_ClampMaxContextTokens(t *testing.T) {
+	oldWriter := config.WarningWriter
+	config.WarningWriter = io.Discard
+	defer func() { config.WarningWriter = oldWriter }()
+
 	v := newViper()
 	v.Set("num-ctx", 4096)
 	v.Set("max-context-tokens", 8192)
@@ -614,10 +619,38 @@ func TestLoad_ClampMaxContextTokens(t *testing.T) {
 }
 
 func TestLoad_NoClampWhenNumCtxZero(t *testing.T) {
+	oldWriter := config.WarningWriter
+	config.WarningWriter = io.Discard
+	defer func() { config.WarningWriter = oldWriter }()
+
 	v := newViper()
 	v.Set("num-ctx", 0)
 	v.Set("max-context-tokens", 8192)
 	cfg, err := config.Load(v)
 	require.NoError(t, err)
 	assert.Equal(t, 8192, cfg.Budget.MaxContextTokens)
+}
+
+func TestLoad_NoClampWhenNumCtxInvalid(t *testing.T) {
+	oldWriter := config.WarningWriter
+	config.WarningWriter = io.Discard
+	defer func() { config.WarningWriter = oldWriter }()
+
+	v := newViper()
+	v.Set("num-ctx", 512)
+	v.Set("max-context-tokens", 8192)
+	_, err := config.Load(v)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "num-ctx")
+}
+
+func TestLoad_ClampMaxContextTokensDefaults(t *testing.T) {
+	oldWriter := config.WarningWriter
+	config.WarningWriter = io.Discard
+	defer func() { config.WarningWriter = oldWriter }()
+
+	v := newViper()
+	cfg, err := config.Load(v)
+	require.NoError(t, err)
+	assert.Equal(t, config.DefaultNumCtx, cfg.Budget.MaxContextTokens)
 }

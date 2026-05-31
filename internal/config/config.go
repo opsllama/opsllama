@@ -16,6 +16,7 @@ package config
 
 import (
 	"fmt"
+	"io"
 	"math"
 	"net/url"
 	"os"
@@ -26,6 +27,10 @@ import (
 	"github.com/devops-thiago/opsllama/internal/guard"
 	"github.com/devops-thiago/opsllama/internal/telemetry"
 )
+
+// WarningWriter is the destination for non-fatal configuration warnings.
+// It defaults to os.Stderr but can be overridden or disabled (e.g. set to io.Discard) by callers/tests.
+var WarningWriter io.Writer = os.Stderr
 
 // DefaultModel is the default Ollama model used when no model flag is provided.
 const DefaultModel = "qwen3.6:35b"
@@ -219,12 +224,14 @@ func (c *Config) ApplyBudgetDefaults() {
 
 // Validate checks that all resolved config values satisfy their constraints.
 // It also normalizes and clamps the budget's MaxContextTokens to NumCtx (emitting
-// a warning to stderr) if MaxContextTokens exceeds NumCtx when NumCtx > 0.
+// a warning to WarningWriter) if MaxContextTokens exceeds NumCtx when NumCtx >= 1024.
 // It is exported so callers that mutate the config after Load (e.g. applying
 // instruction-file front-matter overrides) can re-check it consistently.
 func (c *Config) Validate() error {
-	if c.NumCtx > 0 && c.Budget.MaxContextTokens > c.NumCtx {
-		fmt.Fprintf(os.Stderr, "WARNING: max-context-tokens (%d) exceeds num-ctx (%d). Clamping max-context-tokens down to %d to avoid silent context truncation.\n", c.Budget.MaxContextTokens, c.NumCtx, c.NumCtx)
+	if c.NumCtx >= 1024 && c.Budget.MaxContextTokens > c.NumCtx {
+		if WarningWriter != nil {
+			_, _ = fmt.Fprintf(WarningWriter, "WARNING: --max-context-tokens (%d) exceeds --num-ctx (%d). Clamping --max-context-tokens down to %d to avoid silent context truncation.\n", c.Budget.MaxContextTokens, c.NumCtx, c.NumCtx)
+		}
 		c.Budget.MaxContextTokens = c.NumCtx
 	}
 
