@@ -44,14 +44,14 @@ func openLogFileWriter(cfg Config, base io.Writer, cleanup func()) (io.Writer, f
 		return base, cleanup, err, nil
 	}
 
-	f := os.NewFile(uintptr(fd), cfg.LogFile)
+	f := osNewFile(uintptr(fd), cfg.LogFile)
 	if f == nil {
 		_ = unix.Close(fd)
 		return base, cleanup, fmt.Errorf("log file path: invalid file descriptor"), nil
 	}
 
 	// Post-open defense-in-depth: assert that the file descriptor is a regular file
-	fi, err := f.Stat()
+	fi, err := fileStat(f)
 	if err != nil {
 		_ = f.Close()
 		return base, cleanup, err, nil
@@ -62,7 +62,7 @@ func openLogFileWriter(cfg Config, base io.Writer, cleanup func()) (io.Writer, f
 	}
 
 	// Clear O_NONBLOCK so that subsequent log writes are blocking
-	if err := unix.SetNonblock(fd, false); err != nil {
+	if err := setNonblock(fd, false); err != nil {
 		_ = f.Close()
 		return base, cleanup, err, nil
 	}
@@ -77,3 +77,10 @@ func openLogFileWriter(cfg Config, base io.Writer, cleanup func()) (io.Writer, f
 	}
 	return io.MultiWriter(base, f), newCleanup, nil, nil
 }
+
+// Package-level hooks for testing defensive error paths
+var osNewFile = os.NewFile
+var fileStat = func(f *os.File) (os.FileInfo, error) {
+	return f.Stat()
+}
+var setNonblock = unix.SetNonblock
