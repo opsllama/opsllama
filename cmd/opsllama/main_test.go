@@ -32,7 +32,7 @@ func TestRun_HelpSucceeds(t *testing.T) {
 // surfaces the error and returns a non-zero exit code.
 func TestRun_TooManyArgs(t *testing.T) {
 	withArgs(t, []string{"opsllama", "task one", "task two"})
-	if code := run(); code == 0 {
+	if run() == 0 {
 		t.Fatal("run() = 0, want non-zero for too many arguments")
 	}
 }
