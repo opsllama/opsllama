@@ -17,15 +17,17 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"log/slog"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/eks"
+	eksTypes "github.com/aws/aws-sdk-go-v2/service/eks/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -38,6 +40,21 @@ import (
 	"github.com/devops-thiago/opsllama/internal/telemetry"
 	"github.com/devops-thiago/opsllama/internal/testutil"
 )
+
+// stubEKS is a clients.EKSAPI implementation that returns canned results,
+// letting EKS-path tests run without the AWS SDK or any network access.
+type stubEKS struct {
+	describeErr error
+	describeOut *eks.DescribeClusterOutput
+}
+
+func (s *stubEKS) DescribeCluster(_ context.Context, _ *eks.DescribeClusterInput, _ ...func(*eks.Options)) (*eks.DescribeClusterOutput, error) {
+	return s.describeOut, s.describeErr
+}
+
+func (s *stubEKS) ListClusters(_ context.Context, _ *eks.ListClustersInput, _ ...func(*eks.Options)) (*eks.ListClustersOutput, error) {
+	return &eks.ListClustersOutput{}, nil
+}
 
 const validKubeconfigYAML = `
 apiVersion: v1
@@ -104,18 +121,6 @@ func TestBuildToolRegistry_WithFlux(t *testing.T) {
 
 // ─── connectKubernetes ────────────────────────────────────────────────────────
 
-func setupFakeAWSEnv(t *testing.T, srvURL string) {
-	dir := t.TempDir()
-	blankCfg := filepath.Join(dir, "config")
-	require.NoError(t, os.WriteFile(blankCfg, []byte("[default]\n"), 0o600))
-	t.Setenv("AWS_CONFIG_FILE", blankCfg)
-	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(dir, "credentials"))
-	t.Setenv("AWS_ENDPOINT_URL_EKS", srvURL)
-	t.Setenv("AWS_ACCESS_KEY_ID", "fake-key")
-	t.Setenv("AWS_SECRET_ACCESS_KEY", "fake-secret")
-	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
-}
-
 func TestConnectKubernetes_AmbiguousFlags_ReturnsError(t *testing.T) {
 	cfg := &config.Config{Cluster: "my-cluster", Kubeconfig: "/some/path"}
 	_, _, err := connectKubernetes(context.Background(), cfg, slog.Default())
@@ -131,37 +136,43 @@ func TestConnectKubernetes_InvalidKubeconfig_ReturnsError(t *testing.T) {
 }
 
 func TestConnectKubernetes_EKSPath_ReturnsError(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusForbidden)
-	}))
-	defer srv.Close()
-	setupFakeAWSEnv(t, srv.URL)
+	// Inject a stub EKS client whose DescribeCluster returns a sentinel error.
+	// This removes any dependency on AWS SDK endpoint resolution / the network,
+	// and lets us assert the failure originates from the EKS DescribeCluster
+	// call (via errors.Is) rather than a pre-flight credential/region failure.
+	sentinel := errors.New("describe cluster denied")
+	orig := newAWSClients
+	t.Cleanup(func() { newAWSClients = orig })
+	newAWSClients = func(_ context.Context, _, _ string) (*clients.AWSClients, error) {
+		return &clients.AWSClients{EKS: &stubEKS{describeErr: sentinel}}, nil
+	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	cfg := &config.Config{Cluster: "test-cluster", Region: "us-east-1"}
 	_, _, err := connectKubernetes(ctx, cfg, slog.Default())
 	require.Error(t, err)
+	require.ErrorIs(t, err, sentinel)
 	assert.Contains(t, err.Error(), "test-cluster")
 }
 
 func TestConnectKubernetes_EKSPath_DecodeError(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{
-			"cluster": {
-				"name": "test-cluster",
-				"endpoint": "https://localhost:6443",
-				"certificateAuthority": {
-					"data": "invalid-base64-content!!!"
-				}
-			}
-		}`))
-	}))
-	defer srv.Close()
-	setupFakeAWSEnv(t, srv.URL)
+	// DescribeCluster succeeds and returns a cluster whose certificate-authority
+	// data is not valid base64, so the failure surfaces in NewKubeClientsFromEKS
+	// when decoding the CA — exercised without any network round-trip.
+	orig := newAWSClients
+	t.Cleanup(func() { newAWSClients = orig })
+	newAWSClients = func(_ context.Context, _, _ string) (*clients.AWSClients, error) {
+		return &clients.AWSClients{EKS: &stubEKS{describeOut: &eks.DescribeClusterOutput{
+			Cluster: &eksTypes.Cluster{
+				Name:                 aws.String("test-cluster"),
+				Endpoint:             aws.String("https://localhost:6443"),
+				CertificateAuthority: &eksTypes.Certificate{Data: aws.String("invalid-base64-content!!!")},
+			},
+		}}}, nil
+	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	cfg := &config.Config{Cluster: "test-cluster", Region: "us-east-1"}
 	_, _, err := connectKubernetes(ctx, cfg, slog.Default())

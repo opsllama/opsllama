@@ -25,9 +25,17 @@ import (
 	"go.opentelemetry.io/contrib/instrumentation/github.com/aws/aws-sdk-go-v2/otelaws"
 )
 
+// EKSAPI is the subset of the EKS client used by AWSClients. Declaring it as an
+// interface lets callers (notably tests) inject a stub that returns controlled
+// responses without depending on AWS SDK endpoint-resolution behaviour.
+type EKSAPI interface {
+	DescribeCluster(ctx context.Context, in *eks.DescribeClusterInput, optFns ...func(*eks.Options)) (*eks.DescribeClusterOutput, error)
+	ListClusters(ctx context.Context, in *eks.ListClustersInput, optFns ...func(*eks.Options)) (*eks.ListClustersOutput, error)
+}
+
 // AWSClients bundles the AWS SDK clients needed for EKS discovery.
 type AWSClients struct {
-	EKS    *eks.Client
+	EKS    EKSAPI
 	Config aws.Config
 }
 

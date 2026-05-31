@@ -25,6 +25,11 @@ import (
 	"github.com/devops-thiago/opsllama/internal/config"
 )
 
+// newAWSClients is the constructor used to build AWS clients for the EKS path.
+// It is a package variable so tests can inject a stub that returns a controlled
+// EKS client without reaching the AWS SDK or the network.
+var newAWSClients = clients.NewAWSClients
+
 // connectKubernetes resolves Kubernetes API clients according to the flags:
 // --cluster (comma-separated) picks the EKS path; --kubeconfig/--context picks
 // the local path. Specifying both is rejected as ambiguous.
@@ -57,7 +62,7 @@ func connectViaEKS(ctx context.Context, cfg *config.Config, logger *slog.Logger)
 		clusters = []string{cfg.Cluster}
 	}
 	logger.Info("connecting via EKS", "clusters", clusters, "region", cfg.Region)
-	awsClients, err := clients.NewAWSClients(ctx, cfg.Profile, cfg.Region)
+	awsClients, err := newAWSClients(ctx, cfg.Profile, cfg.Region)
 	if err != nil {
 		return nil, nil, err
 	}
