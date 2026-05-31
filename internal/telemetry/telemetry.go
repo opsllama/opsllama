@@ -17,7 +17,6 @@ package telemetry
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"log/slog"
 	"math"
@@ -175,41 +174,6 @@ func buildSlogHandler(format string, w io.Writer, opts *slog.HandlerOptions) slo
 		return slog.NewTextHandler(w, opts)
 	}
 	return slog.NewJSONHandler(w, opts)
-}
-
-// openLogFileWriter appends cfg.LogFile to base when set. Returns the combined writer,
-// an updated cleanup func, and any non-fatal open/chmod errors for logging.
-func openLogFileWriter(cfg Config, base io.Writer, cleanup func()) (io.Writer, func(), error, error) {
-	if cfg.LogFile == "" {
-		return base, cleanup, nil, nil
-	}
-	var fileOpenErr error
-	if fi, err := os.Lstat(cfg.LogFile); err == nil {
-		if fi.Mode()&os.ModeSymlink != 0 {
-			fileOpenErr = fmt.Errorf("log file path is a symlink; use a regular file path")
-		} else if !fi.Mode().IsRegular() {
-			fileOpenErr = fmt.Errorf("log file path is not a regular file")
-		}
-	}
-	if fileOpenErr != nil {
-		return base, cleanup, fileOpenErr, nil
-	}
-	f, err := os.OpenFile(cfg.LogFile, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600) //nolint:gosec // G304: user-configured path validated above
-	if err != nil {
-		return base, cleanup, err, nil
-	}
-	if chmodErr := chmodFile(f, 0o600); chmodErr != nil {
-		// The documented contract is that the log file is always 0600. If the
-		// mode cannot be enforced, discard the file writer and fall back to the
-		// base (stderr) writer rather than write potentially world-readable logs.
-		_ = f.Close()
-		return base, cleanup, nil, chmodErr
-	}
-	newCleanup := func() {
-		cleanup()
-		_ = f.Close()
-	}
-	return io.MultiWriter(base, f), newCleanup, nil, nil
 }
 
 // chmodFile enforces the log file mode. It is a package-level indirection so
