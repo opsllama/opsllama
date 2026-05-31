@@ -22,6 +22,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -54,6 +55,18 @@ func (s *stubEKS) DescribeCluster(_ context.Context, _ *eks.DescribeClusterInput
 
 func (s *stubEKS) ListClusters(_ context.Context, _ *eks.ListClustersInput, _ ...func(*eks.Options)) (*eks.ListClustersOutput, error) {
 	return &eks.ListClustersOutput{}, nil
+}
+
+// stubNewAWSClients replaces the package-level newAWSClients factory with one
+// that returns an AWSClients backed by the given stub EKS client, restoring the
+// original when the test finishes.
+func stubNewAWSClients(t *testing.T, stub *stubEKS) {
+	t.Helper()
+	orig := newAWSClients
+	t.Cleanup(func() { newAWSClients = orig })
+	newAWSClients = func(_ context.Context, _, _ string) (*clients.AWSClients, error) {
+		return &clients.AWSClients{EKS: stub}, nil
+	}
 }
 
 const validKubeconfigYAML = `
@@ -141,11 +154,7 @@ func TestConnectKubernetes_EKSPath_ReturnsError(t *testing.T) {
 	// and lets us assert the failure originates from the EKS DescribeCluster
 	// call (via errors.Is) rather than a pre-flight credential/region failure.
 	sentinel := errors.New("describe cluster denied")
-	orig := newAWSClients
-	t.Cleanup(func() { newAWSClients = orig })
-	newAWSClients = func(_ context.Context, _, _ string) (*clients.AWSClients, error) {
-		return &clients.AWSClients{EKS: &stubEKS{describeErr: sentinel}}, nil
-	}
+	stubNewAWSClients(t, &stubEKS{describeErr: sentinel})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -156,21 +165,33 @@ func TestConnectKubernetes_EKSPath_ReturnsError(t *testing.T) {
 	assert.Contains(t, err.Error(), "test-cluster")
 }
 
+func TestConnectKubernetes_EKSPath_NoDuplicateDescribeClusterPrefix(t *testing.T) {
+	// The inner aws.DescribeCluster already prefixes errors with
+	// "eks: describe cluster"; the outer connect wrap must not repeat
+	// "describe cluster" so CLI error messages stay readable.
+	sentinel := errors.New("access denied")
+	stubNewAWSClients(t, &stubEKS{describeErr: sentinel})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cfg := &config.Config{Cluster: "test-cluster", Region: "us-east-1"}
+	_, _, err := connectKubernetes(ctx, cfg, slog.Default())
+	require.Error(t, err)
+	assert.Equal(t, 1, strings.Count(err.Error(), "describe cluster"),
+		"error message should not repeat 'describe cluster': %q", err.Error())
+}
+
 func TestConnectKubernetes_EKSPath_DecodeError(t *testing.T) {
 	// DescribeCluster succeeds and returns a cluster whose certificate-authority
 	// data is not valid base64, so the failure surfaces in NewKubeClientsFromEKS
 	// when decoding the CA — exercised without any network round-trip.
-	orig := newAWSClients
-	t.Cleanup(func() { newAWSClients = orig })
-	newAWSClients = func(_ context.Context, _, _ string) (*clients.AWSClients, error) {
-		return &clients.AWSClients{EKS: &stubEKS{describeOut: &eks.DescribeClusterOutput{
-			Cluster: &eksTypes.Cluster{
-				Name:                 aws.String("test-cluster"),
-				Endpoint:             aws.String("https://localhost:6443"),
-				CertificateAuthority: &eksTypes.Certificate{Data: aws.String("invalid-base64-content!!!")},
-			},
-		}}}, nil
-	}
+	stubNewAWSClients(t, &stubEKS{describeOut: &eks.DescribeClusterOutput{
+		Cluster: &eksTypes.Cluster{
+			Name:                 aws.String("test-cluster"),
+			Endpoint:             aws.String("https://localhost:6443"),
+			CertificateAuthority: &eksTypes.Certificate{Data: aws.String("invalid-base64-content!!!")},
+		},
+	}})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

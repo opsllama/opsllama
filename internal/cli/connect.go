@@ -70,7 +70,7 @@ func connectViaEKS(ctx context.Context, cfg *config.Config, logger *slog.Logger)
 	for _, name := range clusters {
 		eksCluster, err := awsClients.DescribeCluster(ctx, name)
 		if err != nil {
-			return nil, nil, fmt.Errorf("describe cluster %q: %w", name, err)
+			return nil, nil, fmt.Errorf("connect cluster %q: %w", name, err)
 		}
 		kubeClients, err := clients.NewKubeClientsFromEKS(ctx, eksCluster, awsClients)
 		if err != nil {
