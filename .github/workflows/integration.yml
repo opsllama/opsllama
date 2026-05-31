@@ -5,11 +5,6 @@ name: Integration (kind)
 # it on demand from the Actions tab (Run workflow).
 on:
   workflow_dispatch:
-    inputs:
-      go_test_flags:
-        description: "Extra flags passed to go test (e.g. -run TestScenarios/crashloop)"
-        required: false
-        default: "-v"
 
 permissions:
   contents: read
@@ -49,11 +44,7 @@ jobs:
       - name: Run integration suite
         env:
           INTEGRATION: "1"
-          # Pass the workflow input through the environment instead of
-          # interpolating it directly into the run script, which would be a
-          # shell-injection vector (SonarCloud github-actions hotspot).
-          GO_TEST_FLAGS: ${{ github.event.inputs.go_test_flags }}
-        run: go test ./internal/integration/... -timeout 30m ${GO_TEST_FLAGS}
+        run: go test ./internal/integration/... -timeout 30m -v
 
       - name: Delete kind cluster
         if: always()
