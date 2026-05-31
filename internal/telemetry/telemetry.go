@@ -100,10 +100,10 @@ func Setup(ctx context.Context, cfg Config) Providers {
 
 	lp, logShutdown := buildLogProvider(ctx, cfg, res, logger)
 	if lp != nil {
-		bridged := fanoutHandler{hs: []slog.Handler{
-			logger.Handler(),
-			otelslog.NewHandler(cfg.ServiceName, otelslog.WithLoggerProvider(lp)),
-		}}
+		bridged := fanoutHandler{
+			primary:   []slog.Handler{logger.Handler()},
+			bestEffort: []slog.Handler{otelslog.NewHandler(cfg.ServiceName, otelslog.WithLoggerProvider(lp))},
+		}
 		logger = slog.New(scrubbingHandler{next: bridged})
 		slog.SetDefault(logger)
 	}
@@ -394,10 +394,24 @@ func buildLogProvider(
 	return sdkLP, []func(context.Context) error{sdkLP.Shutdown}
 }
 
-type fanoutHandler struct{ hs []slog.Handler }
+// fanoutHandler dispatches each record to a set of primary handlers (local
+// stderr/file logging) and a set of best-effort handlers (downstream OTLP
+// exporters). Only errors from primary handlers are propagated to the caller;
+// best-effort handler errors are swallowed so that an unreachable OTLP exporter
+// does not produce per-record stderr noise. The OTel SDK reports exporter
+// failures through its own error handler, so they are not lost.
+type fanoutHandler struct {
+	primary    []slog.Handler
+	bestEffort []slog.Handler
+}
 
 func (f fanoutHandler) Enabled(ctx context.Context, l slog.Level) bool {
-	for _, h := range f.hs {
+	for _, h := range f.primary {
+		if h.Enabled(ctx, l) {
+			return true
+		}
+	}
+	for _, h := range f.bestEffort {
 		if h.Enabled(ctx, l) {
 			return true
 		}
@@ -407,7 +421,7 @@ func (f fanoutHandler) Enabled(ctx context.Context, l slog.Level) bool {
 
 func (f fanoutHandler) Handle(ctx context.Context, r slog.Record) error {
 	var first error
-	for _, h := range f.hs {
+	for _, h := range f.primary {
 		if !h.Enabled(ctx, r.Level) {
 			continue
 		}
@@ -415,23 +429,45 @@ func (f fanoutHandler) Handle(ctx context.Context, r slog.Record) error {
 			first = err
 		}
 	}
+	for _, h := range f.bestEffort {
+		if !h.Enabled(ctx, r.Level) {
+			continue
+		}
+		// Best-effort: ignore errors (e.g. unreachable OTLP exporter) to avoid
+		// per-record stderr noise. Failures are surfaced by the OTel SDK itself.
+		_ = h.Handle(ctx, r)
+	}
 	return first
 }
 
 func (f fanoutHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
-	hs := make([]slog.Handler, len(f.hs))
-	for i, h := range f.hs {
-		hs[i] = h.WithAttrs(attrs)
+	return fanoutHandler{
+		primary:    withAttrs(f.primary, attrs),
+		bestEffort: withAttrs(f.bestEffort, attrs),
 	}
-	return fanoutHandler{hs: hs}
 }
 
 func (f fanoutHandler) WithGroup(name string) slog.Handler {
-	hs := make([]slog.Handler, len(f.hs))
-	for i, h := range f.hs {
-		hs[i] = h.WithGroup(name)
+	return fanoutHandler{
+		primary:    withGroup(f.primary, name),
+		bestEffort: withGroup(f.bestEffort, name),
 	}
-	return fanoutHandler{hs: hs}
+}
+
+func withAttrs(hs []slog.Handler, attrs []slog.Attr) []slog.Handler {
+	out := make([]slog.Handler, len(hs))
+	for i, h := range hs {
+		out[i] = h.WithAttrs(attrs)
+	}
+	return out
+}
+
+func withGroup(hs []slog.Handler, name string) []slog.Handler {
+	out := make([]slog.Handler, len(hs))
+	for i, h := range hs {
+		out[i] = h.WithGroup(name)
+	}
+	return out
 }
 
 func makeShutdown(shutdowns []func(context.Context) error, logger *slog.Logger) func(context.Context) {
