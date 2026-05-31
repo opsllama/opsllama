@@ -39,7 +39,22 @@ jobs:
           kubectl version --client
           docker version --format '{{.Server.Version}}'
 
+      - name: Provision kind cluster
+        run: |
+          # The helper prints `export KUBECONFIG=...` on stdout; forward it to
+          # subsequent steps via GITHUB_ENV.
+          line="$(scripts/integration-cluster.sh up | tail -n1)"
+          echo "${line#export }" >> "$GITHUB_ENV"
+
       - name: Run integration suite
         env:
           INTEGRATION: "1"
-        run: go test ./internal/integration/... -timeout 30m ${{ github.event.inputs.go_test_flags }}
+          # Pass the workflow input through the environment instead of
+          # interpolating it directly into the run script, which would be a
+          # shell-injection vector (SonarCloud github-actions hotspot).
+          GO_TEST_FLAGS: ${{ github.event.inputs.go_test_flags }}
+        run: go test ./internal/integration/... -timeout 30m ${GO_TEST_FLAGS}
+
+      - name: Delete kind cluster
+        if: always()
+        run: scripts/integration-cluster.sh down

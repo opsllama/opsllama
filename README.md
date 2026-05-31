@@ -708,14 +708,21 @@ go vet ./...
 
 A `kind`-based suite in `internal/integration/` exercises the agent's tools
 against a **real** Kubernetes API server via client-go (no AWS/EKS required).
-It is **skipped by default** and only runs when explicitly enabled:
+It is **skipped by default** and only runs when explicitly enabled.
+
+The test harness itself contains no `os/exec`/shell-outs — it talks to the
+cluster purely through client-go and applies `deploy/scenarios/*` via
+server-side apply. Cluster lifecycle is handled by a helper script:
 
 ```bash
 # Requires `kind`, `kubectl`, and a running Docker daemon on PATH.
-# Provisions a throwaway kind cluster, applies deploy/scenarios/*, runs the
-# tools against each failure mode, then deletes the cluster.
+eval "$(scripts/integration-cluster.sh up)"   # create cluster, set KUBECONFIG
 INTEGRATION=1 go test ./internal/integration/... -timeout 30m
+scripts/integration-cluster.sh down           # tear the cluster down
 ```
+
+If `KUBECONFIG` already points at a reachable cluster you can skip the helper
+and just run the `go test` line.
 
 What it covers:
 
@@ -727,12 +734,11 @@ What it covers:
 
 Useful environment variables:
 
-- `KUBECONFIG` — if it points at a reachable cluster, that cluster is reused
-  (and never deleted) instead of provisioning a new kind cluster.
+- `KUBECONFIG` — the cluster the harness connects to (set by the helper script).
 - `OPSLLAMA_KIND_CLUSTER` — override the kind cluster name
   (default `opsllama-integration`).
-- `OPSLLAMA_KEEP_CLUSTER=1` — keep the provisioned cluster after the run for
-  debugging.
+- `OPSLLAMA_KEEP_FIXTURES=1` — keep the `sre-demo` fixture namespace after the
+  run for debugging instead of deleting it.
 
 This suite is **not** part of the standard CI run. It executes only via the
 manually-triggered **Integration (kind)** GitHub Actions workflow
