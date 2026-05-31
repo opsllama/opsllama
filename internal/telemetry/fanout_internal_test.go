@@ -23,13 +23,15 @@ import (
 )
 
 // stubHandler is a minimal slog.Handler whose Handle always returns handleErr
-// and that records whether it was invoked.
+// and that records whether it was invoked. When disabled is true, Enabled
+// reports false so Handle is skipped by the fan-out.
 type stubHandler struct {
 	handleErr error
 	called    *bool
+	disabled  bool
 }
 
-func (s stubHandler) Enabled(context.Context, slog.Level) bool { return true }
+func (s stubHandler) Enabled(context.Context, slog.Level) bool { return !s.disabled }
 
 func (s stubHandler) Handle(context.Context, slog.Record) error {
 	if s.called != nil {
@@ -96,6 +98,52 @@ func TestFanoutHandler_PrimaryErrorSurfaced(t *testing.T) {
 
 	if err := f.Handle(context.Background(), newRecord()); !errors.Is(err, wantErr) {
 		t.Fatalf("expected primary error %v, got %v", wantErr, err)
+	}
+}
+
+// TestFanoutHandler_Enabled reports true when any handler in either set is
+// enabled, and false only when every handler is disabled.
+func TestFanoutHandler_Enabled(t *testing.T) {
+	tests := []struct {
+		name       string
+		primary    bool
+		bestEffort bool
+		want       bool
+	}{
+		{"primary enabled", true, false, true},
+		{"only best-effort enabled", false, true, true},
+		{"none enabled", false, false, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := fanoutHandler{
+				primary:    []slog.Handler{stubHandler{disabled: !tc.primary}},
+				bestEffort: []slog.Handler{stubHandler{disabled: !tc.bestEffort}},
+			}
+			if got := f.Enabled(context.Background(), slog.LevelInfo); got != tc.want {
+				t.Errorf("Enabled = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestFanoutHandler_SkipsDisabledHandlers asserts that Handle does not invoke a
+// handler whose Enabled reports false, in either set.
+func TestFanoutHandler_SkipsDisabledHandlers(t *testing.T) {
+	var primaryCalled, bestEffortCalled bool
+	f := fanoutHandler{
+		primary:    []slog.Handler{stubHandler{disabled: true, called: &primaryCalled}},
+		bestEffort: []slog.Handler{stubHandler{disabled: true, called: &bestEffortCalled}},
+	}
+
+	if err := f.Handle(context.Background(), newRecord()); err != nil {
+		t.Fatalf("expected nil error, got %v", err)
+	}
+	if primaryCalled {
+		t.Error("disabled primary handler should not be invoked")
+	}
+	if bestEffortCalled {
+		t.Error("disabled best-effort handler should not be invoked")
 	}
 }
 
