@@ -16,14 +16,22 @@ package clients_test
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
-	"github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/service/eks"
 	eksTypes "github.com/aws/aws-sdk-go-v2/service/eks/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
 	"github.com/devops-thiago/opsllama/internal/clients"
 )
@@ -53,16 +61,52 @@ func TestNewAWSClients_WithRegion_Succeeds(t *testing.T) {
 
 func TestNewAWSClients_OtelMiddleware_Attached(t *testing.T) {
 	isolateAWSConfig(t)
-	// Compare against the baseline APIOptions count from a plain LoadDefaultConfig
-	// so the test is robust to otelaws adding more or fewer hooks in future versions.
-	baseCfg, err := config.LoadDefaultConfig(context.Background(), config.WithRegion("us-east-1"))
-	require.NoError(t, err)
-	baseline := len(baseCfg.APIOptions)
+
+	// Record spans in-memory and install the recorder as the global tracer
+	// provider so the otelaws middleware (which uses otel.GetTracerProvider)
+	// emits into it.
+	recorder := tracetest.NewSpanRecorder()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
+
+	prev := otel.GetTracerProvider()
+	otel.SetTracerProvider(tp)
+	t.Cleanup(func() { otel.SetTracerProvider(prev) })
+
+	// Hermetic AWS endpoint: a local httptest server returning a valid
+	// ListClusters response. No real AWS calls are made.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/x-amz-json-1.1")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"clusters":[]}`))
+	}))
+	t.Cleanup(srv.Close)
 
 	c, err := clients.NewAWSClients(context.Background(), "", "us-east-1")
 	require.NoError(t, err)
-	assert.Greater(t, len(c.Config.APIOptions), baseline,
-		"NewAWSClients must append otelaws middleware (APIOptions count must exceed baseline)")
+
+	// Build an EKS client from the loaded config (which carries the appended
+	// APIOptions) but pointed at the local server, then issue a request so the
+	// otelaws middleware runs and produces a span.
+	eksClient := eks.NewFromConfig(c.Config, func(o *eks.Options) {
+		o.BaseEndpoint = aws.String(srv.URL)
+		o.Credentials = credentials.NewStaticCredentialsProvider("test", "test", "")
+	})
+	_, err = eksClient.ListClusters(context.Background(), &eks.ListClustersInput{})
+	require.NoError(t, err)
+
+	// Assert that the otelaws middleware specifically recorded a span for the
+	// EKS ListClusters operation. This fails if otelaws.AppendMiddlewares is
+	// removed from NewAWSClients, even if another APIOptions entry is added.
+	var found bool
+	for _, span := range recorder.Ended() {
+		if strings.Contains(span.Name(), "ListClusters") {
+			found = true
+			break
+		}
+	}
+	assert.True(t, found,
+		"NewAWSClients must append the otelaws middleware: expected a recorded span for the EKS ListClusters operation")
 }
 
 func TestNewAWSClients_EmptyRegion_ReturnsError(t *testing.T) {
