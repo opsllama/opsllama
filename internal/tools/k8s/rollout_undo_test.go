@@ -261,6 +261,8 @@ func TestRolloutUndo_Deployment_SpecificRevisionNotFound(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeError, env.Outcome)
 	assert.Contains(t, env.Error, "revision 5 not found")
+	assert.Equal(t, env.Error, env.Summary, "domain error summary should be descriptive, not generic")
+	assert.NotEqual(t, "kubernetes error", env.Summary)
 }
 
 func TestRolloutUndo_Deployment_NotFound(t *testing.T) {
@@ -285,6 +287,8 @@ func TestRolloutUndo_Deployment_NoHistory(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeError, env.Outcome)
 	assert.Contains(t, env.Error, "no previous revision")
+	assert.Equal(t, env.Error, env.Summary, "domain error summary should be descriptive, not generic")
+	assert.NotEqual(t, "kubernetes error", env.Summary)
 }
 
 func TestRolloutUndo_Deployment_RBACDenied(t *testing.T) {
@@ -867,6 +871,7 @@ func TestRolloutUndo_Deployment_NonStatusErrorMapped(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeError, env.Outcome)
 	assert.False(t, env.Retryable)
-	assert.Equal(t, "kubernetes error", env.Summary)
+	assert.Equal(t, "custom non-status database connection failure", env.Summary)
 	assert.Equal(t, "custom non-status database connection failure", env.Error)
+	assert.NotEqual(t, "kubernetes error", env.Summary)
 }
