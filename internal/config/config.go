@@ -54,7 +54,7 @@ func SetWarningWriter(w io.Writer) {
 func LogWarning(format string, args ...any) {
 	warningMu.Lock()
 	defer warningMu.Unlock()
-	if warningWriter != nil {
+	if warningWriter != nil && warningWriter != io.Discard {
 		_, _ = fmt.Fprintf(warningWriter, format, args...)
 	}
 }
