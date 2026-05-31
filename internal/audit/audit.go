@@ -79,12 +79,10 @@ func NewWriter(fileOut string) (*Writer, error) {
 }
 
 // Emit writes an audit event synchronously. It is safe to call from
-// multiple goroutines.
+// multiple goroutines. ev must not be nil.
 func (w *Writer) Emit(ev *Event) {
-	if ev == nil {
-		return
-	}
-	// Copy the event to prevent mutation side-effects on the caller's struct
+	// Copy the event to prevent mutation side-effects on the caller's struct;
+	// this will naturally panic if ev is nil, enforcing the non-nil contract.
 	evCopy := *ev
 	evCopy.Timestamp = time.Now().UTC()
 	line, err := json.Marshal(evCopy)
@@ -118,6 +116,7 @@ func (w *Writer) Close() error {
 // Emitter is the interface accepted by any component that needs to emit
 // audit events without taking a hard dependency on *Writer.
 type Emitter interface {
+	// Emit writes an audit event. ev must not be nil.
 	Emit(ev *Event)
 }
 
@@ -126,6 +125,7 @@ type Nop struct{}
 
 // Emit discards the audit event. Nop exists so callers can depend on
 // audit.Emitter without nil checks when auditing is disabled (e.g. in tests).
+// ev must not be nil.
 func (Nop) Emit(_ *Event) {
 	// Intentionally empty: events are dropped when auditing is disabled.
 }

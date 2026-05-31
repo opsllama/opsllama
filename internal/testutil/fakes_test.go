@@ -31,10 +31,4 @@ func TestCaptureAudit_Emit(t *testing.T) {
 	ca.Emit(&audit.Event{Action: "test_action"})
 	require.Len(t, ca.Events, 1)
 	assert.Equal(t, "test_action", ca.Events[0].Action)
-
-	// Nil event must be safely ignored without panic
-	require.NotPanics(t, func() {
-		ca.Emit(nil)
-	})
-	assert.Len(t, ca.Events, 1) // should still be 1
 }
