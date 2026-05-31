@@ -92,11 +92,7 @@ func (t ListUnhealthyPodsTool) Execute(ctx context.Context, args any, deps tools
 
 // collectUnhealthyPods pages through pods in ns and returns up to limit unhealthy summaries.
 func collectUnhealthyPods(ctx context.Context, kube kubernetes.Interface, ns string, limit int) ([]podSummary, error) {
-	pageSize := int64(podPageSize)
-	if limit > 0 && int64(limit) < pageSize {
-		pageSize = int64(limit)
-	}
-	opts := metav1.ListOptions{Limit: pageSize}
+	opts := metav1.ListOptions{Limit: podPageSize}
 	var unhealthy []podSummary
 	for {
 		page, err := kube.CoreV1().Pods(ns).List(ctx, opts)
@@ -173,16 +169,11 @@ func (t ListRestartedPodsTool) Execute(ctx context.Context, args any, deps tools
 		return *env, nil
 	}
 	var opts metav1.ListOptions
+	opts.Limit = podPageSize
 	cutoff := restartCutoff(deps.Clock, a.SinceMinutes)
 	var results []restartedContainer
 	for {
 		remaining := a.Limit - len(results)
-		pageSize := int64(podPageSize)
-		if int64(remaining) < pageSize {
-			pageSize = int64(remaining)
-		}
-		opts.Limit = pageSize
-
 		page, err := deps.Kube.CoreV1().Pods(a.Namespace).List(ctx, opts)
 		if err != nil {
 			return tools.TryMapKubeError(err)
