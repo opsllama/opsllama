@@ -80,7 +80,7 @@ type Providers struct {
 // It never returns an error; failures are logged to stderr and a noop provider is substituted.
 func Setup(ctx context.Context, cfg Config) Providers {
 	cfg = cfg.withDefaults()
-	logger, logCleanup := newLogger(cfg)
+	logger, baseHandler, logCleanup := newLogger(cfg)
 	res := buildResource(ctx, cfg, logger)
 
 	if cfg.OTelEndpoint == "" {
@@ -100,8 +100,12 @@ func Setup(ctx context.Context, cfg Config) Providers {
 
 	lp, logShutdown := buildLogProvider(ctx, cfg, res, logger)
 	if lp != nil {
+		// Fan out from the unscrubbed base handler and apply scrubbingHandler
+		// once at the outermost level, so each record is scrubbed exactly once
+		// per sink. Using logger.Handler() here (already a scrubbingHandler from
+		// newLogger) would scrub the local sink twice.
 		bridged := fanoutHandler{
-			primary:    []slog.Handler{logger.Handler()},
+			primary:    []slog.Handler{baseHandler},
 			bestEffort: []slog.Handler{otelslog.NewHandler(cfg.ServiceName, otelslog.WithLoggerProvider(lp))},
 		}
 		logger = slog.New(scrubbingHandler{next: bridged})
@@ -212,7 +216,11 @@ func openLogFileWriter(cfg Config, base io.Writer, cleanup func()) (io.Writer, f
 // tests can exercise the chmod-failure fallback path.
 var chmodFile = (*os.File).Chmod
 
-func newLogger(cfg Config) (*slog.Logger, func()) {
+// newLogger builds the local slog logger and returns, in addition to the
+// scrubbed logger and its cleanup func, the unscrubbed base handler. Setup uses
+// the base handler when constructing the OTLP fan-out so that scrubbing is
+// applied exactly once at the outer level rather than twice on the local sink.
+func newLogger(cfg Config) (*slog.Logger, slog.Handler, func()) {
 	lvl, unknownLevel := parseLogLevel(cfg.LogLevel)
 	opts := &slog.HandlerOptions{Level: lvl}
 
@@ -226,7 +234,8 @@ func newLogger(cfg Config) (*slog.Logger, func()) {
 	var fileOpenErr, chmodErr error
 	w, cleanup, fileOpenErr, chmodErr = openLogFileWriter(cfg, w, cleanup)
 
-	logger := slog.New(scrubbingHandler{next: buildSlogHandler(cfg.LogFormat, w, opts)})
+	baseHandler := buildSlogHandler(cfg.LogFormat, w, opts)
+	logger := slog.New(scrubbingHandler{next: baseHandler})
 	slog.SetDefault(logger)
 	if fileOpenErr != nil {
 		logger.Error("log-file: failed to open; logging to stderr only",
@@ -239,7 +248,7 @@ func newLogger(cfg Config) (*slog.Logger, func()) {
 	if unknownLevel != "" {
 		logger.Warn("log-level: unrecognized value; defaulting to info", "value", unknownLevel)
 	}
-	return logger, cleanup
+	return logger, baseHandler, cleanup
 }
 
 func buildResource(ctx context.Context, cfg Config, logger *slog.Logger) *resource.Resource {
@@ -490,6 +499,11 @@ func makeShutdown(shutdowns []func(context.Context) error, logger *slog.Logger) 
 	}
 }
 
+// scrubFn redacts secrets from a string. It is a package-level indirection over
+// sanitize.ScrubRedact so tests can substitute a counting/marker scrubber to
+// assert how many times each record is scrubbed.
+var scrubFn = sanitize.ScrubRedact
+
 type scrubbingHandler struct {
 	next slog.Handler
 }
@@ -499,7 +513,7 @@ func (h scrubbingHandler) Enabled(ctx context.Context, l slog.Level) bool {
 }
 
 func (h scrubbingHandler) Handle(ctx context.Context, r slog.Record) error {
-	r.Message = sanitize.ScrubRedact(r.Message)
+	r.Message = scrubFn(r.Message)
 
 	newRecord := slog.NewRecord(r.Time, r.Level, r.Message, r.PC)
 	r.Attrs(func(a slog.Attr) bool {
@@ -525,14 +539,13 @@ func scrubVal(val slog.Value) slog.Value {
 	val = val.Resolve()
 	switch val.Kind() {
 	case slog.KindString:
-		return slog.StringValue(sanitize.ScrubRedact(val.String()))
+		return slog.StringValue(scrubFn(val.String()))
 	case slog.KindAny:
 		if err, ok := val.Any().(error); ok {
-			return slog.StringValue(sanitize.ScrubRedact(err.Error()))
+			return slog.StringValue(scrubFn(err.Error()))
 		}
-		if s, ok := val.Any().(string); ok {
-			return slog.StringValue(sanitize.ScrubRedact(s))
-		}
+		// Note: a plain string is never KindAny (slog normalizes it to
+		// KindString, handled above), so there is no string case here.
 		return val
 	default:
 		return val

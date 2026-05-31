@@ -428,3 +428,39 @@ func TestScrubbingHandler_ScrubsSecrets(t *testing.T) {
 	assert.Contains(t, out, `"int_val":42`)
 	assert.Contains(t, out, `"non_secret_field":100`)
 }
+
+// TestSetup_LocalSinkScrubbedExactlyOnce asserts that, when OTLP log export is
+// enabled, the local slog sink is scrubbed exactly once — not twice. Before the
+// fix, the fan-out was built from the already-scrubbed logger.Handler() and then
+// wrapped in a second scrubbingHandler, so every local record was scrubbed twice.
+// A marker scrubber that appends a token on each pass makes the duplicate visible
+// (output is otherwise identical because real scrubbing is idempotent).
+func TestSetup_LocalSinkScrubbedExactlyOnce(t *testing.T) {
+	const marker = "_SCRUBBED_"
+	restore := telemetry.SetScrubFnForTest(func(s string) string { return s + marker })
+	defer restore()
+
+	var buf bytes.Buffer
+	p := telemetry.Setup(context.Background(), telemetry.Config{
+		ServiceName:  "test",
+		LogFormat:    "json",
+		OTelEndpoint: "localhost:19999",
+		Insecure:     true,
+		Writer:       &buf,
+	})
+
+	p.Logger.Info("hello")
+	// Snapshot the local sink before shutdown so the assertion is not polluted
+	// by shutdown-time warnings (the exporter at localhost:19999 is unreachable).
+	out := buf.String()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 0)
+	defer cancel()
+	p.Shutdown(ctx)
+
+	// The local sink must still be scrubbed (marker present)...
+	assert.Contains(t, out, marker, "local sink output should be scrubbed")
+	// ...but exactly once: a double scrub would append the marker twice.
+	assert.Equal(t, 1, strings.Count(out, marker),
+		"local sink record should be scrubbed exactly once, got %q", out)
+}
