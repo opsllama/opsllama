@@ -28,6 +28,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/sts"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
 	"go.opentelemetry.io/otel"
+
+	"github.com/devops-thiago/opsllama/internal/sanitize"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/propagation"
@@ -201,6 +203,13 @@ func normalizeKubePath(path string) string {
 	return "/" + strings.Join(segs, "/")
 }
 
+func scrubErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	return errors.New(sanitize.ScrubRedact(err.Error()))
+}
+
 // kubeTracingTransport is an http.RoundTripper that emits OTel client spans for
 // each Kubernetes API call. Namespace values and resource names are replaced
 // with low-cardinality placeholders before being recorded as span attributes so
@@ -233,8 +242,11 @@ func (t *kubeTracingTransport) RoundTrip(req *http.Request) (*http.Response, err
 		// Record a sanitized error: *url.Error embeds the raw request URL in
 		// err.Error(), which would leak namespace/resource names into the span
 		// exception event. We record only the error type; the original error is
-		// returned to the caller unchanged.
-		span.RecordError(fmt.Errorf("transport error (%T)", err))
+		// returned to the caller unchanged. We still pass this through scrubErr
+		// and sanitize.ScrubRedact as a defense-in-depth measure to prevent leaking
+		// credentials if a future modification changes the %T formatting to %v/%s.
+		sanitizedErr := fmt.Errorf("transport error (%T)", err)
+		span.RecordError(scrubErr(sanitizedErr))
 		span.SetStatus(codes.Error, "transport error")
 		span.End()
 		return nil, err
@@ -257,8 +269,8 @@ type spanBody struct {
 func (b *spanBody) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
 	if err != nil && !errors.Is(err, io.EOF) {
-		b.span.RecordError(err)
-		b.span.SetStatus(codes.Error, err.Error())
+		b.span.RecordError(scrubErr(err))
+		b.span.SetStatus(codes.Error, sanitize.ScrubRedact(err.Error()))
 	}
 	return n, err
 }
@@ -266,8 +278,8 @@ func (b *spanBody) Read(p []byte) (int, error) {
 func (b *spanBody) Close() error {
 	err := b.ReadCloser.Close()
 	if err != nil {
-		b.span.RecordError(err)
-		b.span.SetStatus(codes.Error, err.Error())
+		b.span.RecordError(scrubErr(err))
+		b.span.SetStatus(codes.Error, sanitize.ScrubRedact(err.Error()))
 	}
 	b.span.End()
 	return err

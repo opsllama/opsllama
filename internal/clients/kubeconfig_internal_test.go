@@ -195,25 +195,8 @@ func TestKubeTracingTransport_SpanEndsOnBodyClose(t *testing.T) {
 }
 
 func TestKubeTracingTransport_SetsErrorStatusOnBodyReadError(t *testing.T) {
-	exp, tr := newTracingTransport(t)
-	readErr := errors.New("unexpected EOF")
-	tr.inner = responseTransport{body: &errReader{err: readErr}}
-
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet,
-		"https://127.0.0.1/api/v1/namespaces/default/pods", nil)
-	require.NoError(t, err)
-
-	resp, err := tr.RoundTrip(req)
-	require.NoError(t, err)
-
-	buf := make([]byte, 4)
-	_, err = resp.Body.Read(buf)
-	assert.ErrorIs(t, err, readErr)
-	require.NoError(t, resp.Body.Close())
-
-	spans := exp.GetSpans()
-	require.Len(t, spans, 1)
-	assert.Equal(t, codes.Error, spans[0].Status.Code)
+	_, span := executeBodyReadError(t, errors.New("unexpected EOF"), "https://127.0.0.1/api/v1/namespaces/default/pods")
+	assert.Equal(t, codes.Error, span.Status.Code)
 }
 
 func TestKubeTracingTransport_SetsErrorStatusOnTransportFailure(t *testing.T) {
@@ -240,6 +223,94 @@ func TestKubeTracingTransport_SetsErrorStatusOnTransportFailure(t *testing.T) {
 	require.Len(t, msgs, 1, "transport error must be recorded via RecordError")
 	assert.Contains(t, msgs[0], "transport error")
 	assert.NotContains(t, msgs[0], "connection refused", "raw error message must not leak into the span")
+}
+
+func TestKubeTracingTransport_ScrubsSecretsFromErrors(t *testing.T) {
+	t.Run("transport failure scrubs password from url", func(t *testing.T) {
+		exp, tr := newTracingTransport(t)
+		// Simulating a transport failure that wraps a url.Error containing embedded password credentials
+		urlErr := errors.New("Get \"https://user:mysecretpassword@host/api/v1/pods\": dial tcp: connection refused")
+		tr.inner = errTransport{err: urlErr}
+
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet,
+			"https://127.0.0.1:1/api/v1/pods", nil)
+		require.NoError(t, err)
+
+		resp, err := tr.RoundTrip(req)
+		require.Error(t, err)
+		if resp != nil {
+			require.NoError(t, resp.Body.Close())
+		}
+
+		spans := exp.GetSpans()
+		require.Len(t, spans, 1)
+		span := spans[0]
+		assert.Equal(t, codes.Error, span.Status.Code)
+		assert.NotContains(t, span.Status.Description, "mysecretpassword")
+
+		msgs := exceptionMessages(span)
+		require.Len(t, msgs, 1)
+		assert.NotContains(t, msgs[0], "mysecretpassword")
+	})
+
+	t.Run("body read error scrubs secrets", func(t *testing.T) {
+		readErr := errors.New("read error: password=secretvalue123 token=abc123xyz")
+		_, span := executeBodyReadError(t, readErr, "https://127.0.0.1/api/v1/pods")
+
+		assert.Equal(t, codes.Error, span.Status.Code)
+		assert.Contains(t, span.Status.Description, "[REDACTED]")
+		assert.NotContains(t, span.Status.Description, "secretvalue123")
+		assert.NotContains(t, span.Status.Description, "abc123xyz")
+
+		msgs := exceptionMessages(span)
+		require.Len(t, msgs, 1)
+		assert.Contains(t, msgs[0], "[REDACTED]")
+		assert.NotContains(t, msgs[0], "secretvalue123")
+		assert.NotContains(t, msgs[0], "abc123xyz")
+	})
+
+	t.Run("body close error scrubs secrets", func(t *testing.T) {
+		exp, tr := newTracingTransport(t)
+		closeErr := errors.New("close error: password=anothersecret token=secrettoken")
+
+		tr.inner = responseTransport{body: &customCloser{
+			Reader: strings.NewReader("some data"),
+			err:    closeErr,
+		}}
+
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet,
+			"https://127.0.0.1/api/v1/pods", nil)
+		require.NoError(t, err)
+
+		resp, err := tr.RoundTrip(req)
+		require.NoError(t, err)
+
+		_, err = io.ReadAll(resp.Body)
+		require.NoError(t, err)
+
+		err = resp.Body.Close()
+		assert.ErrorIs(t, err, closeErr)
+
+		spans := exp.GetSpans()
+		require.Len(t, spans, 1)
+		span := spans[0]
+		assert.Equal(t, codes.Error, span.Status.Code)
+		assert.Contains(t, span.Status.Description, "[REDACTED]")
+		assert.NotContains(t, span.Status.Description, "anothersecret")
+		assert.NotContains(t, span.Status.Description, "secrettoken")
+
+		msgs := exceptionMessages(span)
+		require.NotEmpty(t, msgs)
+		for _, msg := range msgs {
+			assert.Contains(t, msg, "[REDACTED]")
+			assert.NotContains(t, msg, "anothersecret")
+			assert.NotContains(t, msg, "secrettoken")
+		}
+	})
+
+	t.Run("scrubErr returns nil for nil error", func(t *testing.T) {
+		assert.Nil(t, scrubErr(nil))
+	})
 }
 
 func TestKubeTracingTransport_IPv6HostInUrlFull(t *testing.T) {
@@ -360,3 +431,32 @@ type errReader struct{ err error }
 
 func (r *errReader) Read(_ []byte) (int, error) { return 0, r.err }
 func (r *errReader) Close() error               { return nil }
+
+type customCloser struct {
+	io.Reader
+	err error
+}
+
+func (c *customCloser) Close() error {
+	return c.err
+}
+
+func executeBodyReadError(t *testing.T, readErr error, requestURL string) (*tracetest.InMemoryExporter, tracetest.SpanStub) {
+	exp, tr := newTracingTransport(t)
+	tr.inner = responseTransport{body: &errReader{err: readErr}}
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, requestURL, nil)
+	require.NoError(t, err)
+
+	resp, err := tr.RoundTrip(req)
+	require.NoError(t, err)
+
+	buf := make([]byte, 4)
+	_, err = resp.Body.Read(buf)
+	assert.ErrorIs(t, err, readErr)
+	require.NoError(t, resp.Body.Close())
+
+	spans := exp.GetSpans()
+	require.Len(t, spans, 1)
+	return exp, spans[0]
+}
