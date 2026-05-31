@@ -121,14 +121,9 @@ func (RollbackTool) applyManifestIfNotEmpty(ctx context.Context, manifest string
 		return tools.Envelope{}, nil
 	}
 
-	if deps.Dynamic == nil {
-		err := fmt.Errorf("kubernetes dynamic client unavailable")
-		return tools.Envelope{Outcome: tools.OutcomeError, Summary: err.Error(), Error: err.Error()}, err
-	}
-
-	mapper, mapperErr := buildRESTMapper(deps)
+	mapper, mapperEnv, mapperErr := resolveRESTMapper(deps)
 	if mapperErr != nil {
-		return tools.Envelope{Outcome: tools.OutcomeError, Summary: fmt.Sprintf("build REST mapper: %v", mapperErr), Error: mapperErr.Error()}, mapperErr
+		return mapperEnv, mapperErr
 	}
 
 	rollbackErr := applyManifest(ctx, mapper, deps, namespace, manifest)
@@ -137,6 +132,21 @@ func (RollbackTool) applyManifestIfNotEmpty(ctx context.Context, manifest string
 	}
 
 	return tools.Envelope{}, nil
+}
+
+// resolveRESTMapper verifies the dynamic client is available and builds a REST
+// mapper. On failure it returns an error envelope alongside the error so callers
+// can return both directly.
+func resolveRESTMapper(deps tools.Deps) (apimeta.RESTMapper, tools.Envelope, error) {
+	if deps.Dynamic == nil {
+		err := fmt.Errorf("kubernetes dynamic client unavailable")
+		return nil, tools.Envelope{Outcome: tools.OutcomeError, Summary: err.Error(), Error: err.Error()}, err
+	}
+	mapper, mapperErr := buildRESTMapper(deps)
+	if mapperErr != nil {
+		return nil, tools.Envelope{Outcome: tools.OutcomeError, Summary: fmt.Sprintf("build REST mapper: %v", mapperErr), Error: mapperErr.Error()}, mapperErr
+	}
+	return mapper, tools.Envelope{}, nil
 }
 
 // classifyRollbackError maps an error raised while applying or deleting
@@ -188,14 +198,9 @@ func (t RollbackTool) pruneStaleResources(ctx context.Context, deps tools.Deps, 
 		return tools.Envelope{}, nil
 	}
 
-	if deps.Dynamic == nil {
-		err := fmt.Errorf("kubernetes dynamic client unavailable")
-		return tools.Envelope{Outcome: tools.OutcomeError, Summary: err.Error(), Error: err.Error()}, err
-	}
-
-	mapper, mapperErr := buildRESTMapper(deps)
+	mapper, mapperEnv, mapperErr := resolveRESTMapper(deps)
 	if mapperErr != nil {
-		return tools.Envelope{Outcome: tools.OutcomeError, Summary: fmt.Sprintf("build REST mapper: %v", mapperErr), Error: mapperErr.Error()}, mapperErr
+		return mapperEnv, mapperErr
 	}
 
 	for _, obj := range stale {
