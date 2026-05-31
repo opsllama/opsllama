@@ -22,9 +22,20 @@ import (
 	"github.com/devops-thiago/opsllama/internal/cli"
 )
 
+// osExit is a seam so tests can invoke main() without terminating the test
+// process. It is wired to os.Exit in production.
+var osExit = os.Exit
+
 func main() {
+	osExit(run())
+}
+
+// run executes the root command and returns the process exit code, keeping
+// main() a thin shim that stays testable through the osExit seam.
+func run() int {
 	if err := cli.NewRootCmd().Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }
