@@ -558,3 +558,56 @@ func TestLoop_LogToolBodies_EmitsDebugEntries(t *testing.T) {
 	assert.True(t, inputSeen, "expected 'tool input' debug log entry")
 	assert.True(t, outputSeen, "expected 'tool output' debug log entry")
 }
+
+func TestLoop_ToolExecutedSummaryTruncation(t *testing.T) {
+	reg := tools.NewRegistry()
+
+	longSummaryTool := stubTool{
+		name: "long_summary_tool",
+		execute: func(_ context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
+			return tools.Envelope{
+				Outcome: tools.OutcomeOK,
+				Summary: "password=s3cr3tP@ss " + strings.Repeat("A", 600),
+			}, nil
+		},
+	}
+	reg.Register(longSummaryTool)
+	reg.Register(agent.FinalReportTool{})
+
+	srv := testutil.NewFakeOllamaServer(t, []testutil.OllamaTurn{
+		{ToolCalls: []testutil.OllamaToolCall{{Name: "long_summary_tool", Arguments: map[string]any{}}}},
+		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
+	})
+	t.Setenv("OLLAMA_HOST", srv.URL)
+
+	client, err := ollama.New("test-model", ollama.Options{})
+	require.NoError(t, err)
+
+	logger, capture := testutil.NewCaptureLogger()
+	cfg := agent.RunConfig{
+		Task:         "test task",
+		SystemPrompt: prompt.SystemPrompt,
+		Budget:       minBudget(),
+		Logger:       logger,
+	}
+	deps := buildDeps()
+	deps.Logger = logger
+	_, err = agent.Run(context.Background(), cfg, client, reg, deps)
+	require.NoError(t, err)
+
+	var found bool
+	for _, rec := range capture.Records() {
+		if rec.Message == "tool executed" && rec.Attrs["tool_name"] == "long_summary_tool" {
+			summary, ok := rec.Attrs["summary"].(string)
+			assert.True(t, ok)
+			// Verify that the secret was scrubbed
+			assert.Contains(t, summary, "password=[REDACTED]")
+			assert.NotContains(t, summary, "s3cr3tP@ss")
+			// Verify truncation
+			assert.Contains(t, summary, "bytes truncated")
+			assert.Contains(t, summary, "…")
+			found = true
+		}
+	}
+	assert.True(t, found, "expected 'tool executed' log entry for long_summary_tool")
+}

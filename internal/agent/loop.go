@@ -665,7 +665,7 @@ func (s *runState) runOneToolCall(
 	s.logger.InfoContext(ctx, "tool executed",
 		"tool_name", tc.Function.Name,
 		"outcome", env.Outcome,
-		"summary", tools.ScrubRedact(runeHead(env.Summary, 512)),
+		"summary", truncateLogSummary(tools.ScrubRedact(env.Summary)),
 		"retryable", env.Retryable,
 		"truncated", env.Truncated,
 		"iteration", s.budget.Iterations,
@@ -821,16 +821,25 @@ func rawArgsFor(tc ollamaapi.ToolCall) json.RawMessage {
 }
 
 const maxLogBodyBytes = 4096
+const maxLogSummaryBytes = 512
 
-func truncateLogBody(s string) string {
-	if len(s) <= maxLogBodyBytes {
+func truncateLogString(s string, limit int) string {
+	if len(s) <= limit {
 		return s
 	}
-	cut := maxLogBodyBytes
+	cut := limit
 	for cut > 0 && s[cut]&0xC0 == 0x80 {
 		cut--
 	}
 	return s[:cut] + fmt.Sprintf("…[%d bytes truncated]", len(s)-cut)
+}
+
+func truncateLogBody(s string) string {
+	return truncateLogString(s, maxLogBodyBytes)
+}
+
+func truncateLogSummary(s string) string {
+	return truncateLogString(s, maxLogSummaryBytes)
 }
 
 func findSummarizationSplitIdx(msgs []ollamaapi.Message) (int, bool) {
