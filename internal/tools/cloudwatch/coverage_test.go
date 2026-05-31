@@ -141,6 +141,15 @@ func TestGetMetric_Execute_NoBreakers(t *testing.T) {
 	assert.Equal(t, tools.OutcomeOK, env.Outcome)
 }
 
+// Context errors propagate as a returned error (not a retryable envelope) so
+// the agent loop can stop promptly.
+func TestGetMetric_Execute_ContextErrorPropagates(t *testing.T) {
+	tool := cwtools.GetMetricTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"namespace":"n","metric_name":"x","dimensions":[{"name":"a","value":"b"}],"statistic":"Average","period":60}`))
+	_, err := tool.Execute(context.Background(), args, depsWithCW(&fakeCW{getErr: context.DeadlineExceeded}, nil))
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+}
+
 // ─── describe_alarms branches ───────────────────────────────────────────────
 
 func TestDescribeAlarms_Validate_InvalidJSON(t *testing.T) {

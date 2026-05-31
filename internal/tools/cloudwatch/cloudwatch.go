@@ -107,13 +107,3 @@ func requireCloudWatchLogs(deps tools.Deps, tool string) (clients.CloudWatchLogs
 	}
 	return deps.AWS.CloudWatchLogs, nil
 }
-
-// breakerEnvelope maps a CloudWatch call error to an envelope, distinguishing an
-// open circuit from a retryable transient error.
-func breakerEnvelope(err error) tools.Envelope {
-	if guard.IsOpenCircuit(err) {
-		return tools.Envelope{Outcome: tools.OutcomeBreakerOpen, Summary: err.Error(), Retryable: false}
-	}
-	scrubbed := tools.ScrubRedact(err.Error())
-	return tools.Envelope{Outcome: tools.OutcomeError, Summary: scrubbed, Error: scrubbed, Retryable: true}
-}

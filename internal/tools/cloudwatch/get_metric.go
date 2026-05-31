@@ -203,7 +203,7 @@ func (GetMetricTool) Execute(ctx context.Context, args any, deps tools.Deps) (to
 		return cw.GetMetricData(ctx, input)
 	})
 	if err != nil {
-		return breakerEnvelope(err), nil
+		return tools.MapExecutionError(err, "CloudWatch GetMetricData failed")
 	}
 	out := res.(*cloudwatch.GetMetricDataOutput)
 

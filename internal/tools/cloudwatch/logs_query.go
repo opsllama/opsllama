@@ -144,13 +144,13 @@ func (LogsQueryTool) Execute(ctx context.Context, args any, deps tools.Deps) (to
 		})
 	})
 	if err != nil {
-		return breakerEnvelope(err), nil
+		return tools.MapExecutionError(err, "CloudWatch StartQuery failed")
 	}
 	queryID := aws.ToString(startRes.(*cloudwatchlogs.StartQueryOutput).QueryId)
 
 	out, perr := pollQueryResults(ctx, deps, cwl, queryID)
 	if perr != nil {
-		return breakerEnvelope(perr), nil
+		return tools.MapExecutionError(perr, "CloudWatch Logs query failed")
 	}
 	if penv, ok := out.(tools.Envelope); ok {
 		return penv, nil
@@ -230,9 +230,13 @@ func pollQueryResults(ctx context.Context, deps tools.Deps, cwl clients.CloudWat
 }
 
 // stopQuery makes a best-effort attempt to cancel a still-running query so it
-// does not keep consuming Logs Insights concurrency after we stop polling.
-func stopQuery(_ tools.Deps, cwl clients.CloudWatchLogsAPI, queryID string) {
+// does not keep consuming Logs Insights concurrency after we stop polling. It
+// routes through the shared CloudWatch breaker so failures and open-circuit
+// state are handled consistently with StartQuery/GetQueryResults.
+func stopQuery(deps tools.Deps, cwl clients.CloudWatchLogsAPI, queryID string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	_, _ = cwl.StopQuery(ctx, &cloudwatchlogs.StopQueryInput{QueryId: aws.String(queryID)})
+	_, _ = withCloudWatchBreaker(deps, func() (any, error) {
+		return cwl.StopQuery(ctx, &cloudwatchlogs.StopQueryInput{QueryId: aws.String(queryID)})
+	})
 }

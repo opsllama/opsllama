@@ -125,7 +125,7 @@ func (DescribeAlarmsTool) Execute(ctx context.Context, args any, deps tools.Deps
 		return cw.DescribeAlarms(ctx, input)
 	})
 	if err != nil {
-		return breakerEnvelope(err), nil
+		return tools.MapExecutionError(err, "CloudWatch DescribeAlarms failed")
 	}
 	out := res.(*cloudwatch.DescribeAlarmsOutput)
 

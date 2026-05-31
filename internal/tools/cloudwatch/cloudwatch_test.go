@@ -373,9 +373,9 @@ func TestLogsQuery_Execute_ContextCancelled(t *testing.T) {
 	cancel()
 	tool := cwtools.LogsQueryTool{}
 	args, _ := tool.Validate(json.RawMessage(`{"log_group_names":["g"],"query_string":"x"}`))
-	env, err := tool.Execute(ctx, args, depsWithCW(nil, cwl))
-	require.NoError(t, err)
-	// Cancelled context surfaces as an error envelope; StopQuery best-effort fired.
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	_, err := tool.Execute(ctx, args, depsWithCW(nil, cwl))
+	// A cancelled context propagates as a returned error (so the agent loop stops
+	// promptly) rather than a retryable CloudWatch envelope; StopQuery fired.
+	require.ErrorIs(t, err, context.Canceled)
 	assert.True(t, cwl.stopCalled)
 }
