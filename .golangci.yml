@@ -13,6 +13,18 @@ linters:
     - gosec
     - misspell
     - forbidigo
+  exclusions:
+    rules:
+      # The forbidigo exec-ban (os/exec, syscall.Exec, syscall.ForkExec) is only
+      # meant to apply to the tools and agent packages. Restrict it to files under
+      # internal/tools/ and internal/agent/ so other packages (e.g. future cmd/
+      # binaries or utilities) that legitimately need subprocess execution don't
+      # hit a misleading "forbidden in tools and agent packages" error.
+      # Go's regexp engine (RE2) has no negative lookahead, so path-except is used
+      # to apply the exclusion everywhere except those two package trees.
+      - path-except: (internal/tools/|internal/agent/)
+        linters:
+          - forbidigo
 
 formatters:
   enable:
