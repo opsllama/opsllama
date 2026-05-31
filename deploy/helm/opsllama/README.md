@@ -23,11 +23,10 @@ The chart provisions:
 ## Quick start
 
 ```bash
-# From an OCI registry (published by CI):
-helm install opsllama oci://ghcr.io/devops-thiago/charts/opsllama
-
-# Or from a local checkout:
+# From a local checkout:
 helm install opsllama ./deploy/helm/opsllama --namespace opsllama --create-namespace
+
+# OCI publishing is not yet wired in CI; track progress in the repo issues.
 ```
 
 A default install grants **diagnostic (read-only) permissions only**. Recovery
@@ -58,12 +57,14 @@ serviceAccount:
   identity: podIdentity
 ```
 
-Then create the association out of band:
+Then create the association out of band (substitute `<release-name>` and `<namespace>`
+with the values you used in `helm install`; derive the rendered SA name with
+`helm template <release-name> ./deploy/helm/opsllama | grep 'serviceAccountName'`):
 
 ```bash
 aws eks create-pod-identity-association \
-  --cluster-name my-cluster --namespace opsllama \
-  --service-account opsllama --role-arn arn:aws:iam::111122223333:role/opsllama
+  --cluster-name my-cluster --namespace <namespace> \
+  --service-account <release-name> --role-arn arn:aws:iam::111122223333:role/opsllama
 ```
 
 ### Non-EKS with static credentials
