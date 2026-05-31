@@ -1090,6 +1090,40 @@ func TestListWarningEvents_ZeroTimestamps(t *testing.T) {
 	assert.Contains(t, env.Summary, "1 warning event(s)")
 }
 
+func TestListWarningEvents_CreationTimestampFallback(t *testing.T) {
+	// Core event with FirstTimestamp/LastTimestamp zero but CreationTimestamp set
+	// → created_at must be surfaced so the sort key is visible in the output.
+	created := time.Now().Add(-5 * time.Minute).UTC().Truncate(time.Second)
+	kube := k8sfake.NewSimpleClientset(&corev1.Event{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:              "warn2",
+			Namespace:         "default",
+			CreationTimestamp: metav1.NewTime(created),
+		},
+		InvolvedObject: corev1.ObjectReference{Kind: "Pod", Name: "pod1"},
+		Type:           "Warning",
+		Reason:         "BackOff",
+		// FirstTimestamp and LastTimestamp intentionally zero
+	})
+	tool := k8stools.ListWarningEventsTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+
+	var entries []struct {
+		FirstTime *time.Time `json:"first_time"`
+		LastTime  *time.Time `json:"last_time"`
+		CreatedAt *time.Time `json:"created_at"`
+	}
+	require.NoError(t, json.Unmarshal(env.Data, &entries))
+	require.Len(t, entries, 1)
+	assert.Nil(t, entries[0].FirstTime, "first_time must be absent when FirstTimestamp is zero")
+	assert.Nil(t, entries[0].LastTime, "last_time must be absent when LastTimestamp is zero")
+	require.NotNil(t, entries[0].CreatedAt, "created_at must be set from CreationTimestamp")
+	assert.WithinDuration(t, created, *entries[0].CreatedAt, time.Second)
+}
+
 func TestListWarningEvents_Validate_InvalidNamespace(t *testing.T) {
 	tool := k8stools.ListWarningEventsTool{}
 	_, failEnv := tool.Validate([]byte(`{"namespace":"-bad"}`))
