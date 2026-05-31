@@ -79,7 +79,10 @@ ServiceAccount name to use.
 {{- if .Values.serviceAccount.create }}
 {{- default (include "opsllama.fullname" .) .Values.serviceAccount.name }}
 {{- else }}
-{{- default "default" .Values.serviceAccount.name }}
+{{- if not .Values.serviceAccount.name -}}
+{{- fail "serviceAccount.name must be set when serviceAccount.create=false" -}}
+{{- end -}}
+{{- .Values.serviceAccount.name }}
 {{- end }}
 {{- end }}
 

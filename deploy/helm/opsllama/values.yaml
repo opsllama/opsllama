@@ -80,7 +80,10 @@ serviceAccount:
   #   secret      - mount static AWS credentials from an existing Secret.
   #   none        - in-cluster only, no AWS identity.
   identity: none
-  # -- IAM role ARN to assume. Required when identity=irsa.
+  # -- IAM role ARN to annotate the ServiceAccount with. Required when
+  # identity=irsa and serviceAccount.create=true. When create=false the
+  # pre-existing ServiceAccount must already carry the annotation; roleArn
+  # is ignored by the chart in that case.
   roleArn: ""
   # -- Name of an existing Secret holding AWS credentials. Required when
   # identity=secret. The Secret must expose AWS_ACCESS_KEY_ID,

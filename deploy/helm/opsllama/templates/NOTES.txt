@@ -24,7 +24,11 @@ RBAC:
 
 {{- if eq .Values.serviceAccount.identity "irsa" }}
 
-IRSA: ServiceAccount annotated with role {{ .Values.serviceAccount.roleArn }}.
+{{- if .Values.serviceAccount.create }}
+IRSA: ServiceAccount {{ include "opsllama.serviceAccountName" . }} annotated with role {{ .Values.serviceAccount.roleArn }}.
+{{- else }}
+IRSA: Using pre-existing ServiceAccount {{ include "opsllama.serviceAccountName" . }}. Ensure it is already annotated with the correct eks.amazonaws.com/role-arn; the chart does not modify existing ServiceAccounts.
+{{- end }}
 {{- else if eq .Values.serviceAccount.identity "podIdentity" }}
 
 EKS Pod Identity: create the association out of band, e.g.

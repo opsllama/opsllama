@@ -163,9 +163,9 @@ The file is mounted at `/etc/opsllama/AGENTS.md` and exposed via
 | `controller.podSecurityContext` | runAsNonRoot, uid 65532, RuntimeDefault | Pod security context. |
 | `controller.securityContext` | no-priv-esc, read-only rootfs, drop ALL | Container security context. |
 | `serviceAccount.create` | `true` | Create the ServiceAccount. |
-| `serviceAccount.name` | `""` | ServiceAccount name (generated when empty). |
+| `serviceAccount.name` | `""` | ServiceAccount name (generated from release name when `create=true` and empty; required when `create=false`). |
 | `serviceAccount.identity` | `none` | `irsa` \| `podIdentity` \| `secret` \| `none`. |
-| `serviceAccount.roleArn` | `""` | IAM role ARN (required when `identity=irsa` and `create=true`). |
+| `serviceAccount.roleArn` | `""` | IAM role ARN to annotate the SA with. Required when `identity=irsa` and `create=true`; ignored when `create=false` (pre-existing SA must already carry the annotation). |
 | `serviceAccount.awsCredentialsSecret` | `""` | Existing AWS creds Secret (required when `identity=secret`). |
 | `serviceAccount.annotations` | `{}` | Extra ServiceAccount annotations. |
 | `rbac.create` | `true` | Create RBAC resources. |
