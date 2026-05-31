@@ -48,10 +48,6 @@ spec:
           env:
             - name: OPSLLAMA_OLLAMA_HOST
               value: {{ include "opsllama.ollamaURL" . | quote }}
-            {{- if .Values.rbac.excludeNamespaces }}
-            - name: OPSLLAMA_EXCLUDE_NAMESPACES
-              value: {{ join "," .Values.rbac.excludeNamespaces | quote }}
-            {{- end }}
             {{- if include "opsllama.agentsConfigMapName" . }}
             - name: OPSLLAMA_INSTRUCTIONS
               value: /etc/opsllama/AGENTS.md

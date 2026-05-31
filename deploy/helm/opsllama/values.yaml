@@ -104,6 +104,11 @@ rbac:
     # non-empty when recovery is enabled. Listing a kube-* namespace, the
     # release namespace, or any namespace in excludeNamespaces is rejected.
     namespaces: []
+    # -- Also grant the read permissions required for rollout-undo
+    # (`list` on ReplicaSets and ControllerRevisions). Off by default to keep
+    # the recovery Role rollout-restart-only (least privilege). Enable only when
+    # the controller runs with --enable-rollout-undo.
+    allowRolloutUndo: false
   # -- Namespaces rejected from recovery grants (system namespaces by default).
   excludeNamespaces:
     - kube-system

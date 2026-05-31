@@ -91,7 +91,10 @@ rbac:
 ```
 
 This grants `patch` on workloads (rollout-restart) **only** in `payments` and
-`checkout`. Namespaces listed in `rbac.excludeNamespaces` are rejected.
+`checkout`. Namespaces listed in `rbac.excludeNamespaces`, any `kube-*`
+namespace, and the release namespace are rejected. To also allow rollout-undo
+(adds `list` on ReplicaSets/ControllerRevisions), set
+`rbac.recovery.allowRolloutUndo=true`.
 
 ### Bundled Ollama on GPU nodes
 
@@ -169,6 +172,7 @@ The file is mounted at `/etc/opsllama/AGENTS.md` and exposed via
 | `rbac.diagnostic.enabled` | `true` | Create the read-only diagnostic ClusterRole + binding. |
 | `rbac.recovery.enabled` | `false` | Create namespace-scoped recovery Roles. |
 | `rbac.recovery.namespaces` | `[]` | Allow-list of namespaces for recovery grants. |
+| `rbac.recovery.allowRolloutUndo` | `false` | Also grant `list` on ReplicaSets/ControllerRevisions (needed for rollout-undo). Off keeps the Role rollout-restart-only. |
 | `rbac.excludeNamespaces` | `[kube-system, kube-public, kube-node-lease]` | Namespaces rejected from recovery grants. |
 | `ollama.mode` | `external` | `external` \| `bundled`. |
 | `ollama.url` | `http://ollama:11434` | External Ollama URL (used when `mode=external`). |
