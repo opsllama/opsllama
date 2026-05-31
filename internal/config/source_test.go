@@ -72,7 +72,10 @@ func TestResolveAll_EmptyEnvIsNotASource(t *testing.T) {
 
 	v := newViper()
 	rs := config.ResolveAll(v, nil, fv)
-	assert.Equal(t, config.SourceFile, resolvedByKey(rs, "model").Source)
+
+	resolved := resolvedByKey(rs, "model")
+	assert.Equal(t, config.SourceFile, resolved.Source)
+	assert.NotEqual(t, config.SourceEnv, resolved.Source, "empty env var must not be reported as source")
 }
 
 func TestResolveAll_RedactsSecretHeaders(t *testing.T) {

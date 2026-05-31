@@ -198,6 +198,70 @@ func resolveRunConfig(cmd *cobra.Command, v *viper.Viper) (*config.Config, *inst
 	return cfg, instr, nil
 }
 
+// runContext holds all resources initialised for a single agent run.
+type runContext struct {
+	ollamaClient *ollama.Client
+	registry     *tools.Registry
+	deps         tools.Deps
+	auditWriter  *audit.Writer
+	jobStore     tools.AsyncJobStore // may be nil
+	systemPrompt string
+}
+
+// initRunContext creates the Ollama client, connects to Kubernetes, sets up the
+// audit writer, builds the tool registry, optionally creates the async job
+// store, and assembles the tool dependencies. The caller is responsible for
+// closing auditWriter and jobStore when the run finishes.
+func initRunContext(
+	ctx context.Context, cfg *config.Config, runID string,
+	instr *instructions.File, tel telemetry.Providers, logger *slog.Logger,
+) (*runContext, error) {
+	ollamaClient, err := newOllamaClient(ctx, cfg, logger)
+	if err != nil {
+		return nil, err
+	}
+
+	allClusters, awsClients, err := connectKubernetes(ctx, cfg, logger)
+	if err != nil {
+		return nil, err
+	}
+
+	auditWriter, err := audit.NewWriter(cfg.AuditFile)
+	if err != nil {
+		return nil, err
+	}
+
+	reg := buildToolRegistry(cfg, logger)
+
+	// Only create the async job store when an async-capable tool is enabled.
+	// initJobStore is non-fatal: errors are logged and nil is returned so the
+	// run continues in synchronous mode.
+	var jobStore tools.AsyncJobStore
+	if cfg.EnableRolloutRestart {
+		jobStore = initJobStore(ctx, logger)
+	}
+
+	deps, err := buildDeps(cfg, runID, allClusters, awsClients, auditWriter, tel, jobStore)
+	if err != nil {
+		if cerr := auditWriter.Close(); cerr != nil {
+			logger.Error("audit close during initialization failure", "error", cerr)
+		}
+		if jobStore != nil {
+			jobStore.Close()
+		}
+		return nil, err
+	}
+
+	return &runContext{
+		ollamaClient: ollamaClient,
+		registry:     reg,
+		deps:         deps,
+		auditWriter:  auditWriter,
+		jobStore:     jobStore,
+		systemPrompt: buildSystemPrompt(prompt.SystemPrompt, instr),
+	}, nil
+}
+
 func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 	cfg, instr, err := resolveRunConfig(cmd, v)
 	if err != nil {
@@ -233,49 +297,22 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 		logger.Info("loaded instruction file", "path", instr.Path)
 	}
 
-	ollamaClient, err := newOllamaClient(ctx, cfg, logger)
-	if err != nil {
-		return err
-	}
-
-	allClusters, awsClients, err := connectKubernetes(ctx, cfg, logger)
-	if err != nil {
-		return err
-	}
-
-	auditWriter, err := audit.NewWriter(cfg.AuditFile)
+	rc, err := initRunContext(ctx, cfg, runID, instr, tel, logger)
 	if err != nil {
 		return err
 	}
 	defer func() {
-		if cerr := auditWriter.Close(); cerr != nil {
+		if cerr := rc.auditWriter.Close(); cerr != nil {
 			logger.Error("audit close", "error", cerr)
 		}
 	}()
-
-	systemPrompt := buildSystemPrompt(prompt.SystemPrompt, instr)
-
-	reg := buildToolRegistry(cfg, logger)
-
-	// Only create the async job store when an async-capable tool is enabled.
-	// initJobStore is non-fatal: errors are logged and nil is returned so the
-	// run continues in synchronous mode.
-	var jobStore tools.AsyncJobStore
-	if cfg.EnableRolloutRestart {
-		jobStore = initJobStore(ctx, logger)
-		if jobStore != nil {
-			defer jobStore.Close()
-		}
-	}
-
-	deps, err := buildDeps(cfg, runID, allClusters, awsClients, auditWriter, tel, jobStore)
-	if err != nil {
-		return err
+	if rc.jobStore != nil {
+		defer rc.jobStore.Close()
 	}
 
 	runCfg := agentpkg.RunConfig{
 		Task:           task,
-		SystemPrompt:   systemPrompt,
+		SystemPrompt:   rc.systemPrompt,
 		Budget:         cfg.Budget,
 		JSONOutput:     cfg.JSONOutput,
 		Out:            cmd.OutOrStdout(),
@@ -285,7 +322,7 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 		Logger:         logger,
 	}
 
-	report, err := agentpkg.Run(ctx, runCfg, ollamaClient, reg, deps)
+	report, err := agentpkg.Run(ctx, runCfg, rc.ollamaClient, rc.registry, rc.deps)
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
 			logger.Info("run cancelled")

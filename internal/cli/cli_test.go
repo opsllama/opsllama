@@ -312,3 +312,50 @@ func TestRootCmd_HasRequiredFlags(t *testing.T) {
 		assert.NotNil(t, f.Lookup(name), "flag --%s should be registered", name)
 	}
 }
+
+func TestRootCmd_ArgsChecking(t *testing.T) {
+	t.Run("TooManyArgs", func(t *testing.T) {
+		root := cli.NewRootCmd()
+		root.SetOut(new(bytes.Buffer))
+		root.SetArgs([]string{"task1", "task2"})
+		err := root.Execute()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "accepts at most 1 task argument")
+	})
+
+	t.Run("ZeroArgsHelp", func(t *testing.T) {
+		root := cli.NewRootCmd()
+		buf := new(bytes.Buffer)
+		root.SetOut(buf)
+		root.SetArgs([]string{})
+		require.NoError(t, root.Execute())
+		assert.Contains(t, buf.String(), "opsllama <task>")
+	})
+}
+
+func TestRootCmd_InstructionsErrors(t *testing.T) {
+	t.Run("LoadError", func(t *testing.T) {
+		root := cli.NewRootCmd()
+		root.SetOut(new(bytes.Buffer))
+		root.SetArgs([]string{"do something", "--instructions", "/nonexistent/path/here"})
+		err := root.Execute()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "instructions:")
+	})
+
+	t.Run("FrontMatterError", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		instrPath := filepath.Join(tmpDir, "OLLAMA.md")
+		require.NoError(t, os.WriteFile(instrPath, []byte(`---
+max-iterations: "not-an-int"
+---
+Task description`), 0o600))
+
+		root := cli.NewRootCmd()
+		root.SetOut(new(bytes.Buffer))
+		root.SetArgs([]string{"do something", "--instructions", instrPath})
+		err := root.Execute()
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "instructions")
+	})
+}

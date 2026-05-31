@@ -950,3 +950,86 @@ func TestHelmInspectTools_ContextErrorDuringStoreOperations(t *testing.T) {
 		assert.ErrorIs(t, err, context.Canceled)
 	})
 }
+
+func TestReleaseHistoryTool_Execute_HelmStoreFnContextError(t *testing.T) {
+	helmtools.SetHelmStoreFn(func(_ tools.Deps, _ string) (*helmstorage.Storage, error) {
+		return nil, context.Canceled
+	})
+	t.Cleanup(helmtools.ResetHelmStoreFn)
+
+	deps := makeHelmDeps(nil)
+	tool := helmtools.ReleaseHistoryTool{}
+	_, err := tool.Execute(context.Background(), helmtools.ReleaseHistoryArgs{Namespace: "default", Release: "app"}, deps)
+	assert.ErrorIs(t, err, context.Canceled)
+}
+
+func TestReleaseHistoryTool_Execute_ContextCancelledMidExecution(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+
+	helmtools.SetHelmStoreFn(func(_ tools.Deps, _ string) (*helmstorage.Storage, error) {
+		cancel()
+		return newMemStore(), nil
+	})
+	t.Cleanup(helmtools.ResetHelmStoreFn)
+
+	deps := makeHelmDeps(nil)
+	tool := helmtools.ReleaseHistoryTool{}
+	_, err := tool.Execute(ctx, helmtools.ReleaseHistoryArgs{Namespace: "default", Release: "app"}, deps)
+	assert.ErrorIs(t, err, context.Canceled)
+}
+
+type cancelMidHistoryDriver struct {
+	helmdriver.Driver
+	cancel func()
+}
+
+func (d cancelMidHistoryDriver) History(_ string) ([]*helmrelease.Release, error) {
+	d.cancel()
+	return nil, context.Canceled
+}
+
+func (d cancelMidHistoryDriver) Query(_ map[string]string) ([]*helmrelease.Release, error) {
+	d.cancel()
+	return nil, context.Canceled
+}
+
+func TestReleaseHistoryTool_Execute_ContextCancelledDuringHistory(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	drv := cancelMidHistoryDriver{Driver: helmdriver.NewMemory(), cancel: cancel}
+	store := helmstorage.Init(drv)
+
+	r := &helmrelease.Release{
+		Name:      "app",
+		Namespace: "default",
+		Version:   1,
+		Info:      &helmrelease.Info{Status: helmrelease.StatusDeployed},
+	}
+	require.NoError(t, store.Create(r))
+	useStore(t, store)
+
+	deps := makeHelmDeps(nil)
+	tool := helmtools.ReleaseHistoryTool{}
+	_, err := tool.Execute(ctx, helmtools.ReleaseHistoryArgs{Namespace: "default", Release: "app"}, deps)
+	assert.ErrorIs(t, err, context.Canceled)
+}
+
+func TestReleaseHistoryTool_Execute_Truncation(t *testing.T) {
+	store := newMemStore()
+	r := &helmrelease.Release{
+		Name:      "app",
+		Namespace: "default",
+		Version:   1,
+		Info:      &helmrelease.Info{Status: helmrelease.StatusDeployed},
+	}
+	require.NoError(t, store.Create(r))
+	useStore(t, store)
+
+	deps := makeHelmDeps(nil)
+	deps.Limits.MaxToolBytes = 5
+
+	tool := helmtools.ReleaseHistoryTool{}
+	env, err := tool.Execute(context.Background(), helmtools.ReleaseHistoryArgs{Namespace: "default", Release: "app"}, deps)
+	require.NoError(t, err)
+	assert.True(t, env.Truncated)
+	assert.Contains(t, env.Summary, " (output truncated)")
+}

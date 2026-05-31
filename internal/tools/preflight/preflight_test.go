@@ -17,11 +17,16 @@ package preflight_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"k8s.io/apimachinery/pkg/runtime"
+	version "k8s.io/apimachinery/pkg/version"
+	"k8s.io/client-go/discovery"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 	metricsfake "k8s.io/metrics/pkg/client/clientset/versioned/fake"
 
 	"github.com/devops-thiago/opsllama/internal/clients"
@@ -243,4 +248,98 @@ func TestTargetPreflight_MultiCluster_UnknownCluster(t *testing.T) {
 		}
 	}
 	assert.NotEmpty(t, stagingInfo.Error)
+}
+
+type errorDiscovery struct {
+	discovery.DiscoveryInterface
+}
+
+func (errorDiscovery) ServerVersion() (*version.Info, error) {
+	return nil, errors.New("discovery error")
+}
+
+type errDiscoveryKube struct {
+	*k8sfake.Clientset
+}
+
+func (e errDiscoveryKube) Discovery() discovery.DiscoveryInterface {
+	return errorDiscovery{DiscoveryInterface: e.Clientset.Discovery()}
+}
+
+func TestTargetPreflight_DiscoveryError(t *testing.T) {
+	kube := errDiscoveryKube{Clientset: k8sfake.NewSimpleClientset()}
+	deps := tools.Deps{
+		Kube:   kube,
+		Target: tools.Target{Cluster: "c1", Namespace: "default"},
+	}
+
+	tool := preflight.Tool{}
+	args, _ := tool.Validate(nil)
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+
+	var result preflight.Result
+	require.NoError(t, json.Unmarshal(env.Data, &result))
+	assert.Empty(t, result.APIServerVersion)
+}
+
+func TestTargetPreflight_Execute_MetricsContextCancelled(t *testing.T) {
+	kube := k8sfake.NewSimpleClientset()
+	metrics := metricsfake.NewSimpleClientset()
+	metrics.PrependReactor("list", "nodes", func(_ k8stesting.Action) (handled bool, ret runtime.Object, err error) {
+		return true, nil, context.Canceled
+	})
+
+	deps := tools.Deps{
+		Kube:    kube,
+		Metrics: metrics,
+		Target:  tools.Target{Cluster: "prod"},
+	}
+
+	tool := preflight.Tool{}
+	args, _ := tool.Validate(nil)
+	_, err := tool.Execute(context.Background(), args, deps)
+	assert.ErrorIs(t, err, context.Canceled)
+}
+
+func TestTargetPreflight_MultiCluster_KubernetesNullOrError(t *testing.T) {
+	kube1 := k8sfake.NewSimpleClientset()
+	kube2 := errDiscoveryKube{Clientset: k8sfake.NewSimpleClientset()}
+	allClusters := map[string]*clients.KubeClients{
+		"prod":    {Kube: kube1},
+		"staging": {Kube: nil},
+		"dev":     {Kube: kube2},
+	}
+
+	deps := tools.Deps{
+		Kube:        kube1,
+		AllClusters: allClusters,
+		Target: tools.Target{
+			Cluster:  "prod",
+			Clusters: []string{"prod", "staging", "dev"},
+		},
+	}
+
+	tool := preflight.Tool{}
+	args, _ := tool.Validate(nil)
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+
+	var result preflight.Result
+	require.NoError(t, json.Unmarshal(env.Data, &result))
+	require.Len(t, result.Clusters, 3)
+
+	var stagingInfo, devInfo preflight.ClusterInfo
+	for _, ci := range result.Clusters {
+		if ci.Name == "staging" {
+			stagingInfo = ci
+		}
+		if ci.Name == "dev" {
+			devInfo = ci
+		}
+	}
+	assert.Empty(t, stagingInfo.APIServerVersion)
+	assert.NotEmpty(t, devInfo.Error)
 }
