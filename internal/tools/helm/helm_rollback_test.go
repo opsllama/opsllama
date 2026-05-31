@@ -982,6 +982,24 @@ func newDeleteRecordingDynamic(delErr error) (*dynamicfake.FakeDynamicClient, *[
 	return dc, deleted
 }
 
+// runDeleteStaleAndAssertEmpty wires a configmap mapper against store, executes a
+// DeleteStale rollback for "app" in "default", and asserts OutcomeOK with no
+// deletions. Extracted to eliminate boilerplate shared by multiple test cases.
+func runDeleteStaleAndAssertEmpty(t *testing.T, store *helmstorage.Storage) {
+	t.Helper()
+	useStoreAndMapper(t, store, mapperFnWith(configMapMapping()))
+
+	dc, deleted := newDeleteRecordingDynamic(nil)
+	deps := makeHelmDeps(nil)
+	deps.Dynamic = dc
+	args, _ := helmtools.RollbackTool{DeleteStale: true}.Validate(json.RawMessage(`{"namespace":"default","release":"app"}`))
+
+	result, err := helmtools.RollbackTool{DeleteStale: true}.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	assert.Empty(t, *deleted)
+}
+
 func TestHelmRollbackExecute_DeleteStale_DeletesAbsentResource(t *testing.T) {
 	store := newMemStore()
 	require.NoError(t, seedReleaseWithManifests(store, "default", "app", keepConfigMapManifest, keepAndStaleConfigMapsManifest))
@@ -1020,17 +1038,7 @@ func TestHelmRollbackExecute_DeleteStale_NoStaleResources(t *testing.T) {
 	// Current and target are identical: nothing to delete.
 	store := newMemStore()
 	require.NoError(t, seedReleaseWithManifests(store, "default", "app", keepConfigMapManifest, keepConfigMapManifest))
-	useStoreAndMapper(t, store, mapperFnWith(configMapMapping()))
-
-	dc, deleted := newDeleteRecordingDynamic(nil)
-	deps := makeHelmDeps(nil)
-	deps.Dynamic = dc
-	args, _ := helmtools.RollbackTool{DeleteStale: true}.Validate(json.RawMessage(`{"namespace":"default","release":"app"}`))
-
-	result, err := helmtools.RollbackTool{DeleteStale: true}.Execute(context.Background(), args, deps)
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
-	assert.Empty(t, *deleted)
+	runDeleteStaleAndAssertEmpty(t, store)
 }
 
 func TestHelmRollbackExecute_DeleteStale_DeleteForbidden(t *testing.T) {
@@ -1159,17 +1167,7 @@ func TestHelmRollbackExecute_DeleteStale_SkipsNoNameResource(t *testing.T) {
 	// delete and must be skipped, leaving the rollback successful.
 	store := newMemStore()
 	require.NoError(t, seedReleaseWithManifests(store, "default", "app", "", noNameManifest))
-	useStoreAndMapper(t, store, mapperFnWith(configMapMapping()))
-
-	dc, deleted := newDeleteRecordingDynamic(nil)
-	deps := makeHelmDeps(nil)
-	deps.Dynamic = dc
-	args, _ := helmtools.RollbackTool{DeleteStale: true}.Validate(json.RawMessage(`{"namespace":"default","release":"app"}`))
-
-	result, err := helmtools.RollbackTool{DeleteStale: true}.Execute(context.Background(), args, deps)
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
-	assert.Empty(t, *deleted)
+	runDeleteStaleAndAssertEmpty(t, store)
 }
 
 func TestHelmRollbackExecute_DeleteStale_MappingError(t *testing.T) {

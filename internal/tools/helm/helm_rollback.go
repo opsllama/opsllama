@@ -170,9 +170,9 @@ func classifyRollbackError(err error) (tools.Envelope, error) {
 
 // pruneStaleResources deletes resources present in currentManifest but absent
 // from targetManifest (matched by GVK + namespace + name). It is a no-op when
-// DeleteStale is disabled or no stale resources exist. Deletion goes through the
-// dynamic client and respects the Kubernetes circuit breaker. NotFound errors
-// are ignored (the resource is already gone).
+// no stale resources exist. Deletion goes through the dynamic client and
+// respects the Kubernetes circuit breaker. NotFound errors are ignored (the
+// resource is already gone).
 func (t RollbackTool) pruneStaleResources(ctx context.Context, deps tools.Deps, namespace, currentManifest, targetManifest string) (tools.Envelope, error) {
 	currentRes, err := decodeManifestResources(currentManifest)
 	if err != nil {
@@ -427,10 +427,6 @@ func applyOneResource(ctx context.Context, mapper apimeta.RESTMapper, deps tools
 	return nil
 }
 
-// resourceKey returns a stable identity for a manifest resource based on its
-// GroupVersionKind, namespace, and name. Both rollback manifests are rendered
-// by Helm with the same conventions, so the raw metadata.namespace is a
-// reliable discriminator for matching resources across revisions.
 // resourceKey returns a stable identity for a manifest resource based on its
 // GroupVersionKind, namespace, and name. An empty metadata.namespace is
 // normalized to defaultNamespace (the rollback namespace), matching how
