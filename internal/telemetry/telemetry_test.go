@@ -18,11 +18,15 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"math"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -268,19 +272,52 @@ func TestSetup_OTelLogs_HTTPBridge(t *testing.T) {
 }
 
 func TestSetup_OTelLogs_WithHeaders(t *testing.T) {
-	// Smoke test: verifies the logger is usable when OTLP log headers are
-	// configured. Header propagation to the exporter is not asserted here
-	// because the gRPC exporter requires a live server to capture metadata.
+	// Capture the OTLP/HTTP export request so we can assert the configured
+	// header is actually forwarded to the log exporter. Using the
+	// http/protobuf exporter against an httptest server keeps the test
+	// hermetic while exercising the same cfg.Headers -> WithHeaders wiring as
+	// the gRPC path; a regression in header plumbing fails this test.
+	const headerKey, headerVal = "x-tenant", "acme"
+	// Only capture the log signal's request. The metrics and trace exporters
+	// share the same endpoint and headers, so filtering on the OTLP/HTTP logs
+	// path (/v1/logs) ensures we assert against the log exporter specifically.
+	gotHeaders := make(chan http.Header, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		if strings.HasSuffix(r.URL.Path, "/v1/logs") {
+			select {
+			case gotHeaders <- r.Header.Clone():
+			default:
+			}
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
 	p := telemetry.Setup(context.Background(), telemetry.Config{
 		ServiceName:  "test",
-		OTelEndpoint: "localhost:19999",
-		Headers:      map[string]string{"x-tenant": "acme"},
+		OTelEndpoint: strings.TrimPrefix(srv.URL, "http://"),
+		Protocol:     "http/protobuf",
+		Insecure:     true,
+		Headers:      map[string]string{headerKey: headerVal},
 	})
-	assert.NotNil(t, p.Logger)
-	p.Logger.Info("headers smoke", "key", "value")
-	ctx, cancel := context.WithTimeout(context.Background(), 0)
+	require.NotNil(t, p.Logger)
+
+	p.Logger.Info("headers reach exporter", "key", "value")
+
+	// Shutdown flushes the batch processor through the exporter, which posts to
+	// the httptest server above.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	p.Shutdown(ctx)
+
+	select {
+	case h := <-gotHeaders:
+		assert.Equal(t, headerVal, h.Get(headerKey),
+			"configured OTLP header must be forwarded to the log exporter")
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for OTLP export request; configured headers never reached the exporter")
+	}
 }
 
 func TestSetup_OTelLogs_Insecure(t *testing.T) {
