@@ -21,6 +21,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 
 	"github.com/spf13/viper"
 
@@ -28,9 +29,26 @@ import (
 	"github.com/devops-thiago/opsllama/internal/telemetry"
 )
 
-// WarningWriter is the destination for non-fatal configuration warnings.
-// It defaults to os.Stderr but can be overridden or disabled (e.g. set to io.Discard) by callers/tests.
-var WarningWriter io.Writer = os.Stderr
+var (
+	warningWriter io.Writer = os.Stderr
+	warningMu     sync.RWMutex
+)
+
+// WarningWriter returns the destination for non-fatal configuration warnings.
+// It defaults to os.Stderr and is safe for concurrent access.
+func WarningWriter() io.Writer {
+	warningMu.RLock()
+	defer warningMu.RUnlock()
+	return warningWriter
+}
+
+// SetWarningWriter overrides the destination for non-fatal configuration warnings.
+// Set to nil or io.Discard to disable warning outputs. It is safe for concurrent access.
+func SetWarningWriter(w io.Writer) {
+	warningMu.Lock()
+	defer warningMu.Unlock()
+	warningWriter = w
+}
 
 // DefaultModel is the default Ollama model used when no model flag is provided.
 const DefaultModel = "qwen3.6:35b"
@@ -229,8 +247,9 @@ func (c *Config) ApplyBudgetDefaults() {
 // instruction-file front-matter overrides) can re-check it consistently.
 func (c *Config) Validate() error {
 	if c.NumCtx >= 1024 && c.Budget.MaxContextTokens > c.NumCtx {
-		if WarningWriter != nil {
-			_, _ = fmt.Fprintf(WarningWriter, "WARNING: --max-context-tokens (%d) exceeds --num-ctx (%d). Clamping --max-context-tokens down to %d to avoid silent context truncation.\n", c.Budget.MaxContextTokens, c.NumCtx, c.NumCtx)
+		w := WarningWriter()
+		if w != nil {
+			_, _ = fmt.Fprintf(w, "WARNING: --max-context-tokens (%d) exceeds --num-ctx (%d). Clamping --max-context-tokens down to %d to avoid silent context truncation.\n", c.Budget.MaxContextTokens, c.NumCtx, c.NumCtx)
 		}
 		c.Budget.MaxContextTokens = c.NumCtx
 	}

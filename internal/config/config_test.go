@@ -607,9 +607,9 @@ func TestLoad_InfContextSummarizationThresholdRejected(t *testing.T) {
 
 func TestLoad_ClampMaxContextTokens(t *testing.T) {
 	var buf bytes.Buffer
-	oldWriter := config.WarningWriter
-	config.WarningWriter = &buf
-	defer func() { config.WarningWriter = oldWriter }()
+	oldWriter := config.WarningWriter()
+	config.SetWarningWriter(&buf)
+	defer func() { config.SetWarningWriter(oldWriter) }()
 
 	v := newViper()
 	v.Set("num-ctx", 4096)
@@ -622,9 +622,9 @@ func TestLoad_ClampMaxContextTokens(t *testing.T) {
 
 func TestLoad_NoClampWhenNumCtxZero(t *testing.T) {
 	var buf bytes.Buffer
-	oldWriter := config.WarningWriter
-	config.WarningWriter = &buf
-	defer func() { config.WarningWriter = oldWriter }()
+	oldWriter := config.WarningWriter()
+	config.SetWarningWriter(&buf)
+	defer func() { config.SetWarningWriter(oldWriter) }()
 
 	v := newViper()
 	v.Set("num-ctx", 0)
@@ -637,9 +637,9 @@ func TestLoad_NoClampWhenNumCtxZero(t *testing.T) {
 
 func TestLoad_NoClampWhenNumCtxInvalid(t *testing.T) {
 	var buf bytes.Buffer
-	oldWriter := config.WarningWriter
-	config.WarningWriter = &buf
-	defer func() { config.WarningWriter = oldWriter }()
+	oldWriter := config.WarningWriter()
+	config.SetWarningWriter(&buf)
+	defer func() { config.SetWarningWriter(oldWriter) }()
 
 	v := newViper()
 	v.Set("num-ctx", 512)
@@ -652,13 +652,15 @@ func TestLoad_NoClampWhenNumCtxInvalid(t *testing.T) {
 
 func TestLoad_ClampMaxContextTokensDefaults(t *testing.T) {
 	var buf bytes.Buffer
-	oldWriter := config.WarningWriter
-	config.WarningWriter = &buf
-	defer func() { config.WarningWriter = oldWriter }()
+	oldWriter := config.WarningWriter()
+	config.SetWarningWriter(&buf)
+	defer func() { config.SetWarningWriter(oldWriter) }()
 
 	v := newViper()
 	cfg, err := config.Load(v)
 	require.NoError(t, err)
 	assert.Equal(t, config.DefaultNumCtx, cfg.Budget.MaxContextTokens)
-	assert.Contains(t, buf.String(), fmt.Sprintf("WARNING: --max-context-tokens (180000) exceeds --num-ctx (%d)", config.DefaultNumCtx))
+
+	defaultMaxTokens := guard.DefaultBudget().MaxContextTokens
+	assert.Contains(t, buf.String(), fmt.Sprintf("WARNING: --max-context-tokens (%d) exceeds --num-ctx (%d)", defaultMaxTokens, config.DefaultNumCtx))
 }
