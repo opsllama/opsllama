@@ -15,8 +15,8 @@
 package config_test
 
 import (
+	"bytes"
 	"fmt"
-	"io"
 	"math"
 	"testing"
 	"time"
@@ -606,8 +606,9 @@ func TestLoad_InfContextSummarizationThresholdRejected(t *testing.T) {
 }
 
 func TestLoad_ClampMaxContextTokens(t *testing.T) {
+	var buf bytes.Buffer
 	oldWriter := config.WarningWriter
-	config.WarningWriter = io.Discard
+	config.WarningWriter = &buf
 	defer func() { config.WarningWriter = oldWriter }()
 
 	v := newViper()
@@ -616,11 +617,13 @@ func TestLoad_ClampMaxContextTokens(t *testing.T) {
 	cfg, err := config.Load(v)
 	require.NoError(t, err)
 	assert.Equal(t, 4096, cfg.Budget.MaxContextTokens)
+	assert.Contains(t, buf.String(), "WARNING: --max-context-tokens (8192) exceeds --num-ctx (4096)")
 }
 
 func TestLoad_NoClampWhenNumCtxZero(t *testing.T) {
+	var buf bytes.Buffer
 	oldWriter := config.WarningWriter
-	config.WarningWriter = io.Discard
+	config.WarningWriter = &buf
 	defer func() { config.WarningWriter = oldWriter }()
 
 	v := newViper()
@@ -629,11 +632,13 @@ func TestLoad_NoClampWhenNumCtxZero(t *testing.T) {
 	cfg, err := config.Load(v)
 	require.NoError(t, err)
 	assert.Equal(t, 8192, cfg.Budget.MaxContextTokens)
+	assert.Empty(t, buf.String())
 }
 
 func TestLoad_NoClampWhenNumCtxInvalid(t *testing.T) {
+	var buf bytes.Buffer
 	oldWriter := config.WarningWriter
-	config.WarningWriter = io.Discard
+	config.WarningWriter = &buf
 	defer func() { config.WarningWriter = oldWriter }()
 
 	v := newViper()
@@ -642,15 +647,18 @@ func TestLoad_NoClampWhenNumCtxInvalid(t *testing.T) {
 	_, err := config.Load(v)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "num-ctx")
+	assert.Empty(t, buf.String())
 }
 
 func TestLoad_ClampMaxContextTokensDefaults(t *testing.T) {
+	var buf bytes.Buffer
 	oldWriter := config.WarningWriter
-	config.WarningWriter = io.Discard
+	config.WarningWriter = &buf
 	defer func() { config.WarningWriter = oldWriter }()
 
 	v := newViper()
 	cfg, err := config.Load(v)
 	require.NoError(t, err)
 	assert.Equal(t, config.DefaultNumCtx, cfg.Budget.MaxContextTokens)
+	assert.Contains(t, buf.String(), fmt.Sprintf("WARNING: --max-context-tokens (180000) exceeds --num-ctx (%d)", config.DefaultNumCtx))
 }
