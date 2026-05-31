@@ -24,3 +24,12 @@ func SetChmodFileForTest(fn func(*os.File, os.FileMode) error) func() {
 	chmodFile = fn
 	return func() { chmodFile = prev }
 }
+
+// SetScrubFnForTest overrides the secret-scrubbing function so tests can
+// substitute a counting/marker scrubber and assert how many times each record
+// is scrubbed. It returns a function that restores the previous implementation.
+func SetScrubFnForTest(fn func(string) string) func() {
+	prev := scrubFn
+	scrubFn = fn
+	return func() { scrubFn = prev }
+}
