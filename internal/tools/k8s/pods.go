@@ -184,9 +184,6 @@ func (t ListRestartedPodsTool) Execute(ctx context.Context, args any, deps tools
 		}
 		opts.Continue = page.Continue
 	}
-	if len(results) > a.Limit {
-		results = results[:a.Limit]
-	}
 	data, truncated := tools.TruncateForModel(results, deps.Limits.MaxToolBytes)
 	sum := fmt.Sprintf("%d container(s) with ≥%d restarts found", len(results), a.MinRestarts)
 	if truncated {
