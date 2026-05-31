@@ -18,6 +18,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -51,6 +52,20 @@ func makeCrashLoopPod(name string) corev1.Pod {
 			ContainerStatuses: []corev1.ContainerStatus{{
 				Name:  "app",
 				State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "CrashLoopBackOff"}},
+			}},
+		},
+	}
+}
+
+func makeHealthyPod(name string) corev1.Pod {
+	return corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"},
+		Status: corev1.PodStatus{
+			Phase: corev1.PodRunning,
+			ContainerStatuses: []corev1.ContainerStatus{{
+				Name:  "app",
+				Ready: true,
+				State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}},
 			}},
 		},
 	}
@@ -139,7 +154,7 @@ func TestListUnhealthyPods_StopsAtLimit(t *testing.T) {
 	kube.PrependReactor("list", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
 		la := action.(k8stesting.ListActionImpl)
 		calls++
-		assert.Equal(t, int64(2), la.ListOptions.Limit)
+		assert.Equal(t, int64(500), la.ListOptions.Limit)
 		return true, &corev1.PodList{
 			ListMeta: metav1.ListMeta{Continue: "more"},
 			Items:    []corev1.Pod{makeCrashLoopPod("pod1"), makeCrashLoopPod("pod2")},
@@ -153,8 +168,36 @@ func TestListUnhealthyPods_StopsAtLimit(t *testing.T) {
 	assert.Equal(t, 1, calls)
 }
 
-// ─── k8s_list_restarted_pods ─────────────────────────────────────────────────
+// TestListUnhealthyPods_SparseNamespaceFixedPageSize verifies the API page size
+// is fixed at podPageSize (not shrunk to the user limit), so sparse namespaces
+// are scanned efficiently rather than one tiny page at a time.
+func TestListUnhealthyPods_SparseNamespaceFixedPageSize(t *testing.T) {
+	kube := fake.NewSimpleClientset()
+	calls := 0
+	kube.PrependReactor("list", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		la := action.(k8stesting.ListActionImpl)
+		calls++
+		assert.Equal(t, int64(500), la.ListOptions.Limit)
+		if calls == 1 {
+			// A full page of healthy pods: no matches, must page again.
+			return true, &corev1.PodList{
+				ListMeta: metav1.ListMeta{Continue: "page2"},
+				Items:    []corev1.Pod{makeHealthyPod("ok1"), makeHealthyPod("ok2")},
+			}, nil
+		}
+		return true, &corev1.PodList{
+			Items: []corev1.Pod{makeCrashLoopPod("bad1")},
+		}, nil
+	})
+	tool := k8stools.ListUnhealthyPodsTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default","limit":5}`))
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Contains(t, env.Summary, "1 unhealthy")
+	assert.Equal(t, 2, calls)
+}
 
+// ─── k8s_list_restarted_pods ─────────────────────────────────────────────────
 func TestListRestartedPods_FindsRestarts(t *testing.T) {
 	exitCode := int32(137)
 	kube := fake.NewSimpleClientset(&corev1.Pod{
@@ -215,7 +258,7 @@ func TestListRestartedPods_StopsAtLimit(t *testing.T) {
 	kube.PrependReactor("list", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
 		la := action.(k8stesting.ListActionImpl)
 		calls++
-		assert.Equal(t, int64(2), la.ListOptions.Limit)
+		assert.Equal(t, int64(500), la.ListOptions.Limit)
 		return true, &corev1.PodList{
 			ListMeta: metav1.ListMeta{Continue: "more"},
 			Items:    []corev1.Pod{makeRestartedPod("pod1"), makeRestartedPod("pod2")},
@@ -227,6 +270,34 @@ func TestListRestartedPods_StopsAtLimit(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, env.Summary, "2 container(s)")
 	assert.Equal(t, 1, calls)
+}
+
+// TestListRestartedPods_SparseNamespaceFixedPageSize verifies the API page size
+// stays at podPageSize across iterations instead of shrinking as results
+// accumulate, so large sparse namespaces are paged efficiently.
+func TestListRestartedPods_SparseNamespaceFixedPageSize(t *testing.T) {
+	kube := fake.NewSimpleClientset()
+	calls := 0
+	kube.PrependReactor("list", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		la := action.(k8stesting.ListActionImpl)
+		calls++
+		assert.Equal(t, int64(500), la.ListOptions.Limit)
+		if calls < 3 {
+			return true, &corev1.PodList{
+				ListMeta: metav1.ListMeta{Continue: fmt.Sprintf("page%d", calls+1)},
+				Items:    []corev1.Pod{makeRestartedPod(fmt.Sprintf("pod%d", calls))},
+			}, nil
+		}
+		return true, &corev1.PodList{
+			Items: []corev1.Pod{makeRestartedPod("pod3")},
+		}, nil
+	})
+	tool := k8stools.ListRestartedPodsTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default","min_restarts":1,"limit":50}`))
+	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	require.NoError(t, err)
+	assert.Contains(t, env.Summary, "3 container(s)")
+	assert.Equal(t, 3, calls)
 }
 
 // ─── k8s_get_pod ─────────────────────────────────────────────────────────────
