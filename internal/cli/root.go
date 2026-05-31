@@ -163,6 +163,8 @@ func registerFlags(root *cobra.Command) {
 	f.Duration("max-duration", 0, "Max wall-clock run duration (0 = default)")
 	f.Int("max-tool-bytes", 0, "Max cumulative tool output bytes (0 = default)")
 	f.Int("max-context-tokens", 0, "Max context tokens before summarisation (0 = default)")
+	f.Float64("context-summarization-threshold", 0.8, "Threshold of max context tokens to trigger summarisation")
+	f.Bool("no-context-summarization", false, "Disable automatic context summarisation when reaching token limit")
 }
 
 // resolveRunConfig parses config, applies instruction-file front-matter, and runs
@@ -311,15 +313,17 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 	}
 
 	runCfg := agentpkg.RunConfig{
-		Task:           task,
-		SystemPrompt:   rc.systemPrompt,
-		Budget:         cfg.Budget,
-		JSONOutput:     cfg.JSONOutput,
-		Out:            cmd.OutOrStdout(),
-		EnableThinking: cfg.EnableThinking,
-		LogToolBodies:  cfg.LogToolBodies,
-		RunID:          runID,
-		Logger:         logger,
+		Task:                          task,
+		SystemPrompt:                  rc.systemPrompt,
+		Budget:                        cfg.Budget,
+		JSONOutput:                    cfg.JSONOutput,
+		Out:                           cmd.OutOrStdout(),
+		EnableThinking:                cfg.EnableThinking,
+		LogToolBodies:                 cfg.LogToolBodies,
+		RunID:                         runID,
+		Logger:                        logger,
+		ContextSummarizationThreshold: cfg.ContextSummarizationThreshold,
+		NoContextSummarization:        cfg.NoContextSummarization,
 	}
 
 	report, err := agentpkg.Run(ctx, runCfg, rc.ollamaClient, rc.registry, rc.deps)

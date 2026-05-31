@@ -143,5 +143,7 @@ func Fields() []Field {
 		{"max-duration", KindDuration, def.MaxWallClock / time.Second * time.Second, groupBudget, "Max wall-clock run duration"},
 		{"max-tool-bytes", KindInt, def.MaxToolBytes, groupBudget, "Max cumulative tool output bytes"},
 		{"max-context-tokens", KindInt, def.MaxContextTokens, groupBudget, "Max context tokens before summarisation"},
+		{"context-summarization-threshold", KindFloat, 0.8, groupBudget, "Threshold ratio of MaxContextTokens to trigger history summarisation"},
+		{"no-context-summarization", KindBool, false, groupBudget, "Disable dynamic conversation history summarisation"},
 	}
 }

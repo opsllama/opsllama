@@ -27,6 +27,9 @@ import (
 	"github.com/devops-thiago/opsllama/internal/guard"
 )
 
+// unitToken is the OTel unit string for token-count instruments.
+const unitToken = "{token}"
+
 // agentMetrics holds all OTel metric instruments for a single agent run.
 // Use newAgentMetrics to construct; all instruments are no-op safe when
 // deps.Meter is nil.
@@ -53,6 +56,7 @@ type agentMetrics struct {
 
 	// Observable gauges — recorded asynchronously via OTel callbacks backed by atomic values
 	contextTokensRemaining atomic.Int64
+	contextTokensUsed      atomic.Int64
 	toolBytesAccumulated   atomic.Int64
 	iterationsRemaining    atomic.Int64
 }
@@ -111,7 +115,7 @@ func newAgentMetrics(m metric.Meter, model string) (*agentMetrics, error) {
 
 	llmEvalCount, err := m.Int64Histogram("opsllama.llm_eval_count",
 		metric.WithDescription("Generated (eval) token count per LLM call"),
-		metric.WithUnit("{token}"))
+		metric.WithUnit(unitToken))
 	if err != nil {
 		return nil, err
 	}
@@ -125,7 +129,7 @@ func newAgentMetrics(m metric.Meter, model string) (*agentMetrics, error) {
 
 	contextTokensRemaining, err := m.Int64ObservableGauge("opsllama.context_tokens_remaining",
 		metric.WithDescription("Estimated remaining context token budget after each LLM call"),
-		metric.WithUnit("{token}"))
+		metric.WithUnit(unitToken))
 	if err != nil {
 		return nil, err
 	}
@@ -140,6 +144,13 @@ func newAgentMetrics(m metric.Meter, model string) (*agentMetrics, error) {
 	iterationsRemaining, err := m.Int64ObservableGauge("opsllama.iterations_remaining",
 		metric.WithDescription("Agent loop iterations remaining before the iteration budget is hit"),
 		metric.WithUnit("{iteration}"))
+	if err != nil {
+		return nil, err
+	}
+
+	contextTokensUsed, err := m.Int64ObservableGauge("opsllama.context_tokens_used",
+		metric.WithDescription("Active context tokens consumed by the current conversation history in the run"),
+		metric.WithUnit(unitToken))
 	if err != nil {
 		return nil, err
 	}
@@ -159,16 +170,18 @@ func newAgentMetrics(m metric.Meter, model string) (*agentMetrics, error) {
 
 	// Initialize atomic values
 	am.contextTokensRemaining.Store(math.MaxInt64)
+	am.contextTokensUsed.Store(0)
 	am.toolBytesAccumulated.Store(0)
 	am.iterationsRemaining.Store(math.MaxInt64)
 
 	// Register multi-instrument callback for asynchronous gauges
 	reg, err := m.RegisterCallback(func(_ context.Context, obs metric.Observer) error {
 		obs.ObserveInt64(contextTokensRemaining, am.contextTokensRemaining.Load())
+		obs.ObserveInt64(contextTokensUsed, am.contextTokensUsed.Load())
 		obs.ObserveInt64(toolBytesAccumulated, am.toolBytesAccumulated.Load())
 		obs.ObserveInt64(iterationsRemaining, am.iterationsRemaining.Load())
 		return nil
-	}, contextTokensRemaining, toolBytesAccumulated, iterationsRemaining)
+	}, contextTokensRemaining, contextTokensUsed, toolBytesAccumulated, iterationsRemaining)
 	if err != nil {
 		return nil, err
 	}
@@ -243,6 +256,7 @@ func (am *agentMetrics) setGauges(_ context.Context, budget *guard.Budget) {
 	} else {
 		am.contextTokensRemaining.Store(math.MaxInt64)
 	}
+	am.contextTokensUsed.Store(int64(budget.ActiveContextSize))
 	am.toolBytesAccumulated.Store(int64(budget.ToolBytes))
 	if ir := budget.IterationsRemaining(); ir != math.MaxInt {
 		am.iterationsRemaining.Store(int64(ir))

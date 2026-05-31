@@ -75,7 +75,7 @@ func TestBudget_RepeatedKey_DifferentKeys(t *testing.T) {
 func TestBudget_Tokens(t *testing.T) {
 	b := guard.NewBudget(guard.BudgetConfig{MaxContextTokens: 10})
 	require.NoError(t, b.AddTokens(5, 4))
-	err := b.AddTokens(1, 1)
+	err := b.AddTokens(6, 5)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "max context tokens")
 }

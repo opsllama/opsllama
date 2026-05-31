@@ -23,6 +23,7 @@ import (
 	"log/slog"
 	"os"
 	"runtime/debug"
+	"strings"
 	"time"
 
 	ollamaapi "github.com/ollama/ollama/api"
@@ -30,6 +31,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/devops-thiago/opsllama/internal/audit"
 	"github.com/devops-thiago/opsllama/internal/guard"
 	"github.com/devops-thiago/opsllama/internal/ollama"
 	"github.com/devops-thiago/opsllama/internal/tools"
@@ -41,21 +43,31 @@ const targetPreflightTool = "target_preflight"
 
 // RunConfig configures a single agent run.
 type RunConfig struct {
-	Task           string
-	SystemPrompt   string
-	Budget         guard.BudgetConfig
-	JSONOutput     bool
-	Out            io.Writer
-	EnableThinking bool
-	LogToolBodies  bool
-	RunID          string
-	Logger         *slog.Logger
+	Task                          string
+	SystemPrompt                  string
+	Budget                        guard.BudgetConfig
+	JSONOutput                    bool
+	Out                           io.Writer
+	EnableThinking                bool
+	LogToolBodies                 bool
+	RunID                         string
+	Logger                        *slog.Logger
+	ContextSummarizationThreshold float64
+	NoContextSummarization        bool
 }
 
 type runState struct {
-	msgs  []ollamaapi.Message
-	scope Scope
-	am    *agentMetrics
+	cfg    RunConfig
+	client *ollama.Client
+	reg    *tools.Registry
+	deps   tools.Deps
+	budget *guard.Budget
+	logger *slog.Logger
+
+	msgs            []ollamaapi.Message
+	scope           Scope
+	am              *agentMetrics
+	lastLLMMsgCount int
 
 	finalNotAloneRetried bool
 	finalSchemaRetried   bool
@@ -103,42 +115,66 @@ func Run(
 	am.setGauges(ctx, budget)
 
 	state := &runState{
+		cfg:    cfg,
+		client: client,
+		reg:    reg,
+		deps:   deps,
+		budget: budget,
+		logger: logger,
 		msgs: []ollamaapi.Message{
 			{Role: "system", Content: cfg.SystemPrompt},
 			{Role: "user", Content: cfg.Task},
 		},
-		am: am,
+		am:              am,
+		lastLLMMsgCount: 2,
 	}
 
 	for {
-		report, done, err := state.iterate(ctx, cfg, client, reg, deps, budget, logger)
+		report, done, err := state.iterate(ctx)
 		if done {
 			return report, err
 		}
 	}
 }
 
-func (s *runState) iterate(
-	ctx context.Context,
-	cfg RunConfig,
-	client *ollama.Client,
-	reg *tools.Registry,
-	deps tools.Deps,
-	budget *guard.Budget,
-	logger *slog.Logger,
-) (FinalReport, bool, error) {
-	if r, exhausted := s.checkPreCallBudget(ctx, budget); exhausted {
+func (s *runState) iterate(ctx context.Context) (FinalReport, bool, error) {
+	s.estimateActiveContextSize(ctx)
+
+	if r, exhausted := s.checkPreCallBudget(ctx); exhausted {
 		return r, true, nil
 	}
 
-	iterNum := budget.Iterations - 1
+	if !s.cfg.JSONOutput {
+		_, _ = fmt.Fprintf(s.cfg.Out, "[turn %d/%d | %s / %s tokens]\n",
+			s.budget.Iterations+1,
+			s.cfg.Budget.MaxIterations,
+			formatCommas(s.budget.ActiveContextSize),
+			formatCommas(s.cfg.Budget.MaxContextTokens),
+		)
+	}
+
+	summarized, err := s.maybeSummarize(ctx)
+	if err != nil {
+		report, done, err := s.handleSummarizeError(ctx, err)
+		if done || err != nil {
+			return report, done, err
+		}
+	} else if summarized {
+		return FinalReport{}, false, nil
+	}
+
+	s.budget.Iterations++
+	s.am.addIteration(ctx)
+	s.am.setGauges(ctx, s.budget)
+
+	iterNum := s.budget.Iterations - 1
 	var iterSpan trace.Span
-	if deps.Tracer != nil {
-		ctx, iterSpan = deps.Tracer.Start(ctx, fmt.Sprintf("iteration.%d", iterNum))
+	if s.deps.Tracer != nil {
+		ctx, iterSpan = s.deps.Tracer.Start(ctx, fmt.Sprintf("iteration.%d", iterNum))
 		defer iterSpan.End()
 	}
 
-	turn, terminal, err := s.callModel(ctx, client, reg, deps, budget, logger)
+	turn, terminal, err := s.callModel(ctx)
 	if err != nil {
 		return FinalReport{}, true, err
 	}
@@ -146,77 +182,124 @@ func (s *runState) iterate(
 		return *terminal, true, nil
 	}
 
+	return s.processModelTurn(ctx, turn)
+}
+
+func (s *runState) estimateActiveContextSize(ctx context.Context) {
+	if s.lastLLMMsgCount <= 0 || len(s.msgs) <= s.lastLLMMsgCount {
+		return
+	}
+	var newChars int
+	for i := s.lastLLMMsgCount; i < len(s.msgs); i++ {
+		newChars += len(s.msgs[i].Content)
+	}
+	estimatedNewTokens := int(float64(newChars) / 3.0)
+	estimatedSize := s.budget.ActiveContextSize + estimatedNewTokens
+	if estimatedSize > s.budget.ActiveContextSize {
+		s.budget.ActiveContextSize = estimatedSize
+		s.am.setGauges(ctx, s.budget)
+	}
+}
+
+func (s *runState) handleSummarizeError(ctx context.Context, err error) (FinalReport, bool, error) {
+	var budgetErr *guard.BudgetError
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+		if ctx.Err() != nil {
+			return FinalReport{}, true, ctx.Err()
+		}
+		return FinalReport{}, true, err
+	} else if errors.As(err, &budgetErr) {
+		return forceReport(StatusBudgetExhausted, budgetErr.Error(), s.scope), true, nil
+	}
+	s.logger.WarnContext(ctx, "failed to summarise history; proceeding without compression", "error", err)
+	return FinalReport{}, false, nil
+}
+
+func (s *runState) processModelTurn(
+	ctx context.Context,
+	turn ollama.TurnResult,
+) (FinalReport, bool, error) {
 	if len(turn.Message.ToolCalls) == 0 {
-		if r, done := s.appendNudgeForFinalReport(ctx, turn, budget, logger); done {
+		if r, done := s.appendNudgeForFinalReport(ctx, turn); done {
 			return r, true, nil
 		}
 		return FinalReport{}, false, nil
 	}
 
 	if hasFinalReportCall(turn.Message.ToolCalls) {
-		report, done := s.handleFinalReport(ctx, turn, budget, logger)
+		report, done := s.handleFinalReport(ctx, turn)
 		if done {
 			return report, true, nil
 		}
 		return FinalReport{}, false, nil
 	}
 
-	r, done, err := s.executeToolBatch(ctx, turn, cfg, reg, deps, budget, logger)
-	if done || err != nil {
-		return r, true, err
-	}
-	return FinalReport{}, false, nil
+	return s.executeToolBatch(ctx, turn)
 }
 
-func (s *runState) checkPreCallBudget(ctx context.Context, budget *guard.Budget) (FinalReport, bool) {
-	if err := budget.CheckWallClock(); err != nil {
+// maybeSummarize triggers context summarization when the active context
+// exceeds the configured threshold ratio. It is a no-op when summarization
+// is disabled or no context limit is set.
+func (s *runState) maybeSummarize(ctx context.Context) (bool, error) {
+	if s.cfg.NoContextSummarization || s.cfg.Budget.MaxContextTokens <= 0 {
+		return false, nil
+	}
+	thresholdRatio := s.cfg.ContextSummarizationThreshold
+	if thresholdRatio <= 0 {
+		thresholdRatio = 0.8
+	}
+	threshold := float64(s.cfg.Budget.MaxContextTokens) * thresholdRatio
+	if float64(s.budget.ActiveContextSize) < threshold {
+		return false, nil
+	}
+
+	return s.maybeSummarizeHistory(ctx)
+}
+
+func (s *runState) maybeSummarizeHistory(ctx context.Context) (bool, error) {
+	return s.summarizeHistory(ctx)
+}
+
+func (s *runState) checkPreCallBudget(ctx context.Context) (FinalReport, bool) {
+	if err := s.budget.CheckWallClock(); err != nil {
 		s.am.addBudgetExhausted(ctx, "wall_clock")
 		return forceReport(StatusBudgetExhausted, err.Error(), s.scope), true
 	}
-	if err := budget.CheckIteration(); err != nil {
+	if s.cfg.Budget.MaxIterations > 0 && s.budget.Iterations >= s.cfg.Budget.MaxIterations {
 		s.am.addBudgetExhausted(ctx, "iterations")
-		return forceReport(StatusBudgetExhausted, err.Error(), s.scope), true
+		return forceReport(StatusBudgetExhausted, fmt.Sprintf("budget: max iterations (%d) reached", s.cfg.Budget.MaxIterations), s.scope), true
 	}
-	s.am.addIteration(ctx)
-	s.am.setGauges(ctx, budget)
+	if s.cfg.NoContextSummarization && s.cfg.Budget.MaxContextTokens > 0 && s.budget.ActiveContextSize > s.cfg.Budget.MaxContextTokens {
+		s.am.addBudgetExhausted(ctx, "context_tokens")
+		return forceReport(StatusBudgetExhausted, fmt.Sprintf("budget: max context tokens (%d) exceeded (active: %d)", s.cfg.Budget.MaxContextTokens, s.budget.ActiveContextSize), s.scope), true
+	}
 	return FinalReport{}, false
 }
 
-func (s *runState) callModel(
-	ctx context.Context,
-	client *ollama.Client,
-	reg *tools.Registry,
-	deps tools.Deps,
-	budget *guard.Budget,
-	logger *slog.Logger,
-) (ollama.TurnResult, *FinalReport, error) {
+func (s *runState) callModel(ctx context.Context) (ollama.TurnResult, *FinalReport, error) {
 	isFinalTurn := s.needsFinalTurn
 	s.needsFinalTurn = false
 
 	var span trace.Span
-	if deps.Tracer != nil {
-		ctx, span = deps.Tracer.Start(ctx, "llm_call")
+	if s.deps.Tracer != nil {
+		ctx, span = s.deps.Tracer.Start(ctx, "llm_call")
 		defer span.End()
 		span.SetAttributes(
 			attribute.String("gen_ai.system", "ollama"),
-			attribute.String("gen_ai.request.model", client.Model()),
+			attribute.String("gen_ai.request.model", s.client.Model()),
 		)
 	}
 
-	llmStart := time.Now()
-	turn, err := client.Chat(ctx, s.msgs, reg, isFinalTurn)
-	llmDur := time.Since(llmStart)
+	turn, err := s.chatWithTiming(ctx, s.msgs, isFinalTurn)
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return ollama.TurnResult{}, nil, err
 		}
-		s.am.recordLLMCall(ctx, llmDur, "error", 0)
-		logger.ErrorContext(ctx, "ollama chat error", "error", err, "iteration", budget.Iterations)
+		s.logger.ErrorContext(ctx, "ollama chat error", "error", err, "iteration", s.budget.Iterations)
 		r := forceReport(StatusBlocked,
 			fmt.Sprintf("Ollama returned an error: %v", err), s.scope)
 		return ollama.TurnResult{}, &r, nil
 	}
-	s.am.recordLLMCall(ctx, llmDur, "success", turn.Usage.EvalCount)
 
 	if span != nil {
 		span.SetAttributes(
@@ -225,37 +308,116 @@ func (s *runState) callModel(
 		)
 	}
 
-	tokenErr := budget.AddTokens(turn.Usage.PromptEvalCount, turn.Usage.EvalCount)
-	s.am.setGauges(ctx, budget)
+	tokenErr := s.budget.AddTokens(turn.Usage.PromptEvalCount, turn.Usage.EvalCount)
+	s.am.setGauges(ctx, s.budget)
+	if tokenErr != nil {
+		return s.recoverAndRetryCallModel(ctx, isFinalTurn, tokenErr)
+	}
+
+	s.logger.InfoContext(ctx, "agent turn",
+		"iteration", s.budget.Iterations,
+		"tool_calls", len(turn.Message.ToolCalls),
+		"prompt_tokens", turn.Usage.PromptEvalCount,
+		"eval_tokens", turn.Usage.EvalCount,
+	)
+	s.lastLLMMsgCount = len(s.msgs)
+	return turn, nil, nil
+}
+
+func (s *runState) recoverAndRetryCallModel(
+	ctx context.Context,
+	isFinalTurn bool,
+	tokenErr error,
+) (ollama.TurnResult, *FinalReport, error) {
+	if s.cfg.NoContextSummarization || s.cfg.Budget.MaxContextTokens <= 0 {
+		s.am.addBudgetExhausted(ctx, "context_tokens")
+		r := forceReport(StatusBudgetExhausted, tokenErr.Error(), s.scope)
+		return ollama.TurnResult{}, &r, nil
+	}
+
+	s.logger.WarnContext(ctx, "context tokens exceeded; attempting history summarisation and retry", "used", s.budget.ActiveContextSize, "max", s.cfg.Budget.MaxContextTokens)
+
+	if !s.hasHistoryToSummarize() {
+		s.logger.WarnContext(ctx, "no history available to summarize for recovery")
+		s.am.addBudgetExhausted(ctx, "context_tokens")
+		r := forceReport(StatusBudgetExhausted, tokenErr.Error(), s.scope)
+		return ollama.TurnResult{}, &r, nil
+	}
+
+	_, sumErr := s.summarizeHistory(ctx)
+	if sumErr != nil {
+		s.logger.WarnContext(ctx, "failed to summarise history during recovery", "error", sumErr)
+		var budgetErr *guard.BudgetError
+		if errors.Is(sumErr, context.Canceled) || errors.Is(sumErr, context.DeadlineExceeded) || ctx.Err() != nil {
+			if ctx.Err() != nil {
+				return ollama.TurnResult{}, nil, ctx.Err()
+			}
+			return ollama.TurnResult{}, nil, sumErr
+		} else if errors.As(sumErr, &budgetErr) {
+			r := forceReport(StatusBudgetExhausted, budgetErr.Error(), s.scope)
+			return ollama.TurnResult{}, &r, nil
+		}
+		s.am.addBudgetExhausted(ctx, "context_tokens")
+		r := forceReport(StatusBudgetExhausted, tokenErr.Error(), s.scope)
+		return ollama.TurnResult{}, &r, nil
+	}
+
+	s.logger.InfoContext(ctx, "history summarised successfully; retrying agent turn", "iteration", s.budget.Iterations)
+	return s.retryCallModel(ctx, isFinalTurn)
+}
+
+func (s *runState) hasHistoryToSummarize() bool {
+	for i := len(s.msgs) - 1; i >= 0; i-- {
+		if s.msgs[i].Role == "assistant" {
+			return i >= 2
+		}
+	}
+	return false
+}
+
+func (s *runState) retryCallModel(ctx context.Context, isFinalTurn bool) (ollama.TurnResult, *FinalReport, error) {
+	turn, err := s.chatWithTiming(ctx, s.msgs, isFinalTurn)
+	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return ollama.TurnResult{}, nil, err
+		}
+		s.logger.ErrorContext(ctx, "ollama chat error on retry", "error", err, "iteration", s.budget.Iterations)
+		r := forceReport(StatusBlocked, fmt.Sprintf("Ollama returned an error on retry: %v", err), s.scope)
+		return ollama.TurnResult{}, &r, nil
+	}
+
+	tokenErr := s.budget.AddTokens(turn.Usage.PromptEvalCount, turn.Usage.EvalCount)
+	s.am.setGauges(ctx, s.budget)
 	if tokenErr != nil {
 		s.am.addBudgetExhausted(ctx, "context_tokens")
 		r := forceReport(StatusBudgetExhausted, tokenErr.Error(), s.scope)
 		return ollama.TurnResult{}, &r, nil
 	}
 
-	logger.InfoContext(ctx, "agent turn",
-		"iteration", budget.Iterations,
+	s.logger.InfoContext(ctx, "agent turn retry succeeded",
+		"iteration", s.budget.Iterations,
 		"tool_calls", len(turn.Message.ToolCalls),
 		"prompt_tokens", turn.Usage.PromptEvalCount,
 		"eval_tokens", turn.Usage.EvalCount,
 	)
+	s.lastLLMMsgCount = len(s.msgs)
 	return turn, nil, nil
 }
 
 func (s *runState) appendNudgeForFinalReport(
-	ctx context.Context, turn ollama.TurnResult, budget *guard.Budget, logger *slog.Logger,
+	ctx context.Context, turn ollama.TurnResult,
 ) (FinalReport, bool) {
-	if budget.IterationsRemaining() <= 0 {
-		logger.WarnContext(ctx, "budget exhausted with no tool calls; synthesising forced report",
-			"iteration", budget.Iterations)
+	if s.budget.IterationsRemaining() <= 0 {
+		s.logger.WarnContext(ctx, "budget exhausted with no tool calls; synthesising forced report",
+			"iteration", s.budget.Iterations)
 		summary := runeHead(tools.ScrubRedact(turn.Message.Content), 512)
 		if summary == "" {
 			summary = "Budget exhausted before final_report was called."
 		}
 		return forceReport(StatusBudgetExhausted, summary, s.scope), true
 	}
-	logger.WarnContext(ctx, "model produced no tool calls; nudging to use final_report",
-		"iteration", budget.Iterations)
+	s.logger.WarnContext(ctx, "model produced no tool calls; nudging to use final_report",
+		"iteration", s.budget.Iterations)
 	s.msgs = append(s.msgs, turn.Message, ollamaapi.Message{
 		Role:    "user",
 		Content: "Please call the final_report tool to complete the session.",
@@ -274,10 +436,10 @@ func hasFinalReportCall(calls []ollamaapi.ToolCall) bool {
 }
 
 func (s *runState) handleFinalReport(
-	ctx context.Context, turn ollama.TurnResult, budget *guard.Budget, logger *slog.Logger,
+	ctx context.Context, turn ollama.TurnResult,
 ) (FinalReport, bool) {
 	if len(turn.Message.ToolCalls) != 1 {
-		if r, force := s.retryFinalNotAlone(ctx, turn, budget, logger); force {
+		if r, force := s.retryFinalNotAlone(ctx, turn); force {
 			return r, true
 		}
 		return FinalReport{}, false
@@ -286,28 +448,28 @@ func (s *runState) handleFinalReport(
 	rawArgs := rawArgsFor(turn.Message.ToolCalls[0])
 	report, vErr := validateFinalReport(rawArgs)
 	if vErr != nil {
-		if r, force := s.retryFinalSchema(ctx, turn, vErr, budget, logger); force {
+		if r, force := s.retryFinalSchema(ctx, turn, vErr); force {
 			return r, true
 		}
 		return FinalReport{}, false
 	}
 
 	s.mergeScopeIntoReport(&report)
-	logger.InfoContext(ctx, "final_report accepted", "status", report.Status)
+	s.logger.InfoContext(ctx, "final_report accepted", "status", report.Status)
 	return report, true
 }
 
 func (s *runState) retryFinalNotAlone(
-	ctx context.Context, turn ollama.TurnResult, budget *guard.Budget, logger *slog.Logger,
+	ctx context.Context, turn ollama.TurnResult,
 ) (FinalReport, bool) {
 	if s.finalNotAloneRetried {
-		logger.WarnContext(ctx, "model repeatedly sent final_report with other tool calls; force-closing",
-			"iteration", budget.Iterations)
+		s.logger.WarnContext(ctx, "model repeatedly sent final_report with other tool calls; force-closing",
+			"iteration", s.budget.Iterations)
 		return forceReport(StatusInconclusive,
 			"Model repeatedly sent final_report with other tool calls.", s.scope), true
 	}
 	s.finalNotAloneRetried = true
-	logger.WarnContext(ctx, "final_report must be alone; retrying", "iteration", budget.Iterations)
+	s.logger.WarnContext(ctx, "final_report must be alone; retrying", "iteration", s.budget.Iterations)
 	s.msgs = append(s.msgs, turn.Message, ollamaapi.Message{
 		Role:    "user",
 		Content: "final_report must be the only tool call in the turn. Please retry with only final_report.",
@@ -317,17 +479,17 @@ func (s *runState) retryFinalNotAlone(
 }
 
 func (s *runState) retryFinalSchema(
-	ctx context.Context, turn ollama.TurnResult, vErr error, budget *guard.Budget, logger *slog.Logger,
+	ctx context.Context, turn ollama.TurnResult, vErr error,
 ) (FinalReport, bool) {
 	if s.finalSchemaRetried {
-		logger.WarnContext(ctx, "final_report schema invalid after retry; force-closing",
-			"error", vErr, "iteration", budget.Iterations)
+		s.logger.WarnContext(ctx, "final_report schema invalid after retry; force-closing",
+			"error", vErr, "iteration", s.budget.Iterations)
 		return forceReport(StatusInconclusive,
 			fmt.Sprintf("final_report schema invalid after retry: %v", vErr), s.scope), true
 	}
 	s.finalSchemaRetried = true
-	logger.WarnContext(ctx, "final_report schema validation failed; retrying",
-		"error", vErr, "iteration", budget.Iterations)
+	s.logger.WarnContext(ctx, "final_report schema validation failed; retrying",
+		"error", vErr, "iteration", s.budget.Iterations)
 	s.msgs = append(s.msgs, turn.Message, ollamaapi.Message{
 		Role:    "user",
 		Content: fmt.Sprintf("final_report schema validation failed: %v. Please fix and retry.", vErr),
@@ -357,15 +519,10 @@ func (s *runState) mergeScopeIntoReport(report *FinalReport) {
 func (s *runState) executeToolBatch(
 	ctx context.Context,
 	turn ollama.TurnResult,
-	cfg RunConfig,
-	reg *tools.Registry,
-	deps tools.Deps,
-	budget *guard.Budget,
-	logger *slog.Logger,
 ) (FinalReport, bool, error) {
 	var toolResults []ollama.ToolResult
 	for _, tc := range turn.Message.ToolCalls {
-		env, terminal, err := s.runOneToolCall(ctx, tc, cfg, reg, deps, budget, logger)
+		env, terminal, err := s.runOneToolCall(ctx, tc)
 		if err != nil {
 			return FinalReport{}, true, err
 		}
@@ -374,7 +531,7 @@ func (s *runState) executeToolBatch(
 		}
 		toolResults = append(toolResults, ollama.ToolResult{Envelope: env})
 	}
-	s.msgs = ollama.AppendAssistantAndToolResults(s.msgs, turn.Message, toolResults, false, cfg.EnableThinking)
+	s.msgs = ollama.AppendAssistantAndToolResults(s.msgs, turn.Message, toolResults, false, s.cfg.EnableThinking)
 	return FinalReport{}, false, nil
 }
 
@@ -395,21 +552,16 @@ func setToolSpanAttrs(span trace.Span, outcome string, durMs int64) {
 func (s *runState) runOneToolCall(
 	ctx context.Context,
 	tc ollamaapi.ToolCall,
-	cfg RunConfig,
-	reg *tools.Registry,
-	deps tools.Deps,
-	budget *guard.Budget,
-	logger *slog.Logger,
 ) (tools.Envelope, *FinalReport, error) {
 	toolLabel := tc.Function.Name
 	rawName := runeHead(toolLabel, 128)
-	if _, ok := reg.Lookup(toolLabel); !ok {
+	if _, ok := s.reg.Lookup(toolLabel); !ok {
 		toolLabel = "__unknown__"
 	}
 
 	var span trace.Span
-	if deps.Tracer != nil {
-		ctx, span = deps.Tracer.Start(ctx, "tool_call."+toolLabel)
+	if s.deps.Tracer != nil {
+		ctx, span = s.deps.Tracer.Start(ctx, "tool_call."+toolLabel)
 		defer span.End()
 		span.SetAttributes(
 			attribute.String("tool.name", toolLabel),
@@ -417,7 +569,7 @@ func (s *runState) runOneToolCall(
 		)
 	}
 
-	if err := budget.CheckToolCall(); err != nil {
+	if err := s.budget.CheckToolCall(); err != nil {
 		s.am.addBudgetExhausted(ctx, "tool_calls")
 		r := forceReport(StatusBudgetExhausted, err.Error(), s.scope)
 		setToolSpanAttrs(span, "budget_exhausted", 0)
@@ -425,14 +577,14 @@ func (s *runState) runOneToolCall(
 	}
 
 	rawArgs := rawArgsFor(tc)
-	if cfg.LogToolBodies && logger.Enabled(ctx, slog.LevelDebug) {
-		logger.DebugContext(ctx, "tool input",
+	if s.cfg.LogToolBodies && s.logger.Enabled(ctx, slog.LevelDebug) {
+		s.logger.DebugContext(ctx, "tool input",
 			"tool_name", tc.Function.Name,
 			"args", truncateLogBody(tools.ScrubRedact(string(rawArgs))),
 		)
 	}
 	toolStart := time.Now()
-	env, execErr := executeTool(ctx, tc.Function.Name, rawArgs, reg, deps)
+	env, execErr := executeTool(ctx, tc.Function.Name, rawArgs, s.reg, s.deps)
 	toolDur := time.Since(toolStart)
 	if execErr != nil {
 		setToolSpanAttrs(span, string(tools.OutcomeError), toolDur.Milliseconds())
@@ -451,7 +603,7 @@ func (s *runState) runOneToolCall(
 	origEnv := env
 	var pollReport *FinalReport
 	var polled bool
-	env, pollReport, polled, execErr = s.resolvePending(ctx, env, reg, deps, budget)
+	env, pollReport, polled, execErr = s.resolvePending(ctx, env)
 	if execErr != nil {
 		return tools.Envelope{}, nil, execErr
 	}
@@ -461,15 +613,15 @@ func (s *runState) runOneToolCall(
 		// execution (its own pending output) so it is not lost, then surface the
 		// report. The byte error is ignored: the report already supersedes it.
 		origBytes, _ := json.Marshal(origEnv)
-		_ = budget.AddToolBytes(len(origBytes))
+		_ = s.budget.AddToolBytes(len(origBytes))
 		setToolSpanAttrs(span, string(origEnv.Outcome), toolDur.Milliseconds())
 		s.am.recordToolCall(ctx, toolLabel, string(origEnv.Outcome), toolDur, len(origBytes))
-		s.am.setGauges(ctx, budget)
+		s.am.setGauges(ctx, s.budget)
 		return tools.Envelope{}, pollReport, nil
 	}
 
-	if cfg.LogToolBodies && logger.Enabled(ctx, slog.LevelDebug) {
-		logger.DebugContext(ctx, "tool output",
+	if s.cfg.LogToolBodies && s.logger.Enabled(ctx, slog.LevelDebug) {
+		s.logger.DebugContext(ctx, "tool output",
 			"tool_name", tc.Function.Name,
 			"outcome", env.Outcome,
 			"summary", tools.ScrubRedact(env.Summary),
@@ -477,9 +629,8 @@ func (s *runState) runOneToolCall(
 		)
 	}
 
-	// The repeated-call breaker keys on the model-visible (final) outcome.
 	preBreakerOutcome := env.Outcome
-	env = applyRepeatedCallBreaker(env, tc, rawArgs, cfg, deps, budget)
+	env = applyRepeatedCallBreaker(env, tc, rawArgs, s.cfg, s.deps, s.budget)
 	setToolSpanAttrs(span, string(env.Outcome), toolDur.Milliseconds())
 
 	if env.Outcome == tools.OutcomeBreakerOpen {
@@ -500,9 +651,9 @@ func (s *runState) runOneToolCall(
 		recEnv = origEnv
 	}
 	recBytes, _ := json.Marshal(recEnv)
-	toolBytesErr := budget.AddToolBytes(len(recBytes))
+	toolBytesErr := s.budget.AddToolBytes(len(recBytes))
 	s.am.recordToolCall(ctx, toolLabel, string(recEnv.Outcome), toolDur, len(recBytes))
-	s.am.setGauges(ctx, budget)
+	s.am.setGauges(ctx, s.budget)
 	if toolBytesErr != nil {
 		s.am.addBudgetExhausted(ctx, "tool_bytes")
 		r := forceReport(StatusBudgetExhausted, toolBytesErr.Error(), s.scope)
@@ -511,13 +662,13 @@ func (s *runState) runOneToolCall(
 
 	s.updateScopeFromTool(tc, env)
 
-	logger.InfoContext(ctx, "tool executed",
+	s.logger.InfoContext(ctx, "tool executed",
 		"tool_name", tc.Function.Name,
 		"outcome", env.Outcome,
 		"summary", tools.ScrubRedact(runeHead(env.Summary, 512)),
 		"retryable", env.Retryable,
 		"truncated", env.Truncated,
-		"iteration", budget.Iterations,
+		"iteration", s.budget.Iterations,
 	)
 	return env, nil, nil
 }
@@ -539,87 +690,6 @@ func applyRepeatedCallBreaker(
 		Summary:   fmt.Sprintf("Repeated-action breaker opened for %q — same call+outcome seen more than %d times.", tc.Function.Name, cfg.Budget.MaxRepeatedKey),
 		Retryable: false,
 	}
-}
-
-// sleepUntil blocks until t is reached or ctx is cancelled. It uses the safe
-// time.Timer stop-and-drain pattern to avoid goroutine leaks.
-func sleepUntil(ctx context.Context, t time.Time) error {
-	w := time.Until(t)
-	if w <= 0 {
-		return nil
-	}
-	timer := time.NewTimer(w)
-	select {
-	case <-ctx.Done():
-		// Stop the timer and drain its channel if it already fired,
-		// following the safe stop pattern for time.Timer.
-		if !timer.Stop() {
-			<-timer.C
-		}
-		return ctx.Err()
-	case <-timer.C:
-		return nil
-	}
-}
-
-// resolvePending attempts to poll k8s_poll_operation until env is no longer
-// OutcomePending. Resolution is best-effort: the pending envelope is returned
-// unchanged when OperationID or NextPollAfter is absent, or when NextPollAfter
-// cannot be parsed. It is a no-op when env.Outcome is not OutcomePending.
-//
-// polled reports whether at least one k8s_poll_operation ran. Each poll (including
-// the final resolving one) is recorded and byte-counted here, so when polled is
-// true the caller must not re-count the returned envelope's bytes.
-func (s *runState) resolvePending(
-	ctx context.Context,
-	env tools.Envelope,
-	reg *tools.Registry,
-	deps tools.Deps,
-	budget *guard.Budget,
-) (resolved tools.Envelope, report *FinalReport, polled bool, err error) {
-	// If the poll tool is not registered (async disabled at runtime), return the
-	// pending envelope unchanged rather than surfacing a spurious InvalidArgs error.
-	if _, ok := reg.Lookup("k8s_poll_operation"); !ok {
-		return env, nil, false, nil
-	}
-	for env.Outcome == tools.OutcomePending && env.NextPollAfter != nil && env.OperationID != nil {
-		nextPoll, parseErr := time.Parse(time.RFC3339, *env.NextPollAfter)
-		if parseErr != nil {
-			break // malformed timestamp; surface pending envelope as-is
-		}
-		if serr := sleepUntil(ctx, nextPoll); serr != nil {
-			return tools.Envelope{}, nil, polled, serr
-		}
-		if cerr := budget.CheckToolCall(); cerr != nil {
-			s.am.addBudgetExhausted(ctx, "tool_calls")
-			r := forceReport(StatusBudgetExhausted, cerr.Error(), s.scope)
-			return tools.Envelope{}, &r, polled, nil
-		}
-		pollArgs, merr := json.Marshal(map[string]string{"operation_id": *env.OperationID})
-		if merr != nil {
-			return tools.Envelope{}, nil, polled, fmt.Errorf("marshal poll args: %w", merr)
-		}
-		var execErr error
-		pollStart := time.Now()
-		env, execErr = executeTool(ctx, "k8s_poll_operation", pollArgs, reg, deps)
-		pollDur := time.Since(pollStart)
-		if execErr != nil {
-			return tools.Envelope{}, nil, polled, execErr
-		}
-		polled = true
-		// Record each internal poll like any other tool call so polling time,
-		// output bytes, and call counts are not hidden from telemetry.
-		pollBytes, _ := json.Marshal(env)
-		pollBytesErr := budget.AddToolBytes(len(pollBytes))
-		s.am.recordToolCall(ctx, "k8s_poll_operation", string(env.Outcome), pollDur, len(pollBytes))
-		s.am.setGauges(ctx, budget)
-		if pollBytesErr != nil {
-			s.am.addBudgetExhausted(ctx, "tool_bytes")
-			r := forceReport(StatusBudgetExhausted, pollBytesErr.Error(), s.scope)
-			return tools.Envelope{}, &r, polled, nil
-		}
-	}
-	return env, nil, polled, nil
 }
 
 func (s *runState) updateScopeFromTool(tc ollamaapi.ToolCall, env tools.Envelope) {
@@ -761,4 +831,267 @@ func truncateLogBody(s string) string {
 		cut--
 	}
 	return s[:cut] + fmt.Sprintf("…[%d bytes truncated]", len(s)-cut)
+}
+
+func findSummarizationSplitIdx(msgs []ollamaapi.Message) (int, bool) {
+	var assistantIndices []int
+	for i := 2; i < len(msgs); i++ {
+		if msgs[i].Role == "assistant" {
+			assistantIndices = append(assistantIndices, i)
+		}
+	}
+
+	if len(assistantIndices) == 0 {
+		return 0, false
+	}
+
+	var splitIdx int
+	if len(assistantIndices) == 1 {
+		splitIdx = len(msgs)
+	} else {
+		splitIdx = assistantIndices[len(assistantIndices)-1]
+	}
+	return splitIdx, true
+}
+
+func buildSummarizationMessages(toSummarize []ollamaapi.Message) []ollamaapi.Message {
+	msgs := make([]ollamaapi.Message, 0, len(toSummarize)+2)
+	msgs = append(msgs, ollamaapi.Message{
+		Role:    "system",
+		Content: "You are a helpful SRE assistant. Your task is to produce a compact, highly dense summary of the tool executions and evidence collected so far. Focus on key findings, error messages, and successful commands so the main agent can continue the diagnosis with recovered context budget. Do not lose critical diagnostic findings.",
+	})
+	msgs = append(msgs, toSummarize...)
+	msgs = append(msgs, ollamaapi.Message{
+		Role:    "user",
+		Content: "Please summarize the tool interactions above into a single compact bulleted list of evidence, findings, and errors.",
+	})
+	return msgs
+}
+
+func (s *runState) summarizeHistory(
+	ctx context.Context,
+) (bool, error) {
+	splitIdx, ok := findSummarizationSplitIdx(s.msgs)
+	if !ok {
+		return false, nil
+	}
+
+	messagesToSummarize := s.msgs[2:splitIdx]
+	tokensBefore := s.budget.ActiveContextSize
+	s.logger.DebugContext(ctx, "context summarisation triggered",
+		"tokens_before", tokensBefore,
+		"messages_to_summarize", len(messagesToSummarize),
+	)
+
+	summarizationMsgs := buildSummarizationMessages(messagesToSummarize)
+
+	if err := s.budget.CheckIteration(); err != nil {
+		s.am.addBudgetExhausted(ctx, "iterations")
+		return false, err
+	}
+	s.am.addIteration(ctx)
+
+	if !s.cfg.JSONOutput {
+		_, _ = fmt.Fprintf(s.cfg.Out, "[turn %d/%d | summarising history...]\n",
+			s.budget.Iterations,
+			s.cfg.Budget.MaxIterations,
+		)
+	}
+
+	origActiveContextSize := s.budget.ActiveContextSize
+	origContextToks := s.budget.ContextToks
+
+	llmStart := time.Now()
+	turn, err := s.client.Chat(ctx, summarizationMsgs, nil, false)
+	llmDur := time.Since(llmStart)
+	if err != nil {
+		s.am.recordLLMCall(ctx, llmDur, "error", 0)
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		return false, fmt.Errorf("summarisation model call: %w", err)
+	}
+	s.am.recordLLMCall(ctx, llmDur, "success", turn.Usage.EvalCount)
+
+	summaryText := tools.ScrubRedact(strings.TrimSpace(turn.Message.Content))
+	if summaryText == "" {
+		return false, fmt.Errorf("summarisation returned empty text")
+	}
+
+	tokenErr := s.budget.AddTokens(turn.Usage.PromptEvalCount, turn.Usage.EvalCount)
+	if tokenErr != nil {
+		s.budget.ActiveContextSize = origActiveContextSize
+		s.budget.ContextToks = origContextToks
+		s.am.setGauges(ctx, s.budget)
+
+		s.am.addBudgetExhausted(ctx, "context_tokens")
+		return false, tokenErr
+	}
+
+	if s.deps.Audit != nil {
+		errStr, runHash, traceID, spanID := s.deps.ParseAuditParams(ctx, nil)
+		s.deps.Audit.Emit(audit.Event{
+			Action:     "context_summarisation",
+			Cluster:    s.deps.Target.Cluster,
+			Outcome:    "ok",
+			Error:      errStr,
+			PromptHash: runHash,
+			RunID:      s.deps.RunID,
+			TraceID:    traceID,
+			SpanID:     spanID,
+		})
+	}
+
+	summaryMsg := ollamaapi.Message{
+		Role:    "user",
+		Content: fmt.Sprintf("Here is a summary of the older tool interactions and evidence collected so far:\n\n%s", summaryText),
+	}
+
+	s.estimateSummarizedContextSize(summaryMsg, splitIdx, origActiveContextSize, turn.Usage.EvalCount)
+
+	s.am.setGauges(ctx, s.budget)
+
+	s.logger.DebugContext(ctx, "context summarisation completed")
+	s.lastLLMMsgCount = len(s.msgs)
+	return true, nil
+}
+
+func (s *runState) estimateSummarizedContextSize(
+	summaryMsg ollamaapi.Message,
+	splitIdx int,
+	origActiveContextSize int,
+	evalCount int,
+) {
+	var totalCharsBefore int
+	for i := 2; i < len(s.msgs); i++ {
+		totalCharsBefore += len(s.msgs[i].Content)
+	}
+
+	newMsgs := make([]ollamaapi.Message, 0, len(s.msgs))
+	newMsgs = append(newMsgs, s.msgs[0:2]...)
+	newMsgs = append(newMsgs, summaryMsg)
+	newMsgs = append(newMsgs, s.msgs[splitIdx:]...)
+	s.msgs = newMsgs
+
+	var totalCharsAfter int
+	for i := 2; i < len(s.msgs); i++ {
+		totalCharsAfter += len(s.msgs[i].Content)
+	}
+
+	estimatedActiveContext := origActiveContextSize
+	if totalCharsBefore > 0 {
+		estimatedActiveContext = int(float64(totalCharsAfter) * (float64(origActiveContextSize) / float64(totalCharsBefore)))
+	}
+	if estimatedActiveContext < evalCount {
+		estimatedActiveContext = evalCount
+	}
+	s.budget.ActiveContextSize = estimatedActiveContext
+}
+
+func formatCommas(n int) string {
+	s := fmt.Sprintf("%d", n)
+	if len(s) <= 3 {
+		return s
+	}
+	var sb strings.Builder
+	rem := len(s) % 3
+	if rem == 0 {
+		rem = 3
+	}
+	sb.WriteString(s[:rem])
+	for i := rem; i < len(s); i += 3 {
+		sb.WriteByte(',')
+		sb.WriteString(s[i : i+3])
+	}
+	return sb.String()
+}
+
+func (s *runState) chatWithTiming(
+	ctx context.Context,
+	msgs []ollamaapi.Message,
+	isFinalTurn bool,
+) (ollama.TurnResult, error) {
+	llmStart := time.Now()
+	turn, err := s.client.Chat(ctx, msgs, s.reg, isFinalTurn)
+	llmDur := time.Since(llmStart)
+	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+			if ctx.Err() != nil {
+				return ollama.TurnResult{}, ctx.Err()
+			}
+			return ollama.TurnResult{}, err
+		}
+		s.am.recordLLMCall(ctx, llmDur, "error", 0)
+		return ollama.TurnResult{}, err
+	}
+	s.am.recordLLMCall(ctx, llmDur, "success", turn.Usage.EvalCount)
+	return turn, nil
+}
+
+func (s *runState) resolvePending(
+	ctx context.Context,
+	env tools.Envelope,
+) (resolved tools.Envelope, report *FinalReport, polled bool, err error) {
+	// If the poll tool is not registered (async disabled at runtime), return the
+	// pending envelope unchanged rather than surfacing a spurious InvalidArgs error.
+	if _, ok := s.reg.Lookup("k8s_poll_operation"); !ok {
+		return env, nil, false, nil
+	}
+	for env.Outcome == tools.OutcomePending && env.NextPollAfter != nil && env.OperationID != nil {
+		nextPoll, parseErr := time.Parse(time.RFC3339, *env.NextPollAfter)
+		if parseErr != nil {
+			break // malformed timestamp; surface pending envelope as-is
+		}
+		if serr := sleepUntil(ctx, nextPoll); serr != nil {
+			return tools.Envelope{}, nil, polled, serr
+		}
+		if cerr := s.budget.CheckToolCall(); cerr != nil {
+			s.am.addBudgetExhausted(ctx, "tool_calls")
+			r := forceReport(StatusBudgetExhausted, cerr.Error(), s.scope)
+			return tools.Envelope{}, &r, polled, nil
+		}
+		pollArgs, merr := json.Marshal(map[string]string{"operation_id": *env.OperationID})
+		if merr != nil {
+			return tools.Envelope{}, nil, polled, fmt.Errorf("marshal poll args: %w", merr)
+		}
+		var execErr error
+		pollStart := time.Now()
+		env, execErr = executeTool(ctx, "k8s_poll_operation", pollArgs, s.reg, s.deps)
+		pollDur := time.Since(pollStart)
+		if execErr != nil {
+			return tools.Envelope{}, nil, polled, execErr
+		}
+		polled = true
+		// Record each internal poll like any other tool call so polling time,
+		// output bytes, and call counts are not hidden from telemetry.
+		pollBytes, _ := json.Marshal(env)
+		pollBytesErr := s.budget.AddToolBytes(len(pollBytes))
+		s.am.recordToolCall(ctx, "k8s_poll_operation", string(env.Outcome), pollDur, len(pollBytes))
+		s.am.setGauges(ctx, s.budget)
+		if pollBytesErr != nil {
+			s.am.addBudgetExhausted(ctx, "tool_bytes")
+			r := forceReport(StatusBudgetExhausted, pollBytesErr.Error(), s.scope)
+			return tools.Envelope{}, &r, polled, nil
+		}
+	}
+	return env, nil, polled, nil
+}
+
+func sleepUntil(ctx context.Context, until time.Time) error {
+	delay := time.Until(until)
+	if delay <= 0 {
+		return nil
+	}
+	timer := time.NewTimer(delay)
+	select {
+	case <-ctx.Done():
+		// Reclaim system resource and prevent leaks in case we were cancelled
+		// following the safe stop pattern for time.Timer.
+		if !timer.Stop() {
+			<-timer.C
+		}
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }

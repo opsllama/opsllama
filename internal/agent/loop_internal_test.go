@@ -121,11 +121,11 @@ func (m *countingMeter) RegisterCallback(f metric.Callback, instruments ...metri
 }
 
 // TestNewAgentMetrics_InstrumentErrors verifies that a meter failure at any
-// of the 13 instrument-creation and registration points causes newAgentMetrics to propagate
+// of the 14 instrument-creation and registration points causes newAgentMetrics to propagate
 // the error immediately.  This exercises every `if err != nil { return nil, err }`
 // block in newAgentMetrics.
 func TestNewAgentMetrics_InstrumentErrors(t *testing.T) {
-	for i := 1; i <= 13; i++ {
+	for i := 1; i <= 14; i++ {
 		t.Run(fmt.Sprintf("fail_at_instrument_%d", i), func(t *testing.T) {
 			m := &countingMeter{failOn: i}
 			am, err := newAgentMetrics(m, "test-model")
@@ -179,6 +179,7 @@ func TestMetrics_ExpectedInstrumentNames(t *testing.T) {
 		"opsllama.context_tokens_remaining",
 		"opsllama.tool_bytes_accumulated",
 		"opsllama.iterations_remaining",
+		"opsllama.context_tokens_used",
 	}
 
 	for _, want := range expected {

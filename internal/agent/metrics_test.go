@@ -110,32 +110,31 @@ func runLoopWithMeter(
 	return report, collectedRM
 }
 
-func attributeValues(rm metricdata.ResourceMetrics, metricName, key string) []string {
+// attributeValuesFromSum returns the string values for attribute key across
+// all data points of a Sum[int64] metric.
+func attributeValuesFromSum(d metricdata.Sum[int64], key string) []string {
 	var vals []string
-	for _, scope := range rm.ScopeMetrics {
-		vals = append(vals, attributeValuesForScope(scope.Metrics, metricName, key)...)
-	}
-	return vals
-}
-
-func attributeValuesForScope(metrics []metricdata.Metrics, metricName, key string) []string {
-	var vals []string
-	for _, m := range metrics {
-		if m.Name == metricName {
-			if d, ok := m.Data.(metricdata.Sum[int64]); ok {
-				vals = append(vals, extractAttrValues(d.DataPoints, key)...)
+	for _, dp := range d.DataPoints {
+		for _, attr := range dp.Attributes.ToSlice() {
+			if string(attr.Key) == key {
+				vals = append(vals, attr.Value.AsString())
 			}
 		}
 	}
 	return vals
 }
 
-func extractAttrValues(points []metricdata.DataPoint[int64], key string) []string {
+// attributeValues returns the string values of attribute key across all
+// data points of an Int64 sum metric named metricName within rm.
+func attributeValues(rm metricdata.ResourceMetrics, metricName, key string) []string {
 	var vals []string
-	for _, dp := range points {
-		for _, attr := range dp.Attributes.ToSlice() {
-			if string(attr.Key) == key {
-				vals = append(vals, attr.Value.AsString())
+	for _, scope := range rm.ScopeMetrics {
+		for _, m := range scope.Metrics {
+			if m.Name != metricName {
+				continue
+			}
+			if d, ok := m.Data.(metricdata.Sum[int64]); ok {
+				vals = append(vals, attributeValuesFromSum(d, key)...)
 			}
 		}
 	}
@@ -326,4 +325,34 @@ func TestMetrics_BudgetExhausted_ContextTokens(t *testing.T) {
 
 	assert.Equal(t, agent.StatusBudgetExhausted, report.Status)
 	assert.Contains(t, attributeValues(rm, "opsllama.budget_exhausted", "budget"), "context_tokens")
+}
+
+func TestMetrics_ContextTokensUsed(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(agent.FinalReportTool{})
+
+	budget := guard.BudgetConfig{MaxIterations: 10, MaxToolCalls: 100, MaxContextTokens: 1000}
+	_, rm := runLoopWithMeter(t, []testutil.OllamaTurn{
+		{
+			ToolCalls:    []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}},
+			PromptTokens: 200,
+			EvalTokens:   100,
+		},
+	}, reg, testutil.NewInMemoryMeterReader(), budget)
+
+	var found bool
+	for _, scope := range rm.ScopeMetrics {
+		for _, m := range scope.Metrics {
+			if m.Name == "opsllama.context_tokens_used" {
+				found = true
+				if d, ok := m.Data.(metricdata.Gauge[int64]); ok {
+					assert.NotEmpty(t, d.DataPoints)
+					assert.Equal(t, int64(300), d.DataPoints[0].Value)
+				} else {
+					t.Errorf("expected opsllama.context_tokens_used to be an Int64 Gauge")
+				}
+			}
+		}
+	}
+	assert.True(t, found, "expected metric opsllama.context_tokens_used to be emitted")
 }
