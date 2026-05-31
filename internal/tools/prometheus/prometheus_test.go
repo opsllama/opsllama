@@ -1130,7 +1130,7 @@ func TestGetLabelValues_ScrubAndDrop(t *testing.T) {
 	_, api := newPromServer(t, map[string][]byte{
 		"/api/v1/label/my_label/values": successJSON([]string{
 			"normal_value",
-			"contains_secret_password=foo",
+			"contains_secret_password=foo", //nolint:gosec // G101: mock credentials for redaction test
 			strings.Repeat("a", 1025),
 		}),
 	})
@@ -1156,7 +1156,7 @@ func TestListAlerts_ScrubAndRedact(t *testing.T) {
 					"labels": map[string]any{
 						"alertname": "MyAlert",
 						"severity":  "critical",
-						"secret":    "my-token-1234",
+						"secret":    "my-token-1234", //nolint:gosec // G101: mock credentials for redaction test
 					},
 					"state": "firing",
 					"annotations": map[string]any{
@@ -1194,7 +1194,7 @@ func TestListRules_ScrubAndRedact(t *testing.T) {
 					"rules": []map[string]any{
 						{
 							"name":   "my-rule",
-							"query":  "up{token=\"abcd-efgh\"}",
+							"query":  "up{token=\"abcd-efgh\"}", //nolint:gosec // G101: mock credentials for redaction test
 							"health": "ok",
 							"type":   "recording",
 						},
@@ -1577,8 +1577,8 @@ func TestListAlerts_SensitiveLabelKeyRedacted(t *testing.T) {
 				{
 					"labels": map[string]string{
 						"alertname":   "Alert1",
-						"db_password": "hunter2",    // key contains "password"
-						"auth_token":  "eyABC.123",  // key contains "token"
+						"db_password": "hunter2",    //nolint:gosec // G101: mock credentials for redaction test
+						"auth_token":  "eyABC.123",  //nolint:gosec // G101: mock credentials for redaction test
 						"environment": "production", // non-sensitive
 					},
 					"state": "firing",
