@@ -81,8 +81,13 @@ func NewWriter(fileOut string) (*Writer, error) {
 // Emit writes an audit event synchronously. It is safe to call from
 // multiple goroutines.
 func (w *Writer) Emit(ev *Event) {
-	ev.Timestamp = time.Now().UTC()
-	line, err := json.Marshal(ev)
+	if ev == nil {
+		return
+	}
+	// Copy the event to prevent mutation side-effects on the caller's struct
+	evCopy := *ev
+	evCopy.Timestamp = time.Now().UTC()
+	line, err := json.Marshal(evCopy)
 	if err != nil {
 		return
 	}

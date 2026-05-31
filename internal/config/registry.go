@@ -144,8 +144,17 @@ func Fields() []Field {
 	def := guard.DefaultBudget()
 	fields := make([]Field, 0, len(baseFields)+6)
 
+	// Dynamically find the split point where the Budget group starts
+	splitIdx := len(baseFields)
+	for i, f := range baseFields {
+		if f.Group == groupBudget {
+			splitIdx = i
+			break
+		}
+	}
+
 	// Append non-Budget groups (Model through OTel)
-	fields = append(fields, baseFields[:46]...)
+	fields = append(fields, baseFields[:splitIdx]...)
 
 	// Append dynamic Budget fields
 	fields = append(fields,
@@ -158,7 +167,7 @@ func Fields() []Field {
 	)
 
 	// Append static Budget fields (placed at the end)
-	fields = append(fields, baseFields[46:]...)
+	fields = append(fields, baseFields[splitIdx:]...)
 
 	return fields
 }

@@ -121,6 +121,9 @@ type CaptureAudit struct {
 
 // Emit stores the audit event for later inspection.
 func (a *CaptureAudit) Emit(ev *audit.Event) {
+	if ev == nil {
+		return
+	}
 	a.mu.Lock()
 	a.Events = append(a.Events, *ev)
 	a.mu.Unlock()
