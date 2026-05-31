@@ -64,6 +64,33 @@ func TestBuildClients_ChainsExistingWrapTransport(t *testing.T) {
 	assert.NotNil(t, restCfg.WrapTransport, "caller's WrapTransport must not be cleared")
 }
 
+func TestBuildClients_WiresKubeTracingTransport(t *testing.T) {
+	var prevInner http.RoundTripper
+	restCfg := &rest.Config{
+		Host: "https://127.0.0.1:1",
+		WrapTransport: func(rt http.RoundTripper) http.RoundTripper {
+			prevInner = rt
+			return rt
+		},
+	}
+
+	kc, err := buildClients(restCfg)
+	require.NoError(t, err)
+
+	// buildClients installs its WrapTransport on the internal config copy and
+	// retains that copy on the returned KubeClients.RESTConfig. Invoking it with a
+	// sentinel base transport proves kubeTracingTransport is the outermost wrapper
+	// and that any pre-existing WrapTransport is chained beneath it.
+	require.NotNil(t, kc.RESTConfig.WrapTransport)
+	base := errTransport{err: errors.New("sentinel")}
+	wrapped := kc.RESTConfig.WrapTransport(base)
+
+	kt, ok := wrapped.(*kubeTracingTransport)
+	require.True(t, ok, "kubeTracingTransport must be the outermost transport in the chain")
+	assert.Equal(t, base, kt.inner, "pre-existing WrapTransport must be chained beneath kubeTracingTransport")
+	assert.NotNil(t, prevInner, "pre-existing WrapTransport must be invoked")
+}
+
 // ─── getEKSToken ──────────────────────────────────────────────────────────────
 
 func TestGetEKSToken_CredentialError_ReturnsError(t *testing.T) {
@@ -201,6 +228,13 @@ func TestKubeTracingTransport_SetsErrorStatusOnTransportFailure(t *testing.T) {
 	spans := exp.GetSpans()
 	require.Len(t, spans, 1)
 	assert.Equal(t, codes.Error, spans[0].Status.Code)
+	// The error must also be recorded via span.RecordError, which OTel surfaces
+	// as an "exception" event. The recorded message must be the sanitized type
+	// string, never the raw error (which can embed namespace/resource names).
+	msgs := exceptionMessages(spans[0])
+	require.Len(t, msgs, 1, "transport error must be recorded via RecordError")
+	assert.Contains(t, msgs[0], "transport error")
+	assert.NotContains(t, msgs[0], "connection refused", "raw error message must not leak into the span")
 }
 
 func TestKubeTracingTransport_IPv6HostInUrlFull(t *testing.T) {
@@ -288,6 +322,23 @@ func spanAttrs(span tracetest.SpanStub) map[string]any {
 		}
 	}
 	return m
+}
+
+// exceptionMessages returns the exception.message attribute of every "exception"
+// event on the span — i.e. every error recorded via span.RecordError.
+func exceptionMessages(span tracetest.SpanStub) []string {
+	var msgs []string
+	for _, ev := range span.Events {
+		if ev.Name != "exception" {
+			continue
+		}
+		for _, a := range ev.Attributes {
+			if string(a.Key) == "exception.message" {
+				msgs = append(msgs, a.Value.AsString())
+			}
+		}
+	}
+	return msgs
 }
 
 type errTransport struct{ err error }
