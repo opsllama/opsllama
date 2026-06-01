@@ -31,6 +31,13 @@ const (
 	maxWindow = 7 * 24 * time.Hour
 )
 
+// ResolveWindow is the exported entry point other AWS provider packages use to
+// derive bounded [start, end] time bounds with the same defaults and hard cap
+// as the CloudWatch tools. See resolveWindow for the rules.
+func ResolveWindow(deps tools.Deps, startStr, endStr string) (start, end time.Time, env *tools.Envelope) {
+	return resolveWindow(deps, startStr, endStr)
+}
+
 // resolveWindow derives the [start, end] bounds for a tool call. Empty strings
 // default to the last defaultWindow ending now. Both bounds, when supplied,
 // must be RFC3339, end must be after start, and the span must not exceed
