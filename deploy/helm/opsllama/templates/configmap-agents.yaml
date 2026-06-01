@@ -8,5 +8,5 @@ metadata:
     {{- include "opsllama.labels" . | nindent 4 }}
 data:
   AGENTS.md: |-
-{{ .Values.agentsContent | trim | indent 4 }}
+{{ .Values.agentsContent | indent 4 }}
 {{- end }}
