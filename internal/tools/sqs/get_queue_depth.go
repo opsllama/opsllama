@@ -27,12 +27,6 @@ import (
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
-// GetQueueDepthArgs holds the arguments for sqs_get_queue_depth.
-type GetQueueDepthArgs struct {
-	QueueURL  string `json:"queue_url,omitempty"`
-	QueueName string `json:"queue_name,omitempty"`
-}
-
 // GetQueueDepthTool implements sqs_get_queue_depth.
 type GetQueueDepthTool struct{}
 
@@ -51,17 +45,11 @@ func (GetQueueDepthTool) Schema() json.RawMessage {
 
 // Validate parses and validates raw JSON arguments.
 func (GetQueueDepthTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
-	var a GetQueueDepthArgs
-	if len(raw) > 0 && string(raw) != "null" {
-		if err := json.Unmarshal(raw, &a); err != nil {
-			return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "invalid JSON arguments", Error: err.Error()}
-		}
-	}
-	url, name, env := validateQueueArgs(a.QueueURL, a.QueueName)
+	a, env := parseQueueArgs(raw)
 	if env != nil {
 		return nil, env
 	}
-	return GetQueueDepthArgs{QueueURL: url, QueueName: name}, nil
+	return a, nil
 }
 
 type queueDepth struct {
@@ -75,18 +63,12 @@ type queueDepth struct {
 
 // Execute runs the tool and returns an envelope.
 func (GetQueueDepthTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
-	client, env := requireSQS(deps, "sqs_get_queue_depth")
+	client, ref, env, err := resolveQueueForTool(ctx, deps, "sqs_get_queue_depth", args.(queueArgs))
+	if err != nil {
+		return tools.Envelope{}, err
+	}
 	if env != nil {
 		return *env, nil
-	}
-	a := args.(GetQueueDepthArgs)
-
-	ref, qenv, err := resolveQueue(ctx, deps, client, a.QueueURL, a.QueueName)
-	if qenv != nil {
-		return *qenv, nil
-	}
-	if err != nil {
-		return tools.MapExecutionError(err, "SQS GetQueueUrl failed")
 	}
 
 	res, err := withSQSBreaker(deps, func() (any, error) {

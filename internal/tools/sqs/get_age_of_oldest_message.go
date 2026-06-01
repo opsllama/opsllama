@@ -26,15 +26,6 @@ import (
 // metric name for the age of the oldest message in the queue (seconds).
 const ageOfOldestMetric = "ApproximateAgeOfOldestMessage"
 
-// GetAgeOfOldestMessageArgs holds the arguments for sqs_get_age_of_oldest_message.
-type GetAgeOfOldestMessageArgs struct {
-	QueueURL  string `json:"queue_url,omitempty"`
-	QueueName string `json:"queue_name,omitempty"`
-	Period    int32  `json:"period,omitempty"`
-	StartTime string `json:"start_time,omitempty"`
-	EndTime   string `json:"end_time,omitempty"`
-}
-
 // GetAgeOfOldestMessageTool implements sqs_get_age_of_oldest_message.
 type GetAgeOfOldestMessageTool struct{}
 
@@ -53,21 +44,11 @@ func (GetAgeOfOldestMessageTool) Schema() json.RawMessage {
 
 // Validate parses and validates raw JSON arguments.
 func (GetAgeOfOldestMessageTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
-	var a GetAgeOfOldestMessageArgs
-	if len(raw) > 0 && string(raw) != "null" {
-		if err := json.Unmarshal(raw, &a); err != nil {
-			return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "invalid JSON arguments", Error: err.Error()}
-		}
-	}
-	url, name, env := validateQueueArgs(a.QueueURL, a.QueueName)
+	a, env := parseMetricArgs(raw)
 	if env != nil {
 		return nil, env
 	}
-	period, penv := validatePeriod(a.Period)
-	if penv != nil {
-		return nil, penv
-	}
-	return GetAgeOfOldestMessageArgs{QueueURL: url, QueueName: name, Period: period, StartTime: a.StartTime, EndTime: a.EndTime}, nil
+	return a, nil
 }
 
 type ageOfOldestResult struct {
@@ -79,36 +60,13 @@ type ageOfOldestResult struct {
 
 // Execute runs the tool and returns an envelope.
 func (GetAgeOfOldestMessageTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
-	client, env := requireSQS(deps, "sqs_get_age_of_oldest_message")
+	series := []metricSeries{{id: "age", metric: ageOfOldestMetric, stat: "Maximum"}}
+	ref, byID, start, end, env, err := runQueueMetricQuery(ctx, deps, "sqs_get_age_of_oldest_message", args.(metricArgs), series)
+	if err != nil {
+		return tools.Envelope{}, err
+	}
 	if env != nil {
 		return *env, nil
-	}
-	cw, cenv := requireCloudWatch(deps, "sqs_get_age_of_oldest_message")
-	if cenv != nil {
-		return *cenv, nil
-	}
-	a := args.(GetAgeOfOldestMessageArgs)
-
-	start, end, wenv := resolveWindow(deps, a.StartTime, a.EndTime)
-	if wenv != nil {
-		return *wenv, nil
-	}
-	if denv := capDatapoints(start, end, a.Period); denv != nil {
-		return *denv, nil
-	}
-
-	ref, qenv, err := resolveQueue(ctx, deps, client, a.QueueURL, a.QueueName)
-	if qenv != nil {
-		return *qenv, nil
-	}
-	if err != nil {
-		return tools.MapExecutionError(err, "SQS GetQueueUrl failed")
-	}
-
-	series := []metricSeries{{id: "age", metric: ageOfOldestMetric, stat: "Maximum"}}
-	byID, err := fetchQueueMetrics(ctx, deps, cw, ref.Name, series, a.Period, start, end)
-	if err != nil {
-		return tools.MapExecutionError(err, "CloudWatch GetMetricData failed")
 	}
 
 	pts := byID["age"]

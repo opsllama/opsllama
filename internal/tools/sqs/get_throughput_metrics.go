@@ -30,15 +30,6 @@ const (
 	deletedMetric  = "NumberOfMessagesDeleted"
 )
 
-// GetThroughputMetricsArgs holds the arguments for sqs_get_throughput_metrics.
-type GetThroughputMetricsArgs struct {
-	QueueURL  string `json:"queue_url,omitempty"`
-	QueueName string `json:"queue_name,omitempty"`
-	Period    int32  `json:"period,omitempty"`
-	StartTime string `json:"start_time,omitempty"`
-	EndTime   string `json:"end_time,omitempty"`
-}
-
 // GetThroughputMetricsTool implements sqs_get_throughput_metrics.
 type GetThroughputMetricsTool struct{}
 
@@ -57,21 +48,11 @@ func (GetThroughputMetricsTool) Schema() json.RawMessage {
 
 // Validate parses and validates raw JSON arguments.
 func (GetThroughputMetricsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
-	var a GetThroughputMetricsArgs
-	if len(raw) > 0 && string(raw) != "null" {
-		if err := json.Unmarshal(raw, &a); err != nil {
-			return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "invalid JSON arguments", Error: err.Error()}
-		}
-	}
-	url, name, env := validateQueueArgs(a.QueueURL, a.QueueName)
+	a, env := parseMetricArgs(raw)
 	if env != nil {
 		return nil, env
 	}
-	period, penv := validatePeriod(a.Period)
-	if penv != nil {
-		return nil, penv
-	}
-	return GetThroughputMetricsArgs{QueueURL: url, QueueName: name, Period: period, StartTime: a.StartTime, EndTime: a.EndTime}, nil
+	return a, nil
 }
 
 type throughputResult struct {
@@ -88,40 +69,18 @@ type throughputResult struct {
 
 // Execute runs the tool and returns an envelope.
 func (GetThroughputMetricsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
-	client, env := requireSQS(deps, "sqs_get_throughput_metrics")
-	if env != nil {
-		return *env, nil
-	}
-	cw, cenv := requireCloudWatch(deps, "sqs_get_throughput_metrics")
-	if cenv != nil {
-		return *cenv, nil
-	}
-	a := args.(GetThroughputMetricsArgs)
-
-	start, end, wenv := resolveWindow(deps, a.StartTime, a.EndTime)
-	if wenv != nil {
-		return *wenv, nil
-	}
-	if denv := capDatapoints(start, end, a.Period); denv != nil {
-		return *denv, nil
-	}
-
-	ref, qenv, err := resolveQueue(ctx, deps, client, a.QueueURL, a.QueueName)
-	if qenv != nil {
-		return *qenv, nil
-	}
-	if err != nil {
-		return tools.MapExecutionError(err, "SQS GetQueueUrl failed")
-	}
-
+	a := args.(metricArgs)
 	series := []metricSeries{
 		{id: "sent", metric: sentMetric, stat: "Sum"},
 		{id: "received", metric: receivedMetric, stat: "Sum"},
 		{id: "deleted", metric: deletedMetric, stat: "Sum"},
 	}
-	byID, err := fetchQueueMetrics(ctx, deps, cw, ref.Name, series, a.Period, start, end)
+	ref, byID, start, end, env, err := runQueueMetricQuery(ctx, deps, "sqs_get_throughput_metrics", a, series)
 	if err != nil {
-		return tools.MapExecutionError(err, "CloudWatch GetMetricData failed")
+		return tools.Envelope{}, err
+	}
+	if env != nil {
+		return *env, nil
 	}
 
 	result := throughputResult{

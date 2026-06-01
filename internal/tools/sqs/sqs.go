@@ -16,6 +16,7 @@ package sqs
 
 import (
 	"context"
+	"encoding/json"
 	"math"
 	"strconv"
 	"strings"
@@ -307,6 +308,135 @@ func fetchQueueMetrics(ctx context.Context, deps tools.Deps, cw clients.CloudWat
 		byID[aws.ToString(r.Id)] = pts
 	}
 	return byID, nil
+}
+
+// queueArgs is the shared selector for the attribute tools (queue depth, DLQ):
+// exactly one of QueueURL or QueueName identifies the queue.
+type queueArgs struct {
+	QueueURL  string `json:"queue_url,omitempty"`
+	QueueName string `json:"queue_name,omitempty"`
+}
+
+// metricArgs is the shared argument set for the CloudWatch-backed metric tools:
+// a queue selector plus a bounded time range and aggregation period.
+type metricArgs struct {
+	QueueURL  string `json:"queue_url,omitempty"`
+	QueueName string `json:"queue_name,omitempty"`
+	Period    int32  `json:"period,omitempty"`
+	StartTime string `json:"start_time,omitempty"`
+	EndTime   string `json:"end_time,omitempty"`
+}
+
+// unmarshalArgs decodes optional JSON arguments into dst, treating empty/null as
+// an empty object. The returned envelope is non-nil only on malformed JSON.
+func unmarshalArgs(raw json.RawMessage, dst any) *tools.Envelope {
+	if len(raw) > 0 && string(raw) != "null" {
+		if err := json.Unmarshal(raw, dst); err != nil {
+			return &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "invalid JSON arguments", Error: err.Error()}
+		}
+	}
+	return nil
+}
+
+// parseQueueArgs validates the shared queue selector for the attribute tools.
+func parseQueueArgs(raw json.RawMessage) (queueArgs, *tools.Envelope) {
+	var a queueArgs
+	if env := unmarshalArgs(raw, &a); env != nil {
+		return queueArgs{}, env
+	}
+	url, name, env := validateQueueArgs(a.QueueURL, a.QueueName)
+	if env != nil {
+		return queueArgs{}, env
+	}
+	a.QueueURL, a.QueueName = url, name
+	return a, nil
+}
+
+// parseMetricArgs validates the shared metric-tool arguments (queue selector,
+// period, and time range).
+func parseMetricArgs(raw json.RawMessage) (metricArgs, *tools.Envelope) {
+	var a metricArgs
+	if env := unmarshalArgs(raw, &a); env != nil {
+		return metricArgs{}, env
+	}
+	url, name, env := validateQueueArgs(a.QueueURL, a.QueueName)
+	if env != nil {
+		return metricArgs{}, env
+	}
+	period, penv := validatePeriod(a.Period)
+	if penv != nil {
+		return metricArgs{}, penv
+	}
+	a.QueueURL, a.QueueName, a.Period = url, name, period
+	return a, nil
+}
+
+// mapErrEnvelope adapts tools.MapExecutionError to the (*Envelope, error)
+// convention used by the run helpers below: a context error propagates as err,
+// any other failure becomes a ready-to-return envelope.
+func mapErrEnvelope(err error, summary string) (*tools.Envelope, error) {
+	env, merr := tools.MapExecutionError(err, summary)
+	if merr != nil {
+		return nil, merr
+	}
+	return &env, nil
+}
+
+// resolveQueueForTool runs the shared prologue for the attribute tools: it
+// requires an SQS client and resolves the queue identity. A non-nil envelope (or
+// error) means the caller should return immediately.
+func resolveQueueForTool(ctx context.Context, deps tools.Deps, tool string, a queueArgs) (clients.SQSAPI, queueRef, *tools.Envelope, error) {
+	client, env := requireSQS(deps, tool)
+	if env != nil {
+		return nil, queueRef{}, env, nil
+	}
+	ref, qenv, err := resolveQueue(ctx, deps, client, a.QueueURL, a.QueueName)
+	if qenv != nil {
+		return nil, queueRef{}, qenv, nil
+	}
+	if err != nil {
+		menv, merr := mapErrEnvelope(err, "SQS GetQueueUrl failed")
+		return nil, queueRef{}, menv, merr
+	}
+	return client, ref, nil, nil
+}
+
+// runQueueMetricQuery runs the full pipeline shared by the CloudWatch-backed
+// metric tools: it validates the SQS and CloudWatch clients, resolves the time
+// window and queue, caps the datapoint count, and fetches the requested series.
+// A non-nil envelope (or error) means the caller should return immediately;
+// otherwise byID holds the datapoints keyed by series id and start/end bound the
+// queried window.
+func runQueueMetricQuery(ctx context.Context, deps tools.Deps, tool string, a metricArgs, series []metricSeries) (ref queueRef, byID map[string][]metricPoint, start, end time.Time, env *tools.Envelope, err error) {
+	client, senv := requireSQS(deps, tool)
+	if senv != nil {
+		return ref, nil, start, end, senv, nil
+	}
+	cw, cenv := requireCloudWatch(deps, tool)
+	if cenv != nil {
+		return ref, nil, start, end, cenv, nil
+	}
+	start, end, wenv := resolveWindow(deps, a.StartTime, a.EndTime)
+	if wenv != nil {
+		return ref, nil, start, end, wenv, nil
+	}
+	if denv := capDatapoints(start, end, a.Period); denv != nil {
+		return ref, nil, start, end, denv, nil
+	}
+	ref, qenv, qerr := resolveQueue(ctx, deps, client, a.QueueURL, a.QueueName)
+	if qenv != nil {
+		return ref, nil, start, end, qenv, nil
+	}
+	if qerr != nil {
+		menv, merr := mapErrEnvelope(qerr, "SQS GetQueueUrl failed")
+		return ref, nil, start, end, menv, merr
+	}
+	byID, qerr = fetchQueueMetrics(ctx, deps, cw, ref.Name, series, a.Period, start, end)
+	if qerr != nil {
+		menv, merr := mapErrEnvelope(qerr, "CloudWatch GetMetricData failed")
+		return ref, nil, start, end, menv, merr
+	}
+	return ref, byID, start, end, nil, nil
 }
 
 // validateQueueArgs validates the shared queue_url / queue_name selector. It

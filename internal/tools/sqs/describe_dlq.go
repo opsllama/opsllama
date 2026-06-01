@@ -29,12 +29,6 @@ import (
 // maxSourceQueues caps the number of redrive source queue URLs returned.
 const maxSourceQueues = 100
 
-// DescribeDLQArgs holds the arguments for sqs_describe_dlq.
-type DescribeDLQArgs struct {
-	QueueURL  string `json:"queue_url,omitempty"`
-	QueueName string `json:"queue_name,omitempty"`
-}
-
 // DescribeDLQTool implements sqs_describe_dlq.
 type DescribeDLQTool struct{}
 
@@ -53,17 +47,11 @@ func (DescribeDLQTool) Schema() json.RawMessage {
 
 // Validate parses and validates raw JSON arguments.
 func (DescribeDLQTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
-	var a DescribeDLQArgs
-	if len(raw) > 0 && string(raw) != "null" {
-		if err := json.Unmarshal(raw, &a); err != nil {
-			return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "invalid JSON arguments", Error: err.Error()}
-		}
-	}
-	url, name, env := validateQueueArgs(a.QueueURL, a.QueueName)
+	a, env := parseQueueArgs(raw)
 	if env != nil {
 		return nil, env
 	}
-	return DescribeDLQArgs{QueueURL: url, QueueName: name}, nil
+	return a, nil
 }
 
 type configuredDLQ struct {
@@ -85,18 +73,12 @@ type dlqReport struct {
 
 // Execute runs the tool and returns an envelope.
 func (DescribeDLQTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
-	client, env := requireSQS(deps, "sqs_describe_dlq")
+	client, ref, env, err := resolveQueueForTool(ctx, deps, "sqs_describe_dlq", args.(queueArgs))
+	if err != nil {
+		return tools.Envelope{}, err
+	}
 	if env != nil {
 		return *env, nil
-	}
-	a := args.(DescribeDLQArgs)
-
-	ref, qenv, err := resolveQueue(ctx, deps, client, a.QueueURL, a.QueueName)
-	if qenv != nil {
-		return *qenv, nil
-	}
-	if err != nil {
-		return tools.MapExecutionError(err, "SQS GetQueueUrl failed")
 	}
 
 	// 1. Read the queue's depth, ARN, and RedrivePolicy.
