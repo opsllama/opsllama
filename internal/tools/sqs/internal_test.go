@@ -61,3 +61,27 @@ func TestParseRedrivePolicy(t *testing.T) {
 		assert.Equal(t, "7", c.MaxReceiveCount)
 	}
 }
+
+func TestMaxValue(t *testing.T) {
+	assert.Equal(t, "0", maxValue(nil))
+	// only an unparseable point => not found => "0"
+	assert.Equal(t, "0", maxValue([]metricPoint{{Value: "bad"}}))
+	// mix of valid and unparseable; largest valid wins
+	got := maxValue([]metricPoint{{Value: "10"}, {Value: "bad"}, {Value: "42"}, {Value: "7"}})
+	assert.Equal(t, "42", got)
+}
+
+func TestSumValues(t *testing.T) {
+	assert.Equal(t, "0", sumValues(nil))
+	// unparseable points are skipped
+	assert.Equal(t, "12", sumValues([]metricPoint{{Value: "5"}, {Value: "bad"}, {Value: "7"}}))
+}
+
+func TestFormatSecondsLabel(t *testing.T) {
+	assert.Equal(t, "0s", formatSecondsLabel(""))
+	assert.Equal(t, "120s", formatSecondsLabel("120"))
+}
+
+func TestQueueNameFromURL_TrailingSlashes(t *testing.T) {
+	assert.Equal(t, "q", queueNameFromURL("https://sqs.us-east-1.amazonaws.com/1/q///"))
+}
