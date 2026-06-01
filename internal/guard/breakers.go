@@ -39,6 +39,10 @@ type Breakers struct {
 	// tool routes through this breaker so that a CloudWatch outage trips one
 	// circuit instead of many.
 	CloudWatch *gobreaker.CircuitBreaker[any]
+	// SQS is the shared circuit breaker for AWS SQS control-plane calls
+	// (GetQueueAttributes, GetQueueUrl, ListQueues, ListDeadLetterSourceQueues).
+	// SQS metric reads route through CloudWatch instead.
+	SQS *gobreaker.CircuitBreaker[any]
 }
 
 // NewBreakers creates a default set of dependency circuit breakers.
@@ -52,6 +56,7 @@ func NewBreakers() *Breakers {
 		Datadog:    newBreaker("datadog", 3, 20*time.Second),
 		NewRelic:   newBreaker("newrelic", 3, 20*time.Second),
 		CloudWatch: newBreaker("cloudwatch", 3, 20*time.Second),
+		SQS:        newBreaker("sqs", 3, 20*time.Second),
 	}
 }
 

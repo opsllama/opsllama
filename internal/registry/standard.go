@@ -15,6 +15,7 @@ import (
 	newrelictools "github.com/devops-thiago/opsllama/internal/tools/newrelic"
 	"github.com/devops-thiago/opsllama/internal/tools/preflight"
 	prometheustools "github.com/devops-thiago/opsllama/internal/tools/prometheus"
+	sqstools "github.com/devops-thiago/opsllama/internal/tools/sqs"
 )
 
 // StandardOptions gates optional tool families registered with RegisterStandard.
@@ -34,6 +35,7 @@ type StandardOptions struct {
 	EnableDatadog                 bool
 	EnableNewRelic                bool
 	EnableCloudWatch              bool
+	EnableSQS                     bool
 }
 
 // RegisterStandard registers the baseline opsllama tool set on reg.
@@ -112,6 +114,12 @@ func RegisterStandard(reg *tools.Registry, opts StandardOptions) {
 		reg.Register(cloudwatchtools.GetMetricTool{})
 		reg.Register(cloudwatchtools.DescribeAlarmsTool{})
 		reg.Register(cloudwatchtools.LogsQueryTool{})
+	}
+	if opts.EnableSQS {
+		reg.Register(sqstools.GetQueueDepthTool{})
+		reg.Register(sqstools.GetAgeOfOldestMessageTool{})
+		reg.Register(sqstools.GetThroughputMetricsTool{})
+		reg.Register(sqstools.DescribeDLQTool{})
 	}
 	reg.Register(agentpkg.FinalReportTool{})
 }
