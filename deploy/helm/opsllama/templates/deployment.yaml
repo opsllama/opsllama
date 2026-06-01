@@ -46,6 +46,8 @@ spec:
           securityContext:
             {{- toYaml .Values.controller.securityContext | nindent 12 }}
           env:
+            - name: HOME
+              value: /tmp
             - name: OPSLLAMA_OLLAMA_HOST
               value: {{ include "opsllama.ollamaURL" . | quote }}
             {{- if include "opsllama.agentsConfigMapName" . }}

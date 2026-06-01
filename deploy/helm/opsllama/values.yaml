@@ -42,9 +42,11 @@ controller:
     requests:
       cpu: 100m
       memory: 128Mi
+      ephemeral-storage: 100Mi
     limits:
       cpu: 500m
       memory: 512Mi
+      ephemeral-storage: 500Mi
   # -- Node selector for the controller pod.
   nodeSelector: {}
   # -- Tolerations for the controller pod.

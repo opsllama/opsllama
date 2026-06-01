@@ -175,19 +175,26 @@ jobs:
       - name: Install helm and kubeconform
         env:
           HELM_VERSION: v3.16.3
-          HELM_SHA256: f5355c79190951eed23c5432a3b920e071f4c00a64f75e077de0dd4cb7b294ea
+          HELM_SHA256_AMD64: f5355c79190951eed23c5432a3b920e071f4c00a64f75e077de0dd4cb7b294ea
+          HELM_SHA256_ARM64: 5bd34ed774df6914b323ff84a0a156ea6ff2ba1eaf0113962fa773f3f9def798
           KUBECONFORM_VERSION: v0.6.7
-          KUBECONFORM_SHA256: 95f14e87aa28c09d5941f11bd024c1d02fdc0303ccaa23f61cef67bc92619d73
+          KUBECONFORM_SHA256_AMD64: 95f14e87aa28c09d5941f11bd024c1d02fdc0303ccaa23f61cef67bc92619d73
+          KUBECONFORM_SHA256_ARM64: dc82f79bb03c5479b1ae5fd4af221e4b5a3111f62bf01a2795d9c5c20fa96644
         run: |
           set -euo pipefail
+          ARCH=$(uname -m); [ "$ARCH" = "aarch64" ] && ARCH=arm64 || ARCH=amd64
           mkdir -p "$RUNNER_TEMP/bin"
+          HELM_SHA256_VAR="HELM_SHA256_$(echo "$ARCH" | tr '[:lower:]' '[:upper:]')"
+          HELM_SHA256="${!HELM_SHA256_VAR}"
           curl --proto '=https' --tlsv1.2 -fsSLo "$RUNNER_TEMP/helm.tgz" \
-            "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz"
+            "https://get.helm.sh/helm-${HELM_VERSION}-linux-${ARCH}.tar.gz"
           echo "${HELM_SHA256}  $RUNNER_TEMP/helm.tgz" | sha256sum -c -
           tar xz -C "$RUNNER_TEMP" -f "$RUNNER_TEMP/helm.tgz"
-          mv "$RUNNER_TEMP/linux-amd64/helm" "$RUNNER_TEMP/bin/helm"
+          mv "$RUNNER_TEMP/linux-${ARCH}/helm" "$RUNNER_TEMP/bin/helm"
+          KUBECONFORM_SHA256_VAR="KUBECONFORM_SHA256_$(echo "$ARCH" | tr '[:lower:]' '[:upper:]')"
+          KUBECONFORM_SHA256="${!KUBECONFORM_SHA256_VAR}"
           curl --proto '=https' --tlsv1.2 -fsSLo "$RUNNER_TEMP/kubeconform.tgz" \
-            "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz"
+            "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-${ARCH}.tar.gz"
           echo "${KUBECONFORM_SHA256}  $RUNNER_TEMP/kubeconform.tgz" | sha256sum -c -
           tar xz -C "$RUNNER_TEMP/bin" -f "$RUNNER_TEMP/kubeconform.tgz" kubeconform
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
