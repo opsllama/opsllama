@@ -139,8 +139,8 @@ func (DescribeAlarmsTool) Execute(ctx context.Context, args any, deps tools.Deps
 			Name:               tools.ScrubRedact(aws.ToString(m.AlarmName)),
 			State:              string(m.StateValue),
 			Reason:             tools.ScrubRedact(aws.ToString(m.StateReason)),
-			Namespace:          aws.ToString(m.Namespace),
-			MetricName:         aws.ToString(m.MetricName),
+			Namespace:          tools.ScrubRedact(aws.ToString(m.Namespace)),
+			MetricName:         tools.ScrubRedact(aws.ToString(m.MetricName)),
 			ComparisonOperator: string(m.ComparisonOperator),
 		}
 		if m.StateUpdatedTimestamp != nil {

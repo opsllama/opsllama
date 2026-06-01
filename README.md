@@ -441,7 +441,7 @@ All three are bounded: metric reads default to the last hour (hard-capped at 7
 days, ≤1440 datapoints), Logs Insights queries are result-capped and scrubbed
 before return, and every call routes through a single shared CloudWatch circuit
 breaker. Requires `--region` and AWS credentials; works on both the EKS
-(`--cluster`) and kubeconfig paths. See the IAM permissions below.
+(`--cluster`) and kubeconfig paths. See the AWS credentials / IAM permissions section above.
 
 `--enable-rollout-restart` — opt in to register the `k8s_rollout_restart`,
 `k8s_watch_rollout_status`, and `k8s_poll_operation` tools and allow the

@@ -167,7 +167,9 @@ func (LogsQueryTool) Execute(ctx context.Context, args any, deps tools.Deps) (to
 	for _, fields := range results.Results {
 		row := make(map[string]string, len(fields))
 		for _, f := range fields {
-			row[aws.ToString(f.Field)] = tools.ScrubRedact(aws.ToString(f.Value))
+			// Scrub both key and value: custom/parsed fields can carry sensitive
+			// text in either position.
+			row[tools.ScrubRedact(aws.ToString(f.Field))] = tools.ScrubRedact(aws.ToString(f.Value))
 		}
 		rows = append(rows, row)
 	}

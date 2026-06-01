@@ -30,3 +30,7 @@ Thumbs.db
 
 # Local env files
 .env
+
+# Claude Code local session artifacts (never commit)
+.claude/scheduled_tasks.lock
+.claude/worktrees/
