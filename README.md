@@ -86,7 +86,6 @@ granted by the CloudWatch policy above when both are enabled):
       "Action": [
         "sqs:GetQueueAttributes",
         "sqs:GetQueueUrl",
-        "sqs:ListQueues",
         "sqs:ListDeadLetterSourceQueues",
         "cloudwatch:GetMetricData"
       ],

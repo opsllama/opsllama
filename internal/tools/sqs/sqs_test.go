@@ -60,10 +60,6 @@ func (f *fakeSQS) GetQueueUrl(_ context.Context, in *awssqs.GetQueueUrlInput, _ 
 	return f.urlOut, f.urlErr
 }
 
-func (f *fakeSQS) ListQueues(_ context.Context, _ *awssqs.ListQueuesInput, _ ...func(*awssqs.Options)) (*awssqs.ListQueuesOutput, error) {
-	return &awssqs.ListQueuesOutput{}, nil
-}
-
 func (f *fakeSQS) ListDeadLetterSourceQueues(_ context.Context, _ *awssqs.ListDeadLetterSourceQueuesInput, _ ...func(*awssqs.Options)) (*awssqs.ListDeadLetterSourceQueuesOutput, error) {
 	return f.dlqOut, f.dlqErr
 }
@@ -219,6 +215,7 @@ func TestGetAgeOfOldest_OK(t *testing.T) {
 	assert.Equal(t, "ApproximateAgeOfOldestMessage", aws.ToString(q.MetricStat.Metric.MetricName))
 	assert.Equal(t, "QueueName", aws.ToString(q.MetricStat.Metric.Dimensions[0].Name))
 	assert.Equal(t, "orders", aws.ToString(q.MetricStat.Metric.Dimensions[0].Value))
+	assert.Equal(t, int32(1440), aws.ToInt32(cw.lastGetIn.MaxDatapoints))
 }
 
 func TestGetAgeOfOldest_BadPeriod(t *testing.T) {
@@ -266,6 +263,9 @@ func TestGetThroughput_OK(t *testing.T) {
 	assert.Equal(t, "3", r.TotalDeleted)
 	assert.Equal(t, int32(300), r.PeriodSeconds)
 	assert.Len(t, cw.lastGetIn.MetricDataQueries, 3)
+	// MaxDatapoints is scaled by the query count (3 series * 1440) so no series
+	// is silently truncated by the per-request cap.
+	assert.Equal(t, int32(3*1440), aws.ToInt32(cw.lastGetIn.MaxDatapoints))
 }
 
 // ─── describe_dlq ───────────────────────────────────────────────────────────
