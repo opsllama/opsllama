@@ -35,6 +35,8 @@ func TestNewBreakers_AllFieldsPopulated(t *testing.T) {
 	assert.NotNil(t, b.CloudWatch, "CloudWatch breaker")
 	assert.NotNil(t, b.PI, "PI breaker")
 	assert.NotNil(t, b.RDS, "RDS breaker")
+	assert.NotNil(t, b.SQS, "SQS breaker")
+	assert.NotNil(t, b.ELBv2, "ELBv2 breaker")
 }
 
 func TestExecute_SuccessPassesThrough(t *testing.T) {

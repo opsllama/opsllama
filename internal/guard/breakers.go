@@ -66,7 +66,8 @@ type Breakers struct {
 	// (DescribeInstances, DescribeInstanceStatus, GetConsoleOutput,
 	// DescribeSpotInstanceRequests). EC2 metric reads route through the shared
 	// CloudWatch breaker instead.
-	EC2 *gobreaker.CircuitBreaker[any]
+	EC2   *gobreaker.CircuitBreaker[any]
+	ELBv2 *gobreaker.CircuitBreaker[any]
 }
 
 // NewBreakers creates a default set of dependency circuit breakers.
@@ -87,6 +88,7 @@ func NewBreakers() *Breakers {
 		ElastiCache: newBreaker("elasticache", 5, 30*time.Second),
 		PI:          newBreaker("pi", 3, 20*time.Second),
 		EC2:         newBreaker("ec2", 5, 30*time.Second),
+		ELBv2:       newBreaker("elbv2", 5, 30*time.Second),
 	}
 }
 

@@ -83,21 +83,24 @@ aws eks associate-access-policy \
 ```
 
 When `--enable-cloudwatch` is set, the identity additionally needs read-only
-CloudWatch and DynamoDB permissions:
+CloudWatch, DynamoDB, and Elastic Load Balancing (ELBv2) permissions:
 
 ```json
 {
   "Version": "2012-10-17",
   "Statement": [
     {
-      "Sid": "CloudWatchRead",
+      "Sid": "CloudWatchAndELBv2Read",
       "Effect": "Allow",
       "Action": [
         "cloudwatch:GetMetricData",
         "cloudwatch:DescribeAlarms",
         "logs:StartQuery",
         "logs:GetQueryResults",
-        "logs:StopQuery"
+        "logs:StopQuery",
+        "elasticloadbalancing:DescribeTargetHealth",
+        "elasticloadbalancing:DescribeTargetGroups",
+        "elasticloadbalancing:DescribeLoadBalancers"
       ],
       "Resource": "*"
     },

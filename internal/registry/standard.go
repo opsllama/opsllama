@@ -11,6 +11,7 @@ import (
 	ecstools "github.com/devops-thiago/opsllama/internal/tools/ecs"
 	ekstools "github.com/devops-thiago/opsllama/internal/tools/eks"
 	elasticachetools "github.com/devops-thiago/opsllama/internal/tools/elasticache"
+	elbv2tools "github.com/devops-thiago/opsllama/internal/tools/elbv2"
 	gitopstools "github.com/devops-thiago/opsllama/internal/tools/gitops"
 	helmtools "github.com/devops-thiago/opsllama/internal/tools/helm"
 	k8stools "github.com/devops-thiago/opsllama/internal/tools/k8s"
@@ -137,6 +138,10 @@ func registerAWSGatedTools(reg *tools.Registry, opts StandardOptions) {
 		reg.Register(dynamodbtools.GetThrottleMetricsTool{})
 		reg.Register(dynamodbtools.GetCapacityMetricsTool{})
 		reg.Register(dynamodbtools.GetLatencyMetricsTool{})
+		reg.Register(elbv2tools.DescribeTargetGroupHealthTool{})
+		reg.Register(elbv2tools.Get5xxMetricTool{})
+		reg.Register(elbv2tools.GetLatencyMetricTool{})
+		reg.Register(elbv2tools.GetConnectionMetricsTool{})
 	}
 	if opts.EnableRDS {
 		reg.Register(rdstools.DescribeInstanceTool{})

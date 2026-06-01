@@ -256,6 +256,7 @@ func TestRegisterStandard_CloudWatchToolsGated(t *testing.T) {
 	gatedTools := []string{
 		"cloudwatch_get_metric", "cloudwatch_describe_alarms", "cloudwatch_logs_query",
 		"dynamodb_describe_table", "dynamodb_get_throttle_metrics", "dynamodb_get_capacity_metrics", "dynamodb_get_latency_metrics",
+		"elbv2_describe_target_group_health", "elbv2_get_5xx_metric", "elbv2_get_latency_metric", "elbv2_get_connection_metrics",
 	}
 	for _, name := range gatedTools {
 		_, ok := reg.Lookup(name)
@@ -267,11 +268,12 @@ func TestRegisterStandard_CloudWatchToolsEnabled(t *testing.T) {
 	reg := tools.NewRegistry()
 	registry.RegisterStandard(reg, registry.StandardOptions{EnableCloudWatch: true})
 
-	gatedTools := []string{
+	enabled := []string{
 		"cloudwatch_get_metric", "cloudwatch_describe_alarms", "cloudwatch_logs_query",
 		"dynamodb_describe_table", "dynamodb_get_throttle_metrics", "dynamodb_get_capacity_metrics", "dynamodb_get_latency_metrics",
+		"elbv2_describe_target_group_health", "elbv2_get_5xx_metric", "elbv2_get_latency_metric", "elbv2_get_connection_metrics",
 	}
-	for _, name := range gatedTools {
+	for _, name := range enabled {
 		_, ok := reg.Lookup(name)
 		assert.True(t, ok, name+" must be present when EnableCloudWatch is true")
 	}
