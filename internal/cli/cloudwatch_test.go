@@ -138,5 +138,5 @@ func TestInitRunContext_CloudWatchStandalone_Error(t *testing.T) {
 
 	_, err := initRunContext(context.Background(), cfg, "test-run", nil, tel, slog.Default())
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "cloudwatch:")
+	assert.Contains(t, err.Error(), "aws:")
 }

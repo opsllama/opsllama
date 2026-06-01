@@ -50,7 +50,10 @@ var validSourceTypes = map[string]rdstypes.SourceType{
 type DescribeEventsArgs struct {
 	SourceIdentifier string `json:"source_identifier"`
 	SourceType       string `json:"source_type,omitempty"`
-	DurationMinutes  int32  `json:"duration_minutes,omitempty"`
+	// DurationMinutes is a pointer so an omitted value (nil) can be distinguished
+	// from an explicit value: omitted defaults to defaultEventMinutes, while any
+	// provided value must fall in [1, maxEventMinutes].
+	DurationMinutes *int32 `json:"duration_minutes,omitempty"`
 }
 
 // DescribeEventsTool implements rds_describe_events.
@@ -98,11 +101,10 @@ func (DescribeEventsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	if _, ok := validSourceTypes[a.SourceType]; !ok {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "source_type must be db-instance or db-cluster"}
 	}
-	if a.DurationMinutes < 0 || a.DurationMinutes > maxEventMinutes {
+	if a.DurationMinutes == nil {
+		a.DurationMinutes = aws.Int32(defaultEventMinutes)
+	} else if *a.DurationMinutes < 1 || *a.DurationMinutes > maxEventMinutes {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: fmt.Sprintf("duration_minutes must be between 1 and %d", maxEventMinutes)}
-	}
-	if a.DurationMinutes == 0 {
-		a.DurationMinutes = defaultEventMinutes
 	}
 	return a, nil
 }
@@ -121,12 +123,13 @@ func (DescribeEventsTool) Execute(ctx context.Context, args any, deps tools.Deps
 		return *env, nil
 	}
 	a := args.(DescribeEventsArgs)
+	durationMinutes := aws.ToInt32(a.DurationMinutes)
 
 	res, err := withRDSBreaker(deps, func() (any, error) {
 		return cl.DescribeEvents(ctx, &awsrds.DescribeEventsInput{
 			SourceIdentifier: aws.String(a.SourceIdentifier),
 			SourceType:       validSourceTypes[a.SourceType],
-			Duration:         aws.Int32(a.DurationMinutes),
+			Duration:         aws.Int32(durationMinutes),
 			MaxRecords:       aws.Int32(maxEventRecords),
 		})
 	})
@@ -155,7 +158,7 @@ func (DescribeEventsTool) Execute(ctx context.Context, args any, deps tools.Deps
 	truncated := byteTruncated || morePages
 
 	summary := fmt.Sprintf("RDS %s %q: %d event(s) in the last %d minute(s)",
-		a.SourceType, a.SourceIdentifier, len(events), a.DurationMinutes)
+		a.SourceType, a.SourceIdentifier, len(events), durationMinutes)
 	if byteTruncated {
 		summary += " (output truncated to byte limit)"
 	}

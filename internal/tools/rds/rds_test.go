@@ -119,6 +119,7 @@ func TestDescribeInstance_Validate(t *testing.T) {
 		{"bad json", `nope`, false},
 		{"missing id", `{}`, false},
 		{"blank id", `{"db_instance_identifier":"   "}`, false},
+		{"too long", `{"db_instance_identifier":"` + strings256() + `"}`, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -260,11 +261,32 @@ func TestDescribeCluster_Execute_NotFound(t *testing.T) {
 	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
 }
 
-func TestDescribeCluster_Validate_Missing(t *testing.T) {
+func TestDescribeCluster_Execute_NoClient(t *testing.T) {
 	tool := rdstools.DescribeClusterTool{}
-	_, failEnv := tool.Validate(json.RawMessage(`{}`))
-	require.NotNil(t, failEnv)
-	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+	args, _ := tool.Validate(json.RawMessage(`{"db_cluster_identifier":"prod-aurora"}`))
+	env, err := tool.Execute(context.Background(), args, tools.Deps{})
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	assert.Contains(t, env.Summary, "requires AWS access")
+}
+
+func TestDescribeCluster_Execute_APIError(t *testing.T) {
+	f := &fakeRDS{clusErr: errors.New("access denied")}
+	tool := rdstools.DescribeClusterTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"db_cluster_identifier":"prod-aurora"}`))
+	env, err := tool.Execute(context.Background(), args, depsWithRDS(f))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	assert.True(t, env.Retryable)
+}
+
+func TestDescribeCluster_Validate(t *testing.T) {
+	tool := rdstools.DescribeClusterTool{}
+	for _, raw := range []string{`{}`, `nope`, `{"db_cluster_identifier":"` + strings256() + `"}`} {
+		_, failEnv := tool.Validate(json.RawMessage(raw))
+		require.NotNil(t, failEnv, raw)
+		assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+	}
 }
 
 // ─── rds_describe_events ────────────────────────────────────────────────────
@@ -288,6 +310,8 @@ func TestDescribeEvents_Validate(t *testing.T) {
 		{"missing id", `{}`, false},
 		{"bad source type", `{"source_identifier":"x","source_type":"db-snapshot"}`, false},
 		{"duration too large", `{"source_identifier":"x","duration_minutes":99999}`, false},
+		{"explicit zero rejected", `{"source_identifier":"x","duration_minutes":0}`, false},
+		{"bad json", `nope`, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -336,6 +360,38 @@ func TestDescribeEvents_Execute_MorePages(t *testing.T) {
 	assert.Contains(t, env.Summary, "beyond the page cap")
 }
 
+func TestDescribeEvents_Execute_ClusterDurationFlow(t *testing.T) {
+	f := &fakeRDS{evOut: &awsrds.DescribeEventsOutput{}}
+	tool := rdstools.DescribeEventsTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"source_identifier":"prod-aurora","source_type":"db-cluster","duration_minutes":120}`))
+	env, err := tool.Execute(context.Background(), args, depsWithRDS(f))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.NotNil(t, f.lastEvIn)
+	assert.Equal(t, int32(120), aws.ToInt32(f.lastEvIn.Duration))
+	assert.Equal(t, rdstypes.SourceTypeDbCluster, f.lastEvIn.SourceType)
+	assert.Contains(t, env.Summary, "db-cluster")
+}
+
+func TestDescribeEvents_Execute_NoClient(t *testing.T) {
+	tool := rdstools.DescribeEventsTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"source_identifier":"prod-db"}`))
+	env, err := tool.Execute(context.Background(), args, tools.Deps{})
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	assert.Contains(t, env.Summary, "requires AWS access")
+}
+
+func TestDescribeEvents_Execute_APIError(t *testing.T) {
+	f := &fakeRDS{evErr: errors.New("throttled")}
+	tool := rdstools.DescribeEventsTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"source_identifier":"prod-db"}`))
+	env, err := tool.Execute(context.Background(), args, depsWithRDS(f))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	assert.True(t, env.Retryable)
+}
+
 // ─── rds_describe_pending_maintenance ───────────────────────────────────────
 
 func TestDescribePendingMaintenance_Metadata(t *testing.T) {
@@ -377,6 +433,75 @@ func TestDescribePendingMaintenance_Execute_EmptyOK(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeOK, env.Outcome)
 	assert.Contains(t, env.Summary, "0 pending maintenance action(s)")
+}
+
+func TestDescribePendingMaintenance_Execute_AllDateBranchesAndMorePages(t *testing.T) {
+	auto := time.Date(2026, 6, 10, 0, 0, 0, 0, time.UTC)
+	forced := time.Date(2026, 6, 20, 0, 0, 0, 0, time.UTC)
+	f := &fakeRDS{pmOut: &awsrds.DescribePendingMaintenanceActionsOutput{
+		PendingMaintenanceActions: []rdstypes.ResourcePendingMaintenanceActions{{
+			ResourceIdentifier: aws.String("arn:aws:rds:us-east-1:111122223333:db:prod-db"),
+			PendingMaintenanceActionDetails: []rdstypes.PendingMaintenanceAction{{
+				Action:               aws.String("db-upgrade"),
+				Description:          aws.String("Engine version upgrade"),
+				AutoAppliedAfterDate: &auto,
+				ForcedApplyDate:      &forced,
+				OptInStatus:          aws.String("next-maintenance"),
+			}},
+		}},
+		Marker: aws.String("more"),
+	}}
+	tool := rdstools.DescribePendingMaintenanceTool{}
+	args, _ := tool.Validate(json.RawMessage(`{}`))
+	env, err := tool.Execute(context.Background(), args, depsWithRDS(f))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.True(t, env.Truncated)
+	assert.Contains(t, env.Summary, "beyond the page cap")
+
+	var got []map[string]any
+	require.NoError(t, json.Unmarshal(env.Data, &got))
+	require.Len(t, got, 1)
+	actions := got[0]["actions"].([]any)
+	require.Len(t, actions, 1)
+	a0 := actions[0].(map[string]any)
+	assert.Equal(t, "2026-06-10T00:00:00Z", a0["auto_applied_after_date"])
+	assert.Equal(t, "2026-06-20T00:00:00Z", a0["forced_apply_date"])
+}
+
+func TestDescribePendingMaintenance_Validate_TooLong(t *testing.T) {
+	tool := rdstools.DescribePendingMaintenanceTool{}
+	_, failEnv := tool.Validate(json.RawMessage(`{"resource_identifier":"` + strings256() + `"}`))
+	require.NotNil(t, failEnv)
+	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+}
+
+func TestDescribePendingMaintenance_Execute_NoClient(t *testing.T) {
+	tool := rdstools.DescribePendingMaintenanceTool{}
+	args, _ := tool.Validate(json.RawMessage(`{}`))
+	env, err := tool.Execute(context.Background(), args, tools.Deps{})
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	assert.Contains(t, env.Summary, "requires AWS access")
+}
+
+func TestDescribePendingMaintenance_Execute_APIError(t *testing.T) {
+	f := &fakeRDS{pmErr: errors.New("throttled")}
+	tool := rdstools.DescribePendingMaintenanceTool{}
+	args, _ := tool.Validate(json.RawMessage(`{}`))
+	env, err := tool.Execute(context.Background(), args, depsWithRDS(f))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	assert.True(t, env.Retryable)
+}
+
+// strings256 returns a 256-character string for max-length validation tests.
+func strings256() string {
+	b := make([]byte, 256)
+	for i := range b {
+		b[i] = 'a'
+	}
+	return string(b)
 }
 
 // ─── metric tools ───────────────────────────────────────────────────────────
@@ -495,4 +620,58 @@ func TestMetric_Execute_APIError(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeError, env.Outcome)
 	assert.True(t, env.Retryable)
+}
+
+func TestMetric_Execute_ConnectionsOK(t *testing.T) {
+	cw := metricFakeCW()
+	tool := rdstools.GetConnectionsMetricTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db","period":300}`))
+	env, err := tool.Execute(context.Background(), args, depsWithCW(cw))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.NotNil(t, cw.lastGetIn)
+	require.Len(t, cw.lastGetIn.MetricDataQueries, 1)
+	assert.Equal(t, "DatabaseConnections", aws.ToString(cw.lastGetIn.MetricDataQueries[0].MetricStat.Metric.MetricName))
+}
+
+func TestMetric_Execute_WindowTooLarge(t *testing.T) {
+	cw := metricFakeCW()
+	tool := rdstools.GetIOMetricsTool{}
+	// 8-day span exceeds the 7-day hard cap; period large enough to stay under
+	// the datapoint cap so the window check is what trips.
+	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db","period":3600,"start_time":"2026-05-01T00:00:00Z","end_time":"2026-05-09T00:00:00Z"}`))
+	env, err := tool.Execute(context.Background(), args, depsWithCW(cw))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	assert.Contains(t, env.Summary, "maximum")
+}
+
+func TestMetric_Execute_BreakerOpen(t *testing.T) {
+	breakers := guard.NewBreakers()
+	for i := 0; i < 3; i++ {
+		_, _ = breakers.CloudWatch.Execute(func() (any, error) { return nil, errors.New("boom") })
+	}
+	deps := tools.Deps{
+		AWS:      &clients.AWSClients{CloudWatch: metricFakeCW()},
+		Breakers: breakers,
+		Limits:   tools.Limits{MaxToolBytes: 1024},
+	}
+	tool := rdstools.GetCapacityMetricsTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db"}`))
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeBreakerOpen, env.Outcome)
+}
+
+func TestMetric_Validate_ErrorBranches(t *testing.T) {
+	// Exercise the error branch of each metric tool's Validate wrapper.
+	for _, tool := range []tools.Tool{
+		rdstools.GetConnectionsMetricTool{},
+		rdstools.GetIOMetricsTool{},
+		rdstools.GetCapacityMetricsTool{},
+	} {
+		_, failEnv := tool.Validate(json.RawMessage(`{"db_instance_identifier":"` + strings256() + `"}`))
+		require.NotNil(t, failEnv, tool.Name())
+		assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+	}
 }

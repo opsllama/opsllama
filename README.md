@@ -72,8 +72,10 @@ CloudWatch permissions:
 ```
 
 When `--enable-rds` is set, the identity additionally needs read-only RDS
-permissions. RDS metric tools read through CloudWatch, so pair this with the
-`cloudwatch:GetMetricData` permission above (or `--enable-cloudwatch`):
+permissions. The three RDS metric tools read through CloudWatch, so the identity
+also needs the `cloudwatch:GetMetricData` permission (shown above) — this is a
+permission requirement and is independent of whether `--enable-cloudwatch` is
+set:
 
 ```json
 {

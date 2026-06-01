@@ -238,7 +238,7 @@ func initRunContext(
 	if (cfg.EnableCloudWatch || cfg.EnableRDS) && awsClients == nil {
 		awsClients, err = newAWSClients(ctx, cfg.Profile, cfg.Region)
 		if err != nil {
-			return nil, fmt.Errorf("cloudwatch: %w", err)
+			return nil, fmt.Errorf("aws: %w", err)
 		}
 	}
 
