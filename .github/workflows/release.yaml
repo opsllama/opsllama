@@ -46,14 +46,13 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          # Find the release-please PR that produced this tag (its head branch
-          # is the release-please--branches--<default> branch). Comment a link
-          # to the published release so maintainers get a one-click summary.
-          pr_number=$(gh pr list \
-            --state merged \
-            --search "release-please in:title" \
-            --json number,mergeCommit \
-            --jq "map(select(.mergeCommit.oid == \"${GITHUB_SHA}\")) | .[0].number // empty")
+          # The tag sits on the merge commit of the release-please PR. Ask the
+          # API which PR that commit belongs to instead of guessing from the
+          # title — release-please titles vary (they embed the version) and a
+          # title search would usually miss the PR.
+          pr_number=$(gh api \
+            "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/pulls" \
+            --jq '[.[] | select(.head.ref | startswith("release-please--branches--"))][0].number // empty')
           if [ -z "${pr_number}" ]; then
             echo "No matching release-please PR found for ${GITHUB_SHA}; skipping comment."
             exit 0
