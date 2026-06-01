@@ -121,14 +121,32 @@ jobs:
       - name: Promote to release tags
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
+          TAGS: ${{ steps.meta.outputs.tags }}
         run: |
-          # Apply all release tags to the already-pushed digest via imagetools.
-          # This is a manifest-copy operation and supports cross-registry promotion
-          # (ghcr.io → docker.io) without rebuilding the image.
-          echo "${{ steps.meta.outputs.tags }}" | while IFS= read -r tag; do
+          GHCR_TAGS=$(echo "${TAGS}" | grep "^ghcr\." || true)
+          DH_TAGS=$(echo "${TAGS}"   | grep "^docker\." || true)
+
+          # GHCR: same-registry manifest-only copy — imagetools create is reliable.
+          echo "${GHCR_TAGS}" | while IFS= read -r tag; do
             [ -z "$tag" ] && continue
             docker buildx imagetools create -t "${tag}" "${IMAGE_GHCR}@${DIGEST}"
           done
+
+          # Docker Hub: cross-registry copy — skopeo copies all platform manifests
+          # and their blobs so the image is fully pullable from Docker Hub.
+          if [ -n "${DH_TAGS}" ]; then
+            DH_PRIMARY=$(echo "${DH_TAGS}" | head -1)
+            DH_EXTRA=$(echo "${DH_TAGS}"   | tail -n +2)
+            skopeo copy --all \
+              --src-authfile  "${HOME}/.docker/config.json" \
+              --dest-authfile "${HOME}/.docker/config.json" \
+              "docker://${IMAGE_GHCR}@${DIGEST}" \
+              "docker://${DH_PRIMARY}"
+            echo "${DH_EXTRA}" | while IFS= read -r tag; do
+              [ -z "$tag" ] && continue
+              docker buildx imagetools create -t "${tag}" "${DH_PRIMARY}"
+            done
+          fi
 
       - name: Install cosign
         uses: sigstore/cosign-installer@d7543c93d881b35a8faa02e8e3605f69b7a1ce62 # v3.10.0

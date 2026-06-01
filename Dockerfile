@@ -45,7 +45,7 @@ LABEL org.opencontainers.image.title="opsllama" \
 
 COPY --from=builder /out/opsllama /usr/local/bin/opsllama
 
-# distroless:nonroot already runs as uid 65532; make it explicit.
+# Run as uid 65532 (non-root); distroless/static-debian12 defaults to root.
 USER 65532:65532
 
 ENTRYPOINT ["/usr/local/bin/opsllama"]
