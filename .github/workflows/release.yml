@@ -90,14 +90,16 @@ jobs:
             org.opencontainers.image.title=opsllama
             org.opencontainers.image.licenses=Apache-2.0
 
-      - name: Build and push
+      - name: Build and push (staging digest)
         id: build
         uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
         with:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
-          tags: ${{ steps.meta.outputs.tags }}
+          # Push to a staging tag first; production tags are applied after the
+          # vulnerability scan passes (see "Promote to release tags" step below).
+          tags: ${{ env.IMAGE_GHCR }}:sha-${{ github.sha }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
             VERSION=${{ github.ref_type == 'tag' && github.ref_name || format('edge-{0}', github.sha) }}
@@ -115,6 +117,18 @@ jobs:
           exit-code: '1'
           severity: 'HIGH,CRITICAL'
           ignore-unfixed: true
+
+      - name: Promote to release tags
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          # Apply all release tags to the already-pushed digest via imagetools.
+          # This is a manifest-copy operation and supports cross-registry promotion
+          # (ghcr.io → docker.io) without rebuilding the image.
+          echo "${{ steps.meta.outputs.tags }}" | while IFS= read -r tag; do
+            [ -z "$tag" ] && continue
+            docker buildx imagetools create -t "${tag}" "${IMAGE_GHCR}@${DIGEST}"
+          done
 
       - name: Install cosign
         uses: sigstore/cosign-installer@d7543c93d881b35a8faa02e8e3605f69b7a1ce62 # v3.10.0

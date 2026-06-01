@@ -76,9 +76,10 @@ git clone https://github.com/devops-thiago/opsllama && cd opsllama && go build -
 
 ## Container image
 
-Multi-arch (`linux/amd64`, `linux/arm64`) images are published to both GitHub
-Container Registry and Docker Hub on every release tag. The `:edge` tag (ghcr.io
-only) tracks the latest `main` commit.
+Multi-arch (`linux/amd64`, `linux/arm64`) images are published to GitHub
+Container Registry on every release tag. Docker Hub is additionally published
+when `DOCKERHUB_USERNAME`/`DOCKERHUB_TOKEN` repository secrets are configured.
+The `:edge` tag (ghcr.io only) tracks the latest `main` commit.
 
 ```bash
 # GitHub Container Registry
