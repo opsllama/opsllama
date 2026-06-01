@@ -18,6 +18,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -305,4 +306,192 @@ func TestGetConnectionMetrics_Execute_OK(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeOK, env.Outcome)
 	assert.Contains(t, env.Summary, "Retrieved connection metrics")
+}
+
+// ─── Extra Coverage Tests ─────────────────────────────────────────
+
+func TestDescribeTargetGroupHealth_EdgeCases(t *testing.T) {
+	tool := elbv2.DescribeTargetGroupHealthTool{}
+
+	// 1. target_group_arn > 2048
+	longArn := "arn:aws:elasticloadbalancing:us-west-2:123456789012:targetgroup/" + strings.Repeat("a", 2000)
+	_, failEnv := tool.Validate(json.RawMessage(`{"target_group_arn":"` + longArn + `"}`))
+	require.NotNil(t, failEnv)
+	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+
+	// 2. Breaker open
+	fake := &fakeELBv2{describeErr: errors.New("some error")}
+	deps := depsWithClients(fake, nil)
+	// Trip the breaker (consecutive failures)
+	for i := 0; i < 10; i++ {
+		_, _ = tool.Execute(context.Background(), elbv2.DescribeTargetGroupHealthArgs{TargetGroupArn: "arn:tg"}, deps)
+	}
+	env, err := tool.Execute(context.Background(), elbv2.DescribeTargetGroupHealthArgs{TargetGroupArn: "arn:tg"}, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeBreakerOpen, env.Outcome)
+
+	// 3. Truncation
+	fakeOK := &fakeELBv2{
+		describeOut: &elasticloadbalancingv2.DescribeTargetHealthOutput{
+			TargetHealthDescriptions: []elbv2Types.TargetHealthDescription{
+				{
+					Target: &elbv2Types.TargetDescription{
+						Id:   aws.String("i-1234567890abcdef0"),
+						Port: nil, // covers Port == nil
+					},
+				},
+			},
+		},
+	}
+	depsTrunc := depsWithClients(fakeOK, nil)
+	depsTrunc.Limits.MaxToolBytes = 5 // tiny limit to force truncation
+	envTrunc, err := tool.Execute(context.Background(), elbv2.DescribeTargetGroupHealthArgs{TargetGroupArn: "arn:tg"}, depsTrunc)
+	require.NoError(t, err)
+	assert.True(t, envTrunc.Truncated)
+	assert.Contains(t, envTrunc.Summary, "truncated")
+}
+
+func TestElbv2_HelperEdgeCases(t *testing.T) {
+	tool := elbv2.Get5xxMetricTool{}
+
+	// 1. requireCloudWatch when AWS is nil
+	envNoAWS, _ := tool.Execute(context.Background(), elbv2.Get5xxMetricArgs{LoadBalancer: "lb"}, tools.Deps{})
+	assert.Equal(t, tools.OutcomeError, envNoAWS.Outcome)
+
+	// 2. withELBv2Breaker when Breakers is nil
+	// Checked via no panic on standard executions above
+
+	// 3. validateMetricParams when loadBalancer is too long
+	_, failEnv1 := tool.Validate(json.RawMessage(`{"load_balancer":"` + strings.Repeat("a", 300) + `"}`))
+	require.NotNil(t, failEnv1)
+	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv1.Outcome)
+
+	// 4. validateMetricParams when targetGroup is too long
+	_, failEnv2 := tool.Validate(json.RawMessage(`{"load_balancer":"lb","target_group":"` + strings.Repeat("a", 300) + `"}`))
+	require.NotNil(t, failEnv2)
+	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv2.Outcome)
+}
+
+func TestGet5xxMetric_EdgeCases(t *testing.T) {
+	tool := elbv2.Get5xxMetricTool{}
+
+	// 1. JSON parse error on Validate
+	_, failEnv := tool.Validate(json.RawMessage(`{invalid`))
+	require.NotNil(t, failEnv)
+
+	// 2. execute with TargetGroup present
+	ts := time.Now().UTC()
+	cw := &fakeCW{
+		getOut: &cloudwatch.GetMetricDataOutput{
+			MetricDataResults: []cwtypes.MetricDataResult{
+				{
+					Id:         aws.String("m1"),
+					Timestamps: []time.Time{ts},
+					Values:     []float64{10},
+				},
+			},
+		},
+	}
+	args := elbv2.Get5xxMetricArgs{LoadBalancer: "lb", TargetGroup: "tg", Period: 60}
+	env, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+
+	// 3. CloudWatch returns error outcome
+	cwQueryFail := &fakeCW{
+		getErr: errors.New("AWS API failure"),
+	}
+	env2, err2 := tool.Execute(context.Background(), args, depsWithClients(nil, cwQueryFail))
+	require.NoError(t, err2)
+	assert.Equal(t, tools.OutcomeError, env2.Outcome)
+
+	// 4. Truncated output
+	depsTrunc := depsWithClients(nil, cw)
+	depsTrunc.Limits.MaxToolBytes = 110
+	envTrunc, err := tool.Execute(context.Background(), args, depsTrunc)
+	require.NoError(t, err)
+	assert.True(t, envTrunc.Truncated)
+}
+
+func TestGetConnectionMetrics_EdgeCases(t *testing.T) {
+	tool := elbv2.GetConnectionMetricsTool{}
+
+	// 1. JSON parse error
+	_, failEnv := tool.Validate(json.RawMessage(`{invalid`))
+	require.NotNil(t, failEnv)
+
+	// 2. Query fails
+	cwQueryFail := &fakeCW{
+		getErr: errors.New("AWS API failure"),
+	}
+	env, err := tool.Execute(context.Background(), elbv2.GetConnectionMetricsArgs{LoadBalancer: "lb", Period: 60}, depsWithClients(nil, cwQueryFail))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+
+	// 3. Truncated output
+	ts := time.Now().UTC()
+	cw := &fakeCW{
+		getOut: &cloudwatch.GetMetricDataOutput{
+			MetricDataResults: []cwtypes.MetricDataResult{
+				{
+					Id:         aws.String("m1"),
+					Timestamps: []time.Time{ts},
+					Values:     []float64{10},
+				},
+			},
+		},
+	}
+	depsTrunc := depsWithClients(nil, cw)
+	depsTrunc.Limits.MaxToolBytes = 180
+	envTrunc, err := tool.Execute(context.Background(), elbv2.GetConnectionMetricsArgs{LoadBalancer: "lb", Period: 60}, depsTrunc)
+	require.NoError(t, err)
+	assert.True(t, envTrunc.Truncated)
+}
+
+func TestGetLatencyMetric_EdgeCases(t *testing.T) {
+	tool := elbv2.GetLatencyMetricTool{}
+
+	// 1. JSON parse error
+	_, failEnv := tool.Validate(json.RawMessage(`{invalid`))
+	require.NotNil(t, failEnv)
+
+	// 2. Query fails
+	cwQueryFail := &fakeCW{
+		getErr: errors.New("AWS API failure"),
+	}
+	env, err := tool.Execute(context.Background(), elbv2.GetLatencyMetricArgs{LoadBalancer: "lb", Period: 60}, depsWithClients(nil, cwQueryFail))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+
+	// 3. Truncated output
+	ts := time.Now().UTC()
+	cw := &fakeCW{
+		getOut: &cloudwatch.GetMetricDataOutput{
+			MetricDataResults: []cwtypes.MetricDataResult{
+				{
+					Id:         aws.String("m1"),
+					Timestamps: []time.Time{ts},
+					Values:     []float64{10},
+				},
+			},
+		},
+	}
+	depsTrunc := depsWithClients(nil, cw)
+	depsTrunc.Limits.MaxToolBytes = 180
+	envTrunc, err := tool.Execute(context.Background(), elbv2.GetLatencyMetricArgs{LoadBalancer: "lb", Period: 60}, depsTrunc)
+	require.NoError(t, err)
+	assert.True(t, envTrunc.Truncated)
+}
+
+func TestWithELBv2Breaker_NilBreakers(t *testing.T) {
+	tool := elbv2.DescribeTargetGroupHealthTool{}
+	fake := &fakeELBv2{
+		describeOut: &elasticloadbalancingv2.DescribeTargetHealthOutput{},
+	}
+	deps := tools.Deps{
+		AWS:    &clients.AWSClients{ELBv2: fake},
+		Limits: tools.Limits{MaxToolBytes: 64 * 1024},
+	}
+	_, err := tool.Execute(context.Background(), elbv2.DescribeTargetGroupHealthArgs{TargetGroupArn: "arn:tg"}, deps)
+	require.NoError(t, err)
 }
