@@ -138,6 +138,9 @@ Validate configuration combinations.
 {{- if not .Values.rbac.recovery.namespaces -}}
 {{- fail "rbac.recovery.enabled=true requires a non-empty rbac.recovery.namespaces allow-list" -}}
 {{- end -}}
+{{- if ne (len .Values.rbac.recovery.namespaces) (len (.Values.rbac.recovery.namespaces | uniq)) -}}
+{{- fail "rbac.recovery.namespaces must not contain duplicate namespace entries" -}}
+{{- end -}}
 {{- range $ns := .Values.rbac.recovery.namespaces -}}
 {{- if not $ns -}}
 {{- fail "rbac.recovery.namespaces must not contain empty namespace names" -}}
