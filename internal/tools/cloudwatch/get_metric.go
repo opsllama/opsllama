@@ -137,25 +137,11 @@ func (GetMetricTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	if len(a.MetricName) > maxMetricNameLen {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: fmt.Sprintf("metric_name must be ≤%d characters", maxMetricNameLen)}
 	}
-	if len(a.Dimensions) == 0 {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "at least one dimension is required"}
+	dims, env := validateDimensions(a.Dimensions)
+	if env != nil {
+		return nil, env
 	}
-	if len(a.Dimensions) > maxDimensions {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: fmt.Sprintf("at most %d dimensions are allowed", maxDimensions)}
-	}
-	for i := range a.Dimensions {
-		a.Dimensions[i].Name = strings.TrimSpace(a.Dimensions[i].Name)
-		a.Dimensions[i].Value = strings.TrimSpace(a.Dimensions[i].Value)
-		if a.Dimensions[i].Name == "" || a.Dimensions[i].Value == "" {
-			return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "each dimension requires a non-empty name and value"}
-		}
-		if len(a.Dimensions[i].Name) > maxDimNameLen {
-			return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: fmt.Sprintf("dimension name must be ≤%d characters", maxDimNameLen)}
-		}
-		if len(a.Dimensions[i].Value) > maxDimValueLen {
-			return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: fmt.Sprintf("dimension value must be ≤%d characters", maxDimValueLen)}
-		}
-	}
+	a.Dimensions = dims
 	if !validStatistics[a.Statistic] && !percentileRe.MatchString(a.Statistic) {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "statistic must be Average, Sum, Minimum, Maximum, SampleCount, or a percentile such as p99"}
 	}
@@ -163,6 +149,29 @@ func (GetMetricTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "period must be a multiple of 60 between 60 and 86400 seconds"}
 	}
 	return a, nil
+}
+
+func validateDimensions(dims []dimensionArg) ([]dimensionArg, *tools.Envelope) {
+	if len(dims) == 0 {
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "at least one dimension is required"}
+	}
+	if len(dims) > maxDimensions {
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: fmt.Sprintf("at most %d dimensions are allowed", maxDimensions)}
+	}
+	for i := range dims {
+		dims[i].Name = strings.TrimSpace(dims[i].Name)
+		dims[i].Value = strings.TrimSpace(dims[i].Value)
+		if dims[i].Name == "" || dims[i].Value == "" {
+			return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "each dimension requires a non-empty name and value"}
+		}
+		if len(dims[i].Name) > maxDimNameLen {
+			return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: fmt.Sprintf("dimension name must be ≤%d characters", maxDimNameLen)}
+		}
+		if len(dims[i].Value) > maxDimValueLen {
+			return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: fmt.Sprintf("dimension value must be ≤%d characters", maxDimValueLen)}
+		}
+	}
+	return dims, nil
 }
 
 type metricPoint struct {
