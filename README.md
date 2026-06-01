@@ -71,6 +71,29 @@ CloudWatch permissions:
 }
 ```
 
+When `--enable-rds` is set, the identity additionally needs read-only RDS
+permissions. RDS metric tools read through CloudWatch, so pair this with the
+`cloudwatch:GetMetricData` permission above (or `--enable-cloudwatch`):
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "RDSRead",
+      "Effect": "Allow",
+      "Action": [
+        "rds:DescribeDBInstances",
+        "rds:DescribeDBClusters",
+        "rds:DescribeEvents",
+        "rds:DescribePendingMaintenanceActions"
+      ],
+      "Resource": "*"
+    }
+  ]
+}
+```
+
 If using a role-based profile, the source identity also needs `sts:AssumeRole` on that role.
 
 ### 4. EKS identity mapping
@@ -435,6 +458,7 @@ matching endpoint flag.
 | `--enable-datadog` | `OPSLLAMA_ENABLE_DATADOG` | `false` | Datadog tools (requires `--datadog-url`) |
 | `--enable-newrelic` | `OPSLLAMA_ENABLE_NEWRELIC` | `false` | NewRelic tool (requires `--newrelic-url`) |
 | `--enable-cloudwatch` | `OPSLLAMA_ENABLE_CLOUDWATCH` | `false` | AWS CloudWatch tools: `cloudwatch_get_metric`, `cloudwatch_describe_alarms`, `cloudwatch_logs_query` (requires `--region` + AWS credentials) |
+| `--enable-rds` | `OPSLLAMA_ENABLE_RDS` | `false` | AWS RDS diagnostic tools: `rds_describe_instance`, `rds_describe_cluster`, `rds_describe_events`, `rds_describe_pending_maintenance`, `rds_get_connections_metric`, `rds_get_io_metrics`, `rds_get_capacity_metrics` (requires `--region` + AWS credentials) |
 
 `--enable-cloudwatch` — opt in to register the read-only AWS CloudWatch tools.
 All three are bounded: metric reads default to the last hour (hard-capped at 7
@@ -442,6 +466,18 @@ days, ≤1440 datapoints), Logs Insights queries are result-capped and scrubbed
 before return, and every call routes through a single shared CloudWatch circuit
 breaker. Requires `--region` and AWS credentials; works on both the EKS
 (`--cluster`) and kubeconfig paths. See the AWS credentials / IAM permissions section above.
+
+`--enable-rds` — opt in to register the read-only AWS RDS / Aurora diagnostic
+tools. The four `rds_describe_*` tools read the RDS control plane (instance and
+cluster topology, recent events, pending maintenance) through a shared RDS
+circuit breaker. The three metric tools (`rds_get_connections_metric`,
+`rds_get_io_metrics`, `rds_get_capacity_metrics`) read `AWS/RDS` CloudWatch
+metrics through the shared CloudWatch breaker, with the same bounded windows as
+`--enable-cloudwatch` (last hour by default, hard-capped at 7 days, ≤1440
+datapoints). Requires `--region` and AWS credentials; works on both the EKS
+(`--cluster`) and kubeconfig paths. See the AWS credentials / IAM permissions
+section above for the required `rds:Describe*` and `cloudwatch:GetMetricData`
+permissions.
 
 `--enable-rollout-restart` — opt in to register the `k8s_rollout_restart`,
 `k8s_watch_rollout_status`, and `k8s_poll_operation` tools and allow the
@@ -659,6 +695,26 @@ Discovery-first workflow: use `prometheus_list_metrics` → `prometheus_get_labe
 | Tool | Description |
 |------|-------------|
 | `newrelic_nrql_query` | Execute a read-only NRQL query against the NewRelic GraphQL API |
+
+### AWS CloudWatch (opt-in via `--enable-cloudwatch`, requires `--region` + AWS credentials)
+
+| Tool | Description |
+|------|-------------|
+| `cloudwatch_get_metric` | Read a bounded CloudWatch metric timeseries via GetMetricData (range defaults to 1h, capped at 7d / 1440 datapoints). Read-only. |
+| `cloudwatch_describe_alarms` | List current metric alarm states (OK / ALARM / INSUFFICIENT_DATA) with reason and last state change. Read-only. |
+| `cloudwatch_logs_query` | Run a bounded CloudWatch Logs Insights query over one or more log groups; results are capped and scrubbed. Read-only. |
+
+### AWS RDS (opt-in via `--enable-rds`, requires `--region` + AWS credentials)
+
+| Tool | Description |
+|------|-------------|
+| `rds_describe_instance` | Describe a DB instance: status, engine and version, instance class, storage, Multi-AZ, parameter groups, endpoint. Read-only. |
+| `rds_describe_cluster` | Describe an Aurora / RDS cluster topology: status, engine mode, writer/reader members with promotion tiers, endpoints. Read-only. |
+| `rds_describe_events` | List recent RDS events for an instance or cluster (default last 24h, max 14d): failovers, restarts, storage and config changes. Read-only. |
+| `rds_describe_pending_maintenance` | List pending maintenance actions with auto/forced apply dates and opt-in status. Read-only. |
+| `rds_get_connections_metric` | Read the `DatabaseConnections` timeseries for an instance via CloudWatch. Read-only. |
+| `rds_get_io_metrics` | Read instance IO metrics (`ReadIOPS`, `WriteIOPS`, `ReadLatency`, `WriteLatency`, `DiskQueueDepth`) via CloudWatch. Read-only. |
+| `rds_get_capacity_metrics` | Read instance capacity metrics (`CPUUtilization`, `FreeableMemory`, `FreeStorageSpace`, `ReplicaLag`) via CloudWatch. Read-only. |
 
 ### Internal
 

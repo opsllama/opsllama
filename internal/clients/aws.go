@@ -24,6 +24,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs"
 	"github.com/aws/aws-sdk-go-v2/service/eks"
 	eksTypes "github.com/aws/aws-sdk-go-v2/service/eks/types"
+	"github.com/aws/aws-sdk-go-v2/service/rds"
 	"go.opentelemetry.io/contrib/instrumentation/github.com/aws/aws-sdk-go-v2/otelaws"
 )
 
@@ -52,12 +53,23 @@ type CloudWatchLogsAPI interface {
 	StopQuery(ctx context.Context, in *cloudwatchlogs.StopQueryInput, optFns ...func(*cloudwatchlogs.Options)) (*cloudwatchlogs.StopQueryOutput, error)
 }
 
+// RDSAPI is the read-only subset of the RDS client used by the AWS provider RDS
+// diagnostic tools. Declaring it as an interface lets tests inject a fake
+// without reaching the AWS SDK or the network.
+type RDSAPI interface {
+	DescribeDBInstances(ctx context.Context, in *rds.DescribeDBInstancesInput, optFns ...func(*rds.Options)) (*rds.DescribeDBInstancesOutput, error)
+	DescribeDBClusters(ctx context.Context, in *rds.DescribeDBClustersInput, optFns ...func(*rds.Options)) (*rds.DescribeDBClustersOutput, error)
+	DescribeEvents(ctx context.Context, in *rds.DescribeEventsInput, optFns ...func(*rds.Options)) (*rds.DescribeEventsOutput, error)
+	DescribePendingMaintenanceActions(ctx context.Context, in *rds.DescribePendingMaintenanceActionsInput, optFns ...func(*rds.Options)) (*rds.DescribePendingMaintenanceActionsOutput, error)
+}
+
 // AWSClients bundles the AWS SDK clients needed for EKS discovery and the AWS
 // provider observability tools.
 type AWSClients struct {
 	EKS            EKSAPI
 	CloudWatch     CloudWatchAPI
 	CloudWatchLogs CloudWatchLogsAPI
+	RDS            RDSAPI
 	Config         aws.Config
 }
 
@@ -89,6 +101,7 @@ func NewAWSClients(ctx context.Context, profile, region string) (*AWSClients, er
 		EKS:            eks.NewFromConfig(cfg),
 		CloudWatch:     cloudwatch.NewFromConfig(cfg),
 		CloudWatchLogs: cloudwatchlogs.NewFromConfig(cfg),
+		RDS:            rds.NewFromConfig(cfg),
 		Config:         cfg,
 	}, nil
 }

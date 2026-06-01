@@ -39,6 +39,10 @@ type Breakers struct {
 	// tool routes through this breaker so that a CloudWatch outage trips one
 	// circuit instead of many.
 	CloudWatch *gobreaker.CircuitBreaker[any]
+	// RDS is the shared circuit breaker for AWS RDS control-plane (Describe*)
+	// calls. RDS metric tools read through CloudWatch and use that breaker
+	// instead; only the typed RDS SDK calls route through this one.
+	RDS *gobreaker.CircuitBreaker[any]
 }
 
 // NewBreakers creates a default set of dependency circuit breakers.
@@ -52,6 +56,7 @@ func NewBreakers() *Breakers {
 		Datadog:    newBreaker("datadog", 3, 20*time.Second),
 		NewRelic:   newBreaker("newrelic", 3, 20*time.Second),
 		CloudWatch: newBreaker("cloudwatch", 3, 20*time.Second),
+		RDS:        newBreaker("rds", 5, 30*time.Second),
 	}
 }
 
