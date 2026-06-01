@@ -109,35 +109,11 @@ func (DescribeTargetGroupHealthTool) Execute(ctx context.Context, args any, deps
 	summaries := make([]TargetHealthSummary, 0, len(out.TargetHealthDescriptions))
 	unhealthyCount := 0
 	for _, desc := range out.TargetHealthDescriptions {
-		var state, reason, description string
-		var targetID, az string
-		var port int32
-
-		if desc.Target != nil {
-			targetID = aws.ToString(desc.Target.Id)
-			az = aws.ToString(desc.Target.AvailabilityZone)
-			if desc.Target.Port != nil {
-				port = *desc.Target.Port
-			}
+		summary, isUnhealthy := summarizeTarget(desc)
+		if isUnhealthy {
+			unhealthyCount++
 		}
-
-		if desc.TargetHealth != nil {
-			state = string(desc.TargetHealth.State)
-			reason = string(desc.TargetHealth.Reason)
-			description = aws.ToString(desc.TargetHealth.Description)
-			if desc.TargetHealth.State != elbv2Types.TargetHealthStateEnumHealthy {
-				unhealthyCount++
-			}
-		}
-
-		summaries = append(summaries, TargetHealthSummary{
-			TargetID:         targetID,
-			Port:             port,
-			AvailabilityZone: az,
-			State:            state,
-			Reason:           reason,
-			Description:      description,
-		})
+		summaries = append(summaries, summary)
 	}
 
 	data, truncated := tools.TruncateForModel(summaries, deps.Limits.MaxToolBytes)
@@ -153,4 +129,38 @@ func (DescribeTargetGroupHealthTool) Execute(ctx context.Context, args any, deps
 		Truncated: truncated,
 		NextTools: []string{"cloudwatch_get_metric", "cloudwatch_describe_alarms"},
 	}, nil
+}
+
+// summarizeTarget extracts health information for a single target and returns if it is unhealthy.
+func summarizeTarget(desc elbv2Types.TargetHealthDescription) (TargetHealthSummary, bool) {
+	var state, reason, description string
+	var targetID, az string
+	var port int32
+	isUnhealthy := false
+
+	if desc.Target != nil {
+		targetID = aws.ToString(desc.Target.Id)
+		az = aws.ToString(desc.Target.AvailabilityZone)
+		if desc.Target.Port != nil {
+			port = *desc.Target.Port
+		}
+	}
+
+	if desc.TargetHealth != nil {
+		state = string(desc.TargetHealth.State)
+		reason = string(desc.TargetHealth.Reason)
+		description = aws.ToString(desc.TargetHealth.Description)
+		if desc.TargetHealth.State != elbv2Types.TargetHealthStateEnumHealthy {
+			isUnhealthy = true
+		}
+	}
+
+	return TargetHealthSummary{
+		TargetID:         targetID,
+		Port:             port,
+		AvailabilityZone: az,
+		State:            state,
+		Reason:           reason,
+		Description:      description,
+	}, isUnhealthy
 }

@@ -16,13 +16,15 @@
 package elbv2
 
 import (
+	"strings"
+
 	"github.com/devops-thiago/opsllama/internal/clients"
 	"github.com/devops-thiago/opsllama/internal/guard"
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
 // requireELBv2 returns the configured ELBv2 client or an error envelope if not configured.
-func requireELBv2(deps tools.Deps, tool string) (clients.ELBv2API, *tools.Envelope) {
+func requireELBv2(deps tools.Deps, tool string) (clients.ELBv2Describer, *tools.Envelope) {
 	if deps.AWS == nil || deps.AWS.ELBv2 == nil {
 		return nil, &tools.Envelope{
 			Outcome:   tools.OutcomeError,
@@ -51,4 +53,26 @@ func withELBv2Breaker(deps tools.Deps, fn func() (any, error)) (any, error) {
 		return guard.Execute(deps.Breakers.ELBv2, fn)
 	}
 	return fn()
+}
+
+// validateMetricParams validates common CloudWatch metric tool parameters.
+func validateMetricParams(loadBalancer, targetGroup string, period int32) (string, string, int32, *tools.Envelope) {
+	loadBalancer = strings.TrimSpace(loadBalancer)
+	targetGroup = strings.TrimSpace(targetGroup)
+	if loadBalancer == "" {
+		return "", "", 0, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "load_balancer is required"}
+	}
+	if len(loadBalancer) > 255 {
+		return "", "", 0, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "load_balancer must be ≤255 characters"}
+	}
+	if len(targetGroup) > 255 {
+		return "", "", 0, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "target_group must be ≤255 characters"}
+	}
+	if period != 0 && (period < 60 || period > 86400 || period%60 != 0) {
+		return "", "", 0, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "period must be a multiple of 60 between 60 and 86400 seconds"}
+	}
+	if period == 0 {
+		period = 60
+	}
+	return loadBalancer, targetGroup, period, nil
 }

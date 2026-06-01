@@ -63,7 +63,7 @@ func (f *fakeCW) DescribeAlarms(_ context.Context, _ *cloudwatch.DescribeAlarmsI
 	return nil, nil
 }
 
-func depsWithClients(elb clients.ELBv2API, cw clients.CloudWatchAPI) tools.Deps {
+func depsWithClients(elb clients.ELBv2Describer, cw clients.CloudWatchAPI) tools.Deps {
 	return tools.Deps{
 		AWS:      &clients.AWSClients{ELBv2: elb, CloudWatch: cw},
 		Breakers: guard.NewBreakers(),

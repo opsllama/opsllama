@@ -18,7 +18,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
 
 	"github.com/devops-thiago/opsllama/internal/tools"
 	cloudwatchtools "github.com/devops-thiago/opsllama/internal/tools/cloudwatch"
@@ -64,19 +63,12 @@ func (GetConnectionMetricsTool) Validate(raw json.RawMessage) (any, *tools.Envel
 	if err := json.Unmarshal(raw, &a); err != nil {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "invalid JSON arguments", Error: err.Error()}
 	}
-	a.LoadBalancer = strings.TrimSpace(a.LoadBalancer)
-	if a.LoadBalancer == "" {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "load_balancer is required"}
+	lb, _, p, env := validateMetricParams(a.LoadBalancer, "", a.Period)
+	if env != nil {
+		return nil, env
 	}
-	if len(a.LoadBalancer) > 255 {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "load_balancer must be ≤255 characters"}
-	}
-	if a.Period != 0 && (a.Period < 60 || a.Period > 86400 || a.Period%60 != 0) {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "period must be a multiple of 60 between 60 and 86400 seconds"}
-	}
-	if a.Period == 0 {
-		a.Period = 60
-	}
+	a.LoadBalancer = lb
+	a.Period = p
 	return a, nil
 }
 
