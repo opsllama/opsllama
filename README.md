@@ -704,6 +704,49 @@ go fmt ./...
 go vet ./...
 ```
 
+### Integration tests (kind)
+
+A `kind`-based suite in `internal/integration/` exercises the agent's tools
+against a **real** Kubernetes API server via client-go (no AWS/EKS required).
+It is **skipped by default** and only runs when explicitly enabled.
+
+The test harness itself contains no `os/exec`/shell-outs — it talks to the
+cluster purely through client-go and applies `deploy/scenarios/*` via
+server-side apply. Cluster lifecycle is handled by a helper script:
+
+```bash
+# Requires `kind`, `kubectl`, and a running Docker daemon on PATH.
+eval "$(scripts/integration-cluster.sh up)"   # create cluster, set KUBECONFIG
+INTEGRATION=1 go test ./internal/integration/... -timeout 30m
+scripts/integration-cluster.sh down           # tear the cluster down
+```
+
+If `KUBECONFIG` already points at a reachable cluster you can skip the helper
+and just run the `go test` line.
+
+What it covers:
+
+- Each scenario under `deploy/scenarios/` (crashloop, ImagePullBackOff,
+  init-fail, OOMKilled, pending) has a corresponding test case asserting the
+  expected unhealthy state and supporting evidence (events, logs).
+- RBAC-denied service accounts return `OutcomeBlocked`.
+- The metrics path degrades gracefully when metrics-server is not installed.
+
+Useful environment variables:
+
+- `KUBECONFIG` — the cluster the harness connects to (set by the helper script).
+- `OPSLLAMA_KIND_CLUSTER` — override the kind cluster name
+  (default `opsllama-integration`).
+- `OPSLLAMA_KEEP_FIXTURES=1` — keep the `sre-demo` fixture namespace after the
+  run for debugging instead of deleting it.
+- `OPSLLAMA_KEEP_CLUSTER=1` — when running `scripts/integration-cluster.sh down`,
+  preserve the kind cluster (only the temporary kubeconfig is removed) so you can
+  inspect it before tearing it down manually.
+
+This suite is **not** part of the standard CI run. It executes only via the
+manually-triggered **Integration (kind)** GitHub Actions workflow
+(`workflow_dispatch`), never on push or merge to `main`.
+
 ### Adding a new tool
 
 1. Create `internal/tools/<provider>/<tool>.go` implementing the `tools.Tool` interface.
