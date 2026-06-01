@@ -249,6 +249,26 @@ func TestRegisterStandard_PrometheusToolsEnabled(t *testing.T) {
 	assert.True(t, ok)
 }
 
+func TestRegisterStandard_CloudWatchToolsGated(t *testing.T) {
+	reg := tools.NewRegistry()
+	registry.RegisterStandard(reg, registry.StandardOptions{EnableCloudWatch: false})
+
+	for _, name := range []string{"cloudwatch_get_metric", "cloudwatch_describe_alarms", "cloudwatch_logs_query"} {
+		_, ok := reg.Lookup(name)
+		assert.False(t, ok, name+" must be absent without EnableCloudWatch")
+	}
+}
+
+func TestRegisterStandard_CloudWatchToolsEnabled(t *testing.T) {
+	reg := tools.NewRegistry()
+	registry.RegisterStandard(reg, registry.StandardOptions{EnableCloudWatch: true})
+
+	for _, name := range []string{"cloudwatch_get_metric", "cloudwatch_describe_alarms", "cloudwatch_logs_query"} {
+		_, ok := reg.Lookup(name)
+		assert.True(t, ok)
+	}
+}
+
 func TestRegisterStandard_AllGatesEnabled(t *testing.T) {
 	reg := tools.NewRegistry()
 	registry.RegisterStandard(reg, registry.StandardOptions{
@@ -262,6 +282,7 @@ func TestRegisterStandard_AllGatesEnabled(t *testing.T) {
 		EnablePrometheus:     true,
 		EnableDatadog:        true,
 		EnableNewRelic:       true,
+		EnableCloudWatch:     true,
 	})
 	assert.Greater(t, reg.Len(), 14)
 }

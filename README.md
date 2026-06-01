@@ -48,6 +48,29 @@ Required IAM permissions:
 }
 ```
 
+When `--enable-cloudwatch` is set, the identity additionally needs read-only
+CloudWatch permissions:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "CloudWatchRead",
+      "Effect": "Allow",
+      "Action": [
+        "cloudwatch:GetMetricData",
+        "cloudwatch:DescribeAlarms",
+        "logs:StartQuery",
+        "logs:GetQueryResults",
+        "logs:StopQuery"
+      ],
+      "Resource": "*"
+    }
+  ]
+}
+```
+
 If using a role-based profile, the source identity also needs `sts:AssumeRole` on that role.
 
 ### 4. EKS identity mapping
@@ -411,6 +434,14 @@ matching endpoint flag.
 | `--enable-prometheus` | `OPSLLAMA_ENABLE_PROMETHEUS` | `false` | 7 Prometheus tools (requires `--prometheus-url`) |
 | `--enable-datadog` | `OPSLLAMA_ENABLE_DATADOG` | `false` | Datadog tools (requires `--datadog-url`) |
 | `--enable-newrelic` | `OPSLLAMA_ENABLE_NEWRELIC` | `false` | NewRelic tool (requires `--newrelic-url`) |
+| `--enable-cloudwatch` | `OPSLLAMA_ENABLE_CLOUDWATCH` | `false` | AWS CloudWatch tools: `cloudwatch_get_metric`, `cloudwatch_describe_alarms`, `cloudwatch_logs_query` (requires `--region` + AWS credentials) |
+
+`--enable-cloudwatch` — opt in to register the read-only AWS CloudWatch tools.
+All three are bounded: metric reads default to the last hour (hard-capped at 7
+days, ≤1440 datapoints), Logs Insights queries are result-capped and scrubbed
+before return, and every call routes through a single shared CloudWatch circuit
+breaker. Requires `--region` and AWS credentials; works on both the EKS
+(`--cluster`) and kubeconfig paths. See the AWS credentials / IAM permissions section above.
 
 `--enable-rollout-restart` — opt in to register the `k8s_rollout_restart`,
 `k8s_watch_rollout_status`, and `k8s_poll_operation` tools and allow the

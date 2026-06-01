@@ -121,6 +121,8 @@ type Config struct {
 	NewRelicURL     string
 	NewRelicHeaders string
 
+	EnableCloudWatch bool
+
 	JSONOutput    bool
 	AuditFile     string
 	LogFormat     string
@@ -194,6 +196,8 @@ func Parse(v *viper.Viper) *Config {
 		EnableNewRelic:  v.GetBool("enable-newrelic"),
 		NewRelicURL:     v.GetString("newrelic-url"),
 		NewRelicHeaders: v.GetString("newrelic-headers"),
+
+		EnableCloudWatch: v.GetBool("enable-cloudwatch"),
 
 		JSONOutput:    v.GetBool("json"),
 		AuditFile:     v.GetString("audit-file"),
@@ -275,6 +279,7 @@ func (c *Config) Validate() error {
 	c.validateNewRelic(&errs)
 	c.validateOTel(&errs)
 	c.validateCapabilities(&errs)
+	c.validateCloudWatch(&errs)
 
 	if math.IsNaN(c.ContextSummarizationThreshold) || math.IsInf(c.ContextSummarizationThreshold, 0) || c.ContextSummarizationThreshold <= 0 || c.ContextSummarizationThreshold > 1 {
 		errs = append(errs, "context-summarization-threshold must be greater than 0.0 and less than or equal to 1.0")
@@ -356,6 +361,12 @@ func (c *Config) validateInference(errs *[]string) {
 func (c *Config) validateCapabilities(errs *[]string) {
 	if c.EnableHelmRollbackDeleteStale && !c.EnableHelmRollback {
 		*errs = append(*errs, "--enable-helm-rollback-delete-stale requires --enable-helm-rollback")
+	}
+}
+
+func (c *Config) validateCloudWatch(errs *[]string) {
+	if c.EnableCloudWatch && strings.TrimSpace(c.Region) == "" {
+		*errs = append(*errs, "--region is required when --enable-cloudwatch is set")
 	}
 }
 

@@ -46,4 +46,7 @@ type Envelope struct {
 	Error         string          `json:"error,omitempty"`
 	OperationID   *string         `json:"operation_id,omitempty"`
 	NextPollAfter *string         `json:"next_poll_after,omitempty"`
+	// NextTools lists tool names the model should consider calling next to make
+	// progress on the investigation. Hints only; omitted from JSON when empty.
+	NextTools []string `json:"next_tools,omitempty"`
 }
