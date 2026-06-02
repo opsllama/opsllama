@@ -16,6 +16,7 @@ package cloudwatch_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -139,6 +140,50 @@ func TestFetchMetrics_MismatchedTimestampsAndValues(t *testing.T) {
 	require.Nil(t, env)
 	require.Len(t, series, 1)
 	assert.Len(t, series[0].Points, 2)
+}
+
+func TestFetchMetrics_RejectsTooManyDatapoints(t *testing.T) {
+	cw := &fakeCW{getOut: &cloudwatch.GetMetricDataOutput{}}
+	// 8-day span at 60s period = 11520 datapoints per metric, over the 1440 cap.
+	start := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
+	end := start.Add(8 * 24 * time.Hour)
+	q := []cwtools.MetricQuery{{
+		Namespace:  "AWS/ElastiCache",
+		MetricName: "Evictions",
+		Dimensions: []cwtools.Dimension{{Name: "CacheClusterId", Value: "c1"}},
+		Statistic:  "Sum",
+		Period:     60,
+	}}
+	series, env, err := cwtools.FetchMetrics(context.Background(), depsWithCW(cw, nil), "x_tool", q, start, end)
+	require.NoError(t, err)
+	require.NotNil(t, env)
+	assert.Nil(t, series)
+	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	assert.Contains(t, env.Summary, "exceeds the cap")
+	// The request must be rejected before any SDK call.
+	assert.Nil(t, cw.lastGetIn)
+}
+
+func TestFetchMetrics_ScalesMaxDatapointsByQueryCount(t *testing.T) {
+	cw := &fakeCW{getOut: &cloudwatch.GetMetricDataOutput{}}
+	_, env, err := cwtools.FetchMetrics(context.Background(), depsWithCW(cw, nil), "x_tool", fetchQueries(), time.Now().Add(-time.Hour), time.Now())
+	require.NoError(t, err)
+	require.Nil(t, env)
+	require.NotNil(t, cw.lastGetIn)
+	// Two queries → MaxDatapoints scaled to 2 × 1440.
+	assert.Equal(t, int32(2880), aws.ToInt32(cw.lastGetIn.MaxDatapoints))
+}
+
+func TestFetchMetrics_MissingResultMarshalsEmptyArray(t *testing.T) {
+	cw := &fakeCW{getOut: &cloudwatch.GetMetricDataOutput{}}
+	series, env, err := cwtools.FetchMetrics(context.Background(), depsWithCW(cw, nil), "x_tool", fetchQueries()[:1], time.Now().Add(-time.Hour), time.Now())
+	require.NoError(t, err)
+	require.Nil(t, env)
+	require.Len(t, series, 1)
+	// Points must be a non-nil empty slice so it marshals as [] not null.
+	assert.NotNil(t, series[0].Points)
+	b, _ := json.Marshal(series[0])
+	assert.Contains(t, string(b), `"points":[]`)
 }
 
 func TestFetchMetrics_APIError(t *testing.T) {
