@@ -216,6 +216,36 @@ func TestGetMetric_Execute_APIError(t *testing.T) {
 	assert.True(t, env.Retryable)
 }
 
+func TestFetchMetrics_InvalidPeriod(t *testing.T) {
+	start := time.Date(2026, 5, 31, 11, 0, 0, 0, time.UTC)
+	end := start.Add(time.Hour)
+	for _, period := range []int32{0, 30, 61} {
+		_, _, env, err := cwtools.FetchMetrics(context.Background(), depsWithCW(&fakeCW{}, nil), "AWS/RDS",
+			[]cwtools.MetricSpec{{
+				ID:         "m1",
+				MetricName: "CPUUtilization",
+				Stat:       "Average",
+				Period:     period,
+				Dimensions: []cwtools.Dimension{{Name: "DBInstanceIdentifier", Value: "db1"}},
+			}}, start, end)
+		require.NoError(t, err)
+		require.NotNil(t, env, "period %d", period)
+		assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+		assert.Contains(t, env.Summary, "period")
+	}
+}
+
+func TestFetchMetrics_NoClient(t *testing.T) {
+	start := time.Date(2026, 5, 31, 11, 0, 0, 0, time.UTC)
+	_, _, env, err := cwtools.FetchMetrics(context.Background(), tools.Deps{}, "AWS/RDS",
+		[]cwtools.MetricSpec{{ID: "m1", MetricName: "CPUUtilization", Stat: "Average", Period: 60}},
+		start, start.Add(time.Hour))
+	require.NoError(t, err)
+	require.NotNil(t, env)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	assert.Contains(t, env.Summary, "requires AWS access")
+}
+
 // ─── cloudwatch_describe_alarms ─────────────────────────────────────────────
 
 func TestDescribeAlarms_Metadata(t *testing.T) {

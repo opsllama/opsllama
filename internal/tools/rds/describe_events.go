@@ -158,7 +158,7 @@ func (DescribeEventsTool) Execute(ctx context.Context, args any, deps tools.Deps
 	truncated := byteTruncated || morePages
 
 	summary := fmt.Sprintf("RDS %s %q: %d event(s) in the last %d minute(s)",
-		a.SourceType, a.SourceIdentifier, len(events), durationMinutes)
+		a.SourceType, tools.ScrubRedact(a.SourceIdentifier), len(events), durationMinutes)
 	if byteTruncated {
 		summary += " (output truncated to byte limit)"
 	}

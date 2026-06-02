@@ -87,9 +87,18 @@ func FetchMetrics(ctx context.Context, deps tools.Deps, namespace string, specs 
 		return nil, 0, e, nil
 	}
 
-	// Reject requests whose datapoint count (range/period) would exceed the cap
-	// for any series. The widest series governs.
 	for _, s := range specs {
+		// Validate the period before the datapoint math: a zero or non-60-multiple
+		// period would otherwise divide by zero / produce Inf below. As an exported
+		// helper, FetchMetrics enforces the same period bounds as cloudwatch_get_metric.
+		if s.Period < minPeriod || s.Period > maxPeriod || s.Period%60 != 0 {
+			return nil, 0, &tools.Envelope{
+				Outcome: tools.OutcomeInvalidArgs,
+				Summary: "period must be a multiple of 60 between 60 and 86400 seconds",
+			}, nil
+		}
+		// Reject requests whose datapoint count (range/period) would exceed the cap
+		// for any series. The widest series governs.
 		want := int(math.Ceil(end.Sub(start).Seconds() / float64(s.Period)))
 		if want > maxDatapoints {
 			return nil, 0, &tools.Envelope{

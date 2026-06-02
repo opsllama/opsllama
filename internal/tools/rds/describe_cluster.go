@@ -112,7 +112,7 @@ func (DescribeClusterTool) Execute(ctx context.Context, args any, deps tools.Dep
 	if len(out.DBClusters) == 0 {
 		return tools.Envelope{
 			Outcome: tools.OutcomeNotFound,
-			Summary: fmt.Sprintf("no RDS DB cluster found with identifier %q", a.DBClusterIdentifier),
+			Summary: fmt.Sprintf("no RDS DB cluster found with identifier %q", tools.ScrubRedact(a.DBClusterIdentifier)),
 		}, nil
 	}
 

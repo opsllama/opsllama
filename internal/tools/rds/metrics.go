@@ -120,7 +120,7 @@ func runMetrics(ctx context.Context, deps tools.Deps, toolName string, a metricA
 
 	data, truncated := tools.TruncateForModel(series, deps.Limits.MaxToolBytes)
 	summary := fmt.Sprintf("RDS instance %q: %d datapoint(s) across %d metric(s) over %s",
-		a.DBInstanceIdentifier, total, len(series), end.Sub(start).String())
+		tools.ScrubRedact(a.DBInstanceIdentifier), total, len(series), end.Sub(start).String())
 	if truncated {
 		summary += " (output truncated to byte limit)"
 	}

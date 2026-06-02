@@ -110,7 +110,7 @@ func (DescribeInstanceTool) Execute(ctx context.Context, args any, deps tools.De
 	if len(out.DBInstances) == 0 {
 		return tools.Envelope{
 			Outcome: tools.OutcomeNotFound,
-			Summary: fmt.Sprintf("no RDS DB instance found with identifier %q", a.DBInstanceIdentifier),
+			Summary: fmt.Sprintf("no RDS DB instance found with identifier %q", tools.ScrubRedact(a.DBInstanceIdentifier)),
 		}, nil
 	}
 

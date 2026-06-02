@@ -171,6 +171,11 @@ func validateDimensions(dims []dimensionArg) ([]dimensionArg, *tools.Envelope) {
 
 // Execute runs the tool and returns an envelope.
 func (GetMetricTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
+	// Check the client up front so the no-client error names this tool; FetchMetrics
+	// performs the same check but with a generic message for shared callers.
+	if _, env := requireCloudWatch(deps, "cloudwatch_get_metric"); env != nil {
+		return *env, nil
+	}
 	a := args.(GetMetricArgs)
 
 	start, end, wenv := resolveWindow(deps, a.StartTime, a.EndTime)
