@@ -119,6 +119,7 @@ var baseFields = []Field{
 	{"newrelic-url", KindString, "https://api.newrelic.com/graphql", groupObservability, "NewRelic GraphQL API URL"},
 	{"newrelic-headers", KindString, "", groupObservability, "Comma-separated key=value headers for NewRelic API authentication"},
 	{"enable-cloudwatch", KindBool, false, groupObservability, "Enable AWS CloudWatch tools: cloudwatch_get_metric, cloudwatch_describe_alarms, cloudwatch_logs_query; requires --region and AWS credentials (off by default)"},
+	{"enable-sqs", KindBool, false, groupObservability, "Enable AWS SQS diagnostic tools: sqs_get_queue_depth, sqs_get_age_of_oldest_message, sqs_get_throughput_metrics, sqs_describe_dlq; requires --region and AWS credentials (off by default)"},
 
 	// Logging
 	{"json", KindBool, false, groupLogging, "Output final report as JSON"},

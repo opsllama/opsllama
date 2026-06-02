@@ -269,6 +269,26 @@ func TestRegisterStandard_CloudWatchToolsEnabled(t *testing.T) {
 	}
 }
 
+func TestRegisterStandard_SQSToolsGated(t *testing.T) {
+	reg := tools.NewRegistry()
+	registry.RegisterStandard(reg, registry.StandardOptions{EnableSQS: false})
+
+	for _, name := range []string{"sqs_get_queue_depth", "sqs_get_age_of_oldest_message", "sqs_get_throughput_metrics", "sqs_describe_dlq"} {
+		_, ok := reg.Lookup(name)
+		assert.False(t, ok, name+" must be absent without EnableSQS")
+	}
+}
+
+func TestRegisterStandard_SQSToolsEnabled(t *testing.T) {
+	reg := tools.NewRegistry()
+	registry.RegisterStandard(reg, registry.StandardOptions{EnableSQS: true})
+
+	for _, name := range []string{"sqs_get_queue_depth", "sqs_get_age_of_oldest_message", "sqs_get_throughput_metrics", "sqs_describe_dlq"} {
+		_, ok := reg.Lookup(name)
+		assert.True(t, ok)
+	}
+}
+
 func TestRegisterStandard_AllGatesEnabled(t *testing.T) {
 	reg := tools.NewRegistry()
 	registry.RegisterStandard(reg, registry.StandardOptions{
@@ -283,6 +303,7 @@ func TestRegisterStandard_AllGatesEnabled(t *testing.T) {
 		EnableDatadog:        true,
 		EnableNewRelic:       true,
 		EnableCloudWatch:     true,
+		EnableSQS:            true,
 	})
 	assert.Greater(t, reg.Len(), 14)
 }
