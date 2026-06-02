@@ -96,7 +96,7 @@ func (DescribeEventsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 		}
 	}
 	if a.MaxRecords < 0 || a.MaxRecords > maxEventRecords {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: fmt.Sprintf("max_records must be between 1 and %d", maxEventRecords)}
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: fmt.Sprintf("max_records must be between 0 and %d (0 uses the default of %d)", maxEventRecords, defaultEventRecords)}
 	}
 	if a.MaxRecords == 0 {
 		a.MaxRecords = defaultEventRecords

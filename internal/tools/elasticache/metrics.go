@@ -63,7 +63,7 @@ func validateMetricArgs(raw json.RawMessage) (metricArgs, *tools.Envelope) {
 		return a, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: fmt.Sprintf("cache_cluster_id must be ≤%d characters", maxClusterIDLen)}
 	}
 	if a.Period != 0 && (a.Period < 60 || a.Period > 86400 || a.Period%60 != 0) {
-		return a, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "period must be a multiple of 60 between 60 and 86400 seconds"}
+		return a, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "period must be a multiple of 60 between 60 and 86400 seconds (0 uses the default of 60)"}
 	}
 	if a.Period == 0 {
 		a.Period = defaultMetricPeriod
