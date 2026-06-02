@@ -32,6 +32,7 @@ func TestNewBreakers_AllFieldsPopulated(t *testing.T) {
 	assert.NotNil(t, b.Metrics, "Metrics breaker")
 	assert.NotNil(t, b.Logs, "Logs breaker")
 	assert.NotNil(t, b.CloudWatch, "CloudWatch breaker")
+	assert.NotNil(t, b.PI, "PI breaker")
 	assert.NotNil(t, b.RDS, "RDS breaker")
 }
 

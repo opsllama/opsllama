@@ -277,6 +277,12 @@ var rdsToolNames = []string{
 	"rds_get_connections_metric",
 	"rds_get_io_metrics",
 	"rds_get_capacity_metrics",
+	// Performance Insights + log-backed tools (#193).
+	"rds_pi_db_load",
+	"rds_pi_top_sql",
+	"rds_pi_sql_text",
+	"rds_query_slow_log",
+	"rds_enhanced_os_metrics",
 }
 
 func TestRegisterStandard_RDSToolsGated(t *testing.T) {

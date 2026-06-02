@@ -40,8 +40,12 @@ type Breakers struct {
 	// circuit instead of many.
 	CloudWatch *gobreaker.CircuitBreaker[any]
 	// RDS is the shared circuit breaker for AWS RDS control-plane (Describe*)
-	// calls. RDS metric tools read through CloudWatch and use that breaker
-	// instead; only the typed RDS SDK calls route through this one.
+	// calls, including the DescribeDBInstances lookups the Performance Insights
+	// and log-backed tools use to resolve a DB instance. RDS metric tools read
+	// through CloudWatch and use that breaker instead; only the typed RDS SDK
+	// calls route through this one. It is kept separate from PI so a Performance
+	// Insights outage does not short-circuit the log-backed tools
+	// (rds_query_slow_log / rds_enhanced_os_metrics), which need only RDS + Logs.
 	RDS *gobreaker.CircuitBreaker[any]
 	// SQS is the shared circuit breaker for AWS SQS control-plane calls
 	// (GetQueueAttributes, GetQueueUrl, ListDeadLetterSourceQueues). SQS metric
@@ -51,6 +55,10 @@ type Breakers struct {
 	// (DescribeCacheClusters, DescribeEvents). Metric reads route through the
 	// shared CloudWatch breaker instead.
 	ElastiCache *gobreaker.CircuitBreaker[any]
+	// PI is the single shared circuit breaker for all RDS Performance Insights
+	// calls (GetResourceMetrics, DescribeDimensionKeys, GetDimensionKeyDetails).
+	// A PI outage trips one circuit instead of many.
+	PI *gobreaker.CircuitBreaker[any]
 }
 
 // NewBreakers creates a default set of dependency circuit breakers.
@@ -67,6 +75,7 @@ func NewBreakers() *Breakers {
 		RDS:         newBreaker("rds", 5, 30*time.Second),
 		SQS:         newBreaker("sqs", 3, 20*time.Second),
 		ElastiCache: newBreaker("elasticache", 5, 30*time.Second),
+		PI:          newBreaker("pi", 3, 20*time.Second),
 	}
 }
 

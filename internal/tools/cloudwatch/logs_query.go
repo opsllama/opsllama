@@ -140,38 +140,12 @@ func (LogsQueryTool) Execute(ctx context.Context, args any, deps tools.Deps) (to
 		return *wenv, nil
 	}
 
-	startRes, err := withCloudWatchBreaker(deps, func() (any, error) {
-		return cwl.StartQuery(ctx, &cloudwatchlogs.StartQueryInput{
-			LogGroupNames: a.LogGroupNames,
-			QueryString:   aws.String(a.QueryString),
-			StartTime:     aws.Int64(start.Unix()),
-			EndTime:       aws.Int64(end.Unix()),
-			Limit:         aws.Int32(a.Limit),
-		})
-	})
+	rows, qenv, err := RunInsightsQuery(ctx, deps, cwl, a.LogGroupNames, a.QueryString, start, end, a.Limit)
 	if err != nil {
-		return tools.MapExecutionError(err, "CloudWatch StartQuery failed")
+		return tools.MapExecutionError(err, "CloudWatch Logs query failed")
 	}
-	queryID := aws.ToString(startRes.(*cloudwatchlogs.StartQueryOutput).QueryId)
-
-	out, perr := pollQueryResults(ctx, deps, cwl, queryID)
-	if perr != nil {
-		return tools.MapExecutionError(perr, "CloudWatch Logs query failed")
-	}
-	if penv, ok := out.(tools.Envelope); ok {
-		return penv, nil
-	}
-	results := out.(*cloudwatchlogs.GetQueryResultsOutput)
-
-	rows := make([]map[string]string, 0, len(results.Results))
-	for _, fields := range results.Results {
-		row := make(map[string]string, len(fields))
-		for _, f := range fields {
-			// Scrub both key and value: custom/parsed fields can carry sensitive
-			// text in either position.
-			row[tools.ScrubRedact(aws.ToString(f.Field))] = tools.ScrubRedact(aws.ToString(f.Value))
-		}
-		rows = append(rows, row)
+	if qenv != nil {
+		return *qenv, nil
 	}
 
 	data, truncated := tools.TruncateForModel(rows, deps.Limits.MaxToolBytes)
@@ -186,6 +160,54 @@ func (LogsQueryTool) Execute(ctx context.Context, args any, deps tools.Deps) (to
 		Truncated: truncated,
 		NextTools: []string{"cloudwatch_get_metric", "cloudwatch_describe_alarms"},
 	}, nil
+}
+
+// RunInsightsQuery starts a CloudWatch Logs Insights query, polls it to
+// completion through the shared CloudWatch breaker, and returns the scrubbed
+// result rows. It is reused by both cloudwatch_logs_query and the RDS
+// log-backed tools (slow-log / enhanced OS metrics).
+//
+// Exactly one of (rows, env) is meaningful on a nil error: when env is non-nil
+// the query reached a terminal state (which may itself be retryable, e.g.
+// FAILED/TIMEOUT set Retryable: true) and the caller should return it as-is;
+// otherwise rows holds the scrubbed results. A non-nil error is a
+// transient/breaker/context failure the caller should map via
+// tools.MapExecutionError (or propagate, for context errors).
+func RunInsightsQuery(ctx context.Context, deps tools.Deps, cwl clients.CloudWatchLogsAPI, logGroupNames []string, queryString string, start, end time.Time, limit int32) ([]map[string]string, *tools.Envelope, error) {
+	startRes, err := withCloudWatchBreaker(deps, func() (any, error) {
+		return cwl.StartQuery(ctx, &cloudwatchlogs.StartQueryInput{
+			LogGroupNames: logGroupNames,
+			QueryString:   aws.String(queryString),
+			StartTime:     aws.Int64(start.Unix()),
+			EndTime:       aws.Int64(end.Unix()),
+			Limit:         aws.Int32(limit),
+		})
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	queryID := aws.ToString(startRes.(*cloudwatchlogs.StartQueryOutput).QueryId)
+
+	out, perr := pollQueryResults(ctx, deps, cwl, queryID)
+	if perr != nil {
+		return nil, nil, perr
+	}
+	if penv, ok := out.(tools.Envelope); ok {
+		return nil, &penv, nil
+	}
+	results := out.(*cloudwatchlogs.GetQueryResultsOutput)
+
+	rows := make([]map[string]string, 0, len(results.Results))
+	for _, fields := range results.Results {
+		row := make(map[string]string, len(fields))
+		for _, f := range fields {
+			// Scrub both key and value: custom/parsed fields can carry sensitive
+			// text in either position.
+			row[tools.ScrubRedact(aws.ToString(f.Field))] = tools.ScrubRedact(aws.ToString(f.Value))
+		}
+		rows = append(rows, row)
+	}
+	return rows, nil, nil
 }
 
 // pollQueryResults polls GetQueryResults until the query reaches a terminal
