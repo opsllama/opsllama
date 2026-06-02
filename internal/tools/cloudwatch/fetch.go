@@ -86,28 +86,55 @@ func FetchMetrics(ctx context.Context, deps tools.Deps, namespace string, specs 
 	if e != nil {
 		return nil, 0, e, nil
 	}
+	if venv := validateSpecs(specs, start, end); venv != nil {
+		return nil, 0, venv, nil
+	}
 
+	res, ferr := withCloudWatchBreaker(deps, func() (any, error) {
+		return cw.GetMetricData(ctx, &cloudwatch.GetMetricDataInput{
+			StartTime:         aws.Time(start),
+			EndTime:           aws.Time(end),
+			MaxDatapoints:     aws.Int32(maxDatapoints),
+			MetricDataQueries: buildQueries(namespace, specs),
+		})
+	})
+	if ferr != nil {
+		return nil, 0, nil, ferr
+	}
+	out := res.(*cloudwatch.GetMetricDataOutput)
+
+	series, total = mapSeries(specs, out.MetricDataResults)
+	return series, total, nil, nil
+}
+
+// validateSpecs enforces the per-spec period bounds and the datapoint cap before
+// any AWS call. It returns an invalid_args envelope on the first violation, nil
+// when every spec is in range.
+func validateSpecs(specs []MetricSpec, start, end time.Time) *tools.Envelope {
 	for _, s := range specs {
 		// Validate the period before the datapoint math: a zero or non-60-multiple
 		// period would otherwise divide by zero / produce Inf below. As an exported
 		// helper, FetchMetrics enforces the same period bounds as cloudwatch_get_metric.
 		if s.Period < minPeriod || s.Period > maxPeriod || s.Period%60 != 0 {
-			return nil, 0, &tools.Envelope{
+			return &tools.Envelope{
 				Outcome: tools.OutcomeInvalidArgs,
 				Summary: "period must be a multiple of 60 between 60 and 86400 seconds",
-			}, nil
+			}
 		}
 		// Reject requests whose datapoint count (range/period) would exceed the cap
 		// for any series. The widest series governs.
-		want := int(math.Ceil(end.Sub(start).Seconds() / float64(s.Period)))
-		if want > maxDatapoints {
-			return nil, 0, &tools.Envelope{
+		if want := int(math.Ceil(end.Sub(start).Seconds() / float64(s.Period))); want > maxDatapoints {
+			return &tools.Envelope{
 				Outcome: tools.OutcomeInvalidArgs,
 				Summary: fmt.Sprintf("requested %d datapoints exceeds the cap of %d; widen period or narrow the time range", want, maxDatapoints),
-			}, nil
+			}
 		}
 	}
+	return nil
+}
 
+// buildQueries converts specs into batched GetMetricData queries under namespace.
+func buildQueries(namespace string, specs []MetricSpec) []cwtypes.MetricDataQuery {
 	queries := make([]cwtypes.MetricDataQuery, 0, len(specs))
 	for _, s := range specs {
 		dims := make([]cwtypes.Dimension, 0, len(s.Dimensions))
@@ -128,28 +155,20 @@ func FetchMetrics(ctx context.Context, deps tools.Deps, namespace string, specs 
 			ReturnData: aws.Bool(true),
 		})
 	}
+	return queries
+}
 
-	res, ferr := withCloudWatchBreaker(deps, func() (any, error) {
-		return cw.GetMetricData(ctx, &cloudwatch.GetMetricDataInput{
-			StartTime:         aws.Time(start),
-			EndTime:           aws.Time(end),
-			MaxDatapoints:     aws.Int32(maxDatapoints),
-			MetricDataQueries: queries,
-		})
-	})
-	if ferr != nil {
-		return nil, 0, nil, ferr
-	}
-	out := res.(*cloudwatch.GetMetricDataOutput)
-
-	// Index results by query id so the returned series follow the spec order
-	// regardless of the order CloudWatch returns them in.
-	byID := make(map[string]cwtypes.MetricDataResult, len(out.MetricDataResults))
-	for _, r := range out.MetricDataResults {
+// mapSeries converts CloudWatch results into MetricSeries in spec order and
+// returns the total datapoint count. Results are indexed by query id so the
+// output order follows specs regardless of the order CloudWatch returns them in.
+func mapSeries(specs []MetricSpec, results []cwtypes.MetricDataResult) ([]MetricSeries, int) {
+	byID := make(map[string]cwtypes.MetricDataResult, len(results))
+	for _, r := range results {
 		byID[aws.ToString(r.Id)] = r
 	}
 
-	series = make([]MetricSeries, 0, len(specs))
+	total := 0
+	series := make([]MetricSeries, 0, len(specs))
 	for _, s := range specs {
 		r := byID[s.ID]
 		pts := make([]MetricPoint, 0, len(r.Timestamps))
@@ -171,5 +190,5 @@ func FetchMetrics(ctx context.Context, deps tools.Deps, namespace string, specs 
 			Points:     pts,
 		})
 	}
-	return series, total, nil, nil
+	return series, total
 }
