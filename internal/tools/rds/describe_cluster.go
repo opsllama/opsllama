@@ -72,9 +72,12 @@ func (DescribeClusterTool) Validate(raw json.RawMessage) (any, *tools.Envelope) 
 }
 
 type clusterMember struct {
-	Identifier    string `json:"identifier"`
-	Role          string `json:"role"`
-	PromotionTier int32  `json:"promotion_tier,omitempty"`
+	Identifier string `json:"identifier"`
+	Role       string `json:"role"`
+	// PromotionTier is a pointer so a tier of 0 (the highest-priority Aurora
+	// failover tier) is emitted rather than dropped by omitempty; it is omitted
+	// only when AWS did not report a tier.
+	PromotionTier *int32 `json:"promotion_tier,omitempty"`
 }
 
 type clusterInfo struct {
@@ -160,7 +163,7 @@ func toClusterInfo(in rdstypes.DBCluster) clusterInfo {
 		info.Members = append(info.Members, clusterMember{
 			Identifier:    tools.ScrubRedact(aws.ToString(m.DBInstanceIdentifier)),
 			Role:          role,
-			PromotionTier: aws.ToInt32(m.PromotionTier),
+			PromotionTier: m.PromotionTier,
 		})
 	}
 	return info
