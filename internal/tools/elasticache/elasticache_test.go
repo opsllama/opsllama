@@ -384,6 +384,82 @@ func TestDescribeEvents_Execute_OK(t *testing.T) {
 	assert.Equal(t, "cache-cluster", rows[0]["source_type"])
 }
 
+func TestDescribeEvents_Validate_Errors(t *testing.T) {
+	tool := ectools.DescribeEventsTool{}
+	t.Run("bad json", func(t *testing.T) {
+		_, failEnv := tool.Validate(json.RawMessage(`nope`))
+		require.NotNil(t, failEnv)
+		assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+	})
+	t.Run("source_identifier too long", func(t *testing.T) {
+		raw := `{"source_identifier":"` + strings.Repeat("a", 257) + `"}`
+		_, failEnv := tool.Validate(json.RawMessage(raw))
+		require.NotNil(t, failEnv)
+		assert.Contains(t, failEnv.Summary, "source_identifier")
+	})
+}
+
+func TestDescribeCluster_Validate_TooLong(t *testing.T) {
+	tool := ectools.DescribeClusterTool{}
+	raw := `{"cache_cluster_id":"` + strings.Repeat("a", 257) + `"}`
+	_, failEnv := tool.Validate(json.RawMessage(raw))
+	require.NotNil(t, failEnv)
+	assert.Contains(t, failEnv.Summary, "cache_cluster_id")
+}
+
+func TestDescribeEvents_Execute_ByteTruncated(t *testing.T) {
+	events := make([]ectypes.Event, 0, 200)
+	d := time.Date(2026, 5, 31, 9, 0, 0, 0, time.UTC)
+	for i := 0; i < 200; i++ {
+		events = append(events, ectypes.Event{
+			Date:             &d,
+			Message:          aws.String(strings.Repeat("x", 200)),
+			SourceIdentifier: aws.String("prod-redis-001"),
+			SourceType:       ectypes.SourceTypeCacheCluster,
+		})
+	}
+	ec := &fakeEC{eventsOut: &elasticache.DescribeEventsOutput{Events: events}}
+	tool := ectools.DescribeEventsTool{}
+	args, _ := tool.Validate(json.RawMessage(`{}`))
+	// Tiny byte budget forces output truncation.
+	d2 := deps(ec, nil)
+	d2.Limits.MaxToolBytes = 256
+	env, err := tool.Execute(context.Background(), args, d2)
+	require.NoError(t, err)
+	assert.True(t, env.Truncated)
+	assert.Contains(t, env.Summary, "truncated to byte limit")
+}
+
+func TestDescribeCluster_Execute_ByteTruncated(t *testing.T) {
+	nodes := make([]ectypes.CacheNode, 0, 200)
+	for i := 0; i < 200; i++ {
+		nodes = append(nodes, ectypes.CacheNode{
+			CacheNodeId:              aws.String(strings.Repeat("n", 50)),
+			CacheNodeStatus:          aws.String("available"),
+			CustomerAvailabilityZone: aws.String("us-east-1a"),
+		})
+	}
+	ec := &fakeEC{clustersOut: &elasticache.DescribeCacheClustersOutput{
+		CacheClusters: []ectypes.CacheCluster{{
+			CacheClusterId:     aws.String("prod-redis-001"),
+			CacheClusterStatus: aws.String("available"),
+			Engine:             aws.String("redis"),
+			EngineVersion:      aws.String("7.1"),
+			CacheNodeType:      aws.String("cache.r6g.large"),
+			NumCacheNodes:      aws.Int32(200),
+			CacheNodes:         nodes,
+		}},
+	}}
+	tool := ectools.DescribeClusterTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"cache_cluster_id":"prod-redis-001"}`))
+	d2 := deps(ec, nil)
+	d2.Limits.MaxToolBytes = 256
+	env, err := tool.Execute(context.Background(), args, d2)
+	require.NoError(t, err)
+	assert.True(t, env.Truncated)
+	assert.Contains(t, env.Summary, "truncated to byte limit")
+}
+
 func TestDescribeEvents_Execute_MorePages(t *testing.T) {
 	ec := &fakeEC{eventsOut: &elasticache.DescribeEventsOutput{
 		Events: []ectypes.Event{{Message: aws.String("x")}},
@@ -479,6 +555,32 @@ func TestMetricTools_NoClient_AllPointToElastiCacheFlag(t *testing.T) {
 		assert.Equal(t, tools.OutcomeError, env.Outcome)
 		assert.Contains(t, env.Summary, "--enable-elasticache")
 	}
+}
+
+func TestMetric_Execute_ByteTruncated(t *testing.T) {
+	ts := time.Date(2026, 5, 31, 12, 0, 0, 0, time.UTC)
+	times := make([]time.Time, 0, 500)
+	vals := make([]float64, 0, 500)
+	for i := 0; i < 500; i++ {
+		times = append(times, ts.Add(time.Duration(i)*time.Minute))
+		vals = append(vals, float64(i))
+	}
+	cw := &fakeCW{getOut: &cloudwatch.GetMetricDataOutput{
+		MetricDataResults: []cwtypes.MetricDataResult{{
+			Id:         aws.String("m0"),
+			StatusCode: cwtypes.StatusCodeComplete,
+			Timestamps: times,
+			Values:     vals,
+		}},
+	}}
+	tool := ectools.GetEvictionsMetricTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"cache_cluster_id":"c1"}`))
+	d2 := deps(nil, cw)
+	d2.Limits.MaxToolBytes = 256
+	env, err := tool.Execute(context.Background(), args, d2)
+	require.NoError(t, err)
+	assert.True(t, env.Truncated)
+	assert.Contains(t, env.Summary, "truncated to byte limit")
 }
 
 func TestMetric_Execute_ContextCancelled(t *testing.T) {

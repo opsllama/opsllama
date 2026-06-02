@@ -123,6 +123,24 @@ func TestFetchMetrics_MissingResultLeavesEmptySeries(t *testing.T) {
 	assert.Empty(t, series[1].Points)
 }
 
+func TestFetchMetrics_MismatchedTimestampsAndValues(t *testing.T) {
+	ts := time.Date(2026, 5, 31, 12, 0, 0, 0, time.UTC)
+	// More timestamps than values: the extra timestamp must be skipped, not panic.
+	cw := &fakeCW{getOut: &cloudwatch.GetMetricDataOutput{
+		MetricDataResults: []cwtypes.MetricDataResult{{
+			Id:         aws.String("m0"),
+			StatusCode: cwtypes.StatusCodeComplete,
+			Timestamps: []time.Time{ts, ts.Add(time.Minute), ts.Add(2 * time.Minute)},
+			Values:     []float64{1, 2},
+		}},
+	}}
+	series, env, err := cwtools.FetchMetrics(context.Background(), depsWithCW(cw, nil), "x_tool", fetchQueries()[:1], ts.Add(-time.Hour), ts)
+	require.NoError(t, err)
+	require.Nil(t, env)
+	require.Len(t, series, 1)
+	assert.Len(t, series[0].Points, 2)
+}
+
 func TestFetchMetrics_APIError(t *testing.T) {
 	cw := &fakeCW{getErr: errors.New("boom")}
 	series, env, err := cwtools.FetchMetrics(context.Background(), depsWithCW(cw, nil), "x_tool", fetchQueries(), time.Now().Add(-time.Hour), time.Now())
