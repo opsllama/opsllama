@@ -123,6 +123,8 @@ type Config struct {
 
 	EnableCloudWatch bool
 
+	EnableRDS bool
+
 	EnableSQS bool
 
 	JSONOutput    bool
@@ -200,6 +202,8 @@ func Parse(v *viper.Viper) *Config {
 		NewRelicHeaders: v.GetString("newrelic-headers"),
 
 		EnableCloudWatch: v.GetBool("enable-cloudwatch"),
+
+		EnableRDS: v.GetBool("enable-rds"),
 
 		EnableSQS: v.GetBool("enable-sqs"),
 
@@ -284,6 +288,7 @@ func (c *Config) Validate() error {
 	c.validateOTel(&errs)
 	c.validateCapabilities(&errs)
 	c.validateCloudWatch(&errs)
+	c.validateRDS(&errs)
 	c.validateSQS(&errs)
 
 	if math.IsNaN(c.ContextSummarizationThreshold) || math.IsInf(c.ContextSummarizationThreshold, 0) || c.ContextSummarizationThreshold <= 0 || c.ContextSummarizationThreshold > 1 {
@@ -372,6 +377,12 @@ func (c *Config) validateCapabilities(errs *[]string) {
 func (c *Config) validateCloudWatch(errs *[]string) {
 	if c.EnableCloudWatch && strings.TrimSpace(c.Region) == "" {
 		*errs = append(*errs, "--region is required when --enable-cloudwatch is set")
+	}
+}
+
+func (c *Config) validateRDS(errs *[]string) {
+	if c.EnableRDS && strings.TrimSpace(c.Region) == "" {
+		*errs = append(*errs, "--region is required when --enable-rds is set")
 	}
 }
 

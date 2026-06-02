@@ -143,6 +143,7 @@ func registerFlags(root *cobra.Command) {
 	f.String("newrelic-url", "https://api.newrelic.com/graphql", "NewRelic GraphQL API URL")
 	f.String("newrelic-headers", "", "Comma-separated key=value headers for NewRelic API authentication (e.g. \"API-Key=zzz\")")
 	f.Bool("enable-cloudwatch", false, "Enable AWS CloudWatch tools: cloudwatch_get_metric, cloudwatch_describe_alarms, cloudwatch_logs_query; requires --region and AWS credentials (off by default)")
+	f.Bool("enable-rds", false, "Enable AWS RDS diagnostic tools: rds_describe_instance, rds_describe_cluster, rds_describe_events, rds_describe_pending_maintenance, rds_get_connections_metric, rds_get_io_metrics, rds_get_capacity_metrics; requires --region and AWS credentials (off by default)")
 	f.Bool("enable-sqs", false, "Enable AWS SQS diagnostic tools: sqs_get_queue_depth, sqs_get_age_of_oldest_message, sqs_get_throughput_metrics, sqs_describe_dlq; requires --region and AWS credentials (off by default)")
 
 	f.String("instructions", "", "Path to an agent instruction file (default: auto-discover OLLAMA.md, CLAUDE.md, GEMINI.md, AGENTS.md, AGENT.md)")
@@ -231,12 +232,12 @@ func initRunContext(
 		return nil, err
 	}
 
-	// The AWS provider tools (CloudWatch, SQS) need AWS clients even on the
+	// The AWS provider tools (CloudWatch, RDS, SQS) need AWS clients even on the
 	// kubeconfig path (which does not build them). Construct a standalone AWS
 	// client from the resolved region/profile when any of them is enabled and
 	// the EKS path didn't already provide one. newAWSClients builds the full
-	// client set, so SQS metric tools get the CloudWatch client they share.
-	if (cfg.EnableCloudWatch || cfg.EnableSQS) && awsClients == nil {
+	// client set, so RDS/SQS metric tools get the CloudWatch client they share.
+	if (cfg.EnableCloudWatch || cfg.EnableRDS || cfg.EnableSQS) && awsClients == nil {
 		awsClients, err = newAWSClients(ctx, cfg.Profile, cfg.Region)
 		if err != nil {
 			return nil, fmt.Errorf("aws: %w", err)
@@ -403,6 +404,7 @@ func buildToolRegistry(cfg *config.Config, logger *slog.Logger) *tools.Registry 
 		EnableDatadog:                 cfg.EnableDatadog,
 		EnableNewRelic:                cfg.EnableNewRelic,
 		EnableCloudWatch:              cfg.EnableCloudWatch,
+		EnableRDS:                     cfg.EnableRDS,
 		EnableSQS:                     cfg.EnableSQS,
 	})
 	logEnabledCapabilities(cfg, logger)
@@ -445,6 +447,9 @@ func logEnabledCapabilities(cfg *config.Config, logger *slog.Logger) {
 	}
 	if cfg.EnableCloudWatch {
 		logger.Info("cloudwatch capability enabled", "region", cfg.Region)
+	}
+	if cfg.EnableRDS {
+		logger.Info("rds capability enabled", "region", cfg.Region)
 	}
 	if cfg.EnableSQS {
 		logger.Info("sqs capability enabled", "region", cfg.Region)

@@ -18,22 +18,17 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"math"
 	"regexp"
-	"strconv"
 	"strings"
-
-	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/service/cloudwatch"
-	cwtypes "github.com/aws/aws-sdk-go-v2/service/cloudwatch/types"
 
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
 const (
-	// maxDatapoints caps the number of datapoints a single get_metric call may
+	// maxDatapoints caps the number of datapoints a single metric query may
 	// request. The number of datapoints is range/period; the call is rejected
 	// when it would exceed this, with a hint to widen period or narrow range.
+	// Shared with the batched FetchMetrics path used by other AWS provider tools.
 	maxDatapoints = 1440
 	// minPeriod / maxPeriod bound the aggregation period in seconds. Periods
 	// must be a multiple of 60 (one minute) within this range.
@@ -174,22 +169,11 @@ func validateDimensions(dims []dimensionArg) ([]dimensionArg, *tools.Envelope) {
 	return dims, nil
 }
 
-type metricPoint struct {
-	Time  string `json:"time"`
-	Value string `json:"value"`
-}
-
-type metricResult struct {
-	ID         string        `json:"id"`
-	Label      string        `json:"label,omitempty"`
-	StatusCode string        `json:"status_code,omitempty"`
-	Points     []metricPoint `json:"points"`
-}
-
 // Execute runs the tool and returns an envelope.
 func (GetMetricTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
-	cw, env := requireCloudWatch(deps, "cloudwatch_get_metric")
-	if env != nil {
+	// Check the client up front so the no-client error names this tool; FetchMetrics
+	// performs the same check but with a generic message for shared callers.
+	if _, env := requireCloudWatch(deps, "cloudwatch_get_metric"); env != nil {
 		return *env, nil
 	}
 	a := args.(GetMetricArgs)
@@ -199,70 +183,21 @@ func (GetMetricTool) Execute(ctx context.Context, args any, deps tools.Deps) (to
 		return *wenv, nil
 	}
 
-	// Reject requests whose datapoint count (range/period) would exceed the cap.
-	want := int(math.Ceil(end.Sub(start).Seconds() / float64(a.Period)))
-	if want > maxDatapoints {
-		return tools.Envelope{
-			Outcome: tools.OutcomeInvalidArgs,
-			Summary: fmt.Sprintf("requested %d datapoints exceeds the cap of %d; widen period or narrow the time range", want, maxDatapoints),
-		}, nil
-	}
-
-	dims := make([]cwtypes.Dimension, 0, len(a.Dimensions))
+	dims := make([]Dimension, 0, len(a.Dimensions))
 	for _, d := range a.Dimensions {
-		dims = append(dims, cwtypes.Dimension{Name: aws.String(d.Name), Value: aws.String(d.Value)})
+		dims = append(dims, Dimension(d))
 	}
+	spec := MetricSpec{ID: "m1", MetricName: a.MetricName, Dimensions: dims, Stat: a.Statistic, Period: a.Period}
 
-	input := &cloudwatch.GetMetricDataInput{
-		StartTime:     aws.Time(start),
-		EndTime:       aws.Time(end),
-		MaxDatapoints: aws.Int32(maxDatapoints),
-		MetricDataQueries: []cwtypes.MetricDataQuery{{
-			Id: aws.String("m1"),
-			MetricStat: &cwtypes.MetricStat{
-				Metric: &cwtypes.Metric{
-					Namespace:  aws.String(a.Namespace),
-					MetricName: aws.String(a.MetricName),
-					Dimensions: dims,
-				},
-				Period: aws.Int32(a.Period),
-				Stat:   aws.String(a.Statistic),
-			},
-			ReturnData: aws.Bool(true),
-		}},
+	series, total, env, err := FetchMetrics(ctx, deps, a.Namespace, []MetricSpec{spec}, start, end)
+	if env != nil {
+		return *env, nil
 	}
-
-	res, err := withCloudWatchBreaker(deps, func() (any, error) {
-		return cw.GetMetricData(ctx, input)
-	})
 	if err != nil {
 		return tools.MapExecutionError(err, "CloudWatch GetMetricData failed")
 	}
-	out := res.(*cloudwatch.GetMetricDataOutput)
 
-	results := make([]metricResult, 0, len(out.MetricDataResults))
-	total := 0
-	for _, r := range out.MetricDataResults {
-		pts := make([]metricPoint, 0, len(r.Timestamps))
-		for i := range r.Timestamps {
-			if i >= len(r.Values) {
-				break
-			}
-			pts = append(pts, metricPoint{
-				Time:  r.Timestamps[i].UTC().Format("2006-01-02T15:04:05Z07:00"),
-				Value: strconv.FormatFloat(r.Values[i], 'f', -1, 64),
-			})
-		}
-		total += len(pts)
-		results = append(results, metricResult{
-			ID:         aws.ToString(r.Id),
-			Label:      tools.ScrubRedact(aws.ToString(r.Label)),
-			StatusCode: string(r.StatusCode),
-			Points:     pts,
-		})
-	}
-
-	data, truncated := tools.TruncateForModel(results, deps.Limits.MaxToolBytes)
+	data, truncated := tools.TruncateForModel(series, deps.Limits.MaxToolBytes)
 	summary := fmt.Sprintf("%s/%s %s: %d datapoint(s) over %s",
 		a.Namespace, a.MetricName, a.Statistic, total, end.Sub(start).String())
 	if truncated {

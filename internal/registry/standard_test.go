@@ -269,6 +269,36 @@ func TestRegisterStandard_CloudWatchToolsEnabled(t *testing.T) {
 	}
 }
 
+var rdsToolNames = []string{
+	"rds_describe_instance",
+	"rds_describe_cluster",
+	"rds_describe_events",
+	"rds_describe_pending_maintenance",
+	"rds_get_connections_metric",
+	"rds_get_io_metrics",
+	"rds_get_capacity_metrics",
+}
+
+func TestRegisterStandard_RDSToolsGated(t *testing.T) {
+	reg := tools.NewRegistry()
+	registry.RegisterStandard(reg, registry.StandardOptions{EnableRDS: false})
+
+	for _, name := range rdsToolNames {
+		_, ok := reg.Lookup(name)
+		assert.False(t, ok, name+" must be absent without EnableRDS")
+	}
+}
+
+func TestRegisterStandard_RDSToolsEnabled(t *testing.T) {
+	reg := tools.NewRegistry()
+	registry.RegisterStandard(reg, registry.StandardOptions{EnableRDS: true})
+
+	for _, name := range rdsToolNames {
+		_, ok := reg.Lookup(name)
+		assert.True(t, ok, name+" must be present with EnableRDS")
+	}
+}
+
 func TestRegisterStandard_SQSToolsGated(t *testing.T) {
 	reg := tools.NewRegistry()
 	registry.RegisterStandard(reg, registry.StandardOptions{EnableSQS: false})
@@ -303,6 +333,7 @@ func TestRegisterStandard_AllGatesEnabled(t *testing.T) {
 		EnableDatadog:        true,
 		EnableNewRelic:       true,
 		EnableCloudWatch:     true,
+		EnableRDS:            true,
 		EnableSQS:            true,
 	})
 	assert.Greater(t, reg.Len(), 14)
