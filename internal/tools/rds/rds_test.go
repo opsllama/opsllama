@@ -618,6 +618,20 @@ func TestMetric_Execute_TooManyDatapoints(t *testing.T) {
 	assert.Contains(t, env.Summary, "datapoints")
 }
 
+func TestMetric_Execute_CombinedDatapointsExceedCap(t *testing.T) {
+	cw := metricFakeCW()
+	tool := rdstools.GetIOMetricsTool{}
+	// 5 IO metrics over 2 days at period 300 = 5 * 576 = 2880 combined datapoints,
+	// which exceeds the request-wide cap of 1440 even though each series alone
+	// (576) is under it. Must be rejected, not silently paginated.
+	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db","period":300,"start_time":"2026-05-29T00:00:00Z","end_time":"2026-05-31T00:00:00Z"}`))
+	env, err := tool.Execute(context.Background(), args, depsWithCW(cw))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	assert.Contains(t, env.Summary, "datapoints")
+	assert.Contains(t, env.Summary, "metric(s)")
+}
+
 func TestMetric_Execute_APIError(t *testing.T) {
 	cw := &fakeCW{getErr: errors.New("throttled")}
 	tool := rdstools.GetConnectionsMetricTool{}

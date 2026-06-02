@@ -107,10 +107,17 @@ func FetchMetrics(ctx context.Context, deps tools.Deps, namespace string, specs 
 	return series, total, nil, nil
 }
 
-// validateSpecs enforces the per-spec period bounds and the datapoint cap before
-// any AWS call. It returns an invalid_args envelope on the first violation, nil
-// when every spec is in range.
+// validateSpecs enforces the per-spec period bounds and the request-wide
+// datapoint cap before any AWS call. It returns an invalid_args envelope on the
+// first violation, nil when the request is in range.
+//
+// CloudWatch's GetMetricDataInput.MaxDatapoints caps the entire request across
+// all MetricDataQueries, not each query individually, and FetchMetrics does not
+// follow NextToken pages. The *combined* datapoint count across every spec must
+// therefore stay within the cap, otherwise CloudWatch would paginate and this
+// helper would silently drop the trailing data.
 func validateSpecs(specs []MetricSpec, start, end time.Time) *tools.Envelope {
+	total := 0
 	for _, s := range specs {
 		// Validate the period before the datapoint math: a zero or non-60-multiple
 		// period would otherwise divide by zero / produce Inf below. As an exported
@@ -121,13 +128,12 @@ func validateSpecs(specs []MetricSpec, start, end time.Time) *tools.Envelope {
 				Summary: "period must be a multiple of 60 between 60 and 86400 seconds",
 			}
 		}
-		// Reject requests whose datapoint count (range/period) would exceed the cap
-		// for any series. The widest series governs.
-		if want := int(math.Ceil(end.Sub(start).Seconds() / float64(s.Period))); want > maxDatapoints {
-			return &tools.Envelope{
-				Outcome: tools.OutcomeInvalidArgs,
-				Summary: fmt.Sprintf("requested %d datapoints exceeds the cap of %d; widen period or narrow the time range", want, maxDatapoints),
-			}
+		total += int(math.Ceil(end.Sub(start).Seconds() / float64(s.Period)))
+	}
+	if total > maxDatapoints {
+		return &tools.Envelope{
+			Outcome: tools.OutcomeInvalidArgs,
+			Summary: fmt.Sprintf("requested %d datapoints across %d metric(s) exceeds the cap of %d; widen period or narrow the time range", total, len(specs), maxDatapoints),
 		}
 	}
 	return nil
