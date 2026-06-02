@@ -43,6 +43,10 @@ type Breakers struct {
 	// calls. RDS metric tools read through CloudWatch and use that breaker
 	// instead; only the typed RDS SDK calls route through this one.
 	RDS *gobreaker.CircuitBreaker[any]
+	// SQS is the shared circuit breaker for AWS SQS control-plane calls
+	// (GetQueueAttributes, GetQueueUrl, ListDeadLetterSourceQueues). SQS metric
+	// reads route through CloudWatch instead.
+	SQS *gobreaker.CircuitBreaker[any]
 }
 
 // NewBreakers creates a default set of dependency circuit breakers.
@@ -57,6 +61,7 @@ func NewBreakers() *Breakers {
 		NewRelic:   newBreaker("newrelic", 3, 20*time.Second),
 		CloudWatch: newBreaker("cloudwatch", 3, 20*time.Second),
 		RDS:        newBreaker("rds", 5, 30*time.Second),
+		SQS:        newBreaker("sqs", 3, 20*time.Second),
 	}
 }
 

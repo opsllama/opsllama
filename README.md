@@ -96,6 +96,34 @@ set:
 }
 ```
 
+When `--enable-sqs` is set, the identity additionally needs read-only SQS
+permissions. The SQS metric tools (age of oldest message, throughput) also read
+from CloudWatch, so `cloudwatch:GetMetricData` is required as well (already
+granted by the CloudWatch policy above when both are enabled):
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "SQSDiagnostics",
+      "Effect": "Allow",
+      "Action": [
+        "sqs:GetQueueAttributes",
+        "sqs:GetQueueUrl",
+        "sqs:ListDeadLetterSourceQueues",
+        "cloudwatch:GetMetricData"
+      ],
+      "Resource": "*"
+    }
+  ]
+}
+```
+
+The SQS tools are strictly read-only: they never call `ReceiveMessage`,
+`SendMessage`, `DeleteMessage`, or any redrive operation, so they cannot read,
+consume, or mutate queue contents.
+
 If using a role-based profile, the source identity also needs `sts:AssumeRole` on that role.
 
 ### 4. EKS identity mapping
@@ -461,6 +489,7 @@ matching endpoint flag.
 | `--enable-newrelic` | `OPSLLAMA_ENABLE_NEWRELIC` | `false` | NewRelic tool (requires `--newrelic-url`) |
 | `--enable-cloudwatch` | `OPSLLAMA_ENABLE_CLOUDWATCH` | `false` | AWS CloudWatch tools: `cloudwatch_get_metric`, `cloudwatch_describe_alarms`, `cloudwatch_logs_query` (requires `--region` + AWS credentials) |
 | `--enable-rds` | `OPSLLAMA_ENABLE_RDS` | `false` | AWS RDS diagnostic tools: `rds_describe_instance`, `rds_describe_cluster`, `rds_describe_events`, `rds_describe_pending_maintenance`, `rds_get_connections_metric`, `rds_get_io_metrics`, `rds_get_capacity_metrics` (requires `--region` + AWS credentials) |
+| `--enable-sqs` | `OPSLLAMA_ENABLE_SQS` | `false` | AWS SQS diagnostic tools: `sqs_get_queue_depth`, `sqs_get_age_of_oldest_message`, `sqs_get_throughput_metrics`, `sqs_describe_dlq` (requires `--region` + AWS credentials) |
 
 `--enable-cloudwatch` — opt in to register the read-only AWS CloudWatch tools.
 All three are bounded: metric reads default to the last hour (hard-capped at 7
@@ -480,6 +509,19 @@ datapoints). Requires `--region` and AWS credentials; works on both the EKS
 (`--cluster`) and kubeconfig paths. See the AWS credentials / IAM permissions
 section above for the required `rds:Describe*` and `cloudwatch:GetMetricData`
 permissions.
+
+`--enable-sqs` — opt in to register the read-only AWS SQS diagnostic tools:
+`sqs_get_queue_depth` (visible / in-flight / delayed message counts via
+`GetQueueAttributes`), `sqs_get_age_of_oldest_message` and
+`sqs_get_throughput_metrics` (CloudWatch metrics over the `AWS/SQS` namespace,
+bounded to the last hour by default and hard-capped at 7 days), and
+`sqs_describe_dlq` (dead-letter configuration, depth, and redrive source
+queues — flags messages accumulating in a DLQ). Identify a queue by `queue_url`
+or `queue_name`. The tools never receive, send, delete, or redrive messages;
+SQS control-plane calls route through a shared SQS circuit breaker and metric
+reads through the shared CloudWatch breaker. Requires `--region` and AWS
+credentials; works on both the EKS (`--cluster`) and kubeconfig paths. See the
+AWS credentials / IAM permissions section above.
 
 `--enable-rollout-restart` — opt in to register the `k8s_rollout_restart`,
 `k8s_watch_rollout_status`, and `k8s_poll_operation` tools and allow the

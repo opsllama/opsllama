@@ -120,6 +120,7 @@ var baseFields = []Field{
 	{"newrelic-headers", KindString, "", groupObservability, "Comma-separated key=value headers for NewRelic API authentication"},
 	{"enable-cloudwatch", KindBool, false, groupObservability, "Enable AWS CloudWatch tools: cloudwatch_get_metric, cloudwatch_describe_alarms, cloudwatch_logs_query; requires --region and AWS credentials (off by default)"},
 	{"enable-rds", KindBool, false, groupObservability, "Enable AWS RDS diagnostic tools: rds_describe_instance, rds_describe_cluster, rds_describe_events, rds_describe_pending_maintenance, rds_get_connections_metric, rds_get_io_metrics, rds_get_capacity_metrics; requires --region and AWS credentials (off by default)"},
+	{"enable-sqs", KindBool, false, groupObservability, "Enable AWS SQS diagnostic tools: sqs_get_queue_depth, sqs_get_age_of_oldest_message, sqs_get_throughput_metrics, sqs_describe_dlq; requires --region and AWS credentials (off by default)"},
 
 	// Logging
 	{"json", KindBool, false, groupLogging, "Output final report as JSON"},

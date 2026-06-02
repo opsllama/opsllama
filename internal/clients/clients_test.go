@@ -57,6 +57,10 @@ func TestNewAWSClients_WithRegion_Succeeds(t *testing.T) {
 	c, err := clients.NewAWSClients(context.Background(), "", "us-east-1")
 	require.NoError(t, err)
 	assert.NotNil(t, c)
+	assert.NotNil(t, c.EKS)
+	assert.NotNil(t, c.CloudWatch)
+	assert.NotNil(t, c.CloudWatchLogs)
+	assert.NotNil(t, c.SQS)
 }
 
 func TestNewAWSClients_OtelMiddleware_Attached(t *testing.T) {

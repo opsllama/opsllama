@@ -125,6 +125,8 @@ type Config struct {
 
 	EnableRDS bool
 
+	EnableSQS bool
+
 	JSONOutput    bool
 	AuditFile     string
 	LogFormat     string
@@ -202,6 +204,8 @@ func Parse(v *viper.Viper) *Config {
 		EnableCloudWatch: v.GetBool("enable-cloudwatch"),
 
 		EnableRDS: v.GetBool("enable-rds"),
+
+		EnableSQS: v.GetBool("enable-sqs"),
 
 		JSONOutput:    v.GetBool("json"),
 		AuditFile:     v.GetString("audit-file"),
@@ -285,6 +289,7 @@ func (c *Config) Validate() error {
 	c.validateCapabilities(&errs)
 	c.validateCloudWatch(&errs)
 	c.validateRDS(&errs)
+	c.validateSQS(&errs)
 
 	if math.IsNaN(c.ContextSummarizationThreshold) || math.IsInf(c.ContextSummarizationThreshold, 0) || c.ContextSummarizationThreshold <= 0 || c.ContextSummarizationThreshold > 1 {
 		errs = append(errs, "context-summarization-threshold must be greater than 0.0 and less than or equal to 1.0")
@@ -378,6 +383,12 @@ func (c *Config) validateCloudWatch(errs *[]string) {
 func (c *Config) validateRDS(errs *[]string) {
 	if c.EnableRDS && strings.TrimSpace(c.Region) == "" {
 		*errs = append(*errs, "--region is required when --enable-rds is set")
+	}
+}
+
+func (c *Config) validateSQS(errs *[]string) {
+	if c.EnableSQS && strings.TrimSpace(c.Region) == "" {
+		*errs = append(*errs, "--region is required when --enable-sqs is set")
 	}
 }
 
