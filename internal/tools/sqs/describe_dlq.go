@@ -116,8 +116,9 @@ func (DescribeDLQTool) Execute(ctx context.Context, args any, deps tools.Deps) (
 	}
 	isDLQ := len(sources) > 0
 
+	name := tools.ScrubRedact(ref.Name)
 	report := dlqReport{
-		Queue:               tools.ScrubRedact(ref.Name),
+		Queue:               name,
 		QueueURL:            tools.ScrubRedact(ref.URL),
 		QueueArn:            tools.ScrubRedact(attrs[string(sqstypes.QueueAttributeNameQueueArn)]),
 		MessageCount:        depth,
@@ -134,13 +135,13 @@ func (DescribeDLQTool) Execute(ctx context.Context, args any, deps tools.Deps) (
 	var summary string
 	switch {
 	case report.DLQAccumulating:
-		summary = fmt.Sprintf("DLQ %q is accumulating: %d message(s) from %d source queue(s)", ref.Name, depth, len(sources))
+		summary = fmt.Sprintf("DLQ %q is accumulating: %d message(s) from %d source queue(s)", name, depth, len(sources))
 	case isDLQ:
-		summary = fmt.Sprintf("DLQ %q is empty; %d source queue(s) redrive into it", ref.Name, len(sources))
+		summary = fmt.Sprintf("DLQ %q is empty; %d source queue(s) redrive into it", name, len(sources))
 	case report.ConfiguredDLQ != nil:
-		summary = fmt.Sprintf("Queue %q redrives to a DLQ after %s receive(s); %d message(s) in queue", ref.Name, maxReceiveLabel(report.ConfiguredDLQ), depth)
+		summary = fmt.Sprintf("Queue %q redrives to a DLQ after %s receive(s); %d message(s) in queue", name, maxReceiveLabel(report.ConfiguredDLQ), depth)
 	default:
-		summary = fmt.Sprintf("Queue %q has no dead-letter configuration and is not a DLQ", ref.Name)
+		summary = fmt.Sprintf("Queue %q has no dead-letter configuration and is not a DLQ", name)
 	}
 	if byteTruncated {
 		summary += " (output truncated to byte limit)"

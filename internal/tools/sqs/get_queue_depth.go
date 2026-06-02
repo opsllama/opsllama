@@ -90,8 +90,9 @@ func (GetQueueDepthTool) Execute(ctx context.Context, args any, deps tools.Deps)
 	inFlight := attrInt(out.Attributes, string(sqstypes.QueueAttributeNameApproximateNumberOfMessagesNotVisible))
 	delayed := attrInt(out.Attributes, string(sqstypes.QueueAttributeNameApproximateNumberOfMessagesDelayed))
 
+	name := tools.ScrubRedact(ref.Name)
 	depth := queueDepth{
-		Queue:      tools.ScrubRedact(ref.Name),
+		Queue:      name,
 		QueueURL:   tools.ScrubRedact(ref.URL),
 		Visible:    visible,
 		InFlight:   inFlight,
@@ -100,7 +101,7 @@ func (GetQueueDepthTool) Execute(ctx context.Context, args any, deps tools.Deps)
 	}
 
 	data, truncated := tools.TruncateForModel(depth, deps.Limits.MaxToolBytes)
-	summary := fmt.Sprintf("Queue %q: %d visible, %d in-flight, %d delayed", ref.Name, visible, inFlight, delayed)
+	summary := fmt.Sprintf("Queue %q: %d visible, %d in-flight, %d delayed", name, visible, inFlight, delayed)
 	if truncated {
 		summary += " (output truncated to byte limit)"
 	}

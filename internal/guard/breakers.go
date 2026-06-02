@@ -40,8 +40,8 @@ type Breakers struct {
 	// circuit instead of many.
 	CloudWatch *gobreaker.CircuitBreaker[any]
 	// SQS is the shared circuit breaker for AWS SQS control-plane calls
-	// (GetQueueAttributes, GetQueueUrl, ListQueues, ListDeadLetterSourceQueues).
-	// SQS metric reads route through CloudWatch instead.
+	// (GetQueueAttributes, GetQueueUrl, ListDeadLetterSourceQueues). SQS metric
+	// reads route through CloudWatch instead.
 	SQS *gobreaker.CircuitBreaker[any]
 }
 

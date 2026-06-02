@@ -83,8 +83,9 @@ func (GetThroughputMetricsTool) Execute(ctx context.Context, args any, deps tool
 		return *env, nil
 	}
 
+	name := tools.ScrubRedact(ref.Name)
 	result := throughputResult{
-		Queue:         tools.ScrubRedact(ref.Name),
+		Queue:         name,
 		QueueURL:      tools.ScrubRedact(ref.URL),
 		PeriodSeconds: a.Period,
 		Sent:          byID["sent"],
@@ -97,7 +98,7 @@ func (GetThroughputMetricsTool) Execute(ctx context.Context, args any, deps tool
 
 	data, truncated := tools.TruncateForModel(result, deps.Limits.MaxToolBytes)
 	summary := fmt.Sprintf("Queue %q over %s: sent %s, received %s, deleted %s",
-		ref.Name, end.Sub(start).String(), result.TotalSent, result.TotalReceived, result.TotalDeleted)
+		name, end.Sub(start).String(), result.TotalSent, result.TotalReceived, result.TotalDeleted)
 	if truncated {
 		summary += " (output truncated to byte limit)"
 	}

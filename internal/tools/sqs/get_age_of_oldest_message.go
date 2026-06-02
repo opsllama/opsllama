@@ -70,8 +70,9 @@ func (GetAgeOfOldestMessageTool) Execute(ctx context.Context, args any, deps too
 	}
 
 	pts := byID["age"]
+	name := tools.ScrubRedact(ref.Name)
 	result := ageOfOldestResult{
-		Queue:         tools.ScrubRedact(ref.Name),
+		Queue:         name,
 		QueueURL:      tools.ScrubRedact(ref.URL),
 		MaxAgeSeconds: maxValue(pts),
 		Points:        pts,
@@ -79,7 +80,7 @@ func (GetAgeOfOldestMessageTool) Execute(ctx context.Context, args any, deps too
 
 	data, truncated := tools.TruncateForModel(result, deps.Limits.MaxToolBytes)
 	summary := fmt.Sprintf("Queue %q age of oldest message: %s peak over %s across %d datapoint(s)",
-		ref.Name, formatSecondsLabel(result.MaxAgeSeconds), end.Sub(start).String(), len(pts))
+		name, formatSecondsLabel(result.MaxAgeSeconds), end.Sub(start).String(), len(pts))
 	if truncated {
 		summary += " (output truncated to byte limit)"
 	}
