@@ -94,6 +94,17 @@ func validateMetricArgs(raw json.RawMessage) (metricArgs, *tools.Envelope) {
 // runMetrics fetches the given metrics for one DB instance through the shared
 // CloudWatch fetch path and builds the result envelope.
 func runMetrics(ctx context.Context, deps tools.Deps, toolName string, a metricArgs, defs []metricDef, nextTools []string) (tools.Envelope, error) {
+	// These tools are gated by --enable-rds (which also builds the AWS client),
+	// but read through CloudWatch. Precheck the CloudWatch client here so the
+	// missing-client message points at --enable-rds rather than FetchMetrics'
+	// generic --enable-cloudwatch hint.
+	if deps.AWS == nil || deps.AWS.CloudWatch == nil {
+		return tools.Envelope{
+			Outcome: tools.OutcomeError,
+			Summary: toolName + " requires AWS access; start opsllama with --enable-rds and --region (plus AWS credentials)",
+		}, nil
+	}
+
 	start, end, wenv := cloudwatch.ResolveWindow(deps, a.StartTime, a.EndTime)
 	if wenv != nil {
 		return *wenv, nil

@@ -599,6 +599,9 @@ func TestMetric_Execute_NoClient(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeError, env.Outcome)
 	assert.Contains(t, env.Summary, "requires AWS access")
+	// The hint points at --enable-rds (the gate for these tools), not
+	// --enable-cloudwatch, even though they read through CloudWatch.
+	assert.Contains(t, env.Summary, "--enable-rds")
 }
 
 func TestMetric_Execute_TooManyDatapoints(t *testing.T) {
