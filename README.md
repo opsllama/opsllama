@@ -111,7 +111,6 @@ ElastiCache permissions (metric reads use the CloudWatch permissions above):
       "Effect": "Allow",
       "Action": [
         "elasticache:DescribeCacheClusters",
-        "elasticache:DescribeReplicationGroups",
         "elasticache:DescribeEvents"
       ],
       "Resource": "*"

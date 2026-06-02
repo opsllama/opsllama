@@ -44,8 +44,8 @@ type Breakers struct {
 	// reads route through CloudWatch instead.
 	SQS *gobreaker.CircuitBreaker[any]
 	// ElastiCache is the circuit breaker for AWS ElastiCache control-plane calls
-	// (DescribeCacheClusters, DescribeReplicationGroups, DescribeEvents). Metric
-	// reads route through the shared CloudWatch breaker instead.
+	// (DescribeCacheClusters, DescribeEvents). Metric reads route through the
+	// shared CloudWatch breaker instead.
 	ElastiCache *gobreaker.CircuitBreaker[any]
 }
 

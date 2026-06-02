@@ -43,7 +43,7 @@ func metricSchema() json.RawMessage {
 			"cache_cluster_id":{"type":"string","description":"ElastiCache cache cluster ID (node-level, e.g. 'prod-redis-001')","minLength":1,"maxLength":256},
 			"start_time":{"type":"string","description":"RFC3339 start time; defaults to 1h before end_time"},
 			"end_time":{"type":"string","description":"RFC3339 end time; defaults to now"},
-			"period":{"type":"integer","description":"Aggregation period in seconds; multiple of 60 between 60 and 86400 (default 60)","minimum":60,"maximum":86400}
+			"period":{"type":"integer","description":"Aggregation period in seconds; a multiple of 60 between 60 and 86400 (0 or omitted uses the default of 60)","minimum":0,"maximum":86400}
 		},
 		"required":["cache_cluster_id"]
 	}`)
@@ -78,11 +78,26 @@ type metricSpec struct {
 }
 
 // runMetrics fetches the given ElastiCache metrics for a cluster over a bounded
-// window via the shared CloudWatch breaker, returning an OK envelope on success.
-func runMetrics(ctx context.Context, deps tools.Deps, tool string, a metricArgs, specs []metricSpec, nextTools []string) tools.Envelope {
+// window via the shared CloudWatch breaker. ElastiCache metrics are published to
+// CloudWatch, so a CloudWatch client is required; the capability is enabled
+// through --enable-elasticache. It returns an OK envelope on success. A non-nil
+// error is returned only for context cancellation/deadline so the agent loop
+// can stop promptly.
+func runMetrics(ctx context.Context, deps tools.Deps, tool string, a metricArgs, specs []metricSpec, nextTools []string) (tools.Envelope, error) {
+	// ElastiCache metric tools read from CloudWatch but are gated behind
+	// --enable-elasticache, so surface that flag (not --enable-cloudwatch) when
+	// the AWS/CloudWatch client is missing.
+	if deps.AWS == nil || deps.AWS.CloudWatch == nil {
+		return tools.Envelope{
+			Outcome:   tools.OutcomeError,
+			Summary:   tool + " requires AWS access; start opsllama with --enable-elasticache and --region (plus AWS credentials)",
+			Retryable: false,
+		}, nil
+	}
+
 	start, end, wenv := cwtools.ResolveWindow(deps, a.StartTime, a.EndTime)
 	if wenv != nil {
-		return *wenv
+		return *wenv, nil
 	}
 
 	queries := make([]cwtools.MetricQuery, 0, len(specs))
@@ -98,11 +113,12 @@ func runMetrics(ctx context.Context, deps tools.Deps, tool string, a metricArgs,
 
 	series, env, err := cwtools.FetchMetrics(ctx, deps, tool, queries, start, end)
 	if env != nil {
-		return *env
+		return *env, nil
 	}
 	if err != nil {
-		out, _ := tools.MapExecutionError(err, tool+" failed")
-		return out
+		// MapExecutionError returns a non-nil error for context
+		// cancellation/deadline; propagate it so the loop stops promptly.
+		return tools.MapExecutionError(err, tool+" failed")
 	}
 
 	total := 0
@@ -122,5 +138,5 @@ func runMetrics(ctx context.Context, deps tools.Deps, tool string, a metricArgs,
 		Data:      data,
 		Truncated: truncated,
 		NextTools: nextTools,
-	}
+	}, nil
 }

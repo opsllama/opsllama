@@ -51,7 +51,7 @@ func (GetEvictionsMetricTool) Execute(ctx context.Context, args any, deps tools.
 	a := args.(metricArgs)
 	return runMetrics(ctx, deps, "elasticache_get_evictions_metric", a,
 		[]metricSpec{{name: "Evictions", stat: "Sum"}},
-		[]string{"elasticache_get_capacity_metrics", "elasticache_describe_cluster"}), nil
+		[]string{"elasticache_get_capacity_metrics", "elasticache_describe_cluster"})
 }
 
 // --- elasticache_get_replication_lag_metric -------------------------------
@@ -84,7 +84,7 @@ func (GetReplicationLagMetricTool) Execute(ctx context.Context, args any, deps t
 	a := args.(metricArgs)
 	return runMetrics(ctx, deps, "elasticache_get_replication_lag_metric", a,
 		[]metricSpec{{name: "ReplicationLag", stat: "Maximum"}},
-		[]string{"elasticache_describe_cluster", "elasticache_describe_events"}), nil
+		[]string{"elasticache_describe_cluster", "elasticache_describe_events"})
 }
 
 // --- elasticache_get_capacity_metrics -------------------------------------
@@ -122,5 +122,5 @@ func (GetCapacityMetricsTool) Execute(ctx context.Context, args any, deps tools.
 			{name: "CurrConnections", stat: "Average"},
 			{name: "SwapUsage", stat: "Average"},
 		},
-		[]string{"elasticache_get_evictions_metric", "elasticache_describe_cluster"}), nil
+		[]string{"elasticache_get_evictions_metric", "elasticache_describe_cluster"})
 }

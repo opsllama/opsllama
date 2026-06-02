@@ -18,6 +18,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -50,10 +51,6 @@ type fakeEC struct {
 func (f *fakeEC) DescribeCacheClusters(_ context.Context, in *elasticache.DescribeCacheClustersInput, _ ...func(*elasticache.Options)) (*elasticache.DescribeCacheClustersOutput, error) {
 	f.lastCluster = in
 	return f.clustersOut, f.clustersErr
-}
-
-func (f *fakeEC) DescribeReplicationGroups(_ context.Context, _ *elasticache.DescribeReplicationGroupsInput, _ ...func(*elasticache.Options)) (*elasticache.DescribeReplicationGroupsOutput, error) {
-	return &elasticache.DescribeReplicationGroupsOutput{}, nil
 }
 
 func (f *fakeEC) DescribeEvents(_ context.Context, in *elasticache.DescribeEventsInput, _ ...func(*elasticache.Options)) (*elasticache.DescribeEventsOutput, error) {
@@ -274,6 +271,35 @@ func TestMetric_Validate_MissingID(t *testing.T) {
 	require.NotNil(t, failEnv)
 }
 
+func TestMetric_Validate_Table(t *testing.T) {
+	tool := ectools.GetEvictionsMetricTool{}
+	cases := []struct {
+		name string
+		raw  string
+		ok   bool
+	}{
+		{"valid default period", `{"cache_cluster_id":"c1"}`, true},
+		{"valid explicit period", `{"cache_cluster_id":"c1","period":300}`, true},
+		{"zero period uses default", `{"cache_cluster_id":"c1","period":0}`, true},
+		{"bad json", `nope`, false},
+		{"empty id", `{"cache_cluster_id":"  "}`, false},
+		{"id too long", `{"cache_cluster_id":"` + strings.Repeat("a", 257) + `"}`, false},
+		{"period not multiple", `{"cache_cluster_id":"c1","period":90}`, false},
+		{"period too large", `{"cache_cluster_id":"c1","period":90000}`, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, failEnv := tool.Validate(json.RawMessage(tc.raw))
+			if tc.ok {
+				assert.Nil(t, failEnv)
+			} else {
+				require.NotNil(t, failEnv)
+				assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+			}
+		})
+	}
+}
+
 func TestMetric_Execute_NoClient(t *testing.T) {
 	tool := ectools.GetEvictionsMetricTool{}
 	args, _ := tool.Validate(json.RawMessage(`{"cache_cluster_id":"c1"}`))
@@ -281,6 +307,9 @@ func TestMetric_Execute_NoClient(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeError, env.Outcome)
 	assert.Contains(t, env.Summary, "requires AWS access")
+	// Metric tools read from CloudWatch but are gated behind --enable-elasticache,
+	// so the message must point users at that flag, not --enable-cloudwatch.
+	assert.Contains(t, env.Summary, "--enable-elasticache")
 }
 
 func TestMetric_Execute_WindowTooLarge(t *testing.T) {
@@ -404,4 +433,74 @@ func TestDescribeCluster_Execute_BreakerOpen(t *testing.T) {
 	env, err := tool.Execute(context.Background(), args, d)
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeBreakerOpen, env.Outcome)
+}
+
+// ─── metadata / schema coverage ─────────────────────────────────────────────
+
+type metaTool interface {
+	Name() string
+	Description() string
+	Schema() json.RawMessage
+}
+
+func TestMetricTools_Metadata(t *testing.T) {
+	cases := map[string]metaTool{
+		"elasticache_get_evictions_metric":       ectools.GetEvictionsMetricTool{},
+		"elasticache_get_replication_lag_metric": ectools.GetReplicationLagMetricTool{},
+		"elasticache_get_capacity_metrics":       ectools.GetCapacityMetricsTool{},
+	}
+	for wantName, tool := range cases {
+		t.Run(wantName, func(t *testing.T) {
+			assert.Equal(t, wantName, tool.Name())
+			assert.NotEmpty(t, tool.Description())
+			schema := tool.Schema()
+			assert.NotEmpty(t, schema)
+			// Schema must be valid JSON.
+			var m map[string]any
+			require.NoError(t, json.Unmarshal(schema, &m))
+		})
+	}
+}
+
+func TestMetricTools_NoClient_AllPointToElastiCacheFlag(t *testing.T) {
+	metricTools := []metaTool{
+		ectools.GetReplicationLagMetricTool{},
+		ectools.GetCapacityMetricsTool{},
+	}
+	for _, mt := range metricTools {
+		ex := mt.(interface {
+			Validate(json.RawMessage) (any, *tools.Envelope)
+			Execute(context.Context, any, tools.Deps) (tools.Envelope, error)
+		})
+		args, failEnv := ex.Validate(json.RawMessage(`{"cache_cluster_id":"c1"}`))
+		require.Nil(t, failEnv)
+		env, err := ex.Execute(context.Background(), args, tools.Deps{})
+		require.NoError(t, err)
+		assert.Equal(t, tools.OutcomeError, env.Outcome)
+		assert.Contains(t, env.Summary, "--enable-elasticache")
+	}
+}
+
+func TestMetric_Execute_ContextCancelled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	tool := ectools.GetEvictionsMetricTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"cache_cluster_id":"c1"}`))
+	// A cancelled context propagates as a returned error (so the agent loop stops
+	// promptly) rather than a zero-value envelope.
+	_, err := tool.Execute(ctx, args, deps(nil, &fakeCW{getErr: context.Canceled}))
+	require.ErrorIs(t, err, context.Canceled)
+}
+
+func TestDescribeEvents_DefaultMaxRecords(t *testing.T) {
+	ec := &fakeEC{eventsOut: &elasticache.DescribeEventsOutput{}}
+	tool := ectools.DescribeEventsTool{}
+	// max_records omitted → default applied; tool still issues the call.
+	args, failEnv := tool.Validate(json.RawMessage(`{}`))
+	require.Nil(t, failEnv)
+	env, err := tool.Execute(context.Background(), args, deps(ec, nil))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.NotNil(t, ec.lastEvents)
+	assert.Equal(t, int32(50), aws.ToInt32(ec.lastEvents.MaxRecords))
 }

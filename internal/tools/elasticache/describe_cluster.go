@@ -112,7 +112,7 @@ func (DescribeClusterTool) Execute(ctx context.Context, args any, deps tools.Dep
 	if len(out.CacheClusters) == 0 {
 		return tools.Envelope{
 			Outcome: tools.OutcomeOK,
-			Summary: fmt.Sprintf("No ElastiCache cluster found with id %q", a.CacheClusterID),
+			Summary: fmt.Sprintf("No ElastiCache cluster found with id %q", tools.ScrubRedact(a.CacheClusterID)),
 		}, nil
 	}
 

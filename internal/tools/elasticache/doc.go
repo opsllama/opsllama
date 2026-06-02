@@ -15,8 +15,8 @@
 // Package elasticache provides read-only AWS ElastiCache (Redis + Memcached)
 // diagnostics tools: cluster/node status, and memory-pressure, replication, and
 // capacity metrics. Control-plane calls (DescribeCacheClusters,
-// DescribeReplicationGroups, DescribeEvents) route through a dedicated
-// ElastiCache circuit breaker; metric reads reuse the shared CloudWatch breaker
+// DescribeEvents) route through a dedicated ElastiCache circuit breaker;
+// metric reads reuse the shared CloudWatch breaker
 // via the cloudwatch package. All returned text passes through the shared
 // scrubber. These tools are gated behind --enable-elasticache.
 package elasticache

@@ -71,7 +71,7 @@ func (DescribeEventsTool) Schema() json.RawMessage {
 			"source_type":{"type":"string","description":"Optional source type filter","enum":["cache-cluster","replication-group"]},
 			"start_time":{"type":"string","description":"RFC3339 start time; defaults to 1h before end_time"},
 			"end_time":{"type":"string","description":"RFC3339 end time; defaults to now"},
-			"max_records":{"type":"integer","description":"Maximum events to return (default 50, max 100)","minimum":1,"maximum":100}
+			"max_records":{"type":"integer","description":"Maximum events to return (0 or omitted uses the default of 50; max 100)","minimum":0,"maximum":100}
 		},
 		"required":[]
 	}`)
