@@ -47,8 +47,11 @@ const (
 var validPIPeriods = map[int32]bool{1: true, 60: true, 300: true, 3600: true, 86400: true}
 
 // requireRDS returns an error envelope when no RDS client is configured for the
-// run, and the client otherwise. Used by the control-plane Describe tools; the
-// metric tools require CloudWatch instead and validate that via FetchMetrics.
+// run, and the client otherwise. Used by the control-plane Describe tools and
+// by every tool that resolves a DB instance via resolveDBInstance — including
+// the Performance Insights tools and the log-backed rds_query_slow_log /
+// rds_enhanced_os_metrics. The control-plane metric tools require CloudWatch
+// instead and validate that via FetchMetrics.
 func requireRDS(deps tools.Deps, tool string) (clients.RDSAPI, *tools.Envelope) {
 	if deps.AWS == nil || deps.AWS.RDS == nil {
 		return nil, &tools.Envelope{
