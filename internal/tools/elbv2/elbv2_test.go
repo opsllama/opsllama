@@ -230,7 +230,7 @@ func TestGet5xxMetric_Validate(t *testing.T) {
 }
 
 func TestGet5xxMetric_Execute_OK(t *testing.T) {
-	ts := time.Now().UTC()
+	ts := time.Now().UTC().Truncate(time.Second)
 	cw := &fakeCW{
 		getOut: &cloudwatch.GetMetricDataOutput{
 			MetricDataResults: []cwtypes.MetricDataResult{
@@ -270,7 +270,7 @@ func TestGetLatencyMetric_Metadata(t *testing.T) {
 }
 
 func TestGetLatencyMetric_Execute_OK(t *testing.T) {
-	ts := time.Now().UTC()
+	ts := time.Now().UTC().Truncate(time.Second)
 	cw := &fakeCW{
 		getOut: &cloudwatch.GetMetricDataOutput{
 			MetricDataResults: []cwtypes.MetricDataResult{
@@ -305,7 +305,7 @@ func TestGetConnectionMetrics_Metadata(t *testing.T) {
 }
 
 func TestGetConnectionMetrics_Execute_OK(t *testing.T) {
-	ts := time.Now().UTC()
+	ts := time.Now().UTC().Truncate(time.Second)
 	cw := &fakeCW{
 		getOut: &cloudwatch.GetMetricDataOutput{
 			MetricDataResults: []cwtypes.MetricDataResult{
@@ -416,7 +416,7 @@ func TestGet5xxMetric_EdgeCases(t *testing.T) {
 	require.NotNil(t, failEnv)
 
 	// 2. execute with TargetGroup present
-	ts := time.Now().UTC()
+	ts := time.Now().UTC().Truncate(time.Second)
 	cw := &fakeCW{
 		getOut: &cloudwatch.GetMetricDataOutput{
 			MetricDataResults: []cwtypes.MetricDataResult{
@@ -443,7 +443,7 @@ func TestGet5xxMetric_EdgeCases(t *testing.T) {
 
 	// 4. Truncated output
 	depsTrunc := depsWithClients(nil, cw)
-	depsTrunc.Limits.MaxToolBytes = 110
+	depsTrunc.Limits.MaxToolBytes = 115
 	envTrunc, err := tool.Execute(context.Background(), args, depsTrunc)
 	require.NoError(t, err)
 	assert.True(t, envTrunc.Truncated)
@@ -503,7 +503,7 @@ func TestGetConnectionMetrics_EdgeCases(t *testing.T) {
 	assert.Equal(t, tools.OutcomeError, env.Outcome)
 
 	// 3. Truncated output
-	ts := time.Now().UTC()
+	ts := time.Now().UTC().Truncate(time.Second)
 	cw := &fakeCW{
 		getOut: &cloudwatch.GetMetricDataOutput{
 			MetricDataResults: []cwtypes.MetricDataResult{
@@ -554,7 +554,7 @@ func TestGetLatencyMetric_EdgeCases(t *testing.T) {
 	assert.Equal(t, tools.OutcomeError, env.Outcome)
 
 	// 3. Truncated output
-	ts := time.Now().UTC()
+	ts := time.Now().UTC().Truncate(time.Second)
 	cw := &fakeCW{
 		getOut: &cloudwatch.GetMetricDataOutput{
 			MetricDataResults: []cwtypes.MetricDataResult{
