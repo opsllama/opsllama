@@ -58,7 +58,7 @@ type Breakers struct {
 	// PI is the single shared circuit breaker for all RDS Performance Insights
 	// calls (GetResourceMetrics, DescribeDimensionKeys, GetDimensionKeyDetails).
 	// A PI outage trips one circuit instead of many.
-	PI    *gobreaker.CircuitBreaker[any]
+	PI *gobreaker.CircuitBreaker[any]
 	// EC2 is the circuit breaker for AWS EC2 control-plane calls
 	// (DescribeInstances, DescribeInstanceStatus, GetConsoleOutput,
 	// DescribeSpotInstanceRequests). EC2 metric reads route through the shared
