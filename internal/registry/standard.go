@@ -75,6 +75,11 @@ func RegisterStandard(reg *tools.Registry, opts StandardOptions) {
 	reg.Register(helmtools.GetManifestTool{})
 	reg.Register(helmtools.ReleaseHistoryTool{})
 
+	registerGatedTools(reg, opts)
+	reg.Register(agentpkg.FinalReportTool{})
+}
+
+func registerGatedTools(reg *tools.Registry, opts StandardOptions) {
 	if opts.EnableRolloutRestart {
 		reg.Register(k8stools.RolloutRestartTool{})
 		reg.Register(k8stools.WatchRolloutStatusTool{})
@@ -171,5 +176,4 @@ func RegisterStandard(reg *tools.Registry, opts StandardOptions) {
 		reg.Register(ecstools.DescribeTaskDefTool{})
 		reg.Register(ecstools.GetServiceMetricsTool{})
 	}
-	reg.Register(agentpkg.FinalReportTool{})
 }

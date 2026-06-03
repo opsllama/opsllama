@@ -115,39 +115,47 @@ func registerFlags(root *cobra.Command) {
 	f.Float64("repeat-penalty", config.DefaultRepeatPenalty, "Penalty for repeated token sequences (1.0 = no penalty, 0 = server default)")
 	f.Int("seed", 0, "Random seed for reproducible output (0 = random)")
 
-	f.String("cluster", "", "EKS cluster name")
-	f.String("region", "", "AWS region")
-	f.String("profile", "", "AWS profile")
-	f.String("kubeconfig", "", "Path to kubeconfig file (default: ~/.kube/config); use instead of --cluster for non-EKS clusters")
-	f.String("context", "", "Kubeconfig context to use (default: current context)")
-	f.String("namespace", "", "Kubernetes namespace (empty = all)")
-	f.String("workload-kind", "", "Workload kind (Deployment, DaemonSet, StatefulSet)")
-	f.String("workload", "", "Workload name")
-	f.String("pod", "", "Pod name")
-	f.String("selector", "", "Label selector")
+	for _, sf := range []struct{ name, def, usage string }{
+		{"cluster", "", "EKS cluster name"},
+		{"region", "", "AWS region"},
+		{"profile", "", "AWS profile"},
+		{"kubeconfig", "", "Path to kubeconfig file (default: ~/.kube/config); use instead of --cluster for non-EKS clusters"},
+		{"context", "", "Kubeconfig context to use (default: current context)"},
+		{"namespace", "", "Kubernetes namespace (empty = all)"},
+		{"workload-kind", "", "Workload kind (Deployment, DaemonSet, StatefulSet)"},
+		{"workload", "", "Workload name"},
+		{"pod", "", "Pod name"},
+		{"selector", "", "Label selector"},
+		{"prometheus-url", "", "Prometheus base URL, e.g. http://prometheus.monitoring.svc:9090 (required with --enable-prometheus)"},
+		{"datadog-url", "https://api.datadoghq.com", "Datadog API base URL"},
+		{"datadog-headers", "", "Comma-separated key=value headers for Datadog API authentication (e.g. \"DD-API-KEY=xxx,DD-APPLICATION-KEY=yyy\")"},
+		{"newrelic-url", "https://api.newrelic.com/graphql", "NewRelic GraphQL API URL"},
+		{"newrelic-headers", "", "Comma-separated key=value headers for NewRelic API authentication (e.g. \"API-Key=zzz\")"},
+	} {
+		f.String(sf.name, sf.def, sf.usage)
+	}
 
-	f.Bool("enable-rollout-restart", false, "Enable the k8s_rollout_restart and k8s_watch_rollout_status tools (off by default)")
-	f.Bool("enable-rollout-undo", false, "Enable the k8s_rollout_undo tool (off by default)")
-	f.Bool("enable-helm-rollback", false, "Enable the helm_rollback tool (off by default)")
-	f.Bool("enable-helm-rollback-delete-stale", false, "Delete resources absent from the target revision during helm_rollback; destructive, requires --enable-helm-rollback (off by default)")
-	f.Bool("enable-argocd", false, "Enable argo_list_apps and argo_get_app tools (off by default)")
-	f.Bool("enable-flux", false, "Enable flux_list_kustomizations and flux_list_helmreleases tools (off by default)")
-	f.Bool("enable-keda", false, "Enable keda_list_scaledobjects, keda_list_scaledjobs, and keda_get_scaledobject tools (off by default)")
-	f.Bool("enable-karpenter", false, "Enable karpenter_list_nodepools, karpenter_list_nodeclaims and karpenter_get_nodepool tools (off by default)")
-	f.Bool("enable-prometheus", false, "Enable Prometheus tools: list_metrics, get_label_names, get_label_values, list_alerts, list_rules, query, query_range (off by default)")
-	f.String("prometheus-url", "", "Prometheus base URL, e.g. http://prometheus.monitoring.svc:9090 (required with --enable-prometheus)")
-	f.Bool("enable-datadog", false, "Enable Datadog tools: datadog_query_metrics, datadog_list_monitors (off by default)")
-	f.String("datadog-url", "https://api.datadoghq.com", "Datadog API base URL")
-	f.String("datadog-headers", "", "Comma-separated key=value headers for Datadog API authentication (e.g. \"DD-API-KEY=xxx,DD-APPLICATION-KEY=yyy\")")
-	f.Bool("enable-newrelic", false, "Enable NewRelic tools: newrelic_nrql_query (off by default)")
-	f.String("newrelic-url", "https://api.newrelic.com/graphql", "NewRelic GraphQL API URL")
-	f.String("newrelic-headers", "", "Comma-separated key=value headers for NewRelic API authentication (e.g. \"API-Key=zzz\")")
-	f.Bool("enable-cloudwatch", false, "Enable AWS CloudWatch and DynamoDB diagnostic tools: cloudwatch_*, dynamodb_*; requires --region and AWS credentials (off by default)")
-	f.Bool("enable-rds", false, "Enable AWS RDS diagnostic tools: instance/cluster topology, events, pending maintenance, connection/IO/capacity metrics, plus Performance Insights (rds_pi_db_load, rds_pi_top_sql, rds_pi_sql_text), slow-query log, and enhanced OS metrics; requires --region and AWS credentials (off by default)")
-	f.Bool("enable-sqs", false, "Enable AWS SQS diagnostic tools: sqs_get_queue_depth, sqs_get_age_of_oldest_message, sqs_get_throughput_metrics, sqs_describe_dlq; requires --region and AWS credentials (off by default)")
-	f.Bool("enable-elasticache", false, "Enable AWS ElastiCache diagnostics tools: elasticache_describe_cluster, elasticache_get_evictions_metric, elasticache_get_replication_lag_metric, elasticache_get_capacity_metrics, elasticache_describe_events; requires --region and AWS credentials (off by default)")
-	f.Bool("enable-ec2", false, "Enable AWS EC2 diagnostics tools: ec2_describe_instance, ec2_get_instance_status, ec2_get_console_output, ec2_get_metrics, ec2_describe_spot_interruptions; requires --region and AWS credentials (off by default)")
-	f.Bool("enable-ecs", false, "Enable AWS ECS tools: ecs_describe_service, ecs_list_stopped_tasks, ecs_describe_task, ecs_describe_task_definition, ecs_get_service_metrics; requires --region and AWS credentials (off by default)")
+	for _, bf := range []struct{ name, usage string }{
+		{"enable-rollout-restart", "Enable the k8s_rollout_restart and k8s_watch_rollout_status tools (off by default)"},
+		{"enable-rollout-undo", "Enable the k8s_rollout_undo tool (off by default)"},
+		{"enable-helm-rollback", "Enable the helm_rollback tool (off by default)"},
+		{"enable-helm-rollback-delete-stale", "Delete resources absent from the target revision during helm_rollback; destructive, requires --enable-helm-rollback (off by default)"},
+		{"enable-argocd", "Enable argo_list_apps and argo_get_app tools (off by default)"},
+		{"enable-flux", "Enable flux_list_kustomizations and flux_list_helmreleases tools (off by default)"},
+		{"enable-keda", "Enable keda_list_scaledobjects, keda_list_scaledjobs, and keda_get_scaledobject tools (off by default)"},
+		{"enable-karpenter", "Enable karpenter_list_nodepools, karpenter_list_nodeclaims and karpenter_get_nodepool tools (off by default)"},
+		{"enable-prometheus", "Enable Prometheus tools: list_metrics, get_label_names, get_label_values, list_alerts, list_rules, query, query_range (off by default)"},
+		{"enable-datadog", "Enable Datadog tools: datadog_query_metrics, datadog_list_monitors (off by default)"},
+		{"enable-newrelic", "Enable NewRelic tools: newrelic_nrql_query (off by default)"},
+		{"enable-cloudwatch", "Enable AWS CloudWatch and DynamoDB diagnostic tools: cloudwatch_*, dynamodb_*; requires --region and AWS credentials (off by default)"},
+		{"enable-rds", "Enable AWS RDS diagnostic tools: instance/cluster topology, events, pending maintenance, connection/IO/capacity metrics, plus Performance Insights (rds_pi_db_load, rds_pi_top_sql, rds_pi_sql_text), slow-query log, and enhanced OS metrics; requires --region and AWS credentials (off by default)"},
+		{"enable-sqs", "Enable AWS SQS diagnostic tools: sqs_get_queue_depth, sqs_get_age_of_oldest_message, sqs_get_throughput_metrics, sqs_describe_dlq; requires --region and AWS credentials (off by default)"},
+		{"enable-elasticache", "Enable AWS ElastiCache diagnostics tools: elasticache_describe_cluster, elasticache_get_evictions_metric, elasticache_get_replication_lag_metric, elasticache_get_capacity_metrics, elasticache_describe_events; requires --region and AWS credentials (off by default)"},
+		{"enable-ec2", "Enable AWS EC2 diagnostics tools: ec2_describe_instance, ec2_get_instance_status, ec2_get_console_output, ec2_get_metrics, ec2_describe_spot_interruptions; requires --region and AWS credentials (off by default)"},
+		{"enable-ecs", "Enable AWS ECS tools: ecs_describe_service, ecs_list_stopped_tasks, ecs_describe_task, ecs_describe_task_definition, ecs_get_service_metrics; requires --region and AWS credentials (off by default)"},
+	} {
+		f.Bool(bf.name, false, bf.usage)
+	}
 
 	f.String("instructions", "", "Path to an agent instruction file (default: auto-discover OLLAMA.md, CLAUDE.md, GEMINI.md, AGENTS.md, AGENT.md)")
 

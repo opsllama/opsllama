@@ -173,22 +173,7 @@ func (DescribeServiceTool) Execute(ctx context.Context, args any, deps tools.Dep
 
 	out := result.(*ecs.DescribeServicesOutput)
 	if len(out.Services) == 0 {
-		var failureDetails []string
-		for _, f := range out.Failures {
-			reason := "unknown reason"
-			if f.Reason != nil {
-				reason = *f.Reason
-			}
-			arn := "unknown arn"
-			if f.Arn != nil {
-				arn = *f.Arn
-			}
-			detail := ""
-			if f.Detail != nil {
-				detail = fmt.Sprintf(" (%s)", *f.Detail)
-			}
-			failureDetails = append(failureDetails, fmt.Sprintf("Failure for %s: %s%s", arn, reason, detail))
-		}
+		failureDetails := formatECSFailures(out.Failures)
 		summary := fmt.Sprintf("Service %q not found in cluster %q", a.Service, a.Cluster)
 		if len(failureDetails) > 0 {
 			summary = fmt.Sprintf("Service %q not found in cluster %q. Failures: %s", a.Service, a.Cluster, strings.Join(failureDetails, "; "))
@@ -526,22 +511,7 @@ func (DescribeTaskTool) Execute(ctx context.Context, args any, deps tools.Deps) 
 
 	out := result.(*ecs.DescribeTasksOutput)
 	if len(out.Tasks) == 0 {
-		var failureDetails []string
-		for _, f := range out.Failures {
-			reason := "unknown reason"
-			if f.Reason != nil {
-				reason = *f.Reason
-			}
-			arn := "unknown arn"
-			if f.Arn != nil {
-				arn = *f.Arn
-			}
-			detail := ""
-			if f.Detail != nil {
-				detail = fmt.Sprintf(" (%s)", *f.Detail)
-			}
-			failureDetails = append(failureDetails, fmt.Sprintf("Failure for %s: %s%s", arn, reason, detail))
-		}
+		failureDetails := formatECSFailures(out.Failures)
 		summary := fmt.Sprintf("Tasks %v not found in cluster %q", a.Tasks, a.Cluster)
 		if len(failureDetails) > 0 {
 			summary = fmt.Sprintf("Tasks %v not found in cluster %q. Failures: %s", a.Tasks, a.Cluster, strings.Join(failureDetails, "; "))
@@ -903,4 +873,24 @@ func (GetServiceMetricsTool) Execute(ctx context.Context, args any, deps tools.D
 		Data:      data,
 		Truncated: truncated,
 	}, nil
+}
+
+func formatECSFailures(failures []ecstypes.Failure) []string {
+	var failureDetails []string
+	for _, f := range failures {
+		reason := "unknown reason"
+		if f.Reason != nil {
+			reason = *f.Reason
+		}
+		arn := "unknown arn"
+		if f.Arn != nil {
+			arn = *f.Arn
+		}
+		detail := ""
+		if f.Detail != nil {
+			detail = fmt.Sprintf(" (%s)", *f.Detail)
+		}
+		failureDetails = append(failureDetails, fmt.Sprintf("Failure for %s: %s%s", arn, reason, detail))
+	}
+	return failureDetails
 }

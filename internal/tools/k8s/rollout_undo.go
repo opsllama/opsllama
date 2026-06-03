@@ -113,11 +113,7 @@ func (RolloutUndoTool) Execute(ctx context.Context, args any, deps tools.Deps) (
 	if undoErr != nil {
 		if errors.Is(undoErr, context.Canceled) || errors.Is(undoErr, context.DeadlineExceeded) {
 			// [19] Ensure env.Outcome is set before returning on cancellation.
-			if errors.Is(undoErr, context.Canceled) {
-				env.Outcome = tools.OutcomeError // or tools.OutcomeCancelled if available
-			} else {
-				env.Outcome = tools.OutcomeError // or tools.OutcomeTimeout if available
-			}
+			env.Outcome = tools.OutcomeError
 			return tools.Envelope{}, undoErr
 		}
 		if guard.IsOpenCircuit(undoErr) {
