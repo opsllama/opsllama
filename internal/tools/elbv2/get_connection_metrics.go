@@ -39,7 +39,7 @@ func (GetConnectionMetricsTool) Name() string { return "elbv2_get_connection_met
 
 // Description returns a short summary for the model.
 func (GetConnectionMetricsTool) Description() string {
-	return "Retrieve CloudWatch connection metrics (ActiveConnectionCount, RejectedConnectionCount, TargetConnectionErrorCount) for an ELBv2 load balancer."
+	return "Retrieve CloudWatch connection metrics (ActiveConnectionCount, RejectedConnectionCount, TargetConnectionErrorCount) for an Application Load Balancer (ALB)."
 }
 
 // Schema returns the JSON Schema for the tool's arguments.

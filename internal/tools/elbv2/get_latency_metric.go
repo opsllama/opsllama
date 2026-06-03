@@ -40,7 +40,7 @@ func (GetLatencyMetricTool) Name() string { return "elbv2_get_latency_metric" }
 
 // Description returns a short summary for the model.
 func (GetLatencyMetricTool) Description() string {
-	return "Retrieve TargetResponseTime latency percentiles (p50, p95, p99) for an ELBv2 load balancer."
+	return "Retrieve TargetResponseTime latency percentiles (p50, p95, p99) for an Application Load Balancer (ALB)."
 }
 
 // Schema returns the JSON Schema for the tool's arguments.

@@ -150,7 +150,7 @@ func summarizeTarget(desc elbv2Types.TargetHealthDescription) (TargetHealthSumma
 		state = string(desc.TargetHealth.State)
 		reason = string(desc.TargetHealth.Reason)
 		description = aws.ToString(desc.TargetHealth.Description)
-		if desc.TargetHealth.State != elbv2Types.TargetHealthStateEnumHealthy {
+		if desc.TargetHealth.State == elbv2Types.TargetHealthStateEnumUnhealthy {
 			isUnhealthy = true
 		}
 	}

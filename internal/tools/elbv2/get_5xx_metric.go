@@ -40,7 +40,7 @@ func (Get5xxMetricTool) Name() string { return "elbv2_get_5xx_metric" }
 
 // Description returns a short summary for the model.
 func (Get5xxMetricTool) Description() string {
-	return "Retrieve CloudWatch 5xx count metrics (target and load balancer level) for an ELBv2 load balancer."
+	return "Retrieve CloudWatch 5xx count metrics (target and load balancer level) for an Application Load Balancer (ALB)."
 }
 
 // Schema returns the JSON Schema for the tool's arguments.
