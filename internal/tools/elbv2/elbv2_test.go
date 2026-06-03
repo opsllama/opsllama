@@ -524,8 +524,6 @@ func TestGet5xxMetric_EdgeCases(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, envTrunc.Truncated)
 
-	
-	
 	// 4. Go context canceled error path
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -567,7 +565,6 @@ func TestGetConnectionMetrics_EdgeCases(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, envTrunc.Truncated)
 
-	
 	// 4. Go context canceled error path
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -609,7 +606,6 @@ func TestGetLatencyMetric_EdgeCases(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, envTrunc.Truncated)
 
-	
 	// 4. Go context canceled error path
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
