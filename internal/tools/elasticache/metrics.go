@@ -81,9 +81,10 @@ type metricSpec struct {
 // window via the shared CloudWatch metric path (one batched GetMetricData call
 // through the shared CloudWatch circuit breaker). ElastiCache metrics are
 // published to CloudWatch, so a CloudWatch client is required; the capability is
-// enabled through --enable-elasticache. It returns an OK envelope on success. A
-// non-nil error is returned only for context cancellation/deadline (or breaker
-// open) so the agent loop can stop promptly.
+// enabled through --enable-elasticache. It returns an OK envelope on success and
+// an error envelope (nil error) for breaker-open or general AWS failures. A
+// non-nil error is returned only for context cancellation/deadline, so the agent
+// loop can stop promptly.
 func runMetrics(ctx context.Context, deps tools.Deps, tool string, a metricArgs, specs []metricSpec, nextTools []string) (tools.Envelope, error) {
 	// ElastiCache metric tools read from CloudWatch but are gated behind
 	// --enable-elasticache, so surface that flag (not --enable-cloudwatch) when
