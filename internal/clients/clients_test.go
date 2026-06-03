@@ -43,8 +43,8 @@ import (
 	"github.com/devops-thiago/opsllama/internal/clients"
 )
 
-// isolateAWSConfig points the SDK at a minimal temp config and clears region
-// env-vars that would bleed in from the test runner's environment.
+// isolateAWSConfig points the SDK at a minimal temp config and explicitly sets
+// region env-vars so that the test runner's environment doesn't bleed in.
 func isolateAWSConfig(t *testing.T) {
 	t.Helper()
 	dir := t.TempDir()
