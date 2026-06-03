@@ -21,6 +21,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/pi"
@@ -139,15 +140,8 @@ func (PIDBLoadTool) Execute(ctx context.Context, args any, deps tools.Deps) (too
 		return *wenv, nil
 	}
 
-	// Reject requests whose datapoint count (range/period) would exceed the cap.
-	// Use ceil so a sub-period remainder (e.g. an end_time defaulted to now with
-	// nanoseconds) is counted, keeping this safety bound conservative.
-	want := int(math.Ceil(end.Sub(start).Seconds() / float64(a.Period)))
-	if want > maxPILoadDatapoints {
-		return tools.Envelope{
-			Outcome: tools.OutcomeInvalidArgs,
-			Summary: fmt.Sprintf("requested %d datapoints exceeds the cap of %d; widen period or narrow the time range", want, maxPILoadDatapoints),
-		}, nil
+	if capEnv := validatePILoadDatapointCap(start, end, a.Period); capEnv != nil {
+		return *capEnv, nil
 	}
 
 	di, denv, err := resolveDBInstance(ctx, deps, rdsAPI, a.DBInstanceIdentifier)
@@ -187,6 +181,45 @@ func (PIDBLoadTool) Execute(ctx context.Context, args any, deps tools.Deps) (too
 	}
 	out := res.(*pi.GetResourceMetricsOutput)
 
+	series, totalPoints := buildLoadSeries(out)
+
+	data, truncated := tools.TruncateForModel(series, deps.Limits.MaxToolBytes)
+	summary := fmt.Sprintf("DB load (AAS) for %s: %d series, %d datapoint(s) over %s",
+		tools.ScrubRedact(di.Identifier), len(series), totalPoints, end.Sub(start).String())
+	if a.GroupBy != "" {
+		summary += " grouped by " + a.GroupBy
+	}
+	if truncated {
+		summary += " (output truncated to byte limit)"
+	}
+	return tools.Envelope{
+		Outcome:   tools.OutcomeOK,
+		Summary:   summary,
+		Data:      data,
+		Truncated: truncated,
+		NextTools: []string{"rds_pi_top_sql", "rds_pi_sql_text", "cloudwatch_get_metric"},
+	}, nil
+}
+
+// validatePILoadDatapointCap rejects requests whose datapoint count
+// (range/period) would exceed the cap. It uses ceil so a sub-period remainder
+// (e.g. an end_time defaulted to now with nanoseconds) is counted, keeping this
+// safety bound conservative. A nil return means the request is within the cap.
+func validatePILoadDatapointCap(start, end time.Time, period int32) *tools.Envelope {
+	want := int(math.Ceil(end.Sub(start).Seconds() / float64(period)))
+	if want > maxPILoadDatapoints {
+		return &tools.Envelope{
+			Outcome: tools.OutcomeInvalidArgs,
+			Summary: fmt.Sprintf("requested %d datapoints exceeds the cap of %d; widen period or narrow the time range", want, maxPILoadDatapoints),
+		}
+	}
+	return nil
+}
+
+// buildLoadSeries converts the PI GetResourceMetrics output into the scrubbed
+// loadSeries slice returned to the model, skipping datapoints with no timestamp
+// or value. It returns the series and the total number of retained datapoints.
+func buildLoadSeries(out *pi.GetResourceMetricsOutput) ([]loadSeries, int) {
 	series := make([]loadSeries, 0, len(out.MetricList))
 	totalPoints := 0
 	for _, mk := range out.MetricList {
@@ -207,23 +240,7 @@ func (PIDBLoadTool) Execute(ctx context.Context, args any, deps tools.Deps) (too
 		}
 		series = append(series, s)
 	}
-
-	data, truncated := tools.TruncateForModel(series, deps.Limits.MaxToolBytes)
-	summary := fmt.Sprintf("DB load (AAS) for %s: %d series, %d datapoint(s) over %s",
-		tools.ScrubRedact(di.Identifier), len(series), totalPoints, end.Sub(start).String())
-	if a.GroupBy != "" {
-		summary += " grouped by " + a.GroupBy
-	}
-	if truncated {
-		summary += " (output truncated to byte limit)"
-	}
-	return tools.Envelope{
-		Outcome:   tools.OutcomeOK,
-		Summary:   summary,
-		Data:      data,
-		Truncated: truncated,
-		NextTools: []string{"rds_pi_top_sql", "rds_pi_sql_text", "cloudwatch_get_metric"},
-	}, nil
+	return series, totalPoints
 }
 
 // scrubStringMap returns a copy of m with both keys and values passed through

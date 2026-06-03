@@ -639,13 +639,13 @@ func TestValidate_BadShape_AllTools(t *testing.T) {
 
 // ─── schema shape validation ────────────────────────────────────────────────
 
-type schemaTool interface {
+type SchemaTool interface {
 	Schema() json.RawMessage
 }
 
 func TestSchemas_IncludeInstanceIDPattern(t *testing.T) {
 	const wantPattern = `^i-[0-9a-f]{8}([0-9a-f]{9})?$`
-	cases := map[string]schemaTool{
+	cases := map[string]SchemaTool{
 		"ec2_describe_instance":           ec2tools.DescribeInstanceTool{},
 		"ec2_get_instance_status":         ec2tools.GetInstanceStatusTool{},
 		"ec2_get_console_output":          ec2tools.GetConsoleOutputTool{},

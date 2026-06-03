@@ -153,7 +153,7 @@ func toSpotRequestInfo(r ec2types.SpotInstanceRequest) spotRequestInfo {
 		info.StatusCode = aws.ToString(r.Status.Code)
 		info.StatusMessage = tools.ScrubRedact(aws.ToString(r.Status.Message))
 		if r.Status.UpdateTime != nil {
-			info.StatusUpdateTime = r.Status.UpdateTime.UTC().Format("2006-01-02T15:04:05Z07:00")
+			info.StatusUpdateTime = r.Status.UpdateTime.UTC().Format(dateFormat)
 		}
 	}
 	if r.Fault != nil {
@@ -161,7 +161,7 @@ func toSpotRequestInfo(r ec2types.SpotInstanceRequest) spotRequestInfo {
 		info.FaultMessage = tools.ScrubRedact(aws.ToString(r.Fault.Message))
 	}
 	if r.CreateTime != nil {
-		info.CreateTime = r.CreateTime.UTC().Format("2006-01-02T15:04:05Z07:00")
+		info.CreateTime = r.CreateTime.UTC().Format(dateFormat)
 	}
 	return info
 }

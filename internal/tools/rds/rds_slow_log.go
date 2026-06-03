@@ -140,7 +140,13 @@ func (SlowLogTool) Execute(ctx context.Context, args any, deps tools.Deps) (tool
 		}, nil
 	}
 
-	rows, qenv, err := cloudwatch.RunInsightsQuery(ctx, deps, cwl, groups, a.QueryString, start, end, a.Limit)
+	rows, qenv, err := cloudwatch.RunInsightsQuery(ctx, deps, cwl, cloudwatch.InsightsQueryInput{
+		QueryString:   a.QueryString,
+		LogGroupNames: groups,
+		Start:         start,
+		End:           end,
+		Limit:         a.Limit,
+	})
 	if err != nil {
 		return tools.MapExecutionError(err, "RDS slow-log query failed")
 	}

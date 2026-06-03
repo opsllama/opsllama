@@ -423,12 +423,7 @@ func logEnabledCapabilities(cfg *config.Config, logger *slog.Logger) {
 	if cfg.EnableRolloutUndo {
 		logger.Info("rollout-undo capability enabled")
 	}
-	if cfg.EnableHelmRollback {
-		logger.Info("helm-rollback capability enabled")
-		if cfg.EnableHelmRollbackDeleteStale {
-			logger.Info("helm-rollback delete-stale enabled")
-		}
-	}
+	logHelmCapabilities(cfg, logger)
 	if cfg.EnableArgoCD {
 		logger.Info("argocd capability enabled")
 	}
@@ -464,6 +459,18 @@ func logEnabledCapabilities(cfg *config.Config, logger *slog.Logger) {
 	}
 	if cfg.EnableEC2 {
 		logger.Info("ec2 capability enabled", "region", cfg.Region)
+	}
+}
+
+// logHelmCapabilities logs the Helm rollback capability and its nested
+// delete-stale sub-flag. It is split out of logEnabledCapabilities so the only
+// nested conditional lives in its own function, keeping the parent a flat chain.
+func logHelmCapabilities(cfg *config.Config, logger *slog.Logger) {
+	if cfg.EnableHelmRollback {
+		logger.Info("helm-rollback capability enabled")
+		if cfg.EnableHelmRollbackDeleteStale {
+			logger.Info("helm-rollback delete-stale enabled")
+		}
 	}
 }
 

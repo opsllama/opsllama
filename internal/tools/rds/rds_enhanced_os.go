@@ -136,7 +136,13 @@ func (EnhancedOSMetricsTool) Execute(ctx context.Context, args any, deps tools.D
 	// return the most recent samples newest-first.
 	query := fmt.Sprintf("fields @timestamp, @logStream, @message | filter @logStream = %q | sort @timestamp desc", di.DbiResourceID)
 
-	rows, qenv, err := cloudwatch.RunInsightsQuery(ctx, deps, cwl, []string{osMetricsLogGroup}, query, start, end, a.Limit)
+	rows, qenv, err := cloudwatch.RunInsightsQuery(ctx, deps, cwl, cloudwatch.InsightsQueryInput{
+		QueryString:   query,
+		LogGroupNames: []string{osMetricsLogGroup},
+		Start:         start,
+		End:           end,
+		Limit:         a.Limit,
+	})
 	if err != nil {
 		return tools.MapExecutionError(err, "RDS enhanced OS metrics query failed")
 	}

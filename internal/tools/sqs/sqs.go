@@ -255,14 +255,25 @@ type metricSeries struct {
 	stat   string
 }
 
+// fetchQueueMetricsInput groups the per-call parameters of fetchQueueMetrics
+// (the queue name, the metric series to read, and the bounded time range plus
+// aggregation period). ctx, deps, and cw stay separate as idiomatic arguments.
+type fetchQueueMetricsInput struct {
+	QueueName string
+	Series    []metricSeries
+	Period    int32
+	Start     time.Time
+	End       time.Time
+}
+
 // fetchQueueMetrics issues a single CloudWatch GetMetricData call for the given
 // SQS queue metrics over [start, end] at period seconds, routed through the
 // shared CloudWatch breaker. It returns the datapoints keyed by query id. The
 // error (if any) is returned unmapped for the caller to pass to MapExecutionError.
-func fetchQueueMetrics(ctx context.Context, deps tools.Deps, cw clients.CloudWatchAPI, queueName string, series []metricSeries, period int32, start, end time.Time) (map[string][]metricPoint, error) {
-	dims := []cwtypes.Dimension{{Name: aws.String(queueNameDimension), Value: aws.String(queueName)}}
-	queries := make([]cwtypes.MetricDataQuery, 0, len(series))
-	for _, s := range series {
+func fetchQueueMetrics(ctx context.Context, deps tools.Deps, cw clients.CloudWatchAPI, in fetchQueueMetricsInput) (map[string][]metricPoint, error) {
+	dims := []cwtypes.Dimension{{Name: aws.String(queueNameDimension), Value: aws.String(in.QueueName)}}
+	queries := make([]cwtypes.MetricDataQuery, 0, len(in.Series))
+	for _, s := range in.Series {
 		queries = append(queries, cwtypes.MetricDataQuery{
 			Id: aws.String(s.id),
 			MetricStat: &cwtypes.MetricStat{
@@ -271,7 +282,7 @@ func fetchQueueMetrics(ctx context.Context, deps tools.Deps, cw clients.CloudWat
 					MetricName: aws.String(s.metric),
 					Dimensions: dims,
 				},
-				Period: aws.Int32(period),
+				Period: aws.Int32(in.Period),
 				Stat:   aws.String(s.stat),
 			},
 			ReturnData: aws.Bool(true),
@@ -282,10 +293,10 @@ func fetchQueueMetrics(ctx context.Context, deps tools.Deps, cw clients.CloudWat
 	// capDatapoints already bounds each series at maxDatapoints, so scale the
 	// request cap by the number of queries to avoid silently truncating a
 	// multi-series call (e.g. throughput's three queries).
-	maxPerRequest := int32(maxDatapoints * len(series)) //nolint:gosec // G115: len(series) is 1-3 (caller-controlled), no overflow
+	maxPerRequest := int32(maxDatapoints * len(in.Series)) //nolint:gosec // G115: len(series) is 1-3 (caller-controlled), no overflow
 	input := &cloudwatch.GetMetricDataInput{
-		StartTime:         aws.Time(start),
-		EndTime:           aws.Time(end),
+		StartTime:         aws.Time(in.Start),
+		EndTime:           aws.Time(in.End),
 		MaxDatapoints:     aws.Int32(maxPerRequest),
 		MetricDataQueries: queries,
 	}
@@ -298,7 +309,7 @@ func fetchQueueMetrics(ctx context.Context, deps tools.Deps, cw clients.CloudWat
 	}
 	out := res.(*cloudwatch.GetMetricDataOutput)
 
-	byID := make(map[string][]metricPoint, len(series))
+	byID := make(map[string][]metricPoint, len(in.Series))
 	for _, r := range out.MetricDataResults {
 		pts := make([]metricPoint, 0, len(r.Timestamps))
 		for i := range r.Timestamps {
@@ -436,7 +447,13 @@ func runQueueMetricQuery(ctx context.Context, deps tools.Deps, tool string, a me
 		menv, merr := mapErrEnvelope(qerr, "SQS GetQueueUrl failed")
 		return ref, nil, start, end, menv, merr
 	}
-	byID, qerr = fetchQueueMetrics(ctx, deps, cw, ref.Name, series, a.Period, start, end)
+	byID, qerr = fetchQueueMetrics(ctx, deps, cw, fetchQueueMetricsInput{
+		QueueName: ref.Name,
+		Series:    series,
+		Period:    a.Period,
+		Start:     start,
+		End:       end,
+	})
 	if qerr != nil {
 		menv, merr := mapErrEnvelope(qerr, "CloudWatch GetMetricData failed")
 		return ref, nil, start, end, menv, merr

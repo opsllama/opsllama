@@ -140,7 +140,13 @@ func (LogsQueryTool) Execute(ctx context.Context, args any, deps tools.Deps) (to
 		return *wenv, nil
 	}
 
-	rows, qenv, err := RunInsightsQuery(ctx, deps, cwl, a.LogGroupNames, a.QueryString, start, end, a.Limit)
+	rows, qenv, err := RunInsightsQuery(ctx, deps, cwl, InsightsQueryInput{
+		QueryString:   a.QueryString,
+		LogGroupNames: a.LogGroupNames,
+		Start:         start,
+		End:           end,
+		Limit:         a.Limit,
+	})
 	if err != nil {
 		return tools.MapExecutionError(err, "CloudWatch Logs query failed")
 	}
@@ -162,6 +168,18 @@ func (LogsQueryTool) Execute(ctx context.Context, args any, deps tools.Deps) (to
 	}, nil
 }
 
+// InsightsQueryInput groups the per-call parameters of RunInsightsQuery (the
+// query text, target log groups, and bounded time range plus row limit). It
+// keeps the function below the parameter-count limit while leaving ctx and deps
+// as separate idiomatic arguments.
+type InsightsQueryInput struct {
+	QueryString   string
+	LogGroupNames []string
+	Start         time.Time
+	End           time.Time
+	Limit         int32
+}
+
 // RunInsightsQuery starts a CloudWatch Logs Insights query, polls it to
 // completion through the shared CloudWatch breaker, and returns the scrubbed
 // result rows. It is reused by both cloudwatch_logs_query and the RDS
@@ -173,14 +191,14 @@ func (LogsQueryTool) Execute(ctx context.Context, args any, deps tools.Deps) (to
 // otherwise rows holds the scrubbed results. A non-nil error is a
 // transient/breaker/context failure the caller should map via
 // tools.MapExecutionError (or propagate, for context errors).
-func RunInsightsQuery(ctx context.Context, deps tools.Deps, cwl clients.CloudWatchLogsAPI, logGroupNames []string, queryString string, start, end time.Time, limit int32) ([]map[string]string, *tools.Envelope, error) {
+func RunInsightsQuery(ctx context.Context, deps tools.Deps, cwl clients.CloudWatchLogsAPI, in InsightsQueryInput) ([]map[string]string, *tools.Envelope, error) {
 	startRes, err := withCloudWatchBreaker(deps, func() (any, error) {
 		return cwl.StartQuery(ctx, &cloudwatchlogs.StartQueryInput{
-			LogGroupNames: logGroupNames,
-			QueryString:   aws.String(queryString),
-			StartTime:     aws.Int64(start.Unix()),
-			EndTime:       aws.Int64(end.Unix()),
-			Limit:         aws.Int32(limit),
+			LogGroupNames: in.LogGroupNames,
+			QueryString:   aws.String(in.QueryString),
+			StartTime:     aws.Int64(in.Start.Unix()),
+			EndTime:       aws.Int64(in.End.Unix()),
+			Limit:         aws.Int32(in.Limit),
 		})
 	})
 	if err != nil {

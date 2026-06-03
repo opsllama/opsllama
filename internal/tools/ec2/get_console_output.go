@@ -127,7 +127,7 @@ func (GetConsoleOutputTool) Execute(ctx context.Context, args any, deps tools.De
 		Capped:     wasCapped,
 	}
 	if out.Timestamp != nil {
-		info.Timestamp = out.Timestamp.UTC().Format("2006-01-02T15:04:05Z07:00")
+		info.Timestamp = out.Timestamp.UTC().Format(dateFormat)
 	}
 
 	data, truncated := tools.TruncateForModel(info, deps.Limits.MaxToolBytes)
