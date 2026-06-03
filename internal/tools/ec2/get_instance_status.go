@@ -151,7 +151,7 @@ func checkStatus(c *statusCheck) string {
 
 func toStatusInfo(in ec2types.InstanceStatus) statusInfo {
 	info := statusInfo{
-		InstanceID:    aws.ToString(in.InstanceId),
+		InstanceID:    tools.ScrubRedact(aws.ToString(in.InstanceId)),
 		SystemStatus:  toStatusCheck(in.SystemStatus),
 		InstanceCheck: toStatusCheck(in.InstanceStatus),
 		AttachedEBS:   toEbsStatusCheck(in.AttachedEbsStatus),

@@ -117,20 +117,21 @@ func (GetConsoleOutputTool) Execute(ctx context.Context, args any, deps tools.De
 	scrubbed := tools.ScrubRedact(decoded)
 	capped, wasCapped := capTail(scrubbed, maxConsoleOutputBytes)
 
+	instanceID := aws.ToString(out.InstanceId)
+	if instanceID == "" {
+		instanceID = a.InstanceID
+	}
 	info := consoleInfo{
-		InstanceID: aws.ToString(out.InstanceId),
+		InstanceID: tools.ScrubRedact(instanceID),
 		Output:     capped,
 		Capped:     wasCapped,
-	}
-	if info.InstanceID == "" {
-		info.InstanceID = a.InstanceID
 	}
 	if out.Timestamp != nil {
 		info.Timestamp = out.Timestamp.UTC().Format("2006-01-02T15:04:05Z07:00")
 	}
 
 	data, truncated := tools.TruncateForModel(info, deps.Limits.MaxToolBytes)
-	summary := fmt.Sprintf("Console output for %q: %d byte(s)", tools.ScrubRedact(info.InstanceID), len(capped))
+	summary := fmt.Sprintf("Console output for %q: %d byte(s)", info.InstanceID, len(capped))
 	if wasCapped {
 		summary += " (hard-capped to the most recent 16KB)"
 	}
@@ -146,17 +147,27 @@ func (GetConsoleOutputTool) Execute(ctx context.Context, args any, deps tools.De
 	}, nil
 }
 
-// capTail returns the last maxBytes bytes of s (respecting UTF-8 boundaries as
-// far as practical) and reports whether truncation occurred. The tail is kept
-// because boot failures and crash traces surface at the end of the log.
+// truncationBanner prefixes capped console output. Its length is reserved from
+// the byte budget so the returned string never exceeds maxBytes.
+const truncationBanner = "...[earlier output truncated]...\n"
+
+// capTail returns at most maxBytes of s — the truncation banner plus the most
+// recent tail bytes — and reports whether truncation occurred. The tail is kept
+// because boot failures and crash traces surface at the end of the log. The
+// banner length is counted against maxBytes so the hard cap holds.
 func capTail(s string, maxBytes int) (string, bool) {
 	if len(s) <= maxBytes {
 		return s, false
 	}
-	tail := s[len(s)-maxBytes:]
+	// Reserve room for the banner so banner + tail stays within maxBytes.
+	tailBudget := maxBytes - len(truncationBanner)
+	if tailBudget < 0 {
+		tailBudget = 0
+	}
+	tail := s[len(s)-tailBudget:]
 	// Drop a leading partial line so the output starts on a clean boundary.
 	if idx := strings.IndexByte(tail, '\n'); idx >= 0 && idx < len(tail)-1 {
 		tail = tail[idx+1:]
 	}
-	return "...[earlier output truncated]...\n" + tail, true
+	return truncationBanner + tail, true
 }

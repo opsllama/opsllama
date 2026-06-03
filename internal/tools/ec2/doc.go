@@ -21,6 +21,7 @@
 // circuit breaker; metric reads reuse the shared CloudWatch breaker via the
 // cloudwatch package. There is no exec, stop/start/reboot/terminate, volume, or
 // SSM operation: the client interface only exposes Describe*/Get* reads. Console
-// output is scrubbed and hard-capped before return; all returned text passes
-// through the shared scrubber. These tools are gated behind --enable-ec2.
+// output is scrubbed and hard-capped before return, and identifiers, tags, and
+// free-form AWS messages pass through the shared scrubber. These tools are gated
+// behind --enable-ec2.
 package ec2

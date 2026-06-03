@@ -142,12 +142,12 @@ func statusOrNone(code string) string {
 
 func toSpotRequestInfo(r ec2types.SpotInstanceRequest) spotRequestInfo {
 	info := spotRequestInfo{
-		SpotInstanceRequestID:    aws.ToString(r.SpotInstanceRequestId),
-		InstanceID:               aws.ToString(r.InstanceId),
+		SpotInstanceRequestID:    tools.ScrubRedact(aws.ToString(r.SpotInstanceRequestId)),
+		InstanceID:               tools.ScrubRedact(aws.ToString(r.InstanceId)),
 		Type:                     string(r.Type),
 		State:                    string(r.State),
 		InterruptionBehavior:     string(r.InstanceInterruptionBehavior),
-		LaunchedAvailabilityZone: aws.ToString(r.LaunchedAvailabilityZone),
+		LaunchedAvailabilityZone: tools.ScrubRedact(aws.ToString(r.LaunchedAvailabilityZone)),
 	}
 	if r.Status != nil {
 		info.StatusCode = aws.ToString(r.Status.Code)

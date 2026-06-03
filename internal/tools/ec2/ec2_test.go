@@ -373,7 +373,8 @@ func TestGetConsoleOutput_Execute_HardCap(t *testing.T) {
 	require.NoError(t, json.Unmarshal(env.Data, &got))
 	assert.Equal(t, true, got["capped"])
 	out := got["output"].(string)
-	assert.LessOrEqual(t, len(out), 16*1024+64)
+	// The banner is counted against the cap, so the total stays within 16KB.
+	assert.LessOrEqual(t, len(out), 16*1024)
 	assert.Contains(t, out, "earlier output truncated")
 }
 

@@ -153,16 +153,16 @@ func lifecycleOrDefault(lifecycle string) string {
 
 func toInstanceInfo(in ec2types.Instance) instanceInfo {
 	info := instanceInfo{
-		InstanceID:            aws.ToString(in.InstanceId),
+		InstanceID:            tools.ScrubRedact(aws.ToString(in.InstanceId)),
 		InstanceType:          string(in.InstanceType),
 		Lifecycle:             string(in.InstanceLifecycle),
-		ImageID:               aws.ToString(in.ImageId),
+		ImageID:               tools.ScrubRedact(aws.ToString(in.ImageId)),
 		Architecture:          string(in.Architecture),
 		Platform:              string(in.Platform),
 		PrivateIPAddress:      tools.ScrubRedact(aws.ToString(in.PrivateIpAddress)),
-		VPCID:                 aws.ToString(in.VpcId),
-		SubnetID:              aws.ToString(in.SubnetId),
-		SpotInstanceRequestID: aws.ToString(in.SpotInstanceRequestId),
+		VPCID:                 tools.ScrubRedact(aws.ToString(in.VpcId)),
+		SubnetID:              tools.ScrubRedact(aws.ToString(in.SubnetId)),
+		SpotInstanceRequestID: tools.ScrubRedact(aws.ToString(in.SpotInstanceRequestId)),
 	}
 	if in.State != nil {
 		info.State = string(in.State.Name)
