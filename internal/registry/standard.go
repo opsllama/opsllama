@@ -6,6 +6,7 @@ import (
 	"github.com/devops-thiago/opsllama/internal/tools"
 	cloudwatchtools "github.com/devops-thiago/opsllama/internal/tools/cloudwatch"
 	datadogtools "github.com/devops-thiago/opsllama/internal/tools/datadog"
+	ec2tools "github.com/devops-thiago/opsllama/internal/tools/ec2"
 	ekstools "github.com/devops-thiago/opsllama/internal/tools/eks"
 	elasticachetools "github.com/devops-thiago/opsllama/internal/tools/elasticache"
 	gitopstools "github.com/devops-thiago/opsllama/internal/tools/gitops"
@@ -40,6 +41,7 @@ type StandardOptions struct {
 	EnableRDS                     bool
 	EnableSQS                     bool
 	EnableElastiCache             bool
+	EnableEC2                     bool
 }
 
 // RegisterStandard registers the baseline opsllama tool set on reg.
@@ -146,6 +148,13 @@ func RegisterStandard(reg *tools.Registry, opts StandardOptions) {
 		reg.Register(elasticachetools.GetReplicationLagMetricTool{})
 		reg.Register(elasticachetools.GetCapacityMetricsTool{})
 		reg.Register(elasticachetools.DescribeEventsTool{})
+	}
+	if opts.EnableEC2 {
+		reg.Register(ec2tools.DescribeInstanceTool{})
+		reg.Register(ec2tools.GetInstanceStatusTool{})
+		reg.Register(ec2tools.GetConsoleOutputTool{})
+		reg.Register(ec2tools.GetMetricsTool{})
+		reg.Register(ec2tools.DescribeSpotInterruptionsTool{})
 	}
 	reg.Register(agentpkg.FinalReportTool{})
 }

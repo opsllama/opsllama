@@ -22,6 +22,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/cloudwatch"
 	"github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs"
+	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	"github.com/aws/aws-sdk-go-v2/service/eks"
 	eksTypes "github.com/aws/aws-sdk-go-v2/service/eks/types"
 	"github.com/aws/aws-sdk-go-v2/service/elasticache"
@@ -95,6 +96,19 @@ type PIAPI interface {
 	GetDimensionKeyDetails(ctx context.Context, in *pi.GetDimensionKeyDetailsInput, optFns ...func(*pi.Options)) (*pi.GetDimensionKeyDetailsOutput, error)
 }
 
+// EC2API is the read-only subset of the EC2 client used by the AWS provider EC2
+// diagnostics tools. Only Describe*/Get* operations are included; the interface
+// deliberately omits any RunInstances/StartInstances/StopInstances/RebootInstances/
+// TerminateInstances/volume/SSM operations so the tools cannot launch, mutate, or
+// execute on instances. Declaring it as an interface lets tests inject a fake
+// without reaching the AWS SDK or the network.
+type EC2API interface {
+	DescribeInstances(ctx context.Context, in *ec2.DescribeInstancesInput, optFns ...func(*ec2.Options)) (*ec2.DescribeInstancesOutput, error)
+	DescribeInstanceStatus(ctx context.Context, in *ec2.DescribeInstanceStatusInput, optFns ...func(*ec2.Options)) (*ec2.DescribeInstanceStatusOutput, error)
+	GetConsoleOutput(ctx context.Context, in *ec2.GetConsoleOutputInput, optFns ...func(*ec2.Options)) (*ec2.GetConsoleOutputOutput, error)
+	DescribeSpotInstanceRequests(ctx context.Context, in *ec2.DescribeSpotInstanceRequestsInput, optFns ...func(*ec2.Options)) (*ec2.DescribeSpotInstanceRequestsOutput, error)
+}
+
 // AWSClients bundles the AWS SDK clients needed for EKS discovery and the AWS
 // provider observability tools.
 type AWSClients struct {
@@ -105,6 +119,7 @@ type AWSClients struct {
 	SQS            SQSAPI
 	ElastiCache    ElastiCacheAPI
 	PI             PIAPI
+	EC2            EC2API
 	Config         aws.Config
 }
 
@@ -140,6 +155,7 @@ func NewAWSClients(ctx context.Context, profile, region string) (*AWSClients, er
 		SQS:            sqs.NewFromConfig(cfg),
 		ElastiCache:    elasticache.NewFromConfig(cfg),
 		PI:             pi.NewFromConfig(cfg),
+		EC2:            ec2.NewFromConfig(cfg),
 		Config:         cfg,
 	}, nil
 }
