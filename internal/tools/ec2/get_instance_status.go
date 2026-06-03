@@ -165,13 +165,13 @@ func toStatusInfo(in ec2types.InstanceStatus) statusInfo {
 			Description: tools.ScrubRedact(aws.ToString(e.Description)),
 		}
 		if e.NotBefore != nil {
-			se.NotBefore = e.NotBefore.UTC().Format("2006-01-02T15:04:05Z07:00")
+			se.NotBefore = e.NotBefore.UTC().Format(dateFormat)
 		}
 		if e.NotAfter != nil {
-			se.NotAfter = e.NotAfter.UTC().Format("2006-01-02T15:04:05Z07:00")
+			se.NotAfter = e.NotAfter.UTC().Format(dateFormat)
 		}
 		if e.NotBeforeDeadline != nil {
-			se.NotBeforeDeadline = e.NotBeforeDeadline.UTC().Format("2006-01-02T15:04:05Z07:00")
+			se.NotBeforeDeadline = e.NotBeforeDeadline.UTC().Format(dateFormat)
 		}
 		info.Events = append(info.Events, se)
 	}
@@ -186,7 +186,7 @@ func toStatusCheck(s *ec2types.InstanceStatusSummary) *statusCheck {
 	for _, d := range s.Details {
 		cd := checkDetail{Name: string(d.Name), Status: string(d.Status)}
 		if d.ImpairedSince != nil {
-			cd.ImpairedSince = d.ImpairedSince.UTC().Format("2006-01-02T15:04:05Z07:00")
+			cd.ImpairedSince = d.ImpairedSince.UTC().Format(dateFormat)
 		}
 		c.Details = append(c.Details, cd)
 	}
@@ -201,7 +201,7 @@ func toEbsStatusCheck(s *ec2types.EbsStatusSummary) *statusCheck {
 	for _, d := range s.Details {
 		cd := checkDetail{Name: string(d.Name), Status: string(d.Status)}
 		if d.ImpairedSince != nil {
-			cd.ImpairedSince = d.ImpairedSince.UTC().Format("2006-01-02T15:04:05Z07:00")
+			cd.ImpairedSince = d.ImpairedSince.UTC().Format(dateFormat)
 		}
 		c.Details = append(c.Details, cd)
 	}

@@ -40,6 +40,11 @@ const (
 
 	// dateFormat is the RFC3339 layout used for all timestamp fields.
 	dateFormat = time.RFC3339
+
+	// rdsAWSAccessMsg is the suffix appended to a tool name when the run lacks the
+	// AWS client a tool needs. Shared by the require* helpers so the guidance stays
+	// identical across RDS, Performance Insights, and CloudWatch Logs.
+	rdsAWSAccessMsg = " requires AWS access; start opsllama with --enable-rds and --region (plus AWS credentials)"
 )
 
 // validPIPeriods is the set of granularities (seconds) accepted by the
@@ -56,7 +61,7 @@ func requireRDS(deps tools.Deps, tool string) (clients.RDSAPI, *tools.Envelope) 
 	if deps.AWS == nil || deps.AWS.RDS == nil {
 		return nil, &tools.Envelope{
 			Outcome:   tools.OutcomeError,
-			Summary:   tool + " requires AWS access; start opsllama with --enable-rds and --region (plus AWS credentials)",
+			Summary:   tool + rdsAWSAccessMsg,
 			Retryable: false,
 		}
 	}
@@ -69,7 +74,7 @@ func requirePI(deps tools.Deps, tool string) (clients.PIAPI, *tools.Envelope) {
 	if deps.AWS == nil || deps.AWS.PI == nil {
 		return nil, &tools.Envelope{
 			Outcome:   tools.OutcomeError,
-			Summary:   tool + " requires AWS access; start opsllama with --enable-rds and --region (plus AWS credentials)",
+			Summary:   tool + rdsAWSAccessMsg,
 			Retryable: false,
 		}
 	}
@@ -82,7 +87,7 @@ func requireCloudWatchLogs(deps tools.Deps, tool string) (clients.CloudWatchLogs
 	if deps.AWS == nil || deps.AWS.CloudWatchLogs == nil {
 		return nil, &tools.Envelope{
 			Outcome:   tools.OutcomeError,
-			Summary:   tool + " requires AWS access; start opsllama with --enable-rds and --region (plus AWS credentials)",
+			Summary:   tool + rdsAWSAccessMsg,
 			Retryable: false,
 		}
 	}

@@ -101,7 +101,7 @@ func runMetrics(ctx context.Context, deps tools.Deps, toolName string, a metricA
 	if deps.AWS == nil || deps.AWS.CloudWatch == nil {
 		return tools.Envelope{
 			Outcome: tools.OutcomeError,
-			Summary: toolName + " requires AWS access; start opsllama with --enable-rds and --region (plus AWS credentials)",
+			Summary: toolName + rdsAWSAccessMsg,
 		}, nil
 	}
 

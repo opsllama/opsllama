@@ -175,7 +175,7 @@ func toInstanceInfo(in ec2types.Instance) instanceInfo {
 		info.Tenancy = string(in.Placement.Tenancy)
 	}
 	if in.LaunchTime != nil {
-		info.LaunchTime = in.LaunchTime.UTC().Format("2006-01-02T15:04:05Z07:00")
+		info.LaunchTime = in.LaunchTime.UTC().Format(dateFormat)
 	}
 	for _, t := range in.Tags {
 		info.Tags = append(info.Tags, tagInfo{

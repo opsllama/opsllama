@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/devops-thiago/opsllama/internal/clients"
 	"github.com/devops-thiago/opsllama/internal/guard"
@@ -27,6 +28,8 @@ import (
 const (
 	// namespace is the CloudWatch namespace for EC2 instance metrics.
 	namespace = "AWS/EC2"
+	// dateFormat is the RFC3339 layout used for all timestamp fields.
+	dateFormat = time.RFC3339
 	// maxInstanceIDLen bounds the instance identifier argument. EC2 instance IDs
 	// are short (e.g. i-0123456789abcdef0), but allow headroom for future formats.
 	maxInstanceIDLen = 64
