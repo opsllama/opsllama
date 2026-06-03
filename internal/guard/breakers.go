@@ -39,6 +39,7 @@ type Breakers struct {
 	// tool routes through this breaker so that a CloudWatch outage trips one
 	// circuit instead of many.
 	CloudWatch *gobreaker.CircuitBreaker[any]
+	DynamoDB   *gobreaker.CircuitBreaker[any]
 	// RDS is the shared circuit breaker for AWS RDS control-plane (Describe*)
 	// calls, including the DescribeDBInstances lookups the Performance Insights
 	// and log-backed tools use to resolve a DB instance. RDS metric tools read
@@ -77,6 +78,7 @@ func NewBreakers() *Breakers {
 		Datadog:     newBreaker("datadog", 3, 20*time.Second),
 		NewRelic:    newBreaker("newrelic", 3, 20*time.Second),
 		CloudWatch:  newBreaker("cloudwatch", 3, 20*time.Second),
+		DynamoDB:    newBreaker("dynamodb", 5, 30*time.Second),
 		RDS:         newBreaker("rds", 5, 30*time.Second),
 		SQS:         newBreaker("sqs", 3, 20*time.Second),
 		ElastiCache: newBreaker("elasticache", 5, 30*time.Second),

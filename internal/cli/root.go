@@ -142,7 +142,7 @@ func registerFlags(root *cobra.Command) {
 	f.Bool("enable-newrelic", false, "Enable NewRelic tools: newrelic_nrql_query (off by default)")
 	f.String("newrelic-url", "https://api.newrelic.com/graphql", "NewRelic GraphQL API URL")
 	f.String("newrelic-headers", "", "Comma-separated key=value headers for NewRelic API authentication (e.g. \"API-Key=zzz\")")
-	f.Bool("enable-cloudwatch", false, "Enable AWS CloudWatch tools: cloudwatch_get_metric, cloudwatch_describe_alarms, cloudwatch_logs_query; requires --region and AWS credentials (off by default)")
+	f.Bool("enable-cloudwatch", false, "Enable AWS CloudWatch and DynamoDB diagnostic tools: cloudwatch_*, dynamodb_*; requires --region and AWS credentials (off by default)")
 	f.Bool("enable-rds", false, "Enable AWS RDS diagnostic tools: instance/cluster topology, events, pending maintenance, connection/IO/capacity metrics, plus Performance Insights (rds_pi_db_load, rds_pi_top_sql, rds_pi_sql_text), slow-query log, and enhanced OS metrics; requires --region and AWS credentials (off by default)")
 	f.Bool("enable-sqs", false, "Enable AWS SQS diagnostic tools: sqs_get_queue_depth, sqs_get_age_of_oldest_message, sqs_get_throughput_metrics, sqs_describe_dlq; requires --region and AWS credentials (off by default)")
 	f.Bool("enable-elasticache", false, "Enable AWS ElastiCache diagnostics tools: elasticache_describe_cluster, elasticache_get_evictions_metric, elasticache_get_replication_lag_metric, elasticache_get_capacity_metrics, elasticache_describe_events; requires --region and AWS credentials (off by default)")
