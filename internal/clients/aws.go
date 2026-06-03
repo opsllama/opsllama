@@ -60,7 +60,6 @@ type CloudWatchLogsAPI interface {
 	StopQuery(ctx context.Context, in *cloudwatchlogs.StopQueryInput, optFns ...func(*cloudwatchlogs.Options)) (*cloudwatchlogs.StopQueryOutput, error)
 }
 
-<<<<<<< HEAD
 // DynamoDBAPI is the read-only subset of the DynamoDB client used by the
 // AWS DynamoDB diagnostic tools. Declaring it as an interface lets tests
 // inject a fake without reaching the AWS SDK or the network.
@@ -69,10 +68,7 @@ type DynamoDBAPI interface {
 	DescribeTimeToLive(ctx context.Context, in *dynamodb.DescribeTimeToLiveInput, optFns ...func(*dynamodb.Options)) (*dynamodb.DescribeTimeToLiveOutput, error)
 }
 
-// ELBv2API is the read-only subset of the Elastic Load Balancing v2 client used by
-=======
 // ELBv2Describer is the read-only subset of the Elastic Load Balancing v2 client used by
->>>>>>> 4d159cf (refactor(elbv2): resolve SonarCloud quality gate failures and code smells)
 // the AWS provider ELBv2 tools. Declaring it as an interface lets tests inject a fake.
 type ELBv2Describer interface {
 	DescribeTargetHealth(ctx context.Context, in *elasticloadbalancingv2.DescribeTargetHealthInput, optFns ...func(*elasticloadbalancingv2.Options)) (*elasticloadbalancingv2.DescribeTargetHealthOutput, error)
