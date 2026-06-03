@@ -374,6 +374,14 @@ func TestPITopSQL_Validate(t *testing.T) {
 		_, failEnv := tool.Validate(json.RawMessage(`{"db_instance_identifier":"d","period":7}`))
 		require.NotNil(t, failEnv)
 	})
+	t.Run("bad json", func(t *testing.T) {
+		_, failEnv := tool.Validate(json.RawMessage(`nope`))
+		require.NotNil(t, failEnv)
+	})
+	t.Run("id too long", func(t *testing.T) {
+		_, failEnv := tool.Validate(json.RawMessage(`{"db_instance_identifier":"` + longID + `"}`))
+		require.NotNil(t, failEnv)
+	})
 }
 
 func TestPITopSQL_Execute_OK(t *testing.T) {
@@ -524,6 +532,18 @@ func TestPISQLText_Validate(t *testing.T) {
 		_, failEnv := tool.Validate(json.RawMessage(`{"db_instance_identifier":"d","sql_id":"` + strings.Repeat("x", 1025) + `"}`))
 		require.NotNil(t, failEnv)
 	})
+	t.Run("bad json", func(t *testing.T) {
+		_, failEnv := tool.Validate(json.RawMessage(`nope`))
+		require.NotNil(t, failEnv)
+	})
+	t.Run("missing id", func(t *testing.T) {
+		_, failEnv := tool.Validate(json.RawMessage(`{"sql_id":"ABC"}`))
+		require.NotNil(t, failEnv)
+	})
+	t.Run("id too long", func(t *testing.T) {
+		_, failEnv := tool.Validate(json.RawMessage(`{"db_instance_identifier":"` + longID + `","sql_id":"ABC"}`))
+		require.NotNil(t, failEnv)
+	})
 }
 
 func TestPISQLText_Execute_OK(t *testing.T) {
@@ -638,6 +658,14 @@ func TestSlowLog_Validate(t *testing.T) {
 	})
 	t.Run("missing id", func(t *testing.T) {
 		_, failEnv := tool.Validate(json.RawMessage(`{}`))
+		require.NotNil(t, failEnv)
+	})
+	t.Run("bad json", func(t *testing.T) {
+		_, failEnv := tool.Validate(json.RawMessage(`nope`))
+		require.NotNil(t, failEnv)
+	})
+	t.Run("id too long", func(t *testing.T) {
+		_, failEnv := tool.Validate(json.RawMessage(`{"db_instance_identifier":"` + longID + `"}`))
 		require.NotNil(t, failEnv)
 	})
 }
@@ -836,6 +864,14 @@ func TestEnhancedOS_Validate(t *testing.T) {
 		_, failEnv := tool.Validate(json.RawMessage(`{}`))
 		require.NotNil(t, failEnv)
 	})
+	t.Run("bad json", func(t *testing.T) {
+		_, failEnv := tool.Validate(json.RawMessage(`nope`))
+		require.NotNil(t, failEnv)
+	})
+	t.Run("id too long", func(t *testing.T) {
+		_, failEnv := tool.Validate(json.RawMessage(`{"db_instance_identifier":"` + longID + `"}`))
+		require.NotNil(t, failEnv)
+	})
 }
 
 func TestEnhancedOS_Execute_OK(t *testing.T) {
@@ -967,4 +1003,75 @@ func TestResolveDBInstance_RDSBreakerOpen(t *testing.T) {
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeBreakerOpen, env.Outcome)
+}
+
+func TestPISQLText_Execute_ByteTruncated(t *testing.T) {
+	piAPI := &fakePI{detailsOut: &pi.GetDimensionKeyDetailsOutput{
+		Dimensions: []pitypes.DimensionKeyDetail{{
+			Dimension: aws.String("db.sql.statement"),
+			Status:    pitypes.DetailStatusAvailable,
+			Value:     aws.String("SELECT * FROM employees WHERE id = 1"),
+		}},
+	}}
+	deps := tools.Deps{
+		AWS:      &clients.AWSClients{PI: piAPI, RDS: &fakeRDS{instOut: piEnabledInstance()}},
+		Breakers: guard.NewBreakers(),
+		Limits:   tools.Limits{MaxToolBytes: 1},
+	}
+	tool := rdstools.PISQLTextTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db","sql_id":"ABC"}`))
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.True(t, env.Truncated)
+}
+
+func TestEnhancedOS_Execute_ByteTruncated(t *testing.T) {
+	rdsAPI := &fakeRDS{instOut: &awsrds.DescribeDBInstancesOutput{
+		DBInstances: []rdstypes.DBInstance{{
+			DBInstanceIdentifier: aws.String("prod-db"),
+			DbiResourceId:        aws.String("db-ABC"),
+			MonitoringInterval:   aws.Int32(60),
+		}},
+	}}
+	cwl := &fakeCWL{
+		startOut: &cloudwatchlogs.StartQueryOutput{QueryId: aws.String("q-1")},
+		resultsSeq: []*cloudwatchlogs.GetQueryResultsOutput{{
+			Status: cwltypes.QueryStatusComplete,
+			Results: [][]cwltypes.ResultField{{
+				{Field: aws.String("@message"), Value: aws.String(`{"cpuUtilization":{"total":42},"memory":{"free":1024}}`)},
+			}},
+		}},
+	}
+	deps := tools.Deps{
+		AWS:      &clients.AWSClients{RDS: rdsAPI, CloudWatchLogs: cwl},
+		Breakers: guard.NewBreakers(),
+		Limits:   tools.Limits{MaxToolBytes: 1},
+	}
+	tool := rdstools.EnhancedOSMetricsTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db"}`))
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.True(t, env.Truncated)
+}
+
+// TestPIDBLoad_Execute_NilBreakers exercises the breaker-nil fallback paths in
+// withPIBreaker / withRDSBreaker (Deps with no Breakers set still works).
+func TestPIDBLoad_Execute_NilBreakers(t *testing.T) {
+	ts := time.Date(2026, 5, 31, 12, 0, 0, 0, time.UTC)
+	piAPI := &fakePI{metricsOut: &pi.GetResourceMetricsOutput{
+		MetricList: []pitypes.MetricKeyDataPoints{{
+			Key:        &pitypes.ResponseResourceMetricKey{Metric: aws.String("db.load.avg")},
+			DataPoints: []pitypes.DataPoint{{Timestamp: aws.Time(ts), Value: aws.Float64(1)}},
+		}},
+	}}
+	deps := tools.Deps{
+		AWS:    &clients.AWSClients{PI: piAPI, RDS: &fakeRDS{instOut: piEnabledInstance()}},
+		Limits: tools.Limits{MaxToolBytes: 64 * 1024},
+		// Breakers intentionally nil.
+	}
+	tool := rdstools.PIDBLoadTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db"}`))
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
 }
