@@ -85,6 +85,8 @@ func (GetConnectionMetricsTool) Execute(ctx context.Context, args any, deps tool
 	}
 
 	cwTool := cloudwatchtools.GetMetricTool{}
+	innerDeps := deps
+	innerDeps.Limits.MaxToolBytes = 0
 	metricNames := []string{"ActiveConnectionCount", "RejectedConnectionCount", "TargetConnectionErrorCount"}
 	var results []MetricResult
 
@@ -103,7 +105,7 @@ func (GetConnectionMetricsTool) Execute(ctx context.Context, args any, deps tool
 			EndTime:    a.EndTime,
 		}
 
-		mEnv, err := cwTool.Execute(ctx, mArgs, deps)
+		mEnv, err := cwTool.Execute(ctx, mArgs, innerDeps)
 		if err != nil {
 			return mEnv, err
 		}

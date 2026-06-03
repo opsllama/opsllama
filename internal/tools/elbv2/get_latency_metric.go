@@ -91,6 +91,8 @@ func (GetLatencyMetricTool) Execute(ctx context.Context, args any, deps tools.De
 	}
 
 	cwTool := cloudwatchtools.GetMetricTool{}
+	innerDeps := deps
+	innerDeps.Limits.MaxToolBytes = 0
 	percentiles := []string{"p50", "p95", "p99"}
 	var results []MetricResult
 
@@ -105,7 +107,7 @@ func (GetLatencyMetricTool) Execute(ctx context.Context, args any, deps tools.De
 			EndTime:    a.EndTime,
 		}
 
-		pEnv, err := cwTool.Execute(ctx, pArgs, deps)
+		pEnv, err := cwTool.Execute(ctx, pArgs, innerDeps)
 		if err != nil {
 			return pEnv, err
 		}

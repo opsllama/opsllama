@@ -106,6 +106,8 @@ func (Get5xxMetricTool) Execute(ctx context.Context, args any, deps tools.Deps) 
 	}
 
 	cwTool := cloudwatchtools.GetMetricTool{}
+	innerDeps := deps
+	innerDeps.Limits.MaxToolBytes = 0
 
 	// Query target-level 5xx count
 	targetArgs := cloudwatchtools.GetMetricArgs{
@@ -117,7 +119,7 @@ func (Get5xxMetricTool) Execute(ctx context.Context, args any, deps tools.Deps) 
 		StartTime:  a.StartTime,
 		EndTime:    a.EndTime,
 	}
-	targetEnv, err := cwTool.Execute(ctx, targetArgs, deps)
+	targetEnv, err := cwTool.Execute(ctx, targetArgs, innerDeps)
 	if err != nil {
 		return targetEnv, err
 	}
@@ -138,7 +140,7 @@ func (Get5xxMetricTool) Execute(ctx context.Context, args any, deps tools.Deps) 
 		StartTime:  a.StartTime,
 		EndTime:    a.EndTime,
 	}
-	elbEnv, err := cwTool.Execute(ctx, elbArgs, deps)
+	elbEnv, err := cwTool.Execute(ctx, elbArgs, innerDeps)
 	if err != nil {
 		return elbEnv, err
 	}
