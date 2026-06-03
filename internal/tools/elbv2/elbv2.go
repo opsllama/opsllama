@@ -16,16 +16,12 @@
 package elbv2
 
 import (
-	"encoding/json"
 	"strings"
 
 	"github.com/devops-thiago/opsllama/internal/clients"
 	"github.com/devops-thiago/opsllama/internal/guard"
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
-
-// jsonUnmarshal is a package-level variable to allow testing JSON unmarshal failures.
-var jsonUnmarshal = json.Unmarshal
 
 // requireELBv2 returns the configured ELBv2 client or an error envelope if not configured.
 func requireELBv2(deps tools.Deps, tool string) (clients.ELBv2Describer, *tools.Envelope) {
