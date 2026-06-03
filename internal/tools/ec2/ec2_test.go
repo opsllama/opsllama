@@ -637,6 +637,37 @@ func TestValidate_BadShape_AllTools(t *testing.T) {
 	}
 }
 
+// ─── schema shape validation ────────────────────────────────────────────────
+
+type schemaTool interface {
+	Schema() json.RawMessage
+}
+
+func TestSchemas_IncludeInstanceIDPattern(t *testing.T) {
+	const wantPattern = `^i-[0-9a-f]{8}([0-9a-f]{9})?$`
+	cases := map[string]schemaTool{
+		"ec2_describe_instance":           ec2tools.DescribeInstanceTool{},
+		"ec2_get_instance_status":         ec2tools.GetInstanceStatusTool{},
+		"ec2_get_console_output":          ec2tools.GetConsoleOutputTool{},
+		"ec2_describe_spot_interruptions": ec2tools.DescribeSpotInterruptionsTool{},
+		"ec2_get_metrics":                 ec2tools.GetMetricsTool{},
+	}
+	for name, tool := range cases {
+		t.Run(name, func(t *testing.T) {
+			var m struct {
+				Properties struct {
+					InstanceID struct {
+						Pattern string `json:"pattern"`
+					} `json:"instance_id"`
+				} `json:"properties"`
+			}
+			require.NoError(t, json.Unmarshal(tool.Schema(), &m))
+			assert.Equal(t, wantPattern, m.Properties.InstanceID.Pattern,
+				"%s schema must declare the instance_id shape pattern", name)
+		})
+	}
+}
+
 // ─── field-mapping branch coverage ──────────────────────────────────────────
 
 func TestDescribeInstance_Execute_StateReason(t *testing.T) {
