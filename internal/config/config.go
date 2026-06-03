@@ -122,6 +122,7 @@ type Config struct {
 	NewRelicHeaders string
 
 	EnableCloudWatch bool
+	EnableECS        bool
 
 	EnableRDS bool
 
@@ -206,6 +207,7 @@ func Parse(v *viper.Viper) *Config {
 		NewRelicHeaders: v.GetString("newrelic-headers"),
 
 		EnableCloudWatch: v.GetBool("enable-cloudwatch"),
+		EnableECS:        v.GetBool("enable-ecs"),
 
 		EnableRDS: v.GetBool("enable-rds"),
 
@@ -300,6 +302,7 @@ func (c *Config) Validate() error {
 	c.validateSQS(&errs)
 	c.validateElastiCache(&errs)
 	c.validateEC2(&errs)
+	c.validateECS(&errs)
 
 	if math.IsNaN(c.ContextSummarizationThreshold) || math.IsInf(c.ContextSummarizationThreshold, 0) || c.ContextSummarizationThreshold <= 0 || c.ContextSummarizationThreshold > 1 {
 		errs = append(errs, "context-summarization-threshold must be greater than 0.0 and less than or equal to 1.0")
@@ -411,6 +414,12 @@ func (c *Config) validateElastiCache(errs *[]string) {
 func (c *Config) validateEC2(errs *[]string) {
 	if c.EnableEC2 && strings.TrimSpace(c.Region) == "" {
 		*errs = append(*errs, "--region is required when --enable-ec2 is set")
+	}
+}
+
+func (c *Config) validateECS(errs *[]string) {
+	if c.EnableECS && strings.TrimSpace(c.Region) == "" {
+		*errs = append(*errs, "--region is required when --enable-ecs is set")
 	}
 }
 

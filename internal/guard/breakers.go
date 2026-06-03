@@ -30,6 +30,7 @@ type Breakers struct {
 	Ollama     *gobreaker.CircuitBreaker[any]
 	Kubernetes *gobreaker.CircuitBreaker[any]
 	EKS        *gobreaker.CircuitBreaker[any]
+	ECS        *gobreaker.CircuitBreaker[any]
 	Metrics    *gobreaker.CircuitBreaker[any]
 	Logs       *gobreaker.CircuitBreaker[any]
 	Datadog    *gobreaker.CircuitBreaker[any]
@@ -74,6 +75,7 @@ func NewBreakers() *Breakers {
 		Ollama:      newBreaker("ollama", 5, 30*time.Second),
 		Kubernetes:  newBreaker("kubernetes", 5, 30*time.Second),
 		EKS:         newBreaker("eks", 5, 30*time.Second),
+		ECS:         newBreaker("ecs", 5, 30*time.Second),
 		Metrics:     newBreaker("metrics", 3, 20*time.Second),
 		Logs:        newBreaker("logs", 3, 20*time.Second),
 		Datadog:     newBreaker("datadog", 3, 20*time.Second),

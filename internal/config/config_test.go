@@ -487,6 +487,25 @@ func TestLoad_EC2WithRegion(t *testing.T) {
 	assert.Equal(t, "us-east-1", cfg.Region)
 }
 
+func TestLoad_ECSMissingRegion(t *testing.T) {
+	v := newViper()
+	v.Set("enable-ecs", true)
+	v.Set("region", "")
+	_, err := config.Load(v)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "--region is required when --enable-ecs is set")
+}
+
+func TestLoad_ECSWithRegion(t *testing.T) {
+	v := newViper()
+	v.Set("enable-ecs", true)
+	v.Set("region", "us-east-1")
+	cfg, err := config.Load(v)
+	require.NoError(t, err)
+	assert.True(t, cfg.EnableECS)
+	assert.Equal(t, "us-east-1", cfg.Region)
+}
+
 func TestLoad_DatadogMalformedHeaders(t *testing.T) {
 	v := newViper()
 	v.Set("enable-datadog", true)

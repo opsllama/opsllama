@@ -190,6 +190,32 @@ The EC2 tools are strictly read-only: they never start, stop, reboot, terminate,
 or launch instances, touch volumes, or run SSM commands. Console output is
 scrubbed of secrets and hard-capped in size before it is returned.
 
+When `--enable-ecs` is set, the identity additionally needs read-only ECS
+permissions, plus CloudWatch permissions to retrieve service metrics. The SQS/ECS
+metric tools read through CloudWatch, so the identity also needs `cloudwatch:GetMetricData`
+(already granted by the CloudWatch policy above if enabled):
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ECSRead",
+      "Effect": "Allow",
+      "Action": [
+        "ecs:DescribeServices",
+        "ecs:ListServices",
+        "ecs:ListTasks",
+        "ecs:DescribeTasks",
+        "ecs:DescribeTaskDefinition",
+        "cloudwatch:GetMetricData"
+      ],
+      "Resource": "*"
+    }
+  ]
+}
+```
+
 If using a role-based profile, the source identity also needs `sts:AssumeRole` on that role.
 
 ### 4. EKS identity mapping
@@ -558,6 +584,7 @@ matching endpoint flag.
 | `--enable-sqs` | `OPSLLAMA_ENABLE_SQS` | `false` | AWS SQS diagnostic tools: `sqs_get_queue_depth`, `sqs_get_age_of_oldest_message`, `sqs_get_throughput_metrics`, `sqs_describe_dlq` (requires `--region` + AWS credentials) |
 | `--enable-elasticache` | `OPSLLAMA_ENABLE_ELASTICACHE` | `false` | AWS ElastiCache diagnostics tools: `elasticache_describe_cluster`, `elasticache_get_evictions_metric`, `elasticache_get_replication_lag_metric`, `elasticache_get_capacity_metrics`, `elasticache_describe_events` (requires `--region` + AWS credentials) |
 | `--enable-ec2` | `OPSLLAMA_ENABLE_EC2` | `false` | AWS EC2 diagnostics tools: `ec2_describe_instance`, `ec2_get_instance_status`, `ec2_get_console_output`, `ec2_get_metrics`, `ec2_describe_spot_interruptions` (requires `--region` + AWS credentials) |
+| `--enable-ecs` | `OPSLLAMA_ENABLE_ECS` | `false` | AWS ECS diagnostic tools: `ecs_describe_service`, `ecs_list_stopped_tasks`, `ecs_describe_task`, `ecs_describe_task_definition`, `ecs_get_service_metrics` (requires `--region` + AWS credentials) |
 
 
 `--enable-cloudwatch` — opt in to register the read-only AWS CloudWatch and DynamoDB diagnostic tools.
@@ -632,6 +659,8 @@ output is scrubbed and hard-capped before return. Requires `--region` and AWS
 credentials; works on both the EKS (`--cluster`) and kubeconfig paths. See the
 AWS credentials / IAM permissions section above (EC2 needs both the CloudWatch
 and EC2 read policies).
+
+`--enable-ecs` — opt in to register the read-only AWS ECS diagnostic tools: `ecs_describe_service` (desired/running/pending counts, deployments, events), `ecs_list_stopped_tasks` (recently stopped task ARNs/reasons), `ecs_describe_task` (container exit codes, health, category mapping), `ecs_describe_task_definition` (cpu/memory, log configuration), and `ecs_get_service_metrics` (CPU/memory utilization and running/pending task count metrics via CloudWatch). Requires `--region` and AWS credentials; works on both the EKS (`--cluster`) and kubeconfig paths. See the AWS credentials / IAM permissions section above for the explicit read-only actions required.
 
 `--enable-rollout-restart` — opt in to register the `k8s_rollout_restart`,
 `k8s_watch_rollout_status`, and `k8s_poll_operation` tools and allow the
@@ -893,6 +922,16 @@ Discovery-first workflow: use `prometheus_list_metrics` → `prometheus_get_labe
 | `ec2_get_console_output` | Get the latest console/system log (kernel panics, OOM, fs corruption, cloud-init failures); scrubbed and hard-capped. Read-only. |
 | `ec2_get_metrics` | Read host metrics (`CPUUtilization`, `NetworkIn`, `NetworkOut`, `StatusCheckFailed_System`, `StatusCheckFailed_Instance`) via CloudWatch. Read-only. |
 | `ec2_describe_spot_interruptions` | Inspect the spot request behind an instance for interruption / rebalance-recommendation signals. Read-only. |
+
+### AWS ECS (opt-in via `--enable-ecs`, requires `--region` + AWS credentials)
+
+| Tool | Description |
+|------|-------------|
+| `ecs_describe_service` | Describe desired/running/pending counts, active deployment status, and service events. Read-only. |
+| `ecs_list_stopped_tasks` | List recently stopped tasks in the cluster, optionally filtered by service. Read-only. |
+| `ecs_describe_task` | Describe tasks in detail: container status/exit codes and SRE category mapping. Read-only. |
+| `ecs_describe_task_definition` | Describe task CPU/memory allocations, container images, and log configurations. Read-only. |
+| `ecs_get_service_metrics` | Retrieve service CPU/memory utilization and ContainerInsights task counts via CloudWatch. Read-only. |
 
 ### Internal
 
