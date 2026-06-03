@@ -196,7 +196,7 @@ func (PIDBLoadTool) Execute(ctx context.Context, args any, deps tools.Deps) (too
 				continue
 			}
 			pts = append(pts, loadPoint{
-				Time:  dp.Timestamp.UTC().Format("2006-01-02T15:04:05Z07:00"),
+				Time:  dp.Timestamp.UTC().Format(dateFormat),
 				Value: strconv.FormatFloat(*dp.Value, 'f', -1, 64),
 			})
 		}
