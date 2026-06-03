@@ -259,7 +259,8 @@ func TestGet5xxMetric_Execute_OK(t *testing.T) {
 	var res []elbv2.MetricResult
 	require.NoError(t, json.Unmarshal(env.Data, &res))
 	require.Len(t, res, 2) // expects 2 results since we merge target 5xx and ELB 5xx
-	assert.Equal(t, "m1", res[0].ID)
+	assert.Equal(t, "target_5xx", res[0].ID)
+	assert.Equal(t, "elb_5xx", res[1].ID)
 }
 
 // ─── elbv2_get_latency_metric ──────────────────────────────────────
@@ -300,8 +301,11 @@ func TestGetLatencyMetric_Execute_OK(t *testing.T) {
 	require.NoError(t, json.Unmarshal(env.Data, &res))
 	require.Len(t, res, 3)
 	assert.Equal(t, "[p50] TargetResponseTime p95", res[0].Label)
+	assert.Equal(t, "p50", res[0].ID)
 	assert.Equal(t, "[p95] TargetResponseTime p95", res[1].Label)
+	assert.Equal(t, "p95", res[1].ID)
 	assert.Equal(t, "[p99] TargetResponseTime p95", res[2].Label)
+	assert.Equal(t, "p99", res[2].ID)
 }
 
 // ─── elbv2_get_connection_metrics ──────────────────────────────────
@@ -337,6 +341,13 @@ func TestGetConnectionMetrics_Execute_OK(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeOK, env.Outcome)
 	assert.Contains(t, env.Summary, "Retrieved connection metrics")
+
+	var res []elbv2.MetricResult
+	require.NoError(t, json.Unmarshal(env.Data, &res))
+	require.Len(t, res, 3)
+	assert.Equal(t, "ActiveConnectionCount", res[0].ID)
+	assert.Equal(t, "RejectedConnectionCount", res[1].ID)
+	assert.Equal(t, "TargetConnectionErrorCount", res[2].ID)
 
 	require.Len(t, cw.allIns, 3)
 	assert.Equal(t, "ActiveConnectionCount", *cw.allIns[0].MetricDataQueries[0].MetricStat.Metric.MetricName)

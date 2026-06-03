@@ -119,6 +119,7 @@ func (GetLatencyMetricTool) Execute(ctx context.Context, args any, deps tools.De
 				return tools.Envelope{Outcome: tools.OutcomeError, Summary: "failed to parse latency metrics", Error: err.Error()}, nil
 			}
 			for i := range pResults {
+				pResults[i].ID = p
 				if pResults[i].Label != "" {
 					pResults[i].Label = fmt.Sprintf("[%s] %s", p, pResults[i].Label)
 				} else {

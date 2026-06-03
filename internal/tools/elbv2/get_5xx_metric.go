@@ -153,6 +153,9 @@ func (Get5xxMetricTool) Execute(ctx context.Context, args any, deps tools.Deps) 
 		if err := jsonUnmarshal(targetEnv.Data, &targetResults); err != nil {
 			return tools.Envelope{Outcome: tools.OutcomeError, Summary: "failed to parse target metrics", Error: err.Error()}, nil
 		}
+		for i := range targetResults {
+			targetResults[i].ID = "target_5xx"
+		}
 		results = append(results, targetResults...)
 	}
 
@@ -160,6 +163,9 @@ func (Get5xxMetricTool) Execute(ctx context.Context, args any, deps tools.Deps) 
 	if len(elbEnv.Data) > 0 {
 		if err := jsonUnmarshal(elbEnv.Data, &elbResults); err != nil {
 			return tools.Envelope{Outcome: tools.OutcomeError, Summary: "failed to parse ELB metrics", Error: err.Error()}, nil
+		}
+		for i := range elbResults {
+			elbResults[i].ID = "elb_5xx"
 		}
 		results = append(results, elbResults...)
 	}
