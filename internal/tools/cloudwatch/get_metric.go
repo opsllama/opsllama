@@ -51,8 +51,8 @@ var validStatistics = map[string]bool{
 
 var percentileRe = regexp.MustCompile(`^p(\d{1,2}(\.\d{1,2})?|100)$`)
 
-// dimensionArg is a single CloudWatch metric dimension.
-type dimensionArg struct {
+// DimensionArg is a single CloudWatch metric dimension.
+type DimensionArg struct {
 	Name  string `json:"name"`
 	Value string `json:"value"`
 }
@@ -61,7 +61,7 @@ type dimensionArg struct {
 type GetMetricArgs struct {
 	Namespace  string         `json:"namespace"`
 	MetricName string         `json:"metric_name"`
-	Dimensions []dimensionArg `json:"dimensions"`
+	Dimensions []DimensionArg `json:"dimensions"`
 	Statistic  string         `json:"statistic"`
 	Period     int32          `json:"period"`
 	StartTime  string         `json:"start_time,omitempty"`
@@ -146,7 +146,7 @@ func (GetMetricTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	return a, nil
 }
 
-func validateDimensions(dims []dimensionArg) ([]dimensionArg, *tools.Envelope) {
+func validateDimensions(dims []DimensionArg) ([]DimensionArg, *tools.Envelope) {
 	if len(dims) == 0 {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "at least one dimension is required"}
 	}

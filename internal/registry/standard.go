@@ -6,6 +6,7 @@ import (
 	"github.com/devops-thiago/opsllama/internal/tools"
 	cloudwatchtools "github.com/devops-thiago/opsllama/internal/tools/cloudwatch"
 	datadogtools "github.com/devops-thiago/opsllama/internal/tools/datadog"
+	dynamodbtools "github.com/devops-thiago/opsllama/internal/tools/dynamodb"
 	ec2tools "github.com/devops-thiago/opsllama/internal/tools/ec2"
 	ekstools "github.com/devops-thiago/opsllama/internal/tools/eks"
 	elasticachetools "github.com/devops-thiago/opsllama/internal/tools/elasticache"
@@ -120,6 +121,10 @@ func RegisterStandard(reg *tools.Registry, opts StandardOptions) {
 		reg.Register(cloudwatchtools.GetMetricTool{})
 		reg.Register(cloudwatchtools.DescribeAlarmsTool{})
 		reg.Register(cloudwatchtools.LogsQueryTool{})
+		reg.Register(dynamodbtools.DescribeTableTool{})
+		reg.Register(dynamodbtools.GetThrottleMetricsTool{})
+		reg.Register(dynamodbtools.GetCapacityMetricsTool{})
+		reg.Register(dynamodbtools.GetLatencyMetricsTool{})
 	}
 	if opts.EnableRDS {
 		reg.Register(rdstools.DescribeInstanceTool{})

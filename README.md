@@ -49,7 +49,7 @@ Required IAM permissions:
 ```
 
 When `--enable-cloudwatch` is set, the identity additionally needs read-only
-CloudWatch permissions:
+CloudWatch and DynamoDB permissions:
 
 ```json
 {
@@ -64,6 +64,15 @@ CloudWatch permissions:
         "logs:StartQuery",
         "logs:GetQueryResults",
         "logs:StopQuery"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "DynamoDBRead",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:DescribeTable",
+        "dynamodb:DescribeTimeToLive"
       ],
       "Resource": "*"
     }
@@ -544,17 +553,18 @@ matching endpoint flag.
 | `--enable-prometheus` | `OPSLLAMA_ENABLE_PROMETHEUS` | `false` | 7 Prometheus tools (requires `--prometheus-url`) |
 | `--enable-datadog` | `OPSLLAMA_ENABLE_DATADOG` | `false` | Datadog tools (requires `--datadog-url`) |
 | `--enable-newrelic` | `OPSLLAMA_ENABLE_NEWRELIC` | `false` | NewRelic tool (requires `--newrelic-url`) |
-| `--enable-cloudwatch` | `OPSLLAMA_ENABLE_CLOUDWATCH` | `false` | AWS CloudWatch tools: `cloudwatch_get_metric`, `cloudwatch_describe_alarms`, `cloudwatch_logs_query` (requires `--region` + AWS credentials) |
+| `--enable-cloudwatch` | `OPSLLAMA_ENABLE_CLOUDWATCH` | `false` | AWS CloudWatch and DynamoDB diagnostic tools: `cloudwatch_*` and `dynamodb_*` (requires `--region` + AWS credentials) |
 | `--enable-rds` | `OPSLLAMA_ENABLE_RDS` | `false` | AWS RDS diagnostic tools: topology/events/maintenance/metrics (`rds_describe_instance`, `rds_describe_cluster`, `rds_describe_events`, `rds_describe_pending_maintenance`, `rds_get_connections_metric`, `rds_get_io_metrics`, `rds_get_capacity_metrics`) plus Performance Insights (`rds_pi_db_load`, `rds_pi_top_sql`, `rds_pi_sql_text`), slow-query log (`rds_query_slow_log`), and enhanced OS metrics (`rds_enhanced_os_metrics`) (requires `--region` + AWS credentials) |
 | `--enable-sqs` | `OPSLLAMA_ENABLE_SQS` | `false` | AWS SQS diagnostic tools: `sqs_get_queue_depth`, `sqs_get_age_of_oldest_message`, `sqs_get_throughput_metrics`, `sqs_describe_dlq` (requires `--region` + AWS credentials) |
 | `--enable-elasticache` | `OPSLLAMA_ENABLE_ELASTICACHE` | `false` | AWS ElastiCache diagnostics tools: `elasticache_describe_cluster`, `elasticache_get_evictions_metric`, `elasticache_get_replication_lag_metric`, `elasticache_get_capacity_metrics`, `elasticache_describe_events` (requires `--region` + AWS credentials) |
 | `--enable-ec2` | `OPSLLAMA_ENABLE_EC2` | `false` | AWS EC2 diagnostics tools: `ec2_describe_instance`, `ec2_get_instance_status`, `ec2_get_console_output`, `ec2_get_metrics`, `ec2_describe_spot_interruptions` (requires `--region` + AWS credentials) |
 
-`--enable-cloudwatch` — opt in to register the read-only AWS CloudWatch tools.
-All three are bounded: metric reads default to the last hour (hard-capped at 7
+
+`--enable-cloudwatch` — opt in to register the read-only AWS CloudWatch and DynamoDB diagnostic tools.
+The CloudWatch tools are bounded: metric reads default to the last hour (hard-capped at 7
 days, ≤1440 datapoints), Logs Insights queries are result-capped and scrubbed
 before return, and every call routes through a single shared CloudWatch circuit
-breaker. Requires `--region` and AWS credentials; works on both the EKS
+breaker. The DynamoDB tools expose table schema details (via a dedicated breaker) and retrieve metrics via internal CloudWatch queries. Requires `--region` and AWS credentials; works on both the EKS
 (`--cluster`) and kubeconfig paths. See the AWS credentials / IAM permissions section above.
 
 `--enable-rds` — opt in to register the read-only AWS RDS / Aurora diagnostic
@@ -847,6 +857,15 @@ Discovery-first workflow: use `prometheus_list_metrics` → `prometheus_get_labe
 | `cloudwatch_get_metric` | Read a bounded CloudWatch metric timeseries via GetMetricData (range defaults to 1h, capped at 7d / 1440 datapoints). Read-only. |
 | `cloudwatch_describe_alarms` | List current metric alarm states (OK / ALARM / INSUFFICIENT_DATA) with reason and last state change. Read-only. |
 | `cloudwatch_logs_query` | Run a bounded CloudWatch Logs Insights query over one or more log groups; results are capped and scrubbed. Read-only. |
+
+### DynamoDB (opt-in via `--enable-cloudwatch`)
+
+| Tool | Description |
+|------|-------------|
+| `dynamodb_describe_table` | Describe a DynamoDB table's status, key schema, GSIs (+ status, capacity mode, provisioned throughput), billing mode, provisioned capacity, and TTL status. Read-only. |
+| `dynamodb_get_throttle_metrics` | Retrieve DynamoDB timeseries throttle metrics (ReadThrottleEvents, WriteThrottleEvents, ThrottledRequests) for a table. |
+| `dynamodb_get_capacity_metrics` | Retrieve DynamoDB timeseries capacity metrics (Consumed/Provisioned capacity units, SystemErrors) for a table. |
+| `dynamodb_get_latency_metrics` | Retrieve DynamoDB timeseries latency metrics (SuccessfulRequestLatency p50/p95/p99) grouped by operation. |
 
 ### AWS RDS (opt-in via `--enable-rds`, requires `--region` + AWS credentials)
 

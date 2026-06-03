@@ -118,7 +118,7 @@ var baseFields = []Field{
 	{"enable-newrelic", KindBool, false, groupObservability, "Enable NewRelic tools: newrelic_nrql_query (off by default)"},
 	{"newrelic-url", KindString, "https://api.newrelic.com/graphql", groupObservability, "NewRelic GraphQL API URL"},
 	{"newrelic-headers", KindString, "", groupObservability, "Comma-separated key=value headers for NewRelic API authentication"},
-	{"enable-cloudwatch", KindBool, false, groupObservability, "Enable AWS CloudWatch tools: cloudwatch_get_metric, cloudwatch_describe_alarms, cloudwatch_logs_query; requires --region and AWS credentials (off by default)"},
+	{"enable-cloudwatch", KindBool, false, groupObservability, "Enable AWS CloudWatch and DynamoDB diagnostic tools: cloudwatch_*, dynamodb_*; requires --region and AWS credentials (off by default)"},
 	{"enable-rds", KindBool, false, groupObservability, "Enable AWS RDS diagnostic tools: instance/cluster topology, events, pending maintenance, connection/IO/capacity metrics, plus Performance Insights (rds_pi_db_load, rds_pi_top_sql, rds_pi_sql_text), slow-query log, and enhanced OS metrics; requires --region and AWS credentials (off by default)"},
 	{"enable-sqs", KindBool, false, groupObservability, "Enable AWS SQS diagnostic tools: sqs_get_queue_depth, sqs_get_age_of_oldest_message, sqs_get_throughput_metrics, sqs_describe_dlq; requires --region and AWS credentials (off by default)"},
 	{"enable-ec2", KindBool, false, groupObservability, "Enable AWS EC2 diagnostics tools: ec2_describe_instance, ec2_get_instance_status, ec2_get_console_output, ec2_get_metrics, ec2_describe_spot_interruptions; requires --region and AWS credentials (off by default)"},

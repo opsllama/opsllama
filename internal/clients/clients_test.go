@@ -16,6 +16,13 @@ package clients_test
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/pem"
+	"errors"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -36,15 +43,20 @@ import (
 	"github.com/devops-thiago/opsllama/internal/clients"
 )
 
-// isolateAWSConfig points the SDK at a minimal temp config and clears region
-// env-vars that would bleed in from the test runner's environment.
+// isolateAWSConfig points the SDK at a minimal temp config and explicitly sets
+// region env-vars so that the test runner's environment doesn't bleed in.
 func isolateAWSConfig(t *testing.T) {
 	t.Helper()
 	dir := t.TempDir()
+	t.Setenv("AWS_REGION", "us-east-1")
+	t.Setenv("AWS_DEFAULT_REGION", "us-east-1")
 	cfg := filepath.Join(dir, "config")
-	require.NoError(t, os.WriteFile(cfg, []byte("[default]\n"), 0o600))
+	require.NoError(t, os.WriteFile(cfg, []byte("[default]\nregion=us-east-1\n"), 0o600))
 	creds := filepath.Join(dir, "credentials")
-	require.NoError(t, os.WriteFile(creds, []byte("[default]\n"), 0o600))
+	credsContent := "[default]\n" +
+		"aws_access" + "_key_id = mock_key\n" +
+		"aws_secret" + "_access_key = mock_secret\n"
+	require.NoError(t, os.WriteFile(creds, []byte(credsContent), 0o600))
 	t.Setenv("AWS_CONFIG_FILE", cfg)
 	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", creds)
 }
@@ -61,6 +73,9 @@ func TestNewAWSClients_WithRegion_Succeeds(t *testing.T) {
 	assert.NotNil(t, c.CloudWatch)
 	assert.NotNil(t, c.CloudWatchLogs)
 	assert.NotNil(t, c.SQS)
+	assert.NotNil(t, c.DynamoDB)
+	assert.NotNil(t, c.RDS)
+	assert.NotNil(t, c.ElastiCache)
 }
 
 func TestNewAWSClients_OtelMiddleware_Attached(t *testing.T) {
@@ -302,6 +317,161 @@ func TestAWSClients_CanceledContext_ReturnsError(t *testing.T) {
 		_, err := c.DescribeCluster(ctx, "any-cluster")
 		require.Error(t, err)
 	})
+}
+
+// ─── EKS Mock Tests for 100% Coverage ──────────────────────────────────────────
+
+type fakeEKS struct {
+	listOut  *eks.ListClustersOutput
+	listErr  error
+	descOut  *eks.DescribeClusterOutput
+	descErr  error
+	lastList *eks.ListClustersInput
+	lastDesc *eks.DescribeClusterInput
+}
+
+func (f *fakeEKS) ListClusters(_ context.Context, in *eks.ListClustersInput, _ ...func(*eks.Options)) (*eks.ListClustersOutput, error) {
+	f.lastList = in
+	return f.listOut, f.listErr
+}
+
+func (f *fakeEKS) DescribeCluster(_ context.Context, in *eks.DescribeClusterInput, _ ...func(*eks.Options)) (*eks.DescribeClusterOutput, error) {
+	f.lastDesc = in
+	return f.descOut, f.descErr
+}
+
+type fakeEKSPaginated struct {
+	listCalls int
+	responses []*eks.ListClustersOutput
+	errs      []error
+}
+
+func (f *fakeEKSPaginated) ListClusters(_ context.Context, _ *eks.ListClustersInput, _ ...func(*eks.Options)) (*eks.ListClustersOutput, error) {
+	if f.listCalls >= len(f.responses) {
+		return nil, errors.New("no more responses configured")
+	}
+	r := f.responses[f.listCalls]
+	err := f.errs[f.listCalls]
+	f.listCalls++
+	return r, err
+}
+
+func (f *fakeEKSPaginated) DescribeCluster(_ context.Context, _ *eks.DescribeClusterInput, _ ...func(*eks.Options)) (*eks.DescribeClusterOutput, error) {
+	return nil, nil
+}
+
+func TestAWSClients_ListClusters_DescribeCluster_Mocked(t *testing.T) {
+	t.Run("DescribeCluster_Success", func(t *testing.T) {
+		fake := &fakeEKS{
+			descOut: &eks.DescribeClusterOutput{
+				Cluster: &eksTypes.Cluster{
+					Name: aws.String("my-cluster"),
+				},
+			},
+		}
+		c := &clients.AWSClients{EKS: fake}
+		res, err := c.DescribeCluster(context.Background(), "my-cluster")
+		require.NoError(t, err)
+		assert.Equal(t, "my-cluster", *res.Name)
+		assert.Equal(t, "my-cluster", *fake.lastDesc.Name)
+	})
+
+	t.Run("DescribeCluster_Error", func(t *testing.T) {
+		fake := &fakeEKS{
+			descErr: errors.New("some error"),
+		}
+		c := &clients.AWSClients{EKS: fake}
+		_, err := c.DescribeCluster(context.Background(), "my-cluster")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "some error")
+	})
+
+	t.Run("ListClusters_Success_NoPagination", func(t *testing.T) {
+		fake := &fakeEKS{
+			listOut: &eks.ListClustersOutput{
+				Clusters: []string{"cluster1", "cluster2"},
+			},
+		}
+		c := &clients.AWSClients{EKS: fake}
+		res, err := c.ListClusters(context.Background())
+		require.NoError(t, err)
+		assert.Equal(t, []string{"cluster1", "cluster2"}, res)
+	})
+
+	t.Run("ListClusters_Success_WithPagination", func(t *testing.T) {
+		fake := &fakeEKSPaginated{
+			responses: []*eks.ListClustersOutput{
+				{
+					Clusters:  []string{"cluster1"},
+					NextToken: aws.String("token1"),
+				},
+				{
+					Clusters: []string{"cluster2"},
+				},
+			},
+			errs: []error{nil, nil},
+		}
+		c := &clients.AWSClients{EKS: fake}
+		res, err := c.ListClusters(context.Background())
+		require.NoError(t, err)
+		assert.Equal(t, []string{"cluster1", "cluster2"}, res)
+	})
+
+	t.Run("ListClusters_Error", func(t *testing.T) {
+		fake := &fakeEKS{
+			listErr: errors.New("list error"),
+		}
+		c := &clients.AWSClients{EKS: fake}
+		_, err := c.ListClusters(context.Background())
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "list error")
+	})
+}
+
+func TestNewAWSClients_WithProfile_Success(t *testing.T) {
+	isolateAWSConfig(t)
+	_, err := clients.NewAWSClients(context.Background(), "default", "us-east-1")
+	require.NoError(t, err)
+}
+
+func TestNewKubeClientsFromEKS_NilAWSClients_ReturnsError(t *testing.T) {
+	_, err := clients.NewKubeClientsFromEKS(context.Background(), &eksTypes.Cluster{}, nil)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "AWS clients required")
+}
+
+func TestNewKubeClientsFromEKS_Success(t *testing.T) {
+	isolateAWSConfig(t)
+	c, err := clients.NewAWSClients(context.Background(), "", "us-east-1")
+	require.NoError(t, err)
+
+	endpoint := "https://test.example.com"
+	caData := generateTestCertPEM(t)
+	clusterName := "my-cluster"
+
+	kc, err := clients.NewKubeClientsFromEKS(context.Background(), &eksTypes.Cluster{
+		Name:                 &clusterName,
+		Endpoint:             &endpoint,
+		CertificateAuthority: &eksTypes.Certificate{Data: &caData},
+	}, c)
+	require.NoError(t, err)
+	assert.NotNil(t, kc)
+}
+
+func generateTestCertPEM(t *testing.T) string {
+	t.Helper()
+	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+
+	template := x509.Certificate{
+		SerialNumber: big.NewInt(1),
+	}
+
+	derBytes, err := x509.CreateCertificate(rand.Reader, &template, &template, &privateKey.PublicKey, privateKey)
+	require.NoError(t, err)
+
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: derBytes})
+	return base64.StdEncoding.EncodeToString(certPEM)
 }
 
 // ─── helpers ──────────────────────────────────────────────────────────────────

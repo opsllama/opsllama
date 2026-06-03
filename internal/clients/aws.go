@@ -22,6 +22,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/cloudwatch"
 	"github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	"github.com/aws/aws-sdk-go-v2/service/eks"
 	eksTypes "github.com/aws/aws-sdk-go-v2/service/eks/types"
@@ -55,6 +56,14 @@ type CloudWatchLogsAPI interface {
 	StartQuery(ctx context.Context, in *cloudwatchlogs.StartQueryInput, optFns ...func(*cloudwatchlogs.Options)) (*cloudwatchlogs.StartQueryOutput, error)
 	GetQueryResults(ctx context.Context, in *cloudwatchlogs.GetQueryResultsInput, optFns ...func(*cloudwatchlogs.Options)) (*cloudwatchlogs.GetQueryResultsOutput, error)
 	StopQuery(ctx context.Context, in *cloudwatchlogs.StopQueryInput, optFns ...func(*cloudwatchlogs.Options)) (*cloudwatchlogs.StopQueryOutput, error)
+}
+
+// DynamoDBAPI is the read-only subset of the DynamoDB client used by the
+// AWS DynamoDB diagnostic tools. Declaring it as an interface lets tests
+// inject a fake without reaching the AWS SDK or the network.
+type DynamoDBAPI interface {
+	DescribeTable(ctx context.Context, in *dynamodb.DescribeTableInput, optFns ...func(*dynamodb.Options)) (*dynamodb.DescribeTableOutput, error)
+	DescribeTimeToLive(ctx context.Context, in *dynamodb.DescribeTimeToLiveInput, optFns ...func(*dynamodb.Options)) (*dynamodb.DescribeTimeToLiveOutput, error)
 }
 
 // RDSAPI is the read-only subset of the RDS client used by the AWS provider RDS
@@ -115,6 +124,7 @@ type AWSClients struct {
 	EKS            EKSAPI
 	CloudWatch     CloudWatchAPI
 	CloudWatchLogs CloudWatchLogsAPI
+	DynamoDB       DynamoDBAPI
 	RDS            RDSAPI
 	SQS            SQSAPI
 	ElastiCache    ElastiCacheAPI
@@ -151,6 +161,7 @@ func NewAWSClients(ctx context.Context, profile, region string) (*AWSClients, er
 		EKS:            eks.NewFromConfig(cfg),
 		CloudWatch:     cloudwatch.NewFromConfig(cfg),
 		CloudWatchLogs: cloudwatchlogs.NewFromConfig(cfg),
+		DynamoDB:       dynamodb.NewFromConfig(cfg),
 		RDS:            rds.NewFromConfig(cfg),
 		SQS:            sqs.NewFromConfig(cfg),
 		ElastiCache:    elasticache.NewFromConfig(cfg),
