@@ -32,9 +32,11 @@ const (
 )
 
 // resolveWindow derives the [start, end] bounds for a tool call. Empty strings
-// default to the last defaultWindow ending now. Both bounds, when supplied,
-// must be RFC3339, end must be after start, and the span must not exceed
-// maxWindow. On any violation it returns a populated *tools.Envelope.
+// default to the last defaultWindow (1h) ending now. Both bounds, when
+// supplied, must be RFC3339, end must be after start, and the span must not
+// exceed maxWindow (7d). On any violation it returns a populated
+// *tools.Envelope. It is exposed to other packages via the exported
+// ResolveWindow wrapper in fetch.go.
 func resolveWindow(deps tools.Deps, startStr, endStr string) (start, end time.Time, env *tools.Envelope) {
 	now := time.Now().UTC()
 	if deps.Clock != nil {

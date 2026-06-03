@@ -72,10 +72,12 @@ CloudWatch permissions:
 ```
 
 When `--enable-rds` is set, the identity additionally needs read-only RDS
-permissions. The three RDS metric tools read through CloudWatch, so the identity
-also needs the `cloudwatch:GetMetricData` permission (shown above) — this is a
-permission requirement and is independent of whether `--enable-cloudwatch` is
-set:
+permissions, plus Performance Insights and (for the slow-query log and enhanced
+OS metrics tools) CloudWatch Logs permissions. The RDS metric tools read through
+CloudWatch, so the identity also needs `cloudwatch:GetMetricData` (shown above) —
+this is a permission requirement independent of whether `--enable-cloudwatch` is
+set. Performance Insights and Enhanced Monitoring / log exports must be enabled
+on the DB instance; the tools report clearly when they are not:
 
 ```json
 {
@@ -88,7 +90,13 @@ set:
         "rds:DescribeDBInstances",
         "rds:DescribeDBClusters",
         "rds:DescribeEvents",
-        "rds:DescribePendingMaintenanceActions"
+        "rds:DescribePendingMaintenanceActions",
+        "pi:GetResourceMetrics",
+        "pi:DescribeDimensionKeys",
+        "pi:GetDimensionKeyDetails",
+        "logs:StartQuery",
+        "logs:GetQueryResults",
+        "logs:StopQuery"
       ],
       "Resource": "*"
     }
@@ -508,7 +516,7 @@ matching endpoint flag.
 | `--enable-datadog` | `OPSLLAMA_ENABLE_DATADOG` | `false` | Datadog tools (requires `--datadog-url`) |
 | `--enable-newrelic` | `OPSLLAMA_ENABLE_NEWRELIC` | `false` | NewRelic tool (requires `--newrelic-url`) |
 | `--enable-cloudwatch` | `OPSLLAMA_ENABLE_CLOUDWATCH` | `false` | AWS CloudWatch tools: `cloudwatch_get_metric`, `cloudwatch_describe_alarms`, `cloudwatch_logs_query` (requires `--region` + AWS credentials) |
-| `--enable-rds` | `OPSLLAMA_ENABLE_RDS` | `false` | AWS RDS diagnostic tools: `rds_describe_instance`, `rds_describe_cluster`, `rds_describe_events`, `rds_describe_pending_maintenance`, `rds_get_connections_metric`, `rds_get_io_metrics`, `rds_get_capacity_metrics` (requires `--region` + AWS credentials) |
+| `--enable-rds` | `OPSLLAMA_ENABLE_RDS` | `false` | AWS RDS diagnostic tools: topology/events/maintenance/metrics (`rds_describe_instance`, `rds_describe_cluster`, `rds_describe_events`, `rds_describe_pending_maintenance`, `rds_get_connections_metric`, `rds_get_io_metrics`, `rds_get_capacity_metrics`) plus Performance Insights (`rds_pi_db_load`, `rds_pi_top_sql`, `rds_pi_sql_text`), slow-query log (`rds_query_slow_log`), and enhanced OS metrics (`rds_enhanced_os_metrics`) (requires `--region` + AWS credentials) |
 | `--enable-sqs` | `OPSLLAMA_ENABLE_SQS` | `false` | AWS SQS diagnostic tools: `sqs_get_queue_depth`, `sqs_get_age_of_oldest_message`, `sqs_get_throughput_metrics`, `sqs_describe_dlq` (requires `--region` + AWS credentials) |
 | `--enable-elasticache` | `OPSLLAMA_ENABLE_ELASTICACHE` | `false` | AWS ElastiCache diagnostics tools: `elasticache_describe_cluster`, `elasticache_get_evictions_metric`, `elasticache_get_replication_lag_metric`, `elasticache_get_capacity_metrics`, `elasticache_describe_events` (requires `--region` + AWS credentials) |
 
@@ -526,10 +534,24 @@ circuit breaker. The three metric tools (`rds_get_connections_metric`,
 `rds_get_io_metrics`, `rds_get_capacity_metrics`) read `AWS/RDS` CloudWatch
 metrics through the shared CloudWatch breaker, with the same bounded windows as
 `--enable-cloudwatch` (last hour by default, hard-capped at 7 days, ≤1440
-datapoints). Requires `--region` and AWS credentials; works on both the EKS
-(`--cluster`) and kubeconfig paths. See the AWS credentials / IAM permissions
-section above for the required `rds:Describe*` and `cloudwatch:GetMetricData`
-permissions.
+datapoints). The same flag also enables the Performance Insights root-cause
+tools: `rds_pi_db_load`, `rds_pi_top_sql`, and `rds_pi_sql_text` read the PI API
+(DB load as Average Active Sessions, top SQL / wait events by load, and full SQL
+statement text) through a dedicated PI circuit breaker, while
+`rds_query_slow_log` and `rds_enhanced_os_metrics` query the instance's exported
+slow-query log and Enhanced Monitoring OS metrics via CloudWatch Logs. These are
+bounded the same way (windows default to the last hour, hard-capped at 7 days to
+match PI retention; results capped) and all SQL text / log lines are scrubbed
+before return. Each resolves the DB instance identifier to its PI resource ID —
+using the cluster-scoped log group for Aurora — and reports clearly when
+Performance Insights, Enhanced Monitoring, or log exports are disabled on the
+instance rather than guessing. Requires `--region` and AWS credentials; works on
+both the EKS (`--cluster`) and kubeconfig paths. See the AWS credentials / IAM
+permissions section above for the explicit read-only actions required
+(`rds:DescribeDBInstances`, `rds:DescribeDBClusters`, `rds:DescribeEvents`,
+`rds:DescribePendingMaintenanceActions`, `pi:GetResourceMetrics`,
+`pi:DescribeDimensionKeys`, `pi:GetDimensionKeyDetails`, the `logs:StartQuery` /
+`logs:GetQueryResults` / `logs:StopQuery` trio, and `cloudwatch:GetMetricData`).
 
 `--enable-sqs` — opt in to register the read-only AWS SQS diagnostic tools:
 `sqs_get_queue_depth` (visible / in-flight / delayed message counts via
@@ -791,6 +813,11 @@ Discovery-first workflow: use `prometheus_list_metrics` → `prometheus_get_labe
 | `rds_get_connections_metric` | Read the `DatabaseConnections` timeseries for an instance via CloudWatch. Read-only. |
 | `rds_get_io_metrics` | Read instance IO metrics (`ReadIOPS`, `WriteIOPS`, `ReadLatency`, `WriteLatency`, `DiskQueueDepth`) via CloudWatch. Read-only. |
 | `rds_get_capacity_metrics` | Read instance capacity metrics (`CPUUtilization`, `FreeableMemory`, `FreeStorageSpace`, `ReplicaLag`) via CloudWatch. Read-only. |
+| `rds_pi_db_load` | Read Performance Insights DB load (Average Active Sessions) over a bounded window, optionally decomposed by sql / wait_event / user / host. Read-only. |
+| `rds_pi_top_sql` | List the top-N Performance Insights dimension keys by DB load (tokenized SQL by default, or wait_event / user / host). Read-only. |
+| `rds_pi_sql_text` | Retrieve the full SQL statement text for a Performance Insights SQL ID. Read-only. |
+| `rds_query_slow_log` | Run a bounded CloudWatch Logs Insights query over the instance's exported slow-query / error log; degrades clearly when log exports are off. Read-only. |
+| `rds_enhanced_os_metrics` | Read OS-level CPU / memory / swap / per-process metrics from the Enhanced Monitoring `RDSOSMetrics` log group; degrades clearly when it is off. Read-only. |
 
 ### Internal
 

@@ -127,6 +127,12 @@ func RegisterStandard(reg *tools.Registry, opts StandardOptions) {
 		reg.Register(rdstools.GetConnectionsMetricTool{})
 		reg.Register(rdstools.GetIOMetricsTool{})
 		reg.Register(rdstools.GetCapacityMetricsTool{})
+		// Performance Insights + log-backed root-cause tools (#193).
+		reg.Register(rdstools.PIDBLoadTool{})
+		reg.Register(rdstools.PITopSQLTool{})
+		reg.Register(rdstools.PISQLTextTool{})
+		reg.Register(rdstools.SlowLogTool{})
+		reg.Register(rdstools.EnhancedOSMetricsTool{})
 	}
 	if opts.EnableSQS {
 		reg.Register(sqstools.GetQueueDepthTool{})

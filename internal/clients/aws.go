@@ -25,6 +25,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/eks"
 	eksTypes "github.com/aws/aws-sdk-go-v2/service/eks/types"
 	"github.com/aws/aws-sdk-go-v2/service/elasticache"
+	"github.com/aws/aws-sdk-go-v2/service/pi"
 	"github.com/aws/aws-sdk-go-v2/service/rds"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
 	"go.opentelemetry.io/contrib/instrumentation/github.com/aws/aws-sdk-go-v2/otelaws"
@@ -85,6 +86,15 @@ type ElastiCacheAPI interface {
 	DescribeEvents(ctx context.Context, in *elasticache.DescribeEventsInput, optFns ...func(*elasticache.Options)) (*elasticache.DescribeEventsOutput, error)
 }
 
+// PIAPI is the read-only subset of the RDS Performance Insights client used by
+// the rds_pi_* tools. Declaring it as an interface lets tests inject a fake
+// without reaching the AWS SDK or the network.
+type PIAPI interface {
+	GetResourceMetrics(ctx context.Context, in *pi.GetResourceMetricsInput, optFns ...func(*pi.Options)) (*pi.GetResourceMetricsOutput, error)
+	DescribeDimensionKeys(ctx context.Context, in *pi.DescribeDimensionKeysInput, optFns ...func(*pi.Options)) (*pi.DescribeDimensionKeysOutput, error)
+	GetDimensionKeyDetails(ctx context.Context, in *pi.GetDimensionKeyDetailsInput, optFns ...func(*pi.Options)) (*pi.GetDimensionKeyDetailsOutput, error)
+}
+
 // AWSClients bundles the AWS SDK clients needed for EKS discovery and the AWS
 // provider observability tools.
 type AWSClients struct {
@@ -94,6 +104,7 @@ type AWSClients struct {
 	RDS            RDSAPI
 	SQS            SQSAPI
 	ElastiCache    ElastiCacheAPI
+	PI             PIAPI
 	Config         aws.Config
 }
 
@@ -128,6 +139,7 @@ func NewAWSClients(ctx context.Context, profile, region string) (*AWSClients, er
 		RDS:            rds.NewFromConfig(cfg),
 		SQS:            sqs.NewFromConfig(cfg),
 		ElastiCache:    elasticache.NewFromConfig(cfg),
+		PI:             pi.NewFromConfig(cfg),
 		Config:         cfg,
 	}, nil
 }
