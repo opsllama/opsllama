@@ -49,7 +49,7 @@ func (GetConnectionMetricsTool) Schema() json.RawMessage {
 		"additionalProperties":false,
 		"properties":{
 			"load_balancer":{"type":"string","description":"ELBv2 load balancer dimension value, e.g. 'app/my-alb/123'","minLength":1,"maxLength":255},
-			"period":{"type":"integer","description":"Aggregation period in seconds; multiple of 60 between 60 and 86400","minimum":60,"maximum":86400},
+			"period":{"type":"integer","description":"Aggregation period in seconds; multiple of 60 between 60 and 86400 (or 0 for default 60s)","minimum":0,"maximum":86400},
 			"start_time":{"type":"string","description":"RFC3339 start time; defaults to 1h before end_time"},
 			"end_time":{"type":"string","description":"RFC3339 end time; defaults to now"}
 		},
@@ -90,6 +90,9 @@ func (GetConnectionMetricsTool) Execute(ctx context.Context, args any, deps tool
 
 	for _, m := range metricNames {
 		stat := "Sum"
+		if m == "ActiveConnectionCount" {
+			stat = "Average"
+		}
 		mArgs := cloudwatchtools.GetMetricArgs{
 			Namespace:  "AWS/ApplicationELB",
 			MetricName: m,
@@ -118,7 +121,7 @@ func (GetConnectionMetricsTool) Execute(ctx context.Context, args any, deps tool
 	}
 
 	data, truncated := tools.TruncateForModel(results, deps.Limits.MaxToolBytes)
-	summary := fmt.Sprintf("Retrieved connection metrics for load balancer %s", a.LoadBalancer)
+	summary := fmt.Sprintf("Retrieved connection metrics for load balancer %s", tools.ScrubRedact(a.LoadBalancer))
 	if truncated {
 		summary += " (output truncated to byte limit)"
 	}

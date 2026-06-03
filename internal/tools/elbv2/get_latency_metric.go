@@ -50,8 +50,8 @@ func (GetLatencyMetricTool) Schema() json.RawMessage {
 		"additionalProperties":false,
 		"properties":{
 			"load_balancer":{"type":"string","description":"ELBv2 load balancer dimension value, e.g. 'app/my-alb/123'","minLength":1,"maxLength":255},
-			"target_group":{"type":"string","description":"ELBv2 target group dimension value, e.g. 'targetgroup/my-tg/456'","minLength":1,"maxLength":255},
-			"period":{"type":"integer","description":"Aggregation period in seconds; multiple of 60 between 60 and 86400","minimum":60,"maximum":86400},
+			"target_group":{"type":"string","description":"ELBv2 target group dimension value, e.g. 'targetgroup/my-tg/456'","maxLength":255},
+			"period":{"type":"integer","description":"Aggregation period in seconds; multiple of 60 between 60 and 86400 (or 0 for default 60s)","minimum":0,"maximum":86400},
 			"start_time":{"type":"string","description":"RFC3339 start time; defaults to 1h before end_time"},
 			"end_time":{"type":"string","description":"RFC3339 end time; defaults to now"}
 		},
@@ -118,12 +118,19 @@ func (GetLatencyMetricTool) Execute(ctx context.Context, args any, deps tools.De
 			if err := jsonUnmarshal(pEnv.Data, &pResults); err != nil {
 				return tools.Envelope{Outcome: tools.OutcomeError, Summary: "failed to parse latency metrics", Error: err.Error()}, nil
 			}
+			for i := range pResults {
+				if pResults[i].Label != "" {
+					pResults[i].Label = fmt.Sprintf("[%s] %s", p, pResults[i].Label)
+				} else {
+					pResults[i].Label = p
+				}
+			}
 			results = append(results, pResults...)
 		}
 	}
 
 	data, truncated := tools.TruncateForModel(results, deps.Limits.MaxToolBytes)
-	summary := fmt.Sprintf("Retrieved latency metrics (p50, p95, p99) for load balancer %s", a.LoadBalancer)
+	summary := fmt.Sprintf("Retrieved latency metrics (p50, p95, p99) for load balancer %s", tools.ScrubRedact(a.LoadBalancer))
 	if truncated {
 		summary += " (output truncated to byte limit)"
 	}

@@ -50,8 +50,8 @@ func (Get5xxMetricTool) Schema() json.RawMessage {
 		"additionalProperties":false,
 		"properties":{
 			"load_balancer":{"type":"string","description":"ELBv2 load balancer dimension value, e.g. 'app/my-alb/123'","minLength":1,"maxLength":255},
-			"target_group":{"type":"string","description":"ELBv2 target group dimension value, e.g. 'targetgroup/my-tg/456'","minLength":1,"maxLength":255},
-			"period":{"type":"integer","description":"Aggregation period in seconds; multiple of 60 between 60 and 86400","minimum":60,"maximum":86400},
+			"target_group":{"type":"string","description":"ELBv2 target group dimension value, e.g. 'targetgroup/my-tg/456'","maxLength":255},
+			"period":{"type":"integer","description":"Aggregation period in seconds; multiple of 60 between 60 and 86400 (or 0 for default 60s)","minimum":0,"maximum":86400},
 			"start_time":{"type":"string","description":"RFC3339 start time; defaults to 1h before end_time"},
 			"end_time":{"type":"string","description":"RFC3339 end time; defaults to now"}
 		},
@@ -85,6 +85,7 @@ type MetricPoint struct {
 type MetricResult struct {
 	ID         string        `json:"id"`
 	Label      string        `json:"label,omitempty"`
+	MetricName string        `json:"metric_name,omitempty"`
 	StatusCode string        `json:"status_code,omitempty"`
 	Points     []MetricPoint `json:"points"`
 }
@@ -124,11 +125,14 @@ func (Get5xxMetricTool) Execute(ctx context.Context, args any, deps tools.Deps) 
 		return targetEnv, nil
 	}
 
-	// Query load-balancer-level 5xx count
+	// Query load-balancer-level 5xx count (only LoadBalancer dimension is supported)
+	elbDims := []cloudwatchtools.DimensionArg{
+		{Name: "LoadBalancer", Value: a.LoadBalancer},
+	}
 	elbArgs := cloudwatchtools.GetMetricArgs{
 		Namespace:  "AWS/ApplicationELB",
 		MetricName: "HTTPCode_ELB_5XX_Count",
-		Dimensions: dims,
+		Dimensions: elbDims,
 		Statistic:  "Sum",
 		Period:     a.Period,
 		StartTime:  a.StartTime,
@@ -161,7 +165,7 @@ func (Get5xxMetricTool) Execute(ctx context.Context, args any, deps tools.Deps) 
 	}
 
 	data, truncated := tools.TruncateForModel(results, deps.Limits.MaxToolBytes)
-	summary := fmt.Sprintf("Retrieved 5xx metrics for load balancer %s", a.LoadBalancer)
+	summary := fmt.Sprintf("Retrieved 5xx metrics for load balancer %s", tools.ScrubRedact(a.LoadBalancer))
 	if truncated {
 		summary += " (output truncated to byte limit)"
 	}

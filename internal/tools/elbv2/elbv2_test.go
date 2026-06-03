@@ -56,6 +56,7 @@ type fakeCW struct {
 	getOut    *cloudwatch.GetMetricDataOutput
 	getErr    error
 	lastGetIn *cloudwatch.GetMetricDataInput
+	allIns    []*cloudwatch.GetMetricDataInput
 	callCount int
 	getOuts   []*cloudwatch.GetMetricDataOutput
 	getErrs   []error
@@ -66,6 +67,7 @@ func (f *fakeCW) GetMetricData(ctx context.Context, in *cloudwatch.GetMetricData
 		return nil, err
 	}
 	f.lastGetIn = in
+	f.allIns = append(f.allIns, in)
 	idx := f.callCount
 	f.callCount++
 	if len(f.getOuts) > 0 || len(f.getErrs) > 0 {
@@ -293,6 +295,13 @@ func TestGetLatencyMetric_Execute_OK(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeOK, env.Outcome)
 	assert.Contains(t, env.Summary, "Retrieved latency metrics")
+
+	var res []elbv2.MetricResult
+	require.NoError(t, json.Unmarshal(env.Data, &res))
+	require.Len(t, res, 3)
+	assert.Equal(t, "[p50] TargetResponseTime p95", res[0].Label)
+	assert.Equal(t, "[p95] TargetResponseTime p95", res[1].Label)
+	assert.Equal(t, "[p99] TargetResponseTime p95", res[2].Label)
 }
 
 // ─── elbv2_get_connection_metrics ──────────────────────────────────
@@ -328,6 +337,14 @@ func TestGetConnectionMetrics_Execute_OK(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeOK, env.Outcome)
 	assert.Contains(t, env.Summary, "Retrieved connection metrics")
+
+	require.Len(t, cw.allIns, 3)
+	assert.Equal(t, "ActiveConnectionCount", *cw.allIns[0].MetricDataQueries[0].MetricStat.Metric.MetricName)
+	assert.Equal(t, "Average", *cw.allIns[0].MetricDataQueries[0].MetricStat.Stat)
+	assert.Equal(t, "RejectedConnectionCount", *cw.allIns[1].MetricDataQueries[0].MetricStat.Metric.MetricName)
+	assert.Equal(t, "Sum", *cw.allIns[1].MetricDataQueries[0].MetricStat.Stat)
+	assert.Equal(t, "TargetConnectionErrorCount", *cw.allIns[2].MetricDataQueries[0].MetricStat.Metric.MetricName)
+	assert.Equal(t, "Sum", *cw.allIns[2].MetricDataQueries[0].MetricStat.Stat)
 }
 
 // ─── Extra Coverage Tests ─────────────────────────────────────────
@@ -432,6 +449,18 @@ func TestGet5xxMetric_EdgeCases(t *testing.T) {
 	env, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+
+	require.Len(t, cw.allIns, 2)
+	// Query 1: Target level (HTTPCode_Target_5XX_Count) includes TargetGroup
+	q1Dims := cw.allIns[0].MetricDataQueries[0].MetricStat.Metric.Dimensions
+	assert.Len(t, q1Dims, 2)
+	assert.Equal(t, "LoadBalancer", *q1Dims[0].Name)
+	assert.Equal(t, "TargetGroup", *q1Dims[1].Name)
+
+	// Query 2: ELB level (HTTPCode_ELB_5XX_Count) excludes TargetGroup
+	q2Dims := cw.allIns[1].MetricDataQueries[0].MetricStat.Metric.Dimensions
+	assert.Len(t, q2Dims, 1)
+	assert.Equal(t, "LoadBalancer", *q2Dims[0].Name)
 
 	// 3. CloudWatch returns error outcome
 	cwQueryFail := &fakeCW{
