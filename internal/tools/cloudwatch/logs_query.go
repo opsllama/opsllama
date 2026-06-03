@@ -184,13 +184,13 @@ func RunInsightsQuery(ctx context.Context, deps tools.Deps, cwl clients.CloudWat
 		})
 	})
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("start query: %w", err)
 	}
 	queryID := aws.ToString(startRes.(*cloudwatchlogs.StartQueryOutput).QueryId)
 
 	out, perr := pollQueryResults(ctx, deps, cwl, queryID)
 	if perr != nil {
-		return nil, nil, perr
+		return nil, nil, fmt.Errorf("poll query results: %w", perr)
 	}
 	if penv, ok := out.(tools.Envelope); ok {
 		return nil, &penv, nil
@@ -212,8 +212,9 @@ func RunInsightsQuery(ctx context.Context, deps tools.Deps, cwl clients.CloudWat
 
 // pollQueryResults polls GetQueryResults until the query reaches a terminal
 // state or the poll timeout elapses. It returns either a
-// *cloudwatchlogs.GetQueryResultsOutput (on Complete), a *tools.Envelope (on a
-// non-retryable terminal state), or an error (transient/breaker).
+// *cloudwatchlogs.GetQueryResultsOutput (on Complete), a tools.Envelope (on any
+// other terminal state — which may itself be retryable, e.g. FAILED/TIMEOUT set
+// Retryable: true), or an error (transient/breaker/context).
 func pollQueryResults(ctx context.Context, deps tools.Deps, cwl clients.CloudWatchLogsAPI, queryID string) (any, error) {
 	deadline := time.Now().Add(logPollTimeout)
 	for {
