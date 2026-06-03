@@ -176,6 +176,8 @@ func (GetCapacityMetricsTool) Execute(ctx context.Context, args any, deps tools.
 	}
 
 	data, truncated := tools.TruncateForModel(metrics, deps.Limits.MaxToolBytes)
+	anySubTruncated := consumedReadEnv.Truncated || consumedWriteEnv.Truncated || provisionedReadEnv.Truncated || provisionedWriteEnv.Truncated || sysErrorsEnv.Truncated
+	truncated = truncated || anySubTruncated
 	summary := fmt.Sprintf("Capacity metrics retrieved for table %s (Consumed/Provisioned capacity units, SystemErrors)", tools.ScrubRedact(a.TableName))
 	if truncated {
 		summary += " (output truncated to byte limit)"

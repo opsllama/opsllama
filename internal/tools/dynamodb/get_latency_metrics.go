@@ -94,13 +94,17 @@ func (GetLatencyMetricsTool) Execute(ctx context.Context, args any, deps tools.D
 		TableName: a.TableName,
 	}
 
+	var anySubTruncated bool
 	for _, op := range ops {
-		opLat, errEnv, err := queryOperationLatency(ctx, cwTool, deps, a, op)
+		opLat, trunc, errEnv, err := queryOperationLatency(ctx, cwTool, deps, a, op)
 		if err != nil {
 			return tools.Envelope{}, err
 		}
 		if errEnv != nil {
 			return *errEnv, nil
+		}
+		if trunc {
+			anySubTruncated = true
 		}
 		metrics.Operations = append(metrics.Operations, opLat)
 	}
@@ -111,6 +115,7 @@ func (GetLatencyMetricsTool) Execute(ctx context.Context, args any, deps tools.D
 	}
 
 	data, truncated := tools.TruncateForModel(metrics, deps.Limits.MaxToolBytes)
+	truncated = truncated || anySubTruncated
 	summary := fmt.Sprintf("Latency metrics for table %s operations: %s", tools.ScrubRedact(a.TableName), strings.Join(scrubbedOps, ", "))
 	if truncated {
 		summary += " (output truncated to byte limit)"
@@ -125,32 +130,33 @@ func (GetLatencyMetricsTool) Execute(ctx context.Context, args any, deps tools.D
 	}, nil
 }
 
-func queryOperationLatency(ctx context.Context, cwTool cloudwatch.GetMetricTool, deps tools.Deps, a GetLatencyMetricsArgs, op string) (operationLatency, *tools.Envelope, error) {
+func queryOperationLatency(ctx context.Context, cwTool cloudwatch.GetMetricTool, deps tools.Deps, a GetLatencyMetricsArgs, op string) (operationLatency, bool, *tools.Envelope, error) {
 	opLat := operationLatency{
 		Operation: op,
 	}
 	var errEnv *tools.Envelope
 	var err error
+	var t50, t95, t99 bool
 
-	opLat.P50, errEnv, err = queryLatencyStat(ctx, cwTool, deps, a, op, "p50")
+	opLat.P50, t50, errEnv, err = queryLatencyStat(ctx, cwTool, deps, a, op, "p50")
 	if err != nil || errEnv != nil {
-		return opLat, errEnv, err
+		return opLat, false, errEnv, err
 	}
 
-	opLat.P95, errEnv, err = queryLatencyStat(ctx, cwTool, deps, a, op, "p95")
+	opLat.P95, t95, errEnv, err = queryLatencyStat(ctx, cwTool, deps, a, op, "p95")
 	if err != nil || errEnv != nil {
-		return opLat, errEnv, err
+		return opLat, false, errEnv, err
 	}
 
-	opLat.P99, errEnv, err = queryLatencyStat(ctx, cwTool, deps, a, op, "p99")
+	opLat.P99, t99, errEnv, err = queryLatencyStat(ctx, cwTool, deps, a, op, "p99")
 	if err != nil || errEnv != nil {
-		return opLat, errEnv, err
+		return opLat, false, errEnv, err
 	}
 
-	return opLat, nil, nil
+	return opLat, t50 || t95 || t99, nil, nil
 }
 
-func queryLatencyStat(ctx context.Context, cwTool cloudwatch.GetMetricTool, deps tools.Deps, a GetLatencyMetricsArgs, op string, stat string) (json.RawMessage, *tools.Envelope, error) {
+func queryLatencyStat(ctx context.Context, cwTool cloudwatch.GetMetricTool, deps tools.Deps, a GetLatencyMetricsArgs, op string, stat string) (json.RawMessage, bool, *tools.Envelope, error) {
 	metricArgs := cloudwatch.GetMetricArgs{
 		Namespace:  DynamoDBNamespace,
 		MetricName: "SuccessfulRequestLatency",
@@ -165,10 +171,10 @@ func queryLatencyStat(ctx context.Context, cwTool cloudwatch.GetMetricTool, deps
 	}
 	env, err := cwTool.Execute(ctx, metricArgs, deps)
 	if err != nil {
-		return nil, nil, err
+		return nil, false, nil, err
 	}
 	if env.Outcome != tools.OutcomeOK {
-		return nil, &env, nil
+		return nil, false, &env, nil
 	}
-	return env.Data, nil, nil
+	return env.Data, env.Truncated, nil, nil
 }

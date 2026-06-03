@@ -142,6 +142,8 @@ func (GetThrottleMetricsTool) Execute(ctx context.Context, args any, deps tools.
 	}
 
 	data, truncated := tools.TruncateForModel(metrics, deps.Limits.MaxToolBytes)
+	anySubTruncated := readEnv.Truncated || writeEnv.Truncated || reqEnv.Truncated
+	truncated = truncated || anySubTruncated
 	summary := fmt.Sprintf("Throttle metrics retrieved for table %s (ReadThrottleEvents, WriteThrottleEvents, ThrottledRequests)", tools.ScrubRedact(a.TableName))
 	if truncated {
 		summary += " (output truncated to byte limit)"
