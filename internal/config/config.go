@@ -127,6 +127,8 @@ type Config struct {
 
 	EnableSQS bool
 
+	EnableElastiCache bool
+
 	JSONOutput    bool
 	AuditFile     string
 	LogFormat     string
@@ -206,6 +208,8 @@ func Parse(v *viper.Viper) *Config {
 		EnableRDS: v.GetBool("enable-rds"),
 
 		EnableSQS: v.GetBool("enable-sqs"),
+
+		EnableElastiCache: v.GetBool("enable-elasticache"),
 
 		JSONOutput:    v.GetBool("json"),
 		AuditFile:     v.GetString("audit-file"),
@@ -290,6 +294,7 @@ func (c *Config) Validate() error {
 	c.validateCloudWatch(&errs)
 	c.validateRDS(&errs)
 	c.validateSQS(&errs)
+	c.validateElastiCache(&errs)
 
 	if math.IsNaN(c.ContextSummarizationThreshold) || math.IsInf(c.ContextSummarizationThreshold, 0) || c.ContextSummarizationThreshold <= 0 || c.ContextSummarizationThreshold > 1 {
 		errs = append(errs, "context-summarization-threshold must be greater than 0.0 and less than or equal to 1.0")
@@ -389,6 +394,12 @@ func (c *Config) validateRDS(errs *[]string) {
 func (c *Config) validateSQS(errs *[]string) {
 	if c.EnableSQS && strings.TrimSpace(c.Region) == "" {
 		*errs = append(*errs, "--region is required when --enable-sqs is set")
+	}
+}
+
+func (c *Config) validateElastiCache(errs *[]string) {
+	if c.EnableElastiCache && strings.TrimSpace(c.Region) == "" {
+		*errs = append(*errs, "--region is required when --enable-elasticache is set")
 	}
 }
 

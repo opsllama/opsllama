@@ -319,6 +319,38 @@ func TestRegisterStandard_SQSToolsEnabled(t *testing.T) {
 	}
 }
 
+func TestRegisterStandard_ElastiCacheToolsGated(t *testing.T) {
+	reg := tools.NewRegistry()
+	registry.RegisterStandard(reg, registry.StandardOptions{EnableElastiCache: false})
+
+	for _, name := range []string{
+		"elasticache_describe_cluster",
+		"elasticache_get_evictions_metric",
+		"elasticache_get_replication_lag_metric",
+		"elasticache_get_capacity_metrics",
+		"elasticache_describe_events",
+	} {
+		_, ok := reg.Lookup(name)
+		assert.False(t, ok, name+" must be absent without EnableElastiCache")
+	}
+}
+
+func TestRegisterStandard_ElastiCacheToolsEnabled(t *testing.T) {
+	reg := tools.NewRegistry()
+	registry.RegisterStandard(reg, registry.StandardOptions{EnableElastiCache: true})
+
+	for _, name := range []string{
+		"elasticache_describe_cluster",
+		"elasticache_get_evictions_metric",
+		"elasticache_get_replication_lag_metric",
+		"elasticache_get_capacity_metrics",
+		"elasticache_describe_events",
+	} {
+		_, ok := reg.Lookup(name)
+		assert.True(t, ok)
+	}
+}
+
 func TestRegisterStandard_AllGatesEnabled(t *testing.T) {
 	reg := tools.NewRegistry()
 	registry.RegisterStandard(reg, registry.StandardOptions{
@@ -335,6 +367,7 @@ func TestRegisterStandard_AllGatesEnabled(t *testing.T) {
 		EnableCloudWatch:     true,
 		EnableRDS:            true,
 		EnableSQS:            true,
+		EnableElastiCache:    true,
 	})
 	assert.Greater(t, reg.Len(), 14)
 }

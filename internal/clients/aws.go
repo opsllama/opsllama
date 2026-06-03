@@ -24,6 +24,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs"
 	"github.com/aws/aws-sdk-go-v2/service/eks"
 	eksTypes "github.com/aws/aws-sdk-go-v2/service/eks/types"
+	"github.com/aws/aws-sdk-go-v2/service/elasticache"
 	"github.com/aws/aws-sdk-go-v2/service/rds"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
 	"go.opentelemetry.io/contrib/instrumentation/github.com/aws/aws-sdk-go-v2/otelaws"
@@ -76,6 +77,14 @@ type SQSAPI interface {
 	ListDeadLetterSourceQueues(ctx context.Context, in *sqs.ListDeadLetterSourceQueuesInput, optFns ...func(*sqs.Options)) (*sqs.ListDeadLetterSourceQueuesOutput, error)
 }
 
+// ElastiCacheAPI is the read-only subset of the ElastiCache client used by the
+// AWS provider ElastiCache diagnostics tools. Declaring it as an interface lets
+// tests inject a fake without reaching the AWS SDK or the network.
+type ElastiCacheAPI interface {
+	DescribeCacheClusters(ctx context.Context, in *elasticache.DescribeCacheClustersInput, optFns ...func(*elasticache.Options)) (*elasticache.DescribeCacheClustersOutput, error)
+	DescribeEvents(ctx context.Context, in *elasticache.DescribeEventsInput, optFns ...func(*elasticache.Options)) (*elasticache.DescribeEventsOutput, error)
+}
+
 // AWSClients bundles the AWS SDK clients needed for EKS discovery and the AWS
 // provider observability tools.
 type AWSClients struct {
@@ -84,6 +93,7 @@ type AWSClients struct {
 	CloudWatchLogs CloudWatchLogsAPI
 	RDS            RDSAPI
 	SQS            SQSAPI
+	ElastiCache    ElastiCacheAPI
 	Config         aws.Config
 }
 
@@ -117,6 +127,7 @@ func NewAWSClients(ctx context.Context, profile, region string) (*AWSClients, er
 		CloudWatchLogs: cloudwatchlogs.NewFromConfig(cfg),
 		RDS:            rds.NewFromConfig(cfg),
 		SQS:            sqs.NewFromConfig(cfg),
+		ElastiCache:    elasticache.NewFromConfig(cfg),
 		Config:         cfg,
 	}, nil
 }

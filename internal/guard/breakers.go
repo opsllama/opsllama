@@ -47,21 +47,26 @@ type Breakers struct {
 	// (GetQueueAttributes, GetQueueUrl, ListDeadLetterSourceQueues). SQS metric
 	// reads route through CloudWatch instead.
 	SQS *gobreaker.CircuitBreaker[any]
+	// ElastiCache is the circuit breaker for AWS ElastiCache control-plane calls
+	// (DescribeCacheClusters, DescribeEvents). Metric reads route through the
+	// shared CloudWatch breaker instead.
+	ElastiCache *gobreaker.CircuitBreaker[any]
 }
 
 // NewBreakers creates a default set of dependency circuit breakers.
 func NewBreakers() *Breakers {
 	return &Breakers{
-		Ollama:     newBreaker("ollama", 5, 30*time.Second),
-		Kubernetes: newBreaker("kubernetes", 5, 30*time.Second),
-		EKS:        newBreaker("eks", 5, 30*time.Second),
-		Metrics:    newBreaker("metrics", 3, 20*time.Second),
-		Logs:       newBreaker("logs", 3, 20*time.Second),
-		Datadog:    newBreaker("datadog", 3, 20*time.Second),
-		NewRelic:   newBreaker("newrelic", 3, 20*time.Second),
-		CloudWatch: newBreaker("cloudwatch", 3, 20*time.Second),
-		RDS:        newBreaker("rds", 5, 30*time.Second),
-		SQS:        newBreaker("sqs", 3, 20*time.Second),
+		Ollama:      newBreaker("ollama", 5, 30*time.Second),
+		Kubernetes:  newBreaker("kubernetes", 5, 30*time.Second),
+		EKS:         newBreaker("eks", 5, 30*time.Second),
+		Metrics:     newBreaker("metrics", 3, 20*time.Second),
+		Logs:        newBreaker("logs", 3, 20*time.Second),
+		Datadog:     newBreaker("datadog", 3, 20*time.Second),
+		NewRelic:    newBreaker("newrelic", 3, 20*time.Second),
+		CloudWatch:  newBreaker("cloudwatch", 3, 20*time.Second),
+		RDS:         newBreaker("rds", 5, 30*time.Second),
+		SQS:         newBreaker("sqs", 3, 20*time.Second),
+		ElastiCache: newBreaker("elasticache", 5, 30*time.Second),
 	}
 }
 

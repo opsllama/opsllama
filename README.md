@@ -124,6 +124,26 @@ The SQS tools are strictly read-only: they never call `ReceiveMessage`,
 `SendMessage`, `DeleteMessage`, or any redrive operation, so they cannot read,
 consume, or mutate queue contents.
 
+When `--enable-elasticache` is set, the identity additionally needs read-only
+ElastiCache permissions (metric reads use the CloudWatch permissions above):
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ElastiCacheRead",
+      "Effect": "Allow",
+      "Action": [
+        "elasticache:DescribeCacheClusters",
+        "elasticache:DescribeEvents"
+      ],
+      "Resource": "*"
+    }
+  ]
+}
+```
+
 If using a role-based profile, the source identity also needs `sts:AssumeRole` on that role.
 
 ### 4. EKS identity mapping
@@ -490,6 +510,7 @@ matching endpoint flag.
 | `--enable-cloudwatch` | `OPSLLAMA_ENABLE_CLOUDWATCH` | `false` | AWS CloudWatch tools: `cloudwatch_get_metric`, `cloudwatch_describe_alarms`, `cloudwatch_logs_query` (requires `--region` + AWS credentials) |
 | `--enable-rds` | `OPSLLAMA_ENABLE_RDS` | `false` | AWS RDS diagnostic tools: `rds_describe_instance`, `rds_describe_cluster`, `rds_describe_events`, `rds_describe_pending_maintenance`, `rds_get_connections_metric`, `rds_get_io_metrics`, `rds_get_capacity_metrics` (requires `--region` + AWS credentials) |
 | `--enable-sqs` | `OPSLLAMA_ENABLE_SQS` | `false` | AWS SQS diagnostic tools: `sqs_get_queue_depth`, `sqs_get_age_of_oldest_message`, `sqs_get_throughput_metrics`, `sqs_describe_dlq` (requires `--region` + AWS credentials) |
+| `--enable-elasticache` | `OPSLLAMA_ENABLE_ELASTICACHE` | `false` | AWS ElastiCache diagnostics tools: `elasticache_describe_cluster`, `elasticache_get_evictions_metric`, `elasticache_get_replication_lag_metric`, `elasticache_get_capacity_metrics`, `elasticache_describe_events` (requires `--region` + AWS credentials) |
 
 `--enable-cloudwatch` — opt in to register the read-only AWS CloudWatch tools.
 All three are bounded: metric reads default to the last hour (hard-capped at 7
@@ -522,6 +543,17 @@ SQS control-plane calls route through a shared SQS circuit breaker and metric
 reads through the shared CloudWatch breaker. Requires `--region` and AWS
 credentials; works on both the EKS (`--cluster`) and kubeconfig paths. See the
 AWS credentials / IAM permissions section above.
+
+`--enable-elasticache` — opt in to register the read-only AWS ElastiCache
+(Redis + Memcached) diagnostics tools: cluster/node status, evictions (memory
+pressure), Redis replica lag, capacity metrics (CPU, memory, connections, swap),
+and recent events (failovers, node replacements, scaling). Metric tools default
+to the last hour (hard-capped at 7 days) and route through the shared CloudWatch
+circuit breaker; control-plane calls use a dedicated ElastiCache breaker. All
+output is scrubbed before return. Requires `--region` and AWS credentials; works
+on both the EKS (`--cluster`) and kubeconfig paths. See the AWS credentials / IAM
+permissions section above (ElastiCache needs both the CloudWatch and ElastiCache
+read policies).
 
 `--enable-rollout-restart` — opt in to register the `k8s_rollout_restart`,
 `k8s_watch_rollout_status`, and `k8s_poll_operation` tools and allow the

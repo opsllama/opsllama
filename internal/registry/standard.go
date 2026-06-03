@@ -7,6 +7,7 @@ import (
 	cloudwatchtools "github.com/devops-thiago/opsllama/internal/tools/cloudwatch"
 	datadogtools "github.com/devops-thiago/opsllama/internal/tools/datadog"
 	ekstools "github.com/devops-thiago/opsllama/internal/tools/eks"
+	elasticachetools "github.com/devops-thiago/opsllama/internal/tools/elasticache"
 	gitopstools "github.com/devops-thiago/opsllama/internal/tools/gitops"
 	helmtools "github.com/devops-thiago/opsllama/internal/tools/helm"
 	k8stools "github.com/devops-thiago/opsllama/internal/tools/k8s"
@@ -38,6 +39,7 @@ type StandardOptions struct {
 	EnableCloudWatch              bool
 	EnableRDS                     bool
 	EnableSQS                     bool
+	EnableElastiCache             bool
 }
 
 // RegisterStandard registers the baseline opsllama tool set on reg.
@@ -131,6 +133,13 @@ func RegisterStandard(reg *tools.Registry, opts StandardOptions) {
 		reg.Register(sqstools.GetAgeOfOldestMessageTool{})
 		reg.Register(sqstools.GetThroughputMetricsTool{})
 		reg.Register(sqstools.DescribeDLQTool{})
+	}
+	if opts.EnableElastiCache {
+		reg.Register(elasticachetools.DescribeClusterTool{})
+		reg.Register(elasticachetools.GetEvictionsMetricTool{})
+		reg.Register(elasticachetools.GetReplicationLagMetricTool{})
+		reg.Register(elasticachetools.GetCapacityMetricsTool{})
+		reg.Register(elasticachetools.DescribeEventsTool{})
 	}
 	reg.Register(agentpkg.FinalReportTool{})
 }
