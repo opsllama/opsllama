@@ -48,6 +48,8 @@ import (
 func isolateAWSConfig(t *testing.T) {
 	t.Helper()
 	dir := t.TempDir()
+	t.Setenv("AWS_REGION", "us-east-1")
+	t.Setenv("AWS_DEFAULT_REGION", "us-east-1")
 	cfg := filepath.Join(dir, "config")
 	require.NoError(t, os.WriteFile(cfg, []byte("[default]\nregion=us-east-1\n"), 0o600))
 	creds := filepath.Join(dir, "credentials")
