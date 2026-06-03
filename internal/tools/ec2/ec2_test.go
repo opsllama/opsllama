@@ -639,6 +639,8 @@ func TestValidate_BadShape_AllTools(t *testing.T) {
 
 // ─── schema shape validation ────────────────────────────────────────────────
 
+// SchemaTool is the minimal interface satisfied by every EC2 tool whose JSON
+// Schema the shape tests inspect.
 type SchemaTool interface {
 	Schema() json.RawMessage
 }

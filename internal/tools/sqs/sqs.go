@@ -293,7 +293,7 @@ func fetchQueueMetrics(ctx context.Context, deps tools.Deps, cw clients.CloudWat
 	// capDatapoints already bounds each series at maxDatapoints, so scale the
 	// request cap by the number of queries to avoid silently truncating a
 	// multi-series call (e.g. throughput's three queries).
-	maxPerRequest := int32(maxDatapoints * len(in.Series)) //nolint:gosec // G115: len(series) is 1-3 (caller-controlled), no overflow
+	maxPerRequest := int32(maxDatapoints * len(in.Series)) //nolint:gosec // G115: len(in.Series) is 1-3 (caller-controlled), no overflow
 	input := &cloudwatch.GetMetricDataInput{
 		StartTime:         aws.Time(in.Start),
 		EndTime:           aws.Time(in.End),
