@@ -74,6 +74,7 @@ func RegisterStandard(reg *tools.Registry, opts StandardOptions) {
 	reg.Register(helmtools.GetValuesTool{})
 	reg.Register(helmtools.GetManifestTool{})
 	reg.Register(helmtools.ReleaseHistoryTool{})
+
 	if opts.EnableRolloutRestart {
 		reg.Register(k8stools.RolloutRestartTool{})
 		reg.Register(k8stools.WatchRolloutStatusTool{})

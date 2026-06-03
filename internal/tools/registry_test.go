@@ -24,6 +24,8 @@ import (
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
+// buildStandardRegistry provides a baseline tool set for testing. It respects
+// capability gates (rollout/argo/flux) and supports additional overrides via extraOpts.
 func buildStandardRegistry(enableRollout, enableRolloutUndo, enableArgoCD, enableFlux bool, extraOpts ...func(*registry.StandardOptions)) *tools.Registry {
 	reg := tools.NewRegistry()
 	opts := registry.StandardOptions{

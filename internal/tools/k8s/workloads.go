@@ -250,7 +250,7 @@ func (ListFailingWorkloadsTool) Execute(ctx context.Context, args any, deps tool
 	data, truncated := tools.TruncateForModel(failing, deps.Limits.MaxToolBytes)
 	sum := fmt.Sprintf("%d failing workload(s) in namespace %q", len(failing), coalesceNS(a.Namespace))
 	if truncated {
-		sum += " (output truncated)"
+		sum += tools.OutputTruncatedSuffix
 	}
 	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
 }

@@ -202,7 +202,7 @@ func (GetLabelNamesTool) Execute(ctx context.Context, args any, deps tools.Deps)
 		}
 		sumText := fmt.Sprintf("%d label name(s) on %s", len(userLabels), scope)
 		if truncated {
-			sumText += " (output truncated)"
+			sumText += tools.OutputTruncatedSuffix
 		}
 		if len(warnings) > 0 {
 			sumText += fmt.Sprintf(" (warnings: %s)", strings.Join(scrubWarnings(warnings), "; "))
@@ -307,7 +307,7 @@ func (GetLabelValuesTool) Execute(ctx context.Context, args any, deps tools.Deps
 		}
 		sumText := fmt.Sprintf("%d value(s) for label %q on %s", len(strVals), a.Label, scope)
 		if truncated {
-			sumText += " (output truncated)"
+			sumText += tools.OutputTruncatedSuffix
 		}
 		if len(warnings) > 0 {
 			sumText += fmt.Sprintf(" (warnings: %s)", strings.Join(scrubWarnings(warnings), "; "))

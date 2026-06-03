@@ -32,9 +32,8 @@ import (
 )
 
 const (
-	errInvalidJSON        = "invalid JSON"
-	errClusterRequired    = "cluster is required"
-	outputTruncatedSuffix = " (output truncated)"
+	errInvalidJSON     = "invalid JSON"
+	errClusterRequired = "cluster is required"
 )
 
 func validateClusterAndService(cluster, service string) *tools.Envelope {
@@ -286,7 +285,7 @@ func (DescribeServiceTool) Execute(ctx context.Context, args any, deps tools.Dep
 	sum := fmt.Sprintf("Service %s: status=%s running=%d desired=%d pending=%d",
 		aws.ToString(svc.ServiceName), aws.ToString(svc.Status), svc.RunningCount, svc.DesiredCount, svc.PendingCount)
 	if truncated {
-		sum += outputTruncatedSuffix
+		sum += tools.OutputTruncatedSuffix
 	}
 
 	return tools.Envelope{
@@ -429,7 +428,7 @@ func (ListStoppedTasksTool) Execute(ctx context.Context, args any, deps tools.De
 
 	sum := fmt.Sprintf("Found %d stopped task(s) in cluster %s", len(results), a.Cluster)
 	if truncated {
-		sum += outputTruncatedSuffix
+		sum += tools.OutputTruncatedSuffix
 	}
 
 	return tools.Envelope{
@@ -625,7 +624,7 @@ func (DescribeTaskTool) Execute(ctx context.Context, args any, deps tools.Deps) 
 
 	sum := fmt.Sprintf("Described %d tasks in cluster %s", len(taskSummaries), a.Cluster)
 	if truncated {
-		sum += outputTruncatedSuffix
+		sum += tools.OutputTruncatedSuffix
 	}
 
 	return tools.Envelope{
@@ -784,7 +783,7 @@ func (DescribeTaskDefTool) Execute(ctx context.Context, args any, deps tools.Dep
 	sum := fmt.Sprintf("Task Definition %s: CPU=%s Memory=%s",
 		aws.ToString(td.Family), aws.ToString(td.Cpu), aws.ToString(td.Memory))
 	if truncated {
-		sum += outputTruncatedSuffix
+		sum += tools.OutputTruncatedSuffix
 	}
 
 	return tools.Envelope{
@@ -895,7 +894,7 @@ func (GetServiceMetricsTool) Execute(ctx context.Context, args any, deps tools.D
 
 	sum := fmt.Sprintf("Service %s Metrics: returned %d data point(s) over the last 1 hour", a.Service, total)
 	if truncated {
-		sum += " (output truncated to byte limit)"
+		sum += tools.OutputTruncatedSuffix
 	}
 
 	return tools.Envelope{

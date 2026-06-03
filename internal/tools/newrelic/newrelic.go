@@ -338,7 +338,7 @@ func parseAndScrubResults(data json.RawMessage, maxToolBytes int) (tools.Envelop
 	resData, truncated := tools.TruncateForModel(scrubbed, maxToolBytes)
 	sumText := fmt.Sprintf("NRQL query returned %d row(s)", len(scrubbed))
 	if truncated {
-		sumText += " (output truncated)"
+		sumText += tools.OutputTruncatedSuffix
 	}
 
 	return tools.Envelope{

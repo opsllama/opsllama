@@ -306,7 +306,7 @@ func (GetScaledObjectTool) Execute(ctx context.Context, args any, deps tools.Dep
 	data, truncated := tools.TruncateForModel(d, deps.Limits.MaxToolBytes)
 	sum := fmt.Sprintf("KEDA ScaledObject %s/%s", a.Namespace, a.Name)
 	if truncated {
-		sum += " (output truncated)"
+		sum += tools.OutputTruncatedSuffix
 	}
 	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
 }

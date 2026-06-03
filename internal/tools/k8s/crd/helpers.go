@@ -180,7 +180,7 @@ func WrapListResult(results any, count int, noun string, maxBytes int, itemTrunc
 	truncated := itemTruncated || byteTruncated
 	sum := fmt.Sprintf("%d %s", count, noun)
 	if truncated {
-		sum += " (output truncated)"
+		sum += tools.OutputTruncatedSuffix
 	}
 	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
 }

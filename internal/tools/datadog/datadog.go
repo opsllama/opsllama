@@ -279,7 +279,7 @@ func parseAndScrubQueryResponse(resp ddQueryResponse, maxToolBytes int) (tools.E
 	data, truncated := tools.TruncateForModel(output, maxToolBytes)
 	sumText := fmt.Sprintf("Query returned %d metrics series", len(output))
 	if truncated {
-		sumText += " (output truncated)"
+		sumText += tools.OutputTruncatedSuffix
 	}
 
 	return tools.Envelope{
@@ -441,7 +441,7 @@ func filterAndScrubMonitors(monitors []ddMonitor, scope string, maxToolBytes int
 		sumText += fmt.Sprintf(" matching scope %q", scope)
 	}
 	if truncated {
-		sumText += " (output truncated)"
+		sumText += tools.OutputTruncatedSuffix
 	}
 
 	return tools.Envelope{

@@ -971,7 +971,7 @@ func TestDescribeService_Execute_DeploymentCircuitBreakerAndLimitEventsAndTrunca
 	envTrunc, err := tool.Execute(context.Background(), ecstools.DescribeServiceArgs{Cluster: "c", Service: "s"}, depsTrunc)
 	require.NoError(t, err)
 	assert.True(t, envTrunc.Truncated)
-	assert.Contains(t, envTrunc.Summary, " (output truncated)")
+	assert.Contains(t, envTrunc.Summary, tools.OutputTruncatedSuffix)
 }
 
 func TestListStoppedTasks_Execute_NoServiceFilterAndErrorsAndTruncation(t *testing.T) {
