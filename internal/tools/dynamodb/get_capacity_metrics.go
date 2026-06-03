@@ -91,6 +91,8 @@ func (GetCapacityMetricsTool) Execute(ctx context.Context, args any, deps tools.
 		return tools.Envelope{}, err
 	}
 	if consumedReadEnv.Outcome != tools.OutcomeOK {
+		consumedReadEnv.Summary = fmt.Sprintf("Failed to retrieve ConsumedReadCapacityUnits metrics for table %s: %s", tools.ScrubRedact(a.TableName), consumedReadEnv.Summary)
+		consumedReadEnv.NextTools = []string{"dynamodb_describe_table", "dynamodb_get_throttle_metrics", "dynamodb_get_latency_metrics"}
 		return consumedReadEnv, nil
 	}
 
@@ -109,6 +111,8 @@ func (GetCapacityMetricsTool) Execute(ctx context.Context, args any, deps tools.
 		return tools.Envelope{}, err
 	}
 	if consumedWriteEnv.Outcome != tools.OutcomeOK {
+		consumedWriteEnv.Summary = fmt.Sprintf("Failed to retrieve ConsumedWriteCapacityUnits metrics for table %s: %s", tools.ScrubRedact(a.TableName), consumedWriteEnv.Summary)
+		consumedWriteEnv.NextTools = []string{"dynamodb_describe_table", "dynamodb_get_throttle_metrics", "dynamodb_get_latency_metrics"}
 		return consumedWriteEnv, nil
 	}
 
@@ -127,6 +131,8 @@ func (GetCapacityMetricsTool) Execute(ctx context.Context, args any, deps tools.
 		return tools.Envelope{}, err
 	}
 	if provisionedReadEnv.Outcome != tools.OutcomeOK {
+		provisionedReadEnv.Summary = fmt.Sprintf("Failed to retrieve ProvisionedReadCapacityUnits metrics for table %s: %s", tools.ScrubRedact(a.TableName), provisionedReadEnv.Summary)
+		provisionedReadEnv.NextTools = []string{"dynamodb_describe_table", "dynamodb_get_throttle_metrics", "dynamodb_get_latency_metrics"}
 		return provisionedReadEnv, nil
 	}
 
@@ -145,6 +151,8 @@ func (GetCapacityMetricsTool) Execute(ctx context.Context, args any, deps tools.
 		return tools.Envelope{}, err
 	}
 	if provisionedWriteEnv.Outcome != tools.OutcomeOK {
+		provisionedWriteEnv.Summary = fmt.Sprintf("Failed to retrieve ProvisionedWriteCapacityUnits metrics for table %s: %s", tools.ScrubRedact(a.TableName), provisionedWriteEnv.Summary)
+		provisionedWriteEnv.NextTools = []string{"dynamodb_describe_table", "dynamodb_get_throttle_metrics", "dynamodb_get_latency_metrics"}
 		return provisionedWriteEnv, nil
 	}
 
@@ -163,6 +171,8 @@ func (GetCapacityMetricsTool) Execute(ctx context.Context, args any, deps tools.
 		return tools.Envelope{}, err
 	}
 	if sysErrorsEnv.Outcome != tools.OutcomeOK {
+		sysErrorsEnv.Summary = fmt.Sprintf("Failed to retrieve SystemErrors metrics for table %s: %s", tools.ScrubRedact(a.TableName), sysErrorsEnv.Summary)
+		sysErrorsEnv.NextTools = []string{"dynamodb_describe_table", "dynamodb_get_throttle_metrics", "dynamodb_get_latency_metrics"}
 		return sysErrorsEnv, nil
 	}
 

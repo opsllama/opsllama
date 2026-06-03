@@ -91,6 +91,8 @@ func (GetThrottleMetricsTool) Execute(ctx context.Context, args any, deps tools.
 		return tools.Envelope{}, err
 	}
 	if readEnv.Outcome != tools.OutcomeOK {
+		readEnv.Summary = fmt.Sprintf("Failed to retrieve ReadThrottleEvents metrics for table %s: %s", tools.ScrubRedact(a.TableName), readEnv.Summary)
+		readEnv.NextTools = []string{"dynamodb_describe_table", "dynamodb_get_capacity_metrics", "dynamodb_get_latency_metrics"}
 		return readEnv, nil
 	}
 
@@ -111,6 +113,8 @@ func (GetThrottleMetricsTool) Execute(ctx context.Context, args any, deps tools.
 		return tools.Envelope{}, err
 	}
 	if writeEnv.Outcome != tools.OutcomeOK {
+		writeEnv.Summary = fmt.Sprintf("Failed to retrieve WriteThrottleEvents metrics for table %s: %s", tools.ScrubRedact(a.TableName), writeEnv.Summary)
+		writeEnv.NextTools = []string{"dynamodb_describe_table", "dynamodb_get_capacity_metrics", "dynamodb_get_latency_metrics"}
 		return writeEnv, nil
 	}
 
@@ -131,6 +135,8 @@ func (GetThrottleMetricsTool) Execute(ctx context.Context, args any, deps tools.
 		return tools.Envelope{}, err
 	}
 	if reqEnv.Outcome != tools.OutcomeOK {
+		reqEnv.Summary = fmt.Sprintf("Failed to retrieve ThrottledRequests metrics for table %s: %s", tools.ScrubRedact(a.TableName), reqEnv.Summary)
+		reqEnv.NextTools = []string{"dynamodb_describe_table", "dynamodb_get_capacity_metrics", "dynamodb_get_latency_metrics"}
 		return reqEnv, nil
 	}
 

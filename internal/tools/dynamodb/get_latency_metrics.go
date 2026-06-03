@@ -174,6 +174,8 @@ func queryLatencyStat(ctx context.Context, cwTool cloudwatch.GetMetricTool, deps
 		return nil, false, nil, err
 	}
 	if env.Outcome != tools.OutcomeOK {
+		env.Summary = fmt.Sprintf("Failed to retrieve %s metric (%s) for table %s: %s", "SuccessfulRequestLatency", stat, tools.ScrubRedact(a.TableName), env.Summary)
+		env.NextTools = []string{"dynamodb_describe_table", "dynamodb_get_throttle_metrics", "dynamodb_get_capacity_metrics"}
 		return nil, false, &env, nil
 	}
 	return env.Data, env.Truncated, nil, nil
