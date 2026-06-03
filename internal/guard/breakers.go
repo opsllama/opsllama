@@ -50,7 +50,7 @@ type Breakers struct {
 	// Insights outage does not short-circuit the log-backed tools
 	// (rds_query_slow_log / rds_enhanced_os_metrics), which need only RDS + Logs.
 	RDS *gobreaker.CircuitBreaker[any]
-	SQS         *gobreaker.CircuitBreaker[any]
+	SQS *gobreaker.CircuitBreaker[any]
 	// ElastiCache is the circuit breaker for AWS ElastiCache control-plane calls
 	// (DescribeCacheClusters, DescribeEvents). Metric reads route through the
 	// shared CloudWatch breaker instead.
@@ -58,13 +58,13 @@ type Breakers struct {
 	// PI is the single shared circuit breaker for all RDS Performance Insights
 	// calls (GetResourceMetrics, DescribeDimensionKeys, GetDimensionKeyDetails).
 	// A PI outage trips one circuit instead of many.
-	PI          *gobreaker.CircuitBreaker[any]
+	PI    *gobreaker.CircuitBreaker[any]
 	// EC2 is the circuit breaker for AWS EC2 control-plane calls
 	// (DescribeInstances, DescribeInstanceStatus, GetConsoleOutput,
 	// DescribeSpotInstanceRequests). EC2 metric reads route through the shared
 	// CloudWatch breaker instead.
-	EC2         *gobreaker.CircuitBreaker[any]
-	ELBv2       *gobreaker.CircuitBreaker[any]
+	EC2   *gobreaker.CircuitBreaker[any]
+	ELBv2 *gobreaker.CircuitBreaker[any]
 }
 
 // NewBreakers creates a default set of dependency circuit breakers.
