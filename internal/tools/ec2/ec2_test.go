@@ -268,8 +268,8 @@ func TestGetInstanceStatus_Execute_OK(t *testing.T) {
 				Details: []ec2types.InstanceStatusDetails{{Name: ec2types.StatusNameReachability, Status: ec2types.StatusTypeFailed, ImpairedSince: &impaired}},
 			},
 			AttachedEbsStatus: &ec2types.EbsStatusSummary{
-				Status:  ec2types.SummaryStatusOk,
-				Details: []ec2types.EbsStatusDetails{{Name: ec2types.StatusNameReachability, Status: ec2types.StatusTypePassed}},
+				Status:  ec2types.SummaryStatusImpaired,
+				Details: []ec2types.EbsStatusDetails{{Name: ec2types.StatusNameReachability, Status: ec2types.StatusTypeFailed, ImpairedSince: &impaired}},
 			},
 			Events: []ec2types.InstanceStatusEvent{{
 				Code:        ec2types.EventCodeInstanceReboot,
@@ -635,6 +635,111 @@ func TestValidate_BadShape_AllTools(t *testing.T) {
 			assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 		})
 	}
+}
+
+// ─── field-mapping branch coverage ──────────────────────────────────────────
+
+func TestDescribeInstance_Execute_StateReason(t *testing.T) {
+	ec := &fakeEC2{instancesOut: &awsec2.DescribeInstancesOutput{
+		Reservations: []ec2types.Reservation{{
+			Instances: []ec2types.Instance{{
+				InstanceId:  aws.String(testInstanceID),
+				State:       &ec2types.InstanceState{Name: ec2types.InstanceStateNameStopped},
+				StateReason: &ec2types.StateReason{Message: aws.String("Client.UserInitiatedShutdown")},
+			}},
+		}},
+	}}
+	tool := ec2tools.DescribeInstanceTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"instance_id":"i-0123456789abcdef0"}`))
+	env, err := tool.Execute(context.Background(), args, deps(ec, nil))
+	require.NoError(t, err)
+	var got map[string]any
+	require.NoError(t, json.Unmarshal(env.Data, &got))
+	assert.Equal(t, "Client.UserInitiatedShutdown", got["state_reason"])
+}
+
+func TestGetInstanceStatus_Execute_NilChecksAndEventTimes(t *testing.T) {
+	na := time.Date(2026, 6, 6, 0, 0, 0, 0, time.UTC)
+	dl := time.Date(2026, 6, 7, 0, 0, 0, 0, time.UTC)
+	// All three status summaries nil → checkStatus "n/a"; event carries
+	// NotAfter and NotBeforeDeadline (NotBefore omitted).
+	ec := &fakeEC2{statusOut: &awsec2.DescribeInstanceStatusOutput{
+		InstanceStatuses: []ec2types.InstanceStatus{{
+			InstanceId: aws.String(testInstanceID),
+			Events: []ec2types.InstanceStatusEvent{{
+				Code:              ec2types.EventCodeInstanceRetirement,
+				Description:       aws.String("retirement"),
+				NotAfter:          &na,
+				NotBeforeDeadline: &dl,
+			}},
+		}},
+	}}
+	tool := ec2tools.GetInstanceStatusTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"instance_id":"i-0123456789abcdef0"}`))
+	env, err := tool.Execute(context.Background(), args, deps(ec, nil))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.Contains(t, env.Summary, "system=n/a instance=n/a ebs=n/a")
+	var got map[string]any
+	require.NoError(t, json.Unmarshal(env.Data, &got))
+	assert.Nil(t, got["system_status"])
+	events := got["scheduled_events"].([]any)
+	require.Len(t, events, 1)
+	ev := events[0].(map[string]any)
+	assert.Equal(t, "2026-06-06T00:00:00Z", ev["not_after"])
+	assert.Equal(t, "2026-06-07T00:00:00Z", ev["not_before_deadline"])
+}
+
+func TestDescribeSpot_Execute_FaultAndCreateTimeAndNilStatus(t *testing.T) {
+	ct := time.Date(2026, 5, 30, 0, 0, 0, 0, time.UTC)
+	// Status nil → status_code empty → summary "status=none"; Fault and
+	// CreateTime populated.
+	ec := &fakeEC2{spotOut: &awsec2.DescribeSpotInstanceRequestsOutput{
+		SpotInstanceRequests: []ec2types.SpotInstanceRequest{{
+			SpotInstanceRequestId: aws.String("sir-abc"),
+			InstanceId:            aws.String(testInstanceID),
+			State:                 ec2types.SpotInstanceStateClosed,
+			CreateTime:            &ct,
+			Fault: &ec2types.SpotInstanceStateFault{
+				Code:    aws.String("instance-terminated-by-price"),
+				Message: aws.String("Spot price exceeded your max"),
+			},
+		}},
+	}}
+	tool := ec2tools.DescribeSpotInterruptionsTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"instance_id":"i-0123456789abcdef0"}`))
+	env, err := tool.Execute(context.Background(), args, deps(ec, nil))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.Contains(t, env.Summary, "status=none")
+	var rows []map[string]any
+	require.NoError(t, json.Unmarshal(env.Data, &rows))
+	require.Len(t, rows, 1)
+	assert.Equal(t, "instance-terminated-by-price", rows[0]["fault_code"])
+	assert.Equal(t, "2026-05-30T00:00:00Z", rows[0]["create_time"])
+}
+
+// TestWithEC2Breaker_NilBreakersFallback exercises the direct-call path taken
+// when no breaker set is configured on deps.
+func TestWithEC2Breaker_NilBreakersFallback(t *testing.T) {
+	ec := &fakeEC2{instancesOut: &awsec2.DescribeInstancesOutput{
+		Reservations: []ec2types.Reservation{{
+			Instances: []ec2types.Instance{{
+				InstanceId: aws.String(testInstanceID),
+				State:      &ec2types.InstanceState{Name: ec2types.InstanceStateNameRunning},
+			}},
+		}},
+	}}
+	d := tools.Deps{
+		AWS:    &clients.AWSClients{EC2: ec},
+		Limits: tools.Limits{MaxToolBytes: 64 * 1024},
+		// Breakers intentionally nil.
+	}
+	tool := ec2tools.DescribeInstanceTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"instance_id":"i-0123456789abcdef0"}`))
+	env, err := tool.Execute(context.Background(), args, d)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
 }
 
 // ─── breaker integration ────────────────────────────────────────────────────
