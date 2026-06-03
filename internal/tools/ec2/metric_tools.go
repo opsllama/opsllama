@@ -52,8 +52,11 @@ func (GetMetricsTool) Execute(ctx context.Context, args any, deps tools.Deps) (t
 	return runMetrics(ctx, deps, "ec2_get_metrics", a,
 		[]metricSpec{
 			{name: "CPUUtilization", stat: "Average"},
-			{name: "NetworkIn", stat: "Average"},
-			{name: "NetworkOut", stat: "Average"},
+			// NetworkIn/NetworkOut are per-period byte counters, so Sum reflects
+			// total bytes over the aggregation period; Average would understate
+			// traffic when multiple samples fall in one period.
+			{name: "NetworkIn", stat: "Sum"},
+			{name: "NetworkOut", stat: "Sum"},
 			{name: "StatusCheckFailed_System", stat: "Maximum"},
 			{name: "StatusCheckFailed_Instance", stat: "Maximum"},
 		},
