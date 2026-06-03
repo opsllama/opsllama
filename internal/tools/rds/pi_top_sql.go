@@ -180,7 +180,7 @@ func (PITopSQLTool) Execute(ctx context.Context, args any, deps tools.Deps) (too
 	morePages := out.NextToken != nil
 	truncated := byteTruncated || morePages
 
-	summary := fmt.Sprintf("Top %d %s by DB load for %s: %d key(s)", a.TopN, a.GroupBy, di.Identifier, len(keys))
+	summary := fmt.Sprintf("Top %d %s by DB load for %s: %d key(s)", a.TopN, a.GroupBy, tools.ScrubRedact(di.Identifier), len(keys))
 	if byteTruncated {
 		summary += " (output truncated to byte limit)"
 	}

@@ -145,7 +145,7 @@ func resolveDBInstance(ctx context.Context, deps tools.Deps, rdsAPI clients.RDSA
 		if isDBInstanceNotFound(err) {
 			return nil, &tools.Envelope{
 				Outcome: tools.OutcomeNotFound,
-				Summary: fmt.Sprintf("DB instance %q not found in this region", identifier),
+				Summary: fmt.Sprintf("DB instance %q not found in this region", tools.ScrubRedact(identifier)),
 			}, nil
 		}
 		return nil, nil, err
@@ -154,7 +154,7 @@ func resolveDBInstance(ctx context.Context, deps tools.Deps, rdsAPI clients.RDSA
 	if len(out.DBInstances) == 0 {
 		return nil, &tools.Envelope{
 			Outcome: tools.OutcomeNotFound,
-			Summary: fmt.Sprintf("DB instance %q not found in this region", identifier),
+			Summary: fmt.Sprintf("DB instance %q not found in this region", tools.ScrubRedact(identifier)),
 		}, nil
 	}
 	in := out.DBInstances[0]
@@ -185,7 +185,7 @@ func isDBInstanceNotFound(err error) bool {
 func piDisabledEnvelope(di *dbInstance) tools.Envelope {
 	return tools.Envelope{
 		Outcome:   tools.OutcomeError,
-		Summary:   fmt.Sprintf("Performance Insights is not enabled on DB instance %q; enable it on the instance to use rds_pi_* tools", di.Identifier),
+		Summary:   fmt.Sprintf("Performance Insights is not enabled on DB instance %q; enable it on the instance to use rds_pi_* tools", tools.ScrubRedact(di.Identifier)),
 		Retryable: false,
 	}
 }
@@ -198,7 +198,7 @@ func requirePIResourceID(di *dbInstance) (string, *tools.Envelope) {
 	if di.DbiResourceID == "" {
 		return "", &tools.Envelope{
 			Outcome:   tools.OutcomeError,
-			Summary:   fmt.Sprintf("could not resolve the Performance Insights resource ID for DB instance %q; Performance Insights APIs are keyed by resource ID", di.Identifier),
+			Summary:   fmt.Sprintf("could not resolve the Performance Insights resource ID for DB instance %q; Performance Insights APIs are keyed by resource ID", tools.ScrubRedact(di.Identifier)),
 			Retryable: false,
 		}
 	}

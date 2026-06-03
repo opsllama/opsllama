@@ -87,6 +87,9 @@ func (f *fakeCWL) GetQueryResults(_ context.Context, _ *cloudwatchlogs.GetQueryR
 	if f.resultsErr != nil {
 		return nil, f.resultsErr
 	}
+	if len(f.resultsSeq) == 0 {
+		return &cloudwatchlogs.GetQueryResultsOutput{Status: cwltypes.QueryStatusComplete}, nil
+	}
 	i := f.resultsCall
 	if i >= len(f.resultsSeq) {
 		i = len(f.resultsSeq) - 1

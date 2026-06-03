@@ -135,7 +135,7 @@ func (SlowLogTool) Execute(ctx context.Context, args any, deps tools.Deps) (tool
 	if len(groups) == 0 {
 		return tools.Envelope{
 			Outcome:   tools.OutcomeError,
-			Summary:   fmt.Sprintf("DB instance %q does not export a slow-query or error log to CloudWatch Logs; enable log exports to use rds_query_slow_log", di.Identifier),
+			Summary:   fmt.Sprintf("DB instance %q does not export a slow-query or error log to CloudWatch Logs; enable log exports to use rds_query_slow_log", tools.ScrubRedact(di.Identifier)),
 			Retryable: false,
 		}, nil
 	}
@@ -149,7 +149,7 @@ func (SlowLogTool) Execute(ctx context.Context, args any, deps tools.Deps) (tool
 	}
 
 	data, truncated := tools.TruncateForModel(rows, deps.Limits.MaxToolBytes)
-	summary := fmt.Sprintf("Slow-log query for %s returned %d row(s) from %d log group(s)", di.Identifier, len(rows), len(groups))
+	summary := fmt.Sprintf("Slow-log query for %s returned %d row(s) from %d log group(s)", tools.ScrubRedact(di.Identifier), len(rows), len(groups))
 	if truncated {
 		summary += " (output truncated to byte limit)"
 	}

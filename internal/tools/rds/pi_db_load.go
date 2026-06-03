@@ -210,7 +210,7 @@ func (PIDBLoadTool) Execute(ctx context.Context, args any, deps tools.Deps) (too
 
 	data, truncated := tools.TruncateForModel(series, deps.Limits.MaxToolBytes)
 	summary := fmt.Sprintf("DB load (AAS) for %s: %d series, %d datapoint(s) over %s",
-		di.Identifier, len(series), totalPoints, end.Sub(start).String())
+		tools.ScrubRedact(di.Identifier), len(series), totalPoints, end.Sub(start).String())
 	if a.GroupBy != "" {
 		summary += " grouped by " + a.GroupBy
 	}

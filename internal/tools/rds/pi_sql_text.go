@@ -154,7 +154,7 @@ func (PISQLTextTool) Execute(ctx context.Context, args any, deps tools.Deps) (to
 	}
 
 	data, truncated := tools.TruncateForModel(details, deps.Limits.MaxToolBytes)
-	summary := fmt.Sprintf("SQL text for %s on %s: %d dimension detail(s)", a.SQLID, di.Identifier, len(details))
+	summary := fmt.Sprintf("SQL text for %s on %s: %d dimension detail(s)", tools.ScrubRedact(a.SQLID), tools.ScrubRedact(di.Identifier), len(details))
 	if processing {
 		summary += " (status PROCESSING; statement may be truncated — retry shortly for the full text)"
 	}

@@ -119,14 +119,14 @@ func (EnhancedOSMetricsTool) Execute(ctx context.Context, args any, deps tools.D
 	if di.MonitoringInterval <= 0 && di.EnhancedMonitoringARN == "" {
 		return tools.Envelope{
 			Outcome:   tools.OutcomeError,
-			Summary:   fmt.Sprintf("Enhanced Monitoring is not enabled on DB instance %q; enable it to use rds_enhanced_os_metrics", di.Identifier),
+			Summary:   fmt.Sprintf("Enhanced Monitoring is not enabled on DB instance %q; enable it to use rds_enhanced_os_metrics", tools.ScrubRedact(di.Identifier)),
 			Retryable: false,
 		}, nil
 	}
 	if di.DbiResourceID == "" {
 		return tools.Envelope{
 			Outcome:   tools.OutcomeError,
-			Summary:   fmt.Sprintf("could not resolve the resource ID for DB instance %q; Enhanced Monitoring metrics are keyed by resource ID", di.Identifier),
+			Summary:   fmt.Sprintf("could not resolve the resource ID for DB instance %q; Enhanced Monitoring metrics are keyed by resource ID", tools.ScrubRedact(di.Identifier)),
 			Retryable: false,
 		}, nil
 	}
@@ -145,7 +145,7 @@ func (EnhancedOSMetricsTool) Execute(ctx context.Context, args any, deps tools.D
 	}
 
 	data, truncated := tools.TruncateForModel(rows, deps.Limits.MaxToolBytes)
-	summary := fmt.Sprintf("Enhanced OS metrics for %s: %d sample(s)", di.Identifier, len(rows))
+	summary := fmt.Sprintf("Enhanced OS metrics for %s: %d sample(s)", tools.ScrubRedact(di.Identifier), len(rows))
 	if len(rows) == 0 {
 		summary += " (no samples in the requested window; widen start_time/end_time)"
 	}
