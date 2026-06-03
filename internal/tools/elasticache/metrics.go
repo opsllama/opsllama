@@ -78,11 +78,12 @@ type metricSpec struct {
 }
 
 // runMetrics fetches the given ElastiCache metrics for a cluster over a bounded
-// window via the shared CloudWatch breaker. ElastiCache metrics are published to
-// CloudWatch, so a CloudWatch client is required; the capability is enabled
-// through --enable-elasticache. It returns an OK envelope on success. A non-nil
-// error is returned only for context cancellation/deadline so the agent loop
-// can stop promptly.
+// window via the shared CloudWatch metric path (one batched GetMetricData call
+// through the shared CloudWatch circuit breaker). ElastiCache metrics are
+// published to CloudWatch, so a CloudWatch client is required; the capability is
+// enabled through --enable-elasticache. It returns an OK envelope on success. A
+// non-nil error is returned only for context cancellation/deadline (or breaker
+// open) so the agent loop can stop promptly.
 func runMetrics(ctx context.Context, deps tools.Deps, tool string, a metricArgs, specs []metricSpec, nextTools []string) (tools.Envelope, error) {
 	// ElastiCache metric tools read from CloudWatch but are gated behind
 	// --enable-elasticache, so surface that flag (not --enable-cloudwatch) when
@@ -100,18 +101,18 @@ func runMetrics(ctx context.Context, deps tools.Deps, tool string, a metricArgs,
 		return *wenv, nil
 	}
 
-	queries := make([]cwtools.MetricQuery, 0, len(specs))
-	for _, s := range specs {
-		queries = append(queries, cwtools.MetricQuery{
-			Namespace:  namespace,
+	cwSpecs := make([]cwtools.MetricSpec, 0, len(specs))
+	for i, s := range specs {
+		cwSpecs = append(cwSpecs, cwtools.MetricSpec{
+			ID:         fmt.Sprintf("m%d", i),
 			MetricName: s.name,
 			Dimensions: []cwtools.Dimension{{Name: "CacheClusterId", Value: a.CacheClusterID}},
-			Statistic:  s.stat,
+			Stat:       s.stat,
 			Period:     a.Period,
 		})
 	}
 
-	series, env, err := cwtools.FetchMetrics(ctx, deps, tool, queries, start, end)
+	series, total, env, err := cwtools.FetchMetrics(ctx, deps, namespace, cwSpecs, start, end)
 	if env != nil {
 		return *env, nil
 	}
@@ -119,11 +120,6 @@ func runMetrics(ctx context.Context, deps tools.Deps, tool string, a metricArgs,
 		// MapExecutionError returns a non-nil error for context
 		// cancellation/deadline; propagate it so the loop stops promptly.
 		return tools.MapExecutionError(err, tool+" failed")
-	}
-
-	total := 0
-	for _, s := range series {
-		total += len(s.Points)
 	}
 
 	data, truncated := tools.TruncateForModel(series, deps.Limits.MaxToolBytes)

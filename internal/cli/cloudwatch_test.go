@@ -69,6 +69,44 @@ func TestInitRunContext_CloudWatchStandalone_BuildsClient(t *testing.T) {
 	assert.True(t, called, "newAWSClients must be called to build the standalone CloudWatch client")
 }
 
+// TestInitRunContext_RDSStandalone_BuildsClient covers the kubeconfig path where
+// --enable-rds (without --enable-cloudwatch) forces a standalone AWS client to be
+// built, since RDS metric tools read through CloudWatch.
+func TestInitRunContext_RDSStandalone_BuildsClient(t *testing.T) {
+	fakeSrv := testutil.NewFakeOllamaServer(t, nil)
+	t.Setenv("OLLAMA_HOST", fakeSrv.URL)
+
+	dir := t.TempDir()
+	kf := filepath.Join(dir, "kubeconfig")
+	require.NoError(t, os.WriteFile(kf, []byte(validKubeconfigYAML), 0o600))
+	t.Setenv("HOME", dir)
+
+	orig := newAWSClients
+	t.Cleanup(func() { newAWSClients = orig })
+	var called bool
+	newAWSClients = func(_ context.Context, _, _ string) (*clients.AWSClients, error) {
+		called = true
+		return &clients.AWSClients{}, nil
+	}
+
+	cfg := &config.Config{
+		Model:      "test-model",
+		OllamaHost: fakeSrv.URL,
+		Kubeconfig: kf,
+		Region:     "us-east-1",
+		EnableRDS:  true,
+	}
+	cfg.ApplyBudgetDefaults()
+
+	tel := telemetry.Setup(context.Background(), telemetry.Config{ServiceName: "test"})
+	defer tel.Shutdown(context.Background())
+
+	rc, err := initRunContext(context.Background(), cfg, "test-run", nil, tel, slog.Default())
+	require.NoError(t, err)
+	require.NotNil(t, rc)
+	assert.True(t, called, "newAWSClients must be called to build the standalone AWS client for RDS")
+}
+
 // TestInitRunContext_CloudWatchStandalone_Error covers the error branch when
 // building the standalone AWS client fails.
 func TestInitRunContext_CloudWatchStandalone_Error(t *testing.T) {

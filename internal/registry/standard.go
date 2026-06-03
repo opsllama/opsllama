@@ -16,6 +16,7 @@ import (
 	newrelictools "github.com/devops-thiago/opsllama/internal/tools/newrelic"
 	"github.com/devops-thiago/opsllama/internal/tools/preflight"
 	prometheustools "github.com/devops-thiago/opsllama/internal/tools/prometheus"
+	rdstools "github.com/devops-thiago/opsllama/internal/tools/rds"
 	sqstools "github.com/devops-thiago/opsllama/internal/tools/sqs"
 )
 
@@ -36,6 +37,7 @@ type StandardOptions struct {
 	EnableDatadog                 bool
 	EnableNewRelic                bool
 	EnableCloudWatch              bool
+	EnableRDS                     bool
 	EnableSQS                     bool
 	EnableElastiCache             bool
 }
@@ -116,6 +118,15 @@ func RegisterStandard(reg *tools.Registry, opts StandardOptions) {
 		reg.Register(cloudwatchtools.GetMetricTool{})
 		reg.Register(cloudwatchtools.DescribeAlarmsTool{})
 		reg.Register(cloudwatchtools.LogsQueryTool{})
+	}
+	if opts.EnableRDS {
+		reg.Register(rdstools.DescribeInstanceTool{})
+		reg.Register(rdstools.DescribeClusterTool{})
+		reg.Register(rdstools.DescribeEventsTool{})
+		reg.Register(rdstools.DescribePendingMaintenanceTool{})
+		reg.Register(rdstools.GetConnectionsMetricTool{})
+		reg.Register(rdstools.GetIOMetricsTool{})
+		reg.Register(rdstools.GetCapacityMetricsTool{})
 	}
 	if opts.EnableSQS {
 		reg.Register(sqstools.GetQueueDepthTool{})
