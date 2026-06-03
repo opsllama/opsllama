@@ -16,7 +16,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/rds v1.118.4
 	github.com/aws/aws-sdk-go-v2/service/sqs v1.42.25
 	github.com/aws/aws-sdk-go-v2/service/sts v1.42.1
-	github.com/aws/smithy-go v1.26.0
+	github.com/aws/smithy-go v1.27.0
 	github.com/google/uuid v1.6.0
 	github.com/ollama/ollama v0.24.0
 	github.com/prometheus/client_golang v1.23.2
