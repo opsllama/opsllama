@@ -69,6 +69,9 @@ type capacityMetrics struct {
 
 // Execute runs the tool and returns an envelope.
 func (GetCapacityMetricsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
+	if _, env := requireCloudWatch(deps, "dynamodb_get_capacity_metrics"); env != nil {
+		return *env, nil
+	}
 	a := args.(MetricArgs)
 
 	cwTool := cloudwatch.GetMetricTool{}
@@ -173,7 +176,7 @@ func (GetCapacityMetricsTool) Execute(ctx context.Context, args any, deps tools.
 	}
 
 	data, truncated := tools.TruncateForModel(metrics, deps.Limits.MaxToolBytes)
-	summary := fmt.Sprintf("Capacity metrics retrieved for table %s (Consumed/Provisioned capacity units, SystemErrors)", a.TableName)
+	summary := fmt.Sprintf("Capacity metrics retrieved for table %s (Consumed/Provisioned capacity units, SystemErrors)", tools.ScrubRedact(a.TableName))
 	if truncated {
 		summary += " (output truncated to byte limit)"
 	}

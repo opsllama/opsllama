@@ -49,7 +49,7 @@ Required IAM permissions:
 ```
 
 When `--enable-cloudwatch` is set, the identity additionally needs read-only
-CloudWatch permissions:
+CloudWatch and DynamoDB permissions:
 
 ```json
 {

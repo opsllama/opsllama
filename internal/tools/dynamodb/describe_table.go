@@ -150,7 +150,7 @@ func (DescribeTableTool) Execute(ctx context.Context, args any, deps tools.Deps)
 	details.GlobalSecondaryIndexes = parseGSIs(tbl.GlobalSecondaryIndexes)
 
 	data, truncated := tools.TruncateForModel(details, deps.Limits.MaxToolBytes)
-	summary := fmt.Sprintf("Table %s: Status=%s BillingMode=%s", details.TableName, details.TableStatus, details.BillingMode)
+	summary := fmt.Sprintf("Table %s: Status=%s BillingMode=%s", tools.ScrubRedact(details.TableName), details.TableStatus, details.BillingMode)
 	if truncated {
 		summary += " (output truncated to byte limit)"
 	}

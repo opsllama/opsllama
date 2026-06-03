@@ -408,9 +408,9 @@ func TestDescribeTable_RealSDK_OK(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		target := r.Header.Get("X-Amz-Target")
 		w.Header().Set("Content-Type", "application/x-amz-json-1.0")
-		w.WriteHeader(http.StatusOK)
 		switch {
 		case strings.HasSuffix(target, "DescribeTable"):
+			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte(`{
 				"Table": {
 					"TableName": "my-table",
@@ -421,6 +421,7 @@ func TestDescribeTable_RealSDK_OK(t *testing.T) {
 				}
 			}`))
 		case strings.HasSuffix(target, "DescribeTimeToLive"):
+			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte(`{
 				"TimeToLiveDescription": {
 					"TimeToLiveStatus": "ENABLED",

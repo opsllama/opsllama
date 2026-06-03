@@ -67,6 +67,9 @@ type throttleMetrics struct {
 
 // Execute runs the tool and returns an envelope.
 func (GetThrottleMetricsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
+	if _, env := requireCloudWatch(deps, "dynamodb_get_throttle_metrics"); env != nil {
+		return *env, nil
+	}
 	a := args.(MetricArgs)
 
 	cwTool := cloudwatch.GetMetricTool{}
@@ -139,7 +142,7 @@ func (GetThrottleMetricsTool) Execute(ctx context.Context, args any, deps tools.
 	}
 
 	data, truncated := tools.TruncateForModel(metrics, deps.Limits.MaxToolBytes)
-	summary := fmt.Sprintf("Throttle metrics retrieved for table %s (ReadThrottleEvents, WriteThrottleEvents, ThrottledRequests)", a.TableName)
+	summary := fmt.Sprintf("Throttle metrics retrieved for table %s (ReadThrottleEvents, WriteThrottleEvents, ThrottledRequests)", tools.ScrubRedact(a.TableName))
 	if truncated {
 		summary += " (output truncated to byte limit)"
 	}

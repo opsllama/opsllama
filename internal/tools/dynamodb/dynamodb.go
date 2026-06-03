@@ -69,6 +69,19 @@ func requireDynamoDB(deps tools.Deps, tool string) (clients.DynamoDBAPI, *tools.
 	return deps.AWS.DynamoDB, nil
 }
 
+// requireCloudWatch returns an error envelope when no CloudWatch client is
+// configured for the run, and the client otherwise.
+func requireCloudWatch(deps tools.Deps, tool string) (clients.CloudWatchAPI, *tools.Envelope) {
+	if deps.AWS == nil || deps.AWS.CloudWatch == nil {
+		return nil, &tools.Envelope{
+			Outcome:   tools.OutcomeError,
+			Summary:   tool + " requires AWS access; start opsllama with --enable-cloudwatch and --region (plus AWS credentials)",
+			Retryable: false,
+		}
+	}
+	return deps.AWS.CloudWatch, nil
+}
+
 // ValidateTableName checks if the table name is valid and returns a trimmed version.
 func ValidateTableName(tableName string) (string, *tools.Envelope) {
 	name := strings.TrimSpace(tableName)
@@ -123,6 +136,9 @@ func ValidateMetricArgs(raw json.RawMessage) (*MetricArgs, *tools.Envelope) {
 	}
 	a.Period = period
 
+	a.StartTime = strings.TrimSpace(a.StartTime)
+	a.EndTime = strings.TrimSpace(a.EndTime)
+
 	return &a, nil
 }
 
@@ -138,8 +154,12 @@ func ValidateLatencyArgs(raw json.RawMessage) (*GetLatencyMetricsArgs, *tools.En
 	if err := json.Unmarshal(raw, &op); err != nil {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: invalidJSONArgs, Error: err.Error()}
 	}
+	opName := strings.TrimSpace(op.Operation)
+	if len(opName) > 1024 {
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "operation must be ≤1024 characters"}
+	}
 	return &GetLatencyMetricsArgs{
 		MetricArgs: *mArgs,
-		Operation:  strings.TrimSpace(op.Operation),
+		Operation:  opName,
 	}, nil
 }

@@ -44,7 +44,7 @@ func (GetLatencyMetricsTool) Schema() json.RawMessage {
 		"additionalProperties":false,
 		"properties":{
 			"table_name":{"type":"string","description":"The name of the DynamoDB table","minLength":1,"maxLength":255},
-			"operation":{"type":"string","description":"Optional specific DynamoDB operation, e.g. GetItem, PutItem, Query, Scan, UpdateItem, DeleteItem"},
+			"operation":{"type":"string","description":"Optional specific DynamoDB operation, e.g. GetItem, PutItem, Query, Scan, UpdateItem, DeleteItem","maxLength":1024},
 			"period":{"type":"integer","description":"Aggregation period in seconds; multiple of 60 between 60 and 86400","minimum":60,"maximum":86400},
 			"start_time":{"type":"string","description":"RFC3339 start time; defaults to 1h before end_time"},
 			"end_time":{"type":"string","description":"RFC3339 end time; defaults to now"}
@@ -76,6 +76,9 @@ type latencyMetrics struct {
 
 // Execute runs the tool and returns an envelope.
 func (GetLatencyMetricsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
+	if _, env := requireCloudWatch(deps, "dynamodb_get_latency_metrics"); env != nil {
+		return *env, nil
+	}
 	a := args.(GetLatencyMetricsArgs)
 
 	cwTool := cloudwatch.GetMetricTool{}
@@ -102,8 +105,13 @@ func (GetLatencyMetricsTool) Execute(ctx context.Context, args any, deps tools.D
 		metrics.Operations = append(metrics.Operations, opLat)
 	}
 
+	var scrubbedOps []string
+	for _, op := range ops {
+		scrubbedOps = append(scrubbedOps, tools.ScrubRedact(op))
+	}
+
 	data, truncated := tools.TruncateForModel(metrics, deps.Limits.MaxToolBytes)
-	summary := fmt.Sprintf("Latency metrics for table %s operations: %s", a.TableName, strings.Join(ops, ", "))
+	summary := fmt.Sprintf("Latency metrics for table %s operations: %s", tools.ScrubRedact(a.TableName), strings.Join(scrubbedOps, ", "))
 	if truncated {
 		summary += " (output truncated to byte limit)"
 	}
