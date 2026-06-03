@@ -547,8 +547,11 @@ using the cluster-scoped log group for Aurora — and reports clearly when
 Performance Insights, Enhanced Monitoring, or log exports are disabled on the
 instance rather than guessing. Requires `--region` and AWS credentials; works on
 both the EKS (`--cluster`) and kubeconfig paths. See the AWS credentials / IAM
-permissions section above for the required `rds:Describe*`, `pi:*`, `logs:*`, and
-`cloudwatch:GetMetricData` permissions.
+permissions section above for the explicit read-only actions required
+(`rds:DescribeDBInstances`, `rds:DescribeDBClusters`, `rds:DescribeEvents`,
+`rds:DescribePendingMaintenanceActions`, `pi:GetResourceMetrics`,
+`pi:DescribeDimensionKeys`, `pi:GetDimensionKeyDetails`, the `logs:StartQuery` /
+`logs:GetQueryResults` / `logs:StopQuery` trio, and `cloudwatch:GetMetricData`).
 
 `--enable-sqs` — opt in to register the read-only AWS SQS diagnostic tools:
 `sqs_get_queue_depth` (visible / in-flight / delayed message counts via
