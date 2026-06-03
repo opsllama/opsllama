@@ -75,21 +75,6 @@ func (Get5xxMetricTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	return a, nil
 }
 
-// MetricPoint represents a single aggregated timeseries point.
-type MetricPoint struct {
-	Time  string `json:"time"`
-	Value string `json:"value"`
-}
-
-// MetricResult represents the timeseries query outcome for a specific metric.
-type MetricResult struct {
-	ID         string        `json:"id"`
-	Label      string        `json:"label,omitempty"`
-	MetricName string        `json:"metric_name,omitempty"`
-	StatusCode string        `json:"status_code,omitempty"`
-	Points     []MetricPoint `json:"points"`
-}
-
 // Execute runs the tool and returns an envelope.
 func (Get5xxMetricTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	_, env := requireCloudWatch(deps, "elbv2_get_5xx_metric")
@@ -98,82 +83,46 @@ func (Get5xxMetricTool) Execute(ctx context.Context, args any, deps tools.Deps) 
 	}
 	a := args.(Get5xxMetricArgs)
 
-	dims := []cloudwatchtools.DimensionArg{
+	start, end, wenv := cloudwatchtools.ResolveWindow(deps, a.StartTime, a.EndTime)
+	if wenv != nil {
+		return *wenv, nil
+	}
+
+	dims := []cloudwatchtools.Dimension{
 		{Name: "LoadBalancer", Value: a.LoadBalancer},
 	}
 	if a.TargetGroup != "" {
-		dims = append(dims, cloudwatchtools.DimensionArg{Name: "TargetGroup", Value: a.TargetGroup})
+		dims = append(dims, cloudwatchtools.Dimension{Name: "TargetGroup", Value: a.TargetGroup})
 	}
 
-	cwTool := cloudwatchtools.GetMetricTool{}
-	innerDeps := deps
-	innerDeps.Limits.MaxToolBytes = 0
-
-	// Query target-level 5xx count
-	targetArgs := cloudwatchtools.GetMetricArgs{
-		Namespace:  "AWS/ApplicationELB",
-		MetricName: "HTTPCode_Target_5XX_Count",
-		Dimensions: dims,
-		Statistic:  "Sum",
-		Period:     a.Period,
-		StartTime:  a.StartTime,
-		EndTime:    a.EndTime,
+	cwSpecs := []cloudwatchtools.MetricSpec{
+		{
+			ID:         "target_5xx",
+			MetricName: "HTTPCode_Target_5XX_Count",
+			Dimensions: dims,
+			Stat:       "Sum",
+			Period:     a.Period,
+		},
+		{
+			ID:         "elb_5xx",
+			MetricName: "HTTPCode_ELB_5XX_Count",
+			Dimensions: []cloudwatchtools.Dimension{{Name: "LoadBalancer", Value: a.LoadBalancer}},
+			Stat:       "Sum",
+			Period:     a.Period,
+		},
 	}
-	targetEnv, err := cwTool.Execute(ctx, targetArgs, innerDeps)
+
+	series, total, fenv, err := cloudwatchtools.FetchMetrics(ctx, deps, "AWS/ApplicationELB", cwSpecs, start, end)
+	if fenv != nil {
+		return *fenv, nil
+	}
 	if err != nil {
-		return targetEnv, err
-	}
-	if targetEnv.Outcome != tools.OutcomeOK {
-		return targetEnv, nil
+		return tools.MapExecutionError(err, "elbv2_get_5xx_metric failed")
 	}
 
-	// Query load-balancer-level 5xx count (only LoadBalancer dimension is supported)
-	elbDims := []cloudwatchtools.DimensionArg{
-		{Name: "LoadBalancer", Value: a.LoadBalancer},
-	}
-	elbArgs := cloudwatchtools.GetMetricArgs{
-		Namespace:  "AWS/ApplicationELB",
-		MetricName: "HTTPCode_ELB_5XX_Count",
-		Dimensions: elbDims,
-		Statistic:  "Sum",
-		Period:     a.Period,
-		StartTime:  a.StartTime,
-		EndTime:    a.EndTime,
-	}
-	elbEnv, err := cwTool.Execute(ctx, elbArgs, innerDeps)
-	if err != nil {
-		return elbEnv, err
-	}
-	if elbEnv.Outcome != tools.OutcomeOK {
-		return elbEnv, nil
-	}
-
-	var results []MetricResult
-
-	var targetResults []MetricResult
-	if len(targetEnv.Data) > 0 {
-		if err := jsonUnmarshal(targetEnv.Data, &targetResults); err != nil {
-			return tools.Envelope{Outcome: tools.OutcomeError, Summary: "failed to parse target metrics", Error: err.Error()}, nil
-		}
-		for i := range targetResults {
-			targetResults[i].ID = "target_5xx"
-		}
-		results = append(results, targetResults...)
-	}
-
-	var elbResults []MetricResult
-	if len(elbEnv.Data) > 0 {
-		if err := jsonUnmarshal(elbEnv.Data, &elbResults); err != nil {
-			return tools.Envelope{Outcome: tools.OutcomeError, Summary: "failed to parse ELB metrics", Error: err.Error()}, nil
-		}
-		for i := range elbResults {
-			elbResults[i].ID = "elb_5xx"
-		}
-		results = append(results, elbResults...)
-	}
-
-	data, truncated := tools.TruncateForModel(results, deps.Limits.MaxToolBytes)
-	summary := fmt.Sprintf("Retrieved 5xx metrics for load balancer %s", tools.ScrubRedact(a.LoadBalancer))
+	data, truncated := tools.TruncateForModel(series, deps.Limits.MaxToolBytes)
+	summary := fmt.Sprintf("Retrieved 5xx metrics for load balancer %s: %d datapoint(s) across %d metric(s)",
+		tools.ScrubRedact(a.LoadBalancer), total, len(series))
 	if truncated {
 		summary += " (output truncated to byte limit)"
 	}

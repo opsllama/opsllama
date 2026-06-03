@@ -80,53 +80,42 @@ func (GetConnectionMetricsTool) Execute(ctx context.Context, args any, deps tool
 	}
 	a := args.(GetConnectionMetricsArgs)
 
-	dims := []cloudwatchtools.DimensionArg{
+	start, end, wenv := cloudwatchtools.ResolveWindow(deps, a.StartTime, a.EndTime)
+	if wenv != nil {
+		return *wenv, nil
+	}
+
+	dims := []cloudwatchtools.Dimension{
 		{Name: "LoadBalancer", Value: a.LoadBalancer},
 	}
 
-	cwTool := cloudwatchtools.GetMetricTool{}
-	innerDeps := deps
-	innerDeps.Limits.MaxToolBytes = 0
 	metricNames := []string{"ActiveConnectionCount", "RejectedConnectionCount", "TargetConnectionErrorCount"}
-	var results []MetricResult
-
+	cwSpecs := make([]cloudwatchtools.MetricSpec, 0, len(metricNames))
 	for _, m := range metricNames {
 		stat := "Sum"
 		if m == "ActiveConnectionCount" {
 			stat = "Average"
 		}
-		mArgs := cloudwatchtools.GetMetricArgs{
-			Namespace:  "AWS/ApplicationELB",
+		cwSpecs = append(cwSpecs, cloudwatchtools.MetricSpec{
+			ID:         m,
 			MetricName: m,
 			Dimensions: dims,
-			Statistic:  stat,
+			Stat:       stat,
 			Period:     a.Period,
-			StartTime:  a.StartTime,
-			EndTime:    a.EndTime,
-		}
-
-		mEnv, err := cwTool.Execute(ctx, mArgs, innerDeps)
-		if err != nil {
-			return mEnv, err
-		}
-		if mEnv.Outcome != tools.OutcomeOK {
-			return mEnv, nil
-		}
-
-		var mResults []MetricResult
-		if len(mEnv.Data) > 0 {
-			if err := jsonUnmarshal(mEnv.Data, &mResults); err != nil {
-				return tools.Envelope{Outcome: tools.OutcomeError, Summary: "failed to parse connection metrics", Error: err.Error()}, nil
-			}
-			for i := range mResults {
-				mResults[i].ID = m
-			}
-			results = append(results, mResults...)
-		}
+		})
 	}
 
-	data, truncated := tools.TruncateForModel(results, deps.Limits.MaxToolBytes)
-	summary := fmt.Sprintf("Retrieved connection metrics for load balancer %s", tools.ScrubRedact(a.LoadBalancer))
+	series, total, fenv, err := cloudwatchtools.FetchMetrics(ctx, deps, "AWS/ApplicationELB", cwSpecs, start, end)
+	if fenv != nil {
+		return *fenv, nil
+	}
+	if err != nil {
+		return tools.MapExecutionError(err, "elbv2_get_connection_metrics failed")
+	}
+
+	data, truncated := tools.TruncateForModel(series, deps.Limits.MaxToolBytes)
+	summary := fmt.Sprintf("Retrieved connection metrics for load balancer %s: %d datapoint(s) across %d metric(s)",
+		tools.ScrubRedact(a.LoadBalancer), total, len(series))
 	if truncated {
 		summary += " (output truncated to byte limit)"
 	}

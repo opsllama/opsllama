@@ -33,6 +33,7 @@ import (
 	"github.com/devops-thiago/opsllama/internal/clients"
 	"github.com/devops-thiago/opsllama/internal/guard"
 	"github.com/devops-thiago/opsllama/internal/tools"
+	cloudwatchtools "github.com/devops-thiago/opsllama/internal/tools/cloudwatch"
 	"github.com/devops-thiago/opsllama/internal/tools/elbv2"
 )
 
@@ -237,11 +238,18 @@ func TestGet5xxMetric_Execute_OK(t *testing.T) {
 		getOut: &cloudwatch.GetMetricDataOutput{
 			MetricDataResults: []cwtypes.MetricDataResult{
 				{
-					Id:         aws.String("m1"),
+					Id:         aws.String("target_5xx"),
 					Label:      aws.String("HTTPCode_Target_5XX_Count"),
 					StatusCode: cwtypes.StatusCodeComplete,
 					Timestamps: []time.Time{ts},
 					Values:     []float64{5},
+				},
+				{
+					Id:         aws.String("elb_5xx"),
+					Label:      aws.String("HTTPCode_ELB_5XX_Count"),
+					StatusCode: cwtypes.StatusCodeComplete,
+					Timestamps: []time.Time{ts},
+					Values:     []float64{2},
 				},
 			},
 		},
@@ -256,7 +264,7 @@ func TestGet5xxMetric_Execute_OK(t *testing.T) {
 	assert.Equal(t, tools.OutcomeOK, env.Outcome)
 	assert.Contains(t, env.Summary, "Retrieved 5xx metrics")
 
-	var res []elbv2.MetricResult
+	var res []cloudwatchtools.MetricSeries
 	require.NoError(t, json.Unmarshal(env.Data, &res))
 	require.Len(t, res, 2) // expects 2 results since we merge target 5xx and ELB 5xx
 	assert.Equal(t, "target_5xx", res[0].ID)
@@ -278,11 +286,25 @@ func TestGetLatencyMetric_Execute_OK(t *testing.T) {
 		getOut: &cloudwatch.GetMetricDataOutput{
 			MetricDataResults: []cwtypes.MetricDataResult{
 				{
-					Id:         aws.String("m1"),
+					Id:         aws.String("p50"),
+					Label:      aws.String("TargetResponseTime p50"),
+					StatusCode: cwtypes.StatusCodeComplete,
+					Timestamps: []time.Time{ts},
+					Values:     []float64{0.05},
+				},
+				{
+					Id:         aws.String("p95"),
 					Label:      aws.String("TargetResponseTime p95"),
 					StatusCode: cwtypes.StatusCodeComplete,
 					Timestamps: []time.Time{ts},
 					Values:     []float64{0.12},
+				},
+				{
+					Id:         aws.String("p99"),
+					Label:      aws.String("TargetResponseTime p99"),
+					StatusCode: cwtypes.StatusCodeComplete,
+					Timestamps: []time.Time{ts},
+					Values:     []float64{0.20},
 				},
 			},
 		},
@@ -297,14 +319,14 @@ func TestGetLatencyMetric_Execute_OK(t *testing.T) {
 	assert.Equal(t, tools.OutcomeOK, env.Outcome)
 	assert.Contains(t, env.Summary, "Retrieved latency metrics")
 
-	var res []elbv2.MetricResult
+	var res []cloudwatchtools.MetricSeries
 	require.NoError(t, json.Unmarshal(env.Data, &res))
 	require.Len(t, res, 3)
-	assert.Equal(t, "[p50] TargetResponseTime p95", res[0].Label)
+	assert.Equal(t, "[p50] TargetResponseTime p50", res[0].Label)
 	assert.Equal(t, "p50", res[0].ID)
 	assert.Equal(t, "[p95] TargetResponseTime p95", res[1].Label)
 	assert.Equal(t, "p95", res[1].ID)
-	assert.Equal(t, "[p99] TargetResponseTime p95", res[2].Label)
+	assert.Equal(t, "[p99] TargetResponseTime p99", res[2].Label)
 	assert.Equal(t, "p99", res[2].ID)
 }
 
@@ -323,11 +345,25 @@ func TestGetConnectionMetrics_Execute_OK(t *testing.T) {
 		getOut: &cloudwatch.GetMetricDataOutput{
 			MetricDataResults: []cwtypes.MetricDataResult{
 				{
-					Id:         aws.String("m1"),
+					Id:         aws.String("ActiveConnectionCount"),
 					Label:      aws.String("ActiveConnectionCount"),
 					StatusCode: cwtypes.StatusCodeComplete,
 					Timestamps: []time.Time{ts},
 					Values:     []float64{100},
+				},
+				{
+					Id:         aws.String("RejectedConnectionCount"),
+					Label:      aws.String("RejectedConnectionCount"),
+					StatusCode: cwtypes.StatusCodeComplete,
+					Timestamps: []time.Time{ts},
+					Values:     []float64{2},
+				},
+				{
+					Id:         aws.String("TargetConnectionErrorCount"),
+					Label:      aws.String("TargetConnectionErrorCount"),
+					StatusCode: cwtypes.StatusCodeComplete,
+					Timestamps: []time.Time{ts},
+					Values:     []float64{1},
 				},
 			},
 		},
@@ -342,20 +378,20 @@ func TestGetConnectionMetrics_Execute_OK(t *testing.T) {
 	assert.Equal(t, tools.OutcomeOK, env.Outcome)
 	assert.Contains(t, env.Summary, "Retrieved connection metrics")
 
-	var res []elbv2.MetricResult
+	var res []cloudwatchtools.MetricSeries
 	require.NoError(t, json.Unmarshal(env.Data, &res))
 	require.Len(t, res, 3)
 	assert.Equal(t, "ActiveConnectionCount", res[0].ID)
 	assert.Equal(t, "RejectedConnectionCount", res[1].ID)
 	assert.Equal(t, "TargetConnectionErrorCount", res[2].ID)
 
-	require.Len(t, cw.allIns, 3)
+	require.Len(t, cw.allIns, 1)
 	assert.Equal(t, "ActiveConnectionCount", *cw.allIns[0].MetricDataQueries[0].MetricStat.Metric.MetricName)
 	assert.Equal(t, "Average", *cw.allIns[0].MetricDataQueries[0].MetricStat.Stat)
-	assert.Equal(t, "RejectedConnectionCount", *cw.allIns[1].MetricDataQueries[0].MetricStat.Metric.MetricName)
-	assert.Equal(t, "Sum", *cw.allIns[1].MetricDataQueries[0].MetricStat.Stat)
-	assert.Equal(t, "TargetConnectionErrorCount", *cw.allIns[2].MetricDataQueries[0].MetricStat.Metric.MetricName)
-	assert.Equal(t, "Sum", *cw.allIns[2].MetricDataQueries[0].MetricStat.Stat)
+	assert.Equal(t, "RejectedConnectionCount", *cw.allIns[0].MetricDataQueries[1].MetricStat.Metric.MetricName)
+	assert.Equal(t, "Sum", *cw.allIns[0].MetricDataQueries[1].MetricStat.Stat)
+	assert.Equal(t, "TargetConnectionErrorCount", *cw.allIns[0].MetricDataQueries[2].MetricStat.Metric.MetricName)
+	assert.Equal(t, "Sum", *cw.allIns[0].MetricDataQueries[2].MetricStat.Stat)
 }
 
 // ─── Extra Coverage Tests ─────────────────────────────────────────
@@ -449,7 +485,7 @@ func TestGet5xxMetric_EdgeCases(t *testing.T) {
 		getOut: &cloudwatch.GetMetricDataOutput{
 			MetricDataResults: []cwtypes.MetricDataResult{
 				{
-					Id:         aws.String("m1"),
+					Id:         aws.String("target_5xx"),
 					Timestamps: []time.Time{ts},
 					Values:     []float64{10},
 				},
@@ -461,7 +497,7 @@ func TestGet5xxMetric_EdgeCases(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeOK, env.Outcome)
 
-	require.Len(t, cw.allIns, 2)
+	require.Len(t, cw.allIns, 1)
 	// Query 1: Target level (HTTPCode_Target_5XX_Count) includes TargetGroup
 	q1Dims := cw.allIns[0].MetricDataQueries[0].MetricStat.Metric.Dimensions
 	assert.Len(t, q1Dims, 2)
@@ -469,7 +505,7 @@ func TestGet5xxMetric_EdgeCases(t *testing.T) {
 	assert.Equal(t, "TargetGroup", *q1Dims[1].Name)
 
 	// Query 2: ELB level (HTTPCode_ELB_5XX_Count) excludes TargetGroup
-	q2Dims := cw.allIns[1].MetricDataQueries[0].MetricStat.Metric.Dimensions
+	q2Dims := cw.allIns[0].MetricDataQueries[1].MetricStat.Metric.Dimensions
 	assert.Len(t, q2Dims, 1)
 	assert.Equal(t, "LoadBalancer", *q2Dims[0].Name)
 
@@ -488,39 +524,9 @@ func TestGet5xxMetric_EdgeCases(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, envTrunc.Truncated)
 
-	// 5. First query succeeds, second query fails
-	cwSecondFail := &fakeCW{
-		getOuts: []*cloudwatch.GetMetricDataOutput{
-			{
-				MetricDataResults: []cwtypes.MetricDataResult{
-					{
-						Id:         aws.String("target_5xx"),
-						Timestamps: []time.Time{ts},
-						Values:     []float64{5},
-					},
-				},
-			},
-		},
-		getErrs: []error{
-			nil,
-			errors.New("AWS second query failure"),
-		},
-	}
-	envSecondFail, errSecondFail := tool.Execute(context.Background(), args, depsWithClients(nil, cwSecondFail))
-	require.NoError(t, errSecondFail)
-	assert.Equal(t, tools.OutcomeError, envSecondFail.Outcome)
-
-	// 6. JSON unmarshal error
-	elbv2.SetJSONUnmarshalForTest(func(_ []byte, _ any) error {
-		return errors.New("injected unmarshal error")
-	})
-	defer elbv2.ResetJSONUnmarshalForTest()
-
-	envUnmarshalFail, errUnmarshalFail := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
-	require.NoError(t, errUnmarshalFail)
-	assert.Equal(t, tools.OutcomeError, envUnmarshalFail.Outcome)
-
-	// 7. Go context canceled error path
+	
+	
+	// 4. Go context canceled error path
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	_, errCancel := tool.Execute(ctx, args, depsWithClients(nil, cw))
@@ -548,7 +554,7 @@ func TestGetConnectionMetrics_EdgeCases(t *testing.T) {
 		getOut: &cloudwatch.GetMetricDataOutput{
 			MetricDataResults: []cwtypes.MetricDataResult{
 				{
-					Id:         aws.String("m1"),
+					Id:         aws.String("ActiveConnectionCount"),
 					Timestamps: []time.Time{ts},
 					Values:     []float64{10},
 				},
@@ -561,17 +567,8 @@ func TestGetConnectionMetrics_EdgeCases(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, envTrunc.Truncated)
 
-	// 4. JSON unmarshal error
-	elbv2.SetJSONUnmarshalForTest(func(_ []byte, _ any) error {
-		return errors.New("injected unmarshal error")
-	})
-	defer elbv2.ResetJSONUnmarshalForTest()
-
-	envUnmarshalFail, errUnmarshalFail := tool.Execute(context.Background(), elbv2.GetConnectionMetricsArgs{LoadBalancer: "lb", Period: 60}, depsWithClients(nil, cw))
-	require.NoError(t, errUnmarshalFail)
-	assert.Equal(t, tools.OutcomeError, envUnmarshalFail.Outcome)
-
-	// 5. Go context canceled error path
+	
+	// 4. Go context canceled error path
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	_, errCancel := tool.Execute(ctx, elbv2.GetConnectionMetricsArgs{LoadBalancer: "lb", Period: 60}, depsWithClients(nil, cw))
@@ -599,7 +596,7 @@ func TestGetLatencyMetric_EdgeCases(t *testing.T) {
 		getOut: &cloudwatch.GetMetricDataOutput{
 			MetricDataResults: []cwtypes.MetricDataResult{
 				{
-					Id:         aws.String("m1"),
+					Id:         aws.String("p50"),
 					Timestamps: []time.Time{ts},
 					Values:     []float64{10},
 				},
@@ -612,17 +609,8 @@ func TestGetLatencyMetric_EdgeCases(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, envTrunc.Truncated)
 
-	// 4. JSON unmarshal error
-	elbv2.SetJSONUnmarshalForTest(func(_ []byte, _ any) error {
-		return errors.New("injected unmarshal error")
-	})
-	defer elbv2.ResetJSONUnmarshalForTest()
-
-	envUnmarshalFail, errUnmarshalFail := tool.Execute(context.Background(), elbv2.GetLatencyMetricArgs{LoadBalancer: "lb", Period: 60}, depsWithClients(nil, cw))
-	require.NoError(t, errUnmarshalFail)
-	assert.Equal(t, tools.OutcomeError, envUnmarshalFail.Outcome)
-
-	// 5. Go context canceled error path
+	
+	// 4. Go context canceled error path
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	_, errCancel := tool.Execute(ctx, elbv2.GetLatencyMetricArgs{LoadBalancer: "lb", Period: 60}, depsWithClients(nil, cw))

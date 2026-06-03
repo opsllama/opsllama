@@ -83,57 +83,50 @@ func (GetLatencyMetricTool) Execute(ctx context.Context, args any, deps tools.De
 	}
 	a := args.(GetLatencyMetricArgs)
 
-	dims := []cloudwatchtools.DimensionArg{
+	start, end, wenv := cloudwatchtools.ResolveWindow(deps, a.StartTime, a.EndTime)
+	if wenv != nil {
+		return *wenv, nil
+	}
+
+	dims := []cloudwatchtools.Dimension{
 		{Name: "LoadBalancer", Value: a.LoadBalancer},
 	}
 	if a.TargetGroup != "" {
-		dims = append(dims, cloudwatchtools.DimensionArg{Name: "TargetGroup", Value: a.TargetGroup})
+		dims = append(dims, cloudwatchtools.Dimension{Name: "TargetGroup", Value: a.TargetGroup})
 	}
 
-	cwTool := cloudwatchtools.GetMetricTool{}
-	innerDeps := deps
-	innerDeps.Limits.MaxToolBytes = 0
 	percentiles := []string{"p50", "p95", "p99"}
-	var results []MetricResult
-
+	cwSpecs := make([]cloudwatchtools.MetricSpec, 0, len(percentiles))
 	for _, p := range percentiles {
-		pArgs := cloudwatchtools.GetMetricArgs{
-			Namespace:  "AWS/ApplicationELB",
+		cwSpecs = append(cwSpecs, cloudwatchtools.MetricSpec{
+			ID:         p,
 			MetricName: "TargetResponseTime",
 			Dimensions: dims,
-			Statistic:  p,
+			Stat:       p,
 			Period:     a.Period,
-			StartTime:  a.StartTime,
-			EndTime:    a.EndTime,
-		}
+		})
+	}
 
-		pEnv, err := cwTool.Execute(ctx, pArgs, innerDeps)
-		if err != nil {
-			return pEnv, err
-		}
-		if pEnv.Outcome != tools.OutcomeOK {
-			return pEnv, nil
-		}
+	series, total, fenv, err := cloudwatchtools.FetchMetrics(ctx, deps, "AWS/ApplicationELB", cwSpecs, start, end)
+	if fenv != nil {
+		return *fenv, nil
+	}
+	if err != nil {
+		return tools.MapExecutionError(err, "elbv2_get_latency_metric failed")
+	}
 
-		var pResults []MetricResult
-		if len(pEnv.Data) > 0 {
-			if err := jsonUnmarshal(pEnv.Data, &pResults); err != nil {
-				return tools.Envelope{Outcome: tools.OutcomeError, Summary: "failed to parse latency metrics", Error: err.Error()}, nil
-			}
-			for i := range pResults {
-				pResults[i].ID = p
-				if pResults[i].Label != "" {
-					pResults[i].Label = fmt.Sprintf("[%s] %s", p, pResults[i].Label)
-				} else {
-					pResults[i].Label = p
-				}
-			}
-			results = append(results, pResults...)
+	for i := range series {
+		p := series[i].ID
+		if series[i].Label != "" {
+			series[i].Label = fmt.Sprintf("[%s] %s", p, series[i].Label)
+		} else {
+			series[i].Label = p
 		}
 	}
 
-	data, truncated := tools.TruncateForModel(results, deps.Limits.MaxToolBytes)
-	summary := fmt.Sprintf("Retrieved latency metrics (p50, p95, p99) for load balancer %s", tools.ScrubRedact(a.LoadBalancer))
+	data, truncated := tools.TruncateForModel(series, deps.Limits.MaxToolBytes)
+	summary := fmt.Sprintf("Retrieved latency metrics (p50, p95, p99) for load balancer %s: %d datapoint(s)",
+		tools.ScrubRedact(a.LoadBalancer), total)
 	if truncated {
 		summary += " (output truncated to byte limit)"
 	}
