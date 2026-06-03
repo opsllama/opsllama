@@ -16,12 +16,12 @@ package elbv2
 
 import "encoding/json"
 
-// SetJsonUnmarshalForTest allows package elbv2_test to mock json unmarshaling.
-func SetJsonUnmarshalForTest(fn func([]byte, any) error) {
+// SetJSONUnmarshalForTest allows package elbv2_test to mock json unmarshaling.
+func SetJSONUnmarshalForTest(fn func([]byte, any) error) {
 	jsonUnmarshal = fn
 }
 
-// ResetJsonUnmarshalForTest resets the json unmarshaling to default.
-func ResetJsonUnmarshalForTest() {
+// ResetJSONUnmarshalForTest resets the json unmarshaling to default.
+func ResetJSONUnmarshalForTest() {
 	jsonUnmarshal = json.Unmarshal
 }

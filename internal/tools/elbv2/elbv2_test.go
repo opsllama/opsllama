@@ -471,10 +471,10 @@ func TestGet5xxMetric_EdgeCases(t *testing.T) {
 	assert.Equal(t, tools.OutcomeError, envSecondFail.Outcome)
 
 	// 6. JSON unmarshal error
-	elbv2.SetJsonUnmarshalForTest(func(data []byte, v any) error {
+	elbv2.SetJSONUnmarshalForTest(func(_ []byte, v any) error {
 		return errors.New("injected unmarshal error")
 	})
-	defer elbv2.ResetJsonUnmarshalForTest()
+	defer elbv2.ResetJSONUnmarshalForTest()
 
 	envUnmarshalFail, errUnmarshalFail := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
 	require.NoError(t, errUnmarshalFail)
@@ -522,10 +522,10 @@ func TestGetConnectionMetrics_EdgeCases(t *testing.T) {
 	assert.True(t, envTrunc.Truncated)
 
 	// 4. JSON unmarshal error
-	elbv2.SetJsonUnmarshalForTest(func(data []byte, v any) error {
+	elbv2.SetJSONUnmarshalForTest(func(_ []byte, v any) error {
 		return errors.New("injected unmarshal error")
 	})
-	defer elbv2.ResetJsonUnmarshalForTest()
+	defer elbv2.ResetJSONUnmarshalForTest()
 
 	envUnmarshalFail, errUnmarshalFail := tool.Execute(context.Background(), elbv2.GetConnectionMetricsArgs{LoadBalancer: "lb", Period: 60}, depsWithClients(nil, cw))
 	require.NoError(t, errUnmarshalFail)
@@ -573,10 +573,10 @@ func TestGetLatencyMetric_EdgeCases(t *testing.T) {
 	assert.True(t, envTrunc.Truncated)
 
 	// 4. JSON unmarshal error
-	elbv2.SetJsonUnmarshalForTest(func(data []byte, v any) error {
+	elbv2.SetJSONUnmarshalForTest(func(_ []byte, v any) error {
 		return errors.New("injected unmarshal error")
 	})
-	defer elbv2.ResetJsonUnmarshalForTest()
+	defer elbv2.ResetJSONUnmarshalForTest()
 
 	envUnmarshalFail, errUnmarshalFail := tool.Execute(context.Background(), elbv2.GetLatencyMetricArgs{LoadBalancer: "lb", Period: 60}, depsWithClients(nil, cw))
 	require.NoError(t, errUnmarshalFail)
