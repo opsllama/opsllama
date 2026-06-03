@@ -374,6 +374,39 @@ func TestRegisterStandard_AllGatesEnabled(t *testing.T) {
 		EnableRDS:            true,
 		EnableSQS:            true,
 		EnableElastiCache:    true,
+		EnableEC2:            true,
 	})
 	assert.Greater(t, reg.Len(), 14)
+}
+
+func TestRegisterStandard_EC2ToolsGated(t *testing.T) {
+	reg := tools.NewRegistry()
+	registry.RegisterStandard(reg, registry.StandardOptions{EnableEC2: false})
+
+	for _, name := range []string{
+		"ec2_describe_instance",
+		"ec2_get_instance_status",
+		"ec2_get_console_output",
+		"ec2_get_metrics",
+		"ec2_describe_spot_interruptions",
+	} {
+		_, ok := reg.Lookup(name)
+		assert.False(t, ok, name+" must be absent without EnableEC2")
+	}
+}
+
+func TestRegisterStandard_EC2ToolsEnabled(t *testing.T) {
+	reg := tools.NewRegistry()
+	registry.RegisterStandard(reg, registry.StandardOptions{EnableEC2: true})
+
+	for _, name := range []string{
+		"ec2_describe_instance",
+		"ec2_get_instance_status",
+		"ec2_get_console_output",
+		"ec2_get_metrics",
+		"ec2_describe_spot_interruptions",
+	} {
+		_, ok := reg.Lookup(name)
+		assert.True(t, ok)
+	}
 }

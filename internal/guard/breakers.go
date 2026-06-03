@@ -59,6 +59,11 @@ type Breakers struct {
 	// calls (GetResourceMetrics, DescribeDimensionKeys, GetDimensionKeyDetails).
 	// A PI outage trips one circuit instead of many.
 	PI *gobreaker.CircuitBreaker[any]
+	// EC2 is the circuit breaker for AWS EC2 control-plane calls
+	// (DescribeInstances, DescribeInstanceStatus, GetConsoleOutput,
+	// DescribeSpotInstanceRequests). EC2 metric reads route through the shared
+	// CloudWatch breaker instead.
+	EC2 *gobreaker.CircuitBreaker[any]
 }
 
 // NewBreakers creates a default set of dependency circuit breakers.
@@ -76,6 +81,7 @@ func NewBreakers() *Breakers {
 		SQS:         newBreaker("sqs", 3, 20*time.Second),
 		ElastiCache: newBreaker("elasticache", 5, 30*time.Second),
 		PI:          newBreaker("pi", 3, 20*time.Second),
+		EC2:         newBreaker("ec2", 5, 30*time.Second),
 	}
 }
 

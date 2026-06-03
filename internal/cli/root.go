@@ -146,6 +146,7 @@ func registerFlags(root *cobra.Command) {
 	f.Bool("enable-rds", false, "Enable AWS RDS diagnostic tools: instance/cluster topology, events, pending maintenance, connection/IO/capacity metrics, plus Performance Insights (rds_pi_db_load, rds_pi_top_sql, rds_pi_sql_text), slow-query log, and enhanced OS metrics; requires --region and AWS credentials (off by default)")
 	f.Bool("enable-sqs", false, "Enable AWS SQS diagnostic tools: sqs_get_queue_depth, sqs_get_age_of_oldest_message, sqs_get_throughput_metrics, sqs_describe_dlq; requires --region and AWS credentials (off by default)")
 	f.Bool("enable-elasticache", false, "Enable AWS ElastiCache diagnostics tools: elasticache_describe_cluster, elasticache_get_evictions_metric, elasticache_get_replication_lag_metric, elasticache_get_capacity_metrics, elasticache_describe_events; requires --region and AWS credentials (off by default)")
+	f.Bool("enable-ec2", false, "Enable AWS EC2 diagnostics tools: ec2_describe_instance, ec2_get_instance_status, ec2_get_console_output, ec2_get_metrics, ec2_describe_spot_interruptions; requires --region and AWS credentials (off by default)")
 
 	f.String("instructions", "", "Path to an agent instruction file (default: auto-discover OLLAMA.md, CLAUDE.md, GEMINI.md, AGENTS.md, AGENT.md)")
 
@@ -233,13 +234,13 @@ func initRunContext(
 		return nil, err
 	}
 
-	// The AWS provider tools (CloudWatch, RDS, SQS, ElastiCache) need AWS clients
-	// even on the kubeconfig path (which does not build them). Construct a
+	// The AWS provider tools (CloudWatch, RDS, SQS, ElastiCache, EC2) need AWS
+	// clients even on the kubeconfig path (which does not build them). Construct a
 	// standalone AWS client from the resolved region/profile when any of them is
 	// enabled and the EKS path didn't already provide one. newAWSClients builds
-	// the full client set, so the RDS, SQS, and ElastiCache metric tools get the
-	// CloudWatch client they share.
-	if (cfg.EnableCloudWatch || cfg.EnableRDS || cfg.EnableSQS || cfg.EnableElastiCache) && awsClients == nil {
+	// the full client set, so the RDS, SQS, ElastiCache, and EC2 metric tools get
+	// the CloudWatch client they share.
+	if (cfg.EnableCloudWatch || cfg.EnableRDS || cfg.EnableSQS || cfg.EnableElastiCache || cfg.EnableEC2) && awsClients == nil {
 		awsClients, err = newAWSClients(ctx, cfg.Profile, cfg.Region)
 		if err != nil {
 			return nil, fmt.Errorf("aws: %w", err)
@@ -409,6 +410,7 @@ func buildToolRegistry(cfg *config.Config, logger *slog.Logger) *tools.Registry 
 		EnableRDS:                     cfg.EnableRDS,
 		EnableSQS:                     cfg.EnableSQS,
 		EnableElastiCache:             cfg.EnableElastiCache,
+		EnableEC2:                     cfg.EnableEC2,
 	})
 	logEnabledCapabilities(cfg, logger)
 	return reg
@@ -459,6 +461,9 @@ func logEnabledCapabilities(cfg *config.Config, logger *slog.Logger) {
 	}
 	if cfg.EnableElastiCache {
 		logger.Info("elasticache capability enabled", "region", cfg.Region)
+	}
+	if cfg.EnableEC2 {
+		logger.Info("ec2 capability enabled", "region", cfg.Region)
 	}
 }
 

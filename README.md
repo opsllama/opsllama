@@ -152,6 +152,35 @@ ElastiCache permissions (metric reads use the CloudWatch permissions above):
 }
 ```
 
+When `--enable-ec2` is set, the identity additionally needs read-only EC2
+permissions. The EC2 metric tool also reads from CloudWatch, so
+`cloudwatch:GetMetricData` is required as well (already granted by the CloudWatch
+policy above when both are enabled):
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "EC2Diagnostics",
+      "Effect": "Allow",
+      "Action": [
+        "ec2:DescribeInstances",
+        "ec2:DescribeInstanceStatus",
+        "ec2:GetConsoleOutput",
+        "ec2:DescribeSpotInstanceRequests",
+        "cloudwatch:GetMetricData"
+      ],
+      "Resource": "*"
+    }
+  ]
+}
+```
+
+The EC2 tools are strictly read-only: they never start, stop, reboot, terminate,
+or launch instances, touch volumes, or run SSM commands. Console output is
+scrubbed of secrets and hard-capped in size before it is returned.
+
 If using a role-based profile, the source identity also needs `sts:AssumeRole` on that role.
 
 ### 4. EKS identity mapping
@@ -519,6 +548,7 @@ matching endpoint flag.
 | `--enable-rds` | `OPSLLAMA_ENABLE_RDS` | `false` | AWS RDS diagnostic tools: topology/events/maintenance/metrics (`rds_describe_instance`, `rds_describe_cluster`, `rds_describe_events`, `rds_describe_pending_maintenance`, `rds_get_connections_metric`, `rds_get_io_metrics`, `rds_get_capacity_metrics`) plus Performance Insights (`rds_pi_db_load`, `rds_pi_top_sql`, `rds_pi_sql_text`), slow-query log (`rds_query_slow_log`), and enhanced OS metrics (`rds_enhanced_os_metrics`) (requires `--region` + AWS credentials) |
 | `--enable-sqs` | `OPSLLAMA_ENABLE_SQS` | `false` | AWS SQS diagnostic tools: `sqs_get_queue_depth`, `sqs_get_age_of_oldest_message`, `sqs_get_throughput_metrics`, `sqs_describe_dlq` (requires `--region` + AWS credentials) |
 | `--enable-elasticache` | `OPSLLAMA_ENABLE_ELASTICACHE` | `false` | AWS ElastiCache diagnostics tools: `elasticache_describe_cluster`, `elasticache_get_evictions_metric`, `elasticache_get_replication_lag_metric`, `elasticache_get_capacity_metrics`, `elasticache_describe_events` (requires `--region` + AWS credentials) |
+| `--enable-ec2` | `OPSLLAMA_ENABLE_EC2` | `false` | AWS EC2 diagnostics tools: `ec2_describe_instance`, `ec2_get_instance_status`, `ec2_get_console_output`, `ec2_get_metrics`, `ec2_describe_spot_interruptions` (requires `--region` + AWS credentials) |
 
 `--enable-cloudwatch` — opt in to register the read-only AWS CloudWatch tools.
 All three are bounded: metric reads default to the last hour (hard-capped at 7
@@ -576,6 +606,22 @@ output is scrubbed before return. Requires `--region` and AWS credentials; works
 on both the EKS (`--cluster`) and kubeconfig paths. See the AWS credentials / IAM
 permissions section above (ElastiCache needs both the CloudWatch and ElastiCache
 read policies).
+
+`--enable-ec2` — opt in to register the read-only AWS EC2 instance diagnostics
+tools: instance state and placement (`ec2_describe_instance`), the three status
+checks plus scheduled maintenance events (`ec2_get_instance_status`), bounded
+last-boot console output for kernel panics / OOM / cloud-init failures
+(`ec2_get_console_output`), host metrics — CPU, network, status-check failures —
+(`ec2_get_metrics`), and spot interruption / rebalance signals
+(`ec2_describe_spot_interruptions`). Useful when a Kubernetes node, ECS EC2 host,
+or standalone instance is impaired at the infrastructure layer. Metric reads
+default to the last hour (hard-capped at 7 days) and route through the shared
+CloudWatch circuit breaker; control-plane calls use a dedicated EC2 breaker.
+There is no exec, stop/start/reboot/terminate, volume, or SSM operation; console
+output is scrubbed and hard-capped before return. Requires `--region` and AWS
+credentials; works on both the EKS (`--cluster`) and kubeconfig paths. See the
+AWS credentials / IAM permissions section above (EC2 needs both the CloudWatch
+and EC2 read policies).
 
 `--enable-rollout-restart` — opt in to register the `k8s_rollout_restart`,
 `k8s_watch_rollout_status`, and `k8s_poll_operation` tools and allow the
@@ -818,6 +864,16 @@ Discovery-first workflow: use `prometheus_list_metrics` → `prometheus_get_labe
 | `rds_pi_sql_text` | Retrieve the full SQL statement text for a Performance Insights SQL ID. Read-only. |
 | `rds_query_slow_log` | Run a bounded CloudWatch Logs Insights query over the instance's exported slow-query / error log; degrades clearly when log exports are off. Read-only. |
 | `rds_enhanced_os_metrics` | Read OS-level CPU / memory / swap / per-process metrics from the Enhanced Monitoring `RDSOSMetrics` log group; degrades clearly when it is off. Read-only. |
+
+### AWS EC2 (opt-in via `--enable-ec2`, requires `--region` + AWS credentials)
+
+| Tool | Description |
+|------|-------------|
+| `ec2_describe_instance` | Describe an instance: state, instance type, AZ, launch time, AMI, lifecycle (spot/on-demand), and tags. Read-only. |
+| `ec2_get_instance_status` | Get the three status checks (System, Instance, Attached-EBS reachability) plus scheduled maintenance events. Read-only. |
+| `ec2_get_console_output` | Get the latest console/system log (kernel panics, OOM, fs corruption, cloud-init failures); scrubbed and hard-capped. Read-only. |
+| `ec2_get_metrics` | Read host metrics (`CPUUtilization`, `NetworkIn`, `NetworkOut`, `StatusCheckFailed_System`, `StatusCheckFailed_Instance`) via CloudWatch. Read-only. |
+| `ec2_describe_spot_interruptions` | Inspect the spot request behind an instance for interruption / rebalance-recommendation signals. Read-only. |
 
 ### Internal
 
