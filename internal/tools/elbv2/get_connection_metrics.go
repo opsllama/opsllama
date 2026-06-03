@@ -110,7 +110,7 @@ func (GetConnectionMetricsTool) Execute(ctx context.Context, args any, deps tool
 
 		var mResults []MetricResult
 		if len(mEnv.Data) > 0 {
-			if err := json.Unmarshal(mEnv.Data, &mResults); err != nil {
+			if err := jsonUnmarshal(mEnv.Data, &mResults); err != nil {
 				return tools.Envelope{Outcome: tools.OutcomeError, Summary: "failed to parse connection metrics", Error: err.Error()}, nil
 			}
 			results = append(results, mResults...)

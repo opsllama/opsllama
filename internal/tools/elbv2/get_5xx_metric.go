@@ -146,7 +146,7 @@ func (Get5xxMetricTool) Execute(ctx context.Context, args any, deps tools.Deps) 
 
 	var targetResults []MetricResult
 	if len(targetEnv.Data) > 0 {
-		if err := json.Unmarshal(targetEnv.Data, &targetResults); err != nil {
+		if err := jsonUnmarshal(targetEnv.Data, &targetResults); err != nil {
 			return tools.Envelope{Outcome: tools.OutcomeError, Summary: "failed to parse target metrics", Error: err.Error()}, nil
 		}
 		results = append(results, targetResults...)
@@ -154,7 +154,7 @@ func (Get5xxMetricTool) Execute(ctx context.Context, args any, deps tools.Deps) 
 
 	var elbResults []MetricResult
 	if len(elbEnv.Data) > 0 {
-		if err := json.Unmarshal(elbEnv.Data, &elbResults); err != nil {
+		if err := jsonUnmarshal(elbEnv.Data, &elbResults); err != nil {
 			return tools.Envelope{Outcome: tools.OutcomeError, Summary: "failed to parse ELB metrics", Error: err.Error()}, nil
 		}
 		results = append(results, elbResults...)

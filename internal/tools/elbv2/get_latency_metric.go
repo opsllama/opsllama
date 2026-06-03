@@ -115,7 +115,7 @@ func (GetLatencyMetricTool) Execute(ctx context.Context, args any, deps tools.De
 
 		var pResults []MetricResult
 		if len(pEnv.Data) > 0 {
-			if err := json.Unmarshal(pEnv.Data, &pResults); err != nil {
+			if err := jsonUnmarshal(pEnv.Data, &pResults); err != nil {
 				return tools.Envelope{Outcome: tools.OutcomeError, Summary: "failed to parse latency metrics", Error: err.Error()}, nil
 			}
 			results = append(results, pResults...)

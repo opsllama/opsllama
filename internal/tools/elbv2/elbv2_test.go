@@ -44,7 +44,10 @@ type fakeELBv2 struct {
 	lastIn      *elasticloadbalancingv2.DescribeTargetHealthInput
 }
 
-func (f *fakeELBv2) DescribeTargetHealth(_ context.Context, in *elasticloadbalancingv2.DescribeTargetHealthInput, _ ...func(*elasticloadbalancingv2.Options)) (*elasticloadbalancingv2.DescribeTargetHealthOutput, error) {
+func (f *fakeELBv2) DescribeTargetHealth(ctx context.Context, in *elasticloadbalancingv2.DescribeTargetHealthInput, _ ...func(*elasticloadbalancingv2.Options)) (*elasticloadbalancingv2.DescribeTargetHealthOutput, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	f.lastIn = in
 	return f.describeOut, f.describeErr
 }
@@ -53,10 +56,29 @@ type fakeCW struct {
 	getOut    *cloudwatch.GetMetricDataOutput
 	getErr    error
 	lastGetIn *cloudwatch.GetMetricDataInput
+	callCount int
+	getOuts   []*cloudwatch.GetMetricDataOutput
+	getErrs   []error
 }
 
-func (f *fakeCW) GetMetricData(_ context.Context, in *cloudwatch.GetMetricDataInput, _ ...func(*cloudwatch.Options)) (*cloudwatch.GetMetricDataOutput, error) {
+func (f *fakeCW) GetMetricData(ctx context.Context, in *cloudwatch.GetMetricDataInput, _ ...func(*cloudwatch.Options)) (*cloudwatch.GetMetricDataOutput, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	f.lastGetIn = in
+	idx := f.callCount
+	f.callCount++
+	if len(f.getOuts) > 0 || len(f.getErrs) > 0 {
+		var out *cloudwatch.GetMetricDataOutput
+		var err error
+		if idx < len(f.getOuts) {
+			out = f.getOuts[idx]
+		}
+		if idx < len(f.getErrs) {
+			err = f.getErrs[idx]
+		}
+		return out, err
+	}
 	return f.getOut, f.getErr
 }
 
@@ -264,7 +286,7 @@ func TestGetLatencyMetric_Execute_OK(t *testing.T) {
 	}
 
 	tool := elbv2.GetLatencyMetricTool{}
-	args, failEnv := tool.Validate(json.RawMessage(`{"load_balancer":"app/my-alb/123"}`))
+	args, failEnv := tool.Validate(json.RawMessage(`{"load_balancer":"app/my-alb/123","target_group":"targetgroup/my-tg/456"}`))
 	require.Nil(t, failEnv)
 
 	env, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
@@ -352,22 +374,36 @@ func TestDescribeTargetGroupHealth_EdgeCases(t *testing.T) {
 }
 
 func TestElbv2_HelperEdgeCases(t *testing.T) {
-	tool := elbv2.Get5xxMetricTool{}
+	// 1. requireCloudWatch when AWS is nil for all three tools
+	envNoAWS5xx, err := elbv2.Get5xxMetricTool{}.Execute(context.Background(), elbv2.Get5xxMetricArgs{LoadBalancer: "lb"}, tools.Deps{})
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, envNoAWS5xx.Outcome)
 
-	// 1. requireCloudWatch when AWS is nil
-	envNoAWS, _ := tool.Execute(context.Background(), elbv2.Get5xxMetricArgs{LoadBalancer: "lb"}, tools.Deps{})
-	assert.Equal(t, tools.OutcomeError, envNoAWS.Outcome)
+	envNoAWSCons, err := elbv2.GetConnectionMetricsTool{}.Execute(context.Background(), elbv2.GetConnectionMetricsArgs{LoadBalancer: "lb"}, tools.Deps{})
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, envNoAWSCons.Outcome)
 
-	// 2. withELBv2Breaker when Breakers is nil
-	// Checked via no panic on standard executions above
+	envNoAWSLat, err := elbv2.GetLatencyMetricTool{}.Execute(context.Background(), elbv2.GetLatencyMetricArgs{LoadBalancer: "lb"}, tools.Deps{})
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, envNoAWSLat.Outcome)
+
+	// 2. Validate errors (env != nil) for all three tools
+	_, failVal5xx := elbv2.Get5xxMetricTool{}.Validate(json.RawMessage(`{"load_balancer":"lb","period":45}`))
+	assert.NotNil(t, failVal5xx)
+
+	_, failValCons := elbv2.GetConnectionMetricsTool{}.Validate(json.RawMessage(`{"load_balancer":"lb","period":45}`))
+	assert.NotNil(t, failValCons)
+
+	_, failValLat := elbv2.GetLatencyMetricTool{}.Validate(json.RawMessage(`{"load_balancer":"lb","period":45}`))
+	assert.NotNil(t, failValLat)
 
 	// 3. validateMetricParams when loadBalancer is too long
-	_, failEnv1 := tool.Validate(json.RawMessage(`{"load_balancer":"` + strings.Repeat("a", 300) + `"}`))
+	_, failEnv1 := elbv2.Get5xxMetricTool{}.Validate(json.RawMessage(`{"load_balancer":"` + strings.Repeat("a", 300) + `"}`))
 	require.NotNil(t, failEnv1)
 	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv1.Outcome)
 
 	// 4. validateMetricParams when targetGroup is too long
-	_, failEnv2 := tool.Validate(json.RawMessage(`{"load_balancer":"lb","target_group":"` + strings.Repeat("a", 300) + `"}`))
+	_, failEnv2 := elbv2.Get5xxMetricTool{}.Validate(json.RawMessage(`{"load_balancer":"lb","target_group":"` + strings.Repeat("a", 300) + `"}`))
 	require.NotNil(t, failEnv2)
 	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv2.Outcome)
 }
@@ -411,6 +447,44 @@ func TestGet5xxMetric_EdgeCases(t *testing.T) {
 	envTrunc, err := tool.Execute(context.Background(), args, depsTrunc)
 	require.NoError(t, err)
 	assert.True(t, envTrunc.Truncated)
+
+	// 5. First query succeeds, second query fails
+	cwSecondFail := &fakeCW{
+		getOuts: []*cloudwatch.GetMetricDataOutput{
+			{
+				MetricDataResults: []cwtypes.MetricDataResult{
+					{
+						Id:         aws.String("target_5xx"),
+						Timestamps: []time.Time{ts},
+						Values:     []float64{5},
+					},
+				},
+			},
+		},
+		getErrs: []error{
+			nil,
+			errors.New("AWS second query failure"),
+		},
+	}
+	envSecondFail, errSecondFail := tool.Execute(context.Background(), args, depsWithClients(nil, cwSecondFail))
+	require.NoError(t, errSecondFail)
+	assert.Equal(t, tools.OutcomeError, envSecondFail.Outcome)
+
+	// 6. JSON unmarshal error
+	elbv2.SetJsonUnmarshalForTest(func(data []byte, v any) error {
+		return errors.New("injected unmarshal error")
+	})
+	defer elbv2.ResetJsonUnmarshalForTest()
+
+	envUnmarshalFail, errUnmarshalFail := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
+	require.NoError(t, errUnmarshalFail)
+	assert.Equal(t, tools.OutcomeError, envUnmarshalFail.Outcome)
+
+	// 7. Go context canceled error path
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, errCancel := tool.Execute(ctx, args, depsWithClients(nil, cw))
+	assert.Error(t, errCancel)
 }
 
 func TestGetConnectionMetrics_EdgeCases(t *testing.T) {
@@ -446,6 +520,22 @@ func TestGetConnectionMetrics_EdgeCases(t *testing.T) {
 	envTrunc, err := tool.Execute(context.Background(), elbv2.GetConnectionMetricsArgs{LoadBalancer: "lb", Period: 60}, depsTrunc)
 	require.NoError(t, err)
 	assert.True(t, envTrunc.Truncated)
+
+	// 4. JSON unmarshal error
+	elbv2.SetJsonUnmarshalForTest(func(data []byte, v any) error {
+		return errors.New("injected unmarshal error")
+	})
+	defer elbv2.ResetJsonUnmarshalForTest()
+
+	envUnmarshalFail, errUnmarshalFail := tool.Execute(context.Background(), elbv2.GetConnectionMetricsArgs{LoadBalancer: "lb", Period: 60}, depsWithClients(nil, cw))
+	require.NoError(t, errUnmarshalFail)
+	assert.Equal(t, tools.OutcomeError, envUnmarshalFail.Outcome)
+
+	// 5. Go context canceled error path
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, errCancel := tool.Execute(ctx, elbv2.GetConnectionMetricsArgs{LoadBalancer: "lb", Period: 60}, depsWithClients(nil, cw))
+	assert.Error(t, errCancel)
 }
 
 func TestGetLatencyMetric_EdgeCases(t *testing.T) {
@@ -481,6 +571,22 @@ func TestGetLatencyMetric_EdgeCases(t *testing.T) {
 	envTrunc, err := tool.Execute(context.Background(), elbv2.GetLatencyMetricArgs{LoadBalancer: "lb", Period: 60}, depsTrunc)
 	require.NoError(t, err)
 	assert.True(t, envTrunc.Truncated)
+
+	// 4. JSON unmarshal error
+	elbv2.SetJsonUnmarshalForTest(func(data []byte, v any) error {
+		return errors.New("injected unmarshal error")
+	})
+	defer elbv2.ResetJsonUnmarshalForTest()
+
+	envUnmarshalFail, errUnmarshalFail := tool.Execute(context.Background(), elbv2.GetLatencyMetricArgs{LoadBalancer: "lb", Period: 60}, depsWithClients(nil, cw))
+	require.NoError(t, errUnmarshalFail)
+	assert.Equal(t, tools.OutcomeError, envUnmarshalFail.Outcome)
+
+	// 5. Go context canceled error path
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, errCancel := tool.Execute(ctx, elbv2.GetLatencyMetricArgs{LoadBalancer: "lb", Period: 60}, depsWithClients(nil, cw))
+	assert.Error(t, errCancel)
 }
 
 func TestWithELBv2Breaker_NilBreakers(t *testing.T) {
