@@ -59,15 +59,21 @@ func withDynamoDBBreaker(deps tools.Deps, fn func() (any, error)) (any, error) {
 	return fn()
 }
 
+// awsAccessEnvelope is the shared "no AWS client configured" error envelope used
+// by the require* guards.
+func awsAccessEnvelope(tool string) *tools.Envelope {
+	return &tools.Envelope{
+		Outcome:   tools.OutcomeError,
+		Summary:   tool + " requires AWS access; start opsllama with --enable-cloudwatch and --region (plus AWS credentials)",
+		Retryable: false,
+	}
+}
+
 // requireDynamoDB returns an error envelope when no DynamoDB client is
 // configured for the run, and the client otherwise.
 func requireDynamoDB(deps tools.Deps, tool string) (clients.DynamoDBAPI, *tools.Envelope) {
 	if deps.AWS == nil || deps.AWS.DynamoDB == nil {
-		return nil, &tools.Envelope{
-			Outcome:   tools.OutcomeError,
-			Summary:   tool + " requires AWS access; start opsllama with --enable-cloudwatch and --region (plus AWS credentials)",
-			Retryable: false,
-		}
+		return nil, awsAccessEnvelope(tool)
 	}
 	return deps.AWS.DynamoDB, nil
 }
@@ -76,11 +82,7 @@ func requireDynamoDB(deps tools.Deps, tool string) (clients.DynamoDBAPI, *tools.
 // configured for the run, and the client otherwise.
 func requireCloudWatch(deps tools.Deps, tool string) (clients.CloudWatchAPI, *tools.Envelope) {
 	if deps.AWS == nil || deps.AWS.CloudWatch == nil {
-		return nil, &tools.Envelope{
-			Outcome:   tools.OutcomeError,
-			Summary:   tool + " requires AWS access; start opsllama with --enable-cloudwatch and --region (plus AWS credentials)",
-			Retryable: false,
-		}
+		return nil, awsAccessEnvelope(tool)
 	}
 	return deps.AWS.CloudWatch, nil
 }

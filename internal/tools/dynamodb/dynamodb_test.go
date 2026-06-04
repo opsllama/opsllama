@@ -70,6 +70,24 @@ func (f *fakeCW) DescribeAlarms(_ context.Context, _ *cloudwatch.DescribeAlarmsI
 	return nil, nil
 }
 
+// singleResultCW builds a fakeCW returning one GetMetricData series (query id
+// "m1", one datapoint) — the shared fixture for the metric tools' OK tests.
+func singleResultCW(label string, value float64) *fakeCW {
+	return &fakeCW{
+		getOut: &cloudwatch.GetMetricDataOutput{
+			MetricDataResults: []cwtypes.MetricDataResult{
+				{
+					Id:         aws.String("m1"),
+					Label:      aws.String(label),
+					StatusCode: cwtypes.StatusCodeComplete,
+					Timestamps: []time.Time{time.Date(2026, 5, 31, 12, 0, 0, 0, time.UTC)},
+					Values:     []float64{value},
+				},
+			},
+		},
+	}
+}
+
 func depsWithClients(ddb clients.DynamoDBAPI, cw clients.CloudWatchAPI) tools.Deps {
 	return tools.Deps{
 		AWS:      &clients.AWSClients{DynamoDB: ddb, CloudWatch: cw},
@@ -228,43 +246,15 @@ func TestGetThrottleMetrics_Metadata(t *testing.T) {
 }
 
 func TestGetThrottleMetrics_Validate(t *testing.T) {
-	tool := ddbtools.GetThrottleMetricsTool{}
-	cases := []struct {
-		name string
-		raw  string
-		ok   bool
-	}{
+	assertValidateCases(t, ddbtools.GetThrottleMetricsTool{}, []validateCase{
 		{"valid minimal", `{"table_name":"my-table"}`, true},
 		{"valid full", `{"table_name":"my-table","period":60,"start_time":"2026-05-31T12:00:00Z","end_time":"2026-05-31T13:00:00Z"}`, true},
 		{"bad period", `{"table_name":"my-table","period":30}`, false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			_, failEnv := tool.Validate(json.RawMessage(tc.raw))
-			if tc.ok {
-				assert.Nil(t, failEnv)
-			} else {
-				require.NotNil(t, failEnv)
-			}
-		})
-	}
+	})
 }
 
 func TestGetThrottleMetrics_Execute_OK(t *testing.T) {
-	ts := time.Date(2026, 5, 31, 12, 0, 0, 0, time.UTC)
-	cw := &fakeCW{
-		getOut: &cloudwatch.GetMetricDataOutput{
-			MetricDataResults: []cwtypes.MetricDataResult{
-				{
-					Id:         aws.String("m1"),
-					Label:      aws.String("ReadThrottleEvents"),
-					StatusCode: cwtypes.StatusCodeComplete,
-					Timestamps: []time.Time{ts},
-					Values:     []float64{5.0},
-				},
-			},
-		},
-	}
+	cw := singleResultCW("ReadThrottleEvents", 5.0)
 
 	tool := ddbtools.GetThrottleMetricsTool{}
 	args, _ := tool.Validate(json.RawMessage(`{"table_name":"my-table","period":60}`))
@@ -296,20 +286,7 @@ func TestGetCapacityMetrics_Metadata(t *testing.T) {
 }
 
 func TestGetCapacityMetrics_Execute_OK(t *testing.T) {
-	ts := time.Date(2026, 5, 31, 12, 0, 0, 0, time.UTC)
-	cw := &fakeCW{
-		getOut: &cloudwatch.GetMetricDataOutput{
-			MetricDataResults: []cwtypes.MetricDataResult{
-				{
-					Id:         aws.String("m1"),
-					Label:      aws.String("CapacityUnits"),
-					StatusCode: cwtypes.StatusCodeComplete,
-					Timestamps: []time.Time{ts},
-					Values:     []float64{10.0},
-				},
-			},
-		},
-	}
+	cw := singleResultCW("CapacityUnits", 10.0)
 
 	tool := ddbtools.GetCapacityMetricsTool{}
 	args, _ := tool.Validate(json.RawMessage(`{"table_name":"my-table","period":60}`))
@@ -337,20 +314,7 @@ func TestGetLatencyMetrics_Metadata(t *testing.T) {
 }
 
 func TestGetLatencyMetrics_Execute_OK(t *testing.T) {
-	ts := time.Date(2026, 5, 31, 12, 0, 0, 0, time.UTC)
-	cw := &fakeCW{
-		getOut: &cloudwatch.GetMetricDataOutput{
-			MetricDataResults: []cwtypes.MetricDataResult{
-				{
-					Id:         aws.String("m1"),
-					Label:      aws.String("SuccessfulRequestLatency"),
-					StatusCode: cwtypes.StatusCodeComplete,
-					Timestamps: []time.Time{ts},
-					Values:     []float64{2.5},
-				},
-			},
-		},
-	}
+	cw := singleResultCW("SuccessfulRequestLatency", 2.5)
 
 	// 1. With specific operation
 	tool := ddbtools.GetLatencyMetricsTool{}

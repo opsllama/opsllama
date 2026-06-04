@@ -105,115 +105,81 @@ func newTestDDBClient(t *testing.T, srv *httptest.Server) *dynamodb.Client {
 	})
 }
 
+// validateCase is one Validate() table row: raw args and whether they're valid.
+type validateCase struct {
+	name string
+	raw  string
+	ok   bool
+}
+
+// assertValidateCases runs a tool's Validate over the cases, asserting the
+// invalid-args envelope is present only for the cases marked invalid.
+func assertValidateCases(t *testing.T, tool tools.Tool, cases []validateCase) {
+	t.Helper()
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, failEnv := tool.Validate(json.RawMessage(tc.raw))
+			if tc.ok {
+				assert.Nil(t, failEnv)
+			} else {
+				require.NotNil(t, failEnv)
+			}
+		})
+	}
+}
+
 func TestGetCapacityMetrics_Validate(t *testing.T) {
-	tool := ddbtools.GetCapacityMetricsTool{}
-	cases := []struct {
-		name string
-		raw  string
-		ok   bool
-	}{
+	assertValidateCases(t, ddbtools.GetCapacityMetricsTool{}, []validateCase{
 		{"valid minimal", `{"table_name":"my-table"}`, true},
 		{"valid full", `{"table_name":"my-table","period":60}`, true},
 		{"bad table_name", `{"table_name":""}`, false},
 		{"bad JSON", `invalid`, false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			_, failEnv := tool.Validate(json.RawMessage(tc.raw))
-			if tc.ok {
-				assert.Nil(t, failEnv)
-			} else {
-				require.NotNil(t, failEnv)
-			}
-		})
-	}
+	})
 }
 
 func TestGetLatencyMetrics_Validate(t *testing.T) {
-	tool := ddbtools.GetLatencyMetricsTool{}
-	cases := []struct {
-		name string
-		raw  string
-		ok   bool
-	}{
+	assertValidateCases(t, ddbtools.GetLatencyMetricsTool{}, []validateCase{
 		{"valid minimal", `{"table_name":"my-table"}`, true},
 		{"valid operation", `{"table_name":"my-table","operation":"GetItem"}`, true},
 		{"invalid operation type", `{"table_name":"my-table","operation":123}`, false},
 		{"bad JSON", `invalid`, false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			_, failEnv := tool.Validate(json.RawMessage(tc.raw))
-			if tc.ok {
-				assert.Nil(t, failEnv)
-			} else {
-				require.NotNil(t, failEnv)
-			}
-		})
-	}
+	})
+}
+
+// assertMetricExecuteErrors covers the three standard failure modes shared by
+// the DynamoDB metric tools: no AWS client and a CloudWatch error both map to an
+// OutcomeError envelope (nil Go error), while context cancellation propagates as
+// a non-nil error so the agent loop stops promptly.
+func assertMetricExecuteErrors(t *testing.T, tool tools.Tool, raw string) {
+	t.Helper()
+	args, failEnv := tool.Validate(json.RawMessage(raw))
+	require.Nil(t, failEnv)
+
+	// 1. No AWS client.
+	env, err := tool.Execute(context.Background(), args, tools.Deps{})
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+
+	// 2. CloudWatch error (mapped to OutcomeError, err == nil).
+	env, err = tool.Execute(context.Background(), args, depsWithClients(nil, &fakeCW{getErr: errors.New("cloudwatch failure")}))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+
+	// 3. Context canceled (propagated as a non-nil error).
+	_, err = tool.Execute(context.Background(), args, depsWithClients(nil, &fakeCW{getErr: context.Canceled}))
+	require.ErrorIs(t, err, context.Canceled)
 }
 
 func TestGetThrottleMetrics_Execute_Errors(t *testing.T) {
-	tool := ddbtools.GetThrottleMetricsTool{}
-	args, _ := tool.Validate(json.RawMessage(`{"table_name":"my-table"}`))
-
-	// 1. No AWS Client
-	env, err := tool.Execute(context.Background(), args, tools.Deps{})
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-
-	// 2. CloudWatch Error (mapped to OutcomeError, err == nil)
-	cwErr := errors.New("cloudwatch failure")
-	cw := &fakeCW{getErr: cwErr}
-	env, err = tool.Execute(context.Background(), args, depsWithClients(nil, cw))
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-
-	// 3. Context Canceled (propagated as non-nil error)
-	_, err = tool.Execute(context.Background(), args, depsWithClients(nil, &fakeCW{getErr: context.Canceled}))
-	require.ErrorIs(t, err, context.Canceled)
+	assertMetricExecuteErrors(t, ddbtools.GetThrottleMetricsTool{}, `{"table_name":"my-table"}`)
 }
 
 func TestGetCapacityMetrics_Execute_Errors(t *testing.T) {
-	tool := ddbtools.GetCapacityMetricsTool{}
-	args, _ := tool.Validate(json.RawMessage(`{"table_name":"my-table"}`))
-
-	// 1. No AWS Client
-	env, err := tool.Execute(context.Background(), args, tools.Deps{})
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-
-	// 2. CloudWatch Error (mapped to OutcomeError, err == nil)
-	cwErr := errors.New("cloudwatch failure")
-	cw := &fakeCW{getErr: cwErr}
-	env, err = tool.Execute(context.Background(), args, depsWithClients(nil, cw))
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-
-	// 3. Context Canceled (propagated as non-nil error)
-	_, err = tool.Execute(context.Background(), args, depsWithClients(nil, &fakeCW{getErr: context.Canceled}))
-	require.ErrorIs(t, err, context.Canceled)
+	assertMetricExecuteErrors(t, ddbtools.GetCapacityMetricsTool{}, `{"table_name":"my-table"}`)
 }
 
 func TestGetLatencyMetrics_Execute_Errors(t *testing.T) {
-	tool := ddbtools.GetLatencyMetricsTool{}
-	args, _ := tool.Validate(json.RawMessage(`{"table_name":"my-table","operation":"GetItem"}`))
-
-	// 1. No AWS Client
-	env, err := tool.Execute(context.Background(), args, tools.Deps{})
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-
-	// 2. CloudWatch Error (mapped to OutcomeError, err == nil)
-	cwErr := errors.New("cloudwatch failure")
-	cw := &fakeCW{getErr: cwErr}
-	env, err = tool.Execute(context.Background(), args, depsWithClients(nil, cw))
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-
-	// 3. Context Canceled (propagated as non-nil error)
-	_, err = tool.Execute(context.Background(), args, depsWithClients(nil, &fakeCW{getErr: context.Canceled}))
-	require.ErrorIs(t, err, context.Canceled)
+	assertMetricExecuteErrors(t, ddbtools.GetLatencyMetricsTool{}, `{"table_name":"my-table","operation":"GetItem"}`)
 }
 
 func TestGetLatencyMetrics_Execute_InvalidTimes(t *testing.T) {
