@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
@@ -547,6 +548,101 @@ func TestBuildSignedHealthRequest_CredsError(t *testing.T) {
 	_, err := buildSignedHealthRequest(context.Background(), cfg, "search-x.us-east-1.es.amazonaws.com")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "credentials")
+}
+
+func TestGetClusterHealth_ContextCanceled(t *testing.T) {
+	osc := &fakeOS{err: context.Canceled}
+	tool := GetClusterHealthTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"domain_name":"prod-logs"}`))
+	_, err := tool.Execute(context.Background(), args, osDeps(osc, nil))
+	require.ErrorIs(t, err, context.Canceled)
+}
+
+func TestGetClusterHealth_Truncated(t *testing.T) {
+	restore := stubHealthFetcher(func(_ context.Context, _ aws.Config, _ string, _ int) ([]byte, int, error) {
+		return []byte(`{"status":"green","number_of_nodes":6}`), 200, nil
+	})
+	defer restore()
+
+	osc := &fakeOS{out: &opensearch.DescribeDomainOutput{DomainStatus: domainStatus()}}
+	deps := osDeps(osc, nil)
+	deps.Limits.MaxToolBytes = 8 // force truncation
+	tool := GetClusterHealthTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"domain_name":"prod-logs"}`))
+	res, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.True(t, res.Truncated)
+	assert.Contains(t, res.Summary, "truncated")
+}
+
+func TestGetCapacityMetrics_RequiresOpenSearchClient(t *testing.T) {
+	deps := tools.Deps{AWS: &clients.AWSClients{}, Breakers: guard.NewBreakers()}
+	tool := GetCapacityMetricsTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"domain_name":"prod-logs"}`))
+	res, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, res.Outcome)
+	assert.Contains(t, res.Summary, "--enable-opensearch")
+}
+
+func TestGetCapacityMetrics_ContextCanceled(t *testing.T) {
+	osc := &fakeOS{err: context.Canceled}
+	cw := &fakeCW{getOut: &cloudwatch.GetMetricDataOutput{}}
+	tool := GetCapacityMetricsTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"domain_name":"prod-logs"}`))
+	_, err := tool.Execute(context.Background(), args, osDeps(osc, cw))
+	require.ErrorIs(t, err, context.Canceled)
+}
+
+func TestGetCapacityMetrics_DatapointCapExceeded(t *testing.T) {
+	osc := &fakeOS{out: &opensearch.DescribeDomainOutput{DomainStatus: domainStatus()}}
+	cw := &fakeCW{getOut: &cloudwatch.GetMetricDataOutput{}}
+	// An 8h window at the default 60s period across 4 metrics exceeds the
+	// per-request datapoint cap, so FetchMetrics returns an invalid_args envelope.
+	end := time.Now().UTC()
+	start := end.Add(-8 * time.Hour)
+	raw := `{"domain_name":"prod-logs","start_time":"` + start.Format(time.RFC3339) +
+		`","end_time":"` + end.Format(time.RFC3339) + `"}`
+	tool := GetCapacityMetricsTool{}
+	args, env := tool.Validate(json.RawMessage(raw))
+	require.Nil(t, env)
+	res, err := tool.Execute(context.Background(), args, osDeps(osc, cw))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeInvalidArgs, res.Outcome)
+}
+
+func TestGetCapacityMetrics_Truncated(t *testing.T) {
+	osc := &fakeOS{out: &opensearch.DescribeDomainOutput{DomainStatus: domainStatus()}}
+	cw := &fakeCW{getOut: &cloudwatch.GetMetricDataOutput{
+		MetricDataResults: []cwtypes.MetricDataResult{{
+			Id:     aws.String("m0"),
+			Label:  aws.String("CPUUtilization"),
+			Values: []float64{1, 2, 3},
+		}},
+	}}
+	deps := osDeps(osc, cw)
+	deps.Limits.MaxToolBytes = 8 // force truncation
+	tool := GetCapacityMetricsTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"domain_name":"prod-logs"}`))
+	res, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.True(t, res.Truncated)
+	assert.Contains(t, res.Summary, "truncated")
+}
+
+func TestSignedClusterHealthGet_BuildError(t *testing.T) {
+	// A failing credentials provider makes request building fail, exercising the
+	// error branch of signedClusterHealthGet (before any HTTP call).
+	cfg := aws.Config{Region: "us-east-1", Credentials: errCredsProvider{}}
+	_, _, err := signedClusterHealthGet(context.Background(), cfg, "search-x.us-east-1.es.amazonaws.com", 1024)
+	require.Error(t, err)
+}
+
+func TestBuildSignedHealthRequest_BadEndpoint(t *testing.T) {
+	cfg := aws.Config{Region: "us-east-1", Credentials: credentials.NewStaticCredentialsProvider("AKID", "SECRET", "")}
+	// A control character in the host makes http.NewRequestWithContext fail.
+	_, err := buildSignedHealthRequest(context.Background(), cfg, "bad\x7fhost")
+	require.Error(t, err)
 }
 
 // ─── helpers ────────────────────────────────────────────────────────────────
