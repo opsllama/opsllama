@@ -107,12 +107,12 @@ func TestDescribeTable_Metadata(t *testing.T) {
 }
 
 func TestDescribeTable_Validate(t *testing.T) {
-	assertValidateCases(t, ddbtools.DescribeTableTool{}, []validateCase{
-		{"valid", `{"table_name":"my-table"}`, true},
-		{"bad json", `nope`, false},
-		{"missing table_name", `{}`, false},
-		{"empty table_name", `{"table_name":"  "}`, false},
-		{"too long name", `{"table_name":"` + strings.Repeat("a", 300) + `"}`, false},
+	testutil.AssertValidateCases(t, ddbtools.DescribeTableTool{}, []testutil.ValidateCase{
+		{Name: "valid", Raw: `{"table_name":"my-table"}`, OK: true},
+		{Name: "bad json", Raw: `nope`, OK: false},
+		{Name: "missing table_name", Raw: `{}`, OK: false},
+		{Name: "empty table_name", Raw: `{"table_name":"  "}`, OK: false},
+		{Name: "too long name", Raw: `{"table_name":"` + strings.Repeat("a", 300) + `"}`, OK: false},
 	})
 }
 
@@ -215,10 +215,10 @@ func TestGetThrottleMetrics_Metadata(t *testing.T) {
 }
 
 func TestGetThrottleMetrics_Validate(t *testing.T) {
-	assertValidateCases(t, ddbtools.GetThrottleMetricsTool{}, []validateCase{
-		{"valid minimal", `{"table_name":"my-table"}`, true},
-		{"valid full", `{"table_name":"my-table","period":60,"start_time":"2026-05-31T12:00:00Z","end_time":"2026-05-31T13:00:00Z"}`, true},
-		{"bad period", `{"table_name":"my-table","period":30}`, false},
+	testutil.AssertValidateCases(t, ddbtools.GetThrottleMetricsTool{}, []testutil.ValidateCase{
+		{Name: "valid minimal", Raw: `{"table_name":"my-table"}`, OK: true},
+		{Name: "valid full", Raw: `{"table_name":"my-table","period":60,"start_time":"2026-05-31T12:00:00Z","end_time":"2026-05-31T13:00:00Z"}`, OK: true},
+		{Name: "bad period", Raw: `{"table_name":"my-table","period":30}`, OK: false},
 	})
 }
 

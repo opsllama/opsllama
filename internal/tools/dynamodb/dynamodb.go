@@ -120,9 +120,16 @@ func runMetrics(ctx context.Context, deps tools.Deps, req metricRequest) (tools.
 		return *env, nil
 	}
 	if err != nil {
-		mapped, mErr := tools.MapExecutionError(err, fmt.Sprintf("Failed to retrieve metrics for table %s", tools.ScrubRedact(req.args.TableName)))
+		summaryCtx := fmt.Sprintf("Failed to retrieve metrics for table %s", tools.ScrubRedact(req.args.TableName))
+		mapped, mErr := tools.MapExecutionError(err, summaryCtx)
 		if mErr != nil {
 			return tools.Envelope{}, mErr
+		}
+		// MapExecutionError sets the breaker-open summary to the raw breaker error;
+		// prepend the table context so it stays as actionable as the general-error
+		// case (which already uses summaryCtx as its summary).
+		if mapped.Outcome == tools.OutcomeBreakerOpen {
+			mapped.Summary = summaryCtx + ": " + mapped.Summary
 		}
 		mapped.NextTools = req.nextTools
 		return mapped, nil
