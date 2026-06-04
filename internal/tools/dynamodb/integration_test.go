@@ -20,14 +20,10 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/config"
-	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/cloudwatch"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	ddbtypes "github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
@@ -36,6 +32,7 @@ import (
 
 	"github.com/devops-thiago/opsllama/internal/clients"
 	"github.com/devops-thiago/opsllama/internal/guard"
+	"github.com/devops-thiago/opsllama/internal/testutil"
 	"github.com/devops-thiago/opsllama/internal/tools"
 	ddbtools "github.com/devops-thiago/opsllama/internal/tools/dynamodb"
 )
@@ -89,18 +86,7 @@ func TestDescribeTable_RealSDK_OK(t *testing.T) {
 
 func newTestDDBClient(t *testing.T, srv *httptest.Server) *dynamodb.Client {
 	t.Helper()
-	dir := t.TempDir()
-	blankCfg := filepath.Join(dir, "config")
-	require.NoError(t, os.WriteFile(blankCfg, []byte("[default]\n"), 0o600))
-	t.Setenv("AWS_CONFIG_FILE", blankCfg)
-	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(dir, "credentials"))
-
-	cfg, err := config.LoadDefaultConfig(context.Background(),
-		config.WithRegion("us-east-1"),
-		config.WithCredentialsProvider(credentials.NewStaticCredentialsProvider("TEST", "TEST", "")),
-	)
-	require.NoError(t, err)
-	return dynamodb.NewFromConfig(cfg, func(o *dynamodb.Options) {
+	return dynamodb.NewFromConfig(testutil.AWSTestConfig(t), func(o *dynamodb.Options) {
 		o.BaseEndpoint = aws.String(srv.URL)
 	})
 }
@@ -113,7 +99,8 @@ type validateCase struct {
 }
 
 // assertValidateCases runs a tool's Validate over the cases, asserting the
-// invalid-args envelope is present only for the cases marked invalid.
+// invalid-args envelope is present (with OutcomeInvalidArgs) only for the cases
+// marked invalid.
 func assertValidateCases(t *testing.T, tool tools.Tool, cases []validateCase) {
 	t.Helper()
 	for _, tc := range cases {
@@ -123,6 +110,7 @@ func assertValidateCases(t *testing.T, tool tools.Tool, cases []validateCase) {
 				assert.Nil(t, failEnv)
 			} else {
 				require.NotNil(t, failEnv)
+				assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 			}
 		})
 	}

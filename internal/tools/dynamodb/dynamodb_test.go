@@ -32,6 +32,7 @@ import (
 
 	"github.com/devops-thiago/opsllama/internal/clients"
 	"github.com/devops-thiago/opsllama/internal/guard"
+	"github.com/devops-thiago/opsllama/internal/testutil"
 	"github.com/devops-thiago/opsllama/internal/tools"
 	ddbtools "github.com/devops-thiago/opsllama/internal/tools/dynamodb"
 )
@@ -106,38 +107,17 @@ func TestDescribeTable_Metadata(t *testing.T) {
 }
 
 func TestDescribeTable_Validate(t *testing.T) {
-	tool := ddbtools.DescribeTableTool{}
-	cases := []struct {
-		name string
-		raw  string
-		ok   bool
-	}{
+	assertValidateCases(t, ddbtools.DescribeTableTool{}, []validateCase{
 		{"valid", `{"table_name":"my-table"}`, true},
 		{"bad json", `nope`, false},
 		{"missing table_name", `{}`, false},
 		{"empty table_name", `{"table_name":"  "}`, false},
 		{"too long name", `{"table_name":"` + strings.Repeat("a", 300) + `"}`, false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			_, failEnv := tool.Validate(json.RawMessage(tc.raw))
-			if tc.ok {
-				assert.Nil(t, failEnv)
-			} else {
-				require.NotNil(t, failEnv)
-				assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
-			}
-		})
-	}
+	})
 }
 
 func TestDescribeTable_Execute_NoClient(t *testing.T) {
-	tool := ddbtools.DescribeTableTool{}
-	args, _ := tool.Validate(json.RawMessage(`{"table_name":"my-table"}`))
-	env, err := tool.Execute(context.Background(), args, tools.Deps{})
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "requires AWS access")
+	testutil.AssertToolNoClient(t, ddbtools.DescribeTableTool{}, `{"table_name":"my-table"}`, "requires AWS access")
 }
 
 func TestDescribeTable_Execute_OK(t *testing.T) {
@@ -209,29 +189,18 @@ func TestDescribeTable_Execute_OK(t *testing.T) {
 
 func TestDescribeTable_Execute_BreakerOpen(t *testing.T) {
 	breakers := guard.NewBreakers()
-	for i := 0; i < 5; i++ {
-		_, _ = breakers.DynamoDB.Execute(func() (any, error) { return nil, errors.New("boom") })
-	}
-
+	testutil.TripBreaker(breakers.DynamoDB)
 	deps := tools.Deps{
 		AWS:      &clients.AWSClients{DynamoDB: &fakeDDB{}},
 		Breakers: breakers,
 		Limits:   tools.Limits{MaxToolBytes: 1024},
 	}
-
-	tool := ddbtools.DescribeTableTool{}
-	args, _ := tool.Validate(json.RawMessage(`{"table_name":"my-table"}`))
-	env, err := tool.Execute(context.Background(), args, deps)
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeBreakerOpen, env.Outcome)
+	testutil.AssertToolBreakerOpen(t, ddbtools.DescribeTableTool{}, `{"table_name":"my-table"}`, deps)
 }
 
 func TestDescribeTable_Execute_APIError(t *testing.T) {
 	ddb := &fakeDDB{descErr: errors.New("access denied")}
-	tool := ddbtools.DescribeTableTool{}
-	args, _ := tool.Validate(json.RawMessage(`{"table_name":"my-table"}`))
-	env, err := tool.Execute(context.Background(), args, depsWithClients(ddb, nil))
-	require.NoError(t, err)
+	env := testutil.ExecuteTool(t, ddbtools.DescribeTableTool{}, `{"table_name":"my-table"}`, depsWithClients(ddb, nil))
 	assert.Equal(t, tools.OutcomeError, env.Outcome)
 	assert.True(t, env.Retryable)
 }

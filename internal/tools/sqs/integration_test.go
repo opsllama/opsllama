@@ -19,20 +19,17 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/config"
-	"github.com/aws/aws-sdk-go-v2/credentials"
 	awssqs "github.com/aws/aws-sdk-go-v2/service/sqs"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/clients"
 	"github.com/devops-thiago/opsllama/internal/guard"
+	"github.com/devops-thiago/opsllama/internal/testutil"
 	"github.com/devops-thiago/opsllama/internal/tools"
 	sqstools "github.com/devops-thiago/opsllama/internal/tools/sqs"
 )
@@ -91,18 +88,7 @@ func TestGetQueueDepth_RealSDK_OK(t *testing.T) {
 
 func newTestSQSClient(t *testing.T, srv *httptest.Server) *awssqs.Client {
 	t.Helper()
-	dir := t.TempDir()
-	blankCfg := filepath.Join(dir, "config")
-	require.NoError(t, os.WriteFile(blankCfg, []byte("[default]\n"), 0o600))
-	t.Setenv("AWS_CONFIG_FILE", blankCfg)
-	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(dir, "credentials"))
-
-	cfg, err := config.LoadDefaultConfig(context.Background(),
-		config.WithRegion("us-east-1"),
-		config.WithCredentialsProvider(credentials.NewStaticCredentialsProvider("TEST", "TEST", "")),
-	)
-	require.NoError(t, err)
-	return awssqs.NewFromConfig(cfg, func(o *awssqs.Options) {
+	return awssqs.NewFromConfig(testutil.AWSTestConfig(t), func(o *awssqs.Options) {
 		o.BaseEndpoint = aws.String(srv.URL)
 	})
 }
