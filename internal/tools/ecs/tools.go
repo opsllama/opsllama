@@ -39,6 +39,13 @@ const (
 func isECSArn(val string) bool {
 	return strings.HasPrefix(val, "arn:") && strings.Contains(val, ":ecs:")
 }
+func parseECSName(val string) string {
+	if !isECSArn(val) {
+		return val
+	}
+	parts := strings.Split(val, "/")
+	return parts[len(parts)-1]
+}
 
 func validateClusterAndService(cluster, service string) *tools.Envelope {
 	if cluster == "" {
@@ -838,8 +845,8 @@ func (GetServiceMetricsTool) Schema() json.RawMessage {
 		"type":"object",
 		"additionalProperties":false,
 		"properties":{
-			"cluster":{"type":"string","description":"ECS Cluster name","minLength":1,"maxLength":255},
-			"service":{"type":"string","description":"ECS Service name","minLength":1,"maxLength":255}
+			"cluster":{"type":"string","description":"ECS Cluster name or ARN","minLength":1,"maxLength":255},
+			"service":{"type":"string","description":"ECS Service name or ARN","minLength":1,"maxLength":255}
 		},
 		"required":["cluster","service"]
 	}`)
@@ -855,12 +862,6 @@ func (GetServiceMetricsTool) Validate(raw json.RawMessage) (any, *tools.Envelope
 	a.Service = strings.TrimSpace(a.Service)
 	if env := validateClusterAndService(a.Cluster, a.Service); env != nil {
 		return nil, env
-	}
-	if isECSArn(a.Cluster) {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "cluster must be a name, not an ARN"}
-	}
-	if isECSArn(a.Service) {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "service must be a name, not an ARN"}
 	}
 	return a, nil
 }
@@ -881,9 +882,12 @@ func (GetServiceMetricsTool) Execute(ctx context.Context, args any, deps tools.D
 		return *wenv, nil
 	}
 
+	clusterName := parseECSName(a.Cluster)
+	serviceName := parseECSName(a.Service)
+
 	dims := []cloudwatch.Dimension{
-		{Name: "ClusterName", Value: a.Cluster},
-		{Name: "ServiceName", Value: a.Service},
+		{Name: "ClusterName", Value: clusterName},
+		{Name: "ServiceName", Value: serviceName},
 	}
 
 	ecsSpecs := []cloudwatch.MetricSpec{
@@ -917,7 +921,7 @@ func (GetServiceMetricsTool) Execute(ctx context.Context, args any, deps tools.D
 
 	data, truncated := tools.TruncateForModel(series, deps.Limits.MaxToolBytes)
 
-	sum := fmt.Sprintf("Service %s Metrics: returned %d data point(s) over the last 1 hour", a.Service, total)
+	sum := fmt.Sprintf("Service %s Metrics: returned %d data point(s) over the last 1 hour", serviceName, total)
 	if truncated {
 		sum += tools.OutputTruncatedSuffix
 	}

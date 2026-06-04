@@ -519,11 +519,21 @@ func TestGetServiceMetrics_Metadata(t *testing.T) {
 func TestGetServiceMetrics_Validate(t *testing.T) {
 	tool := ecstools.GetServiceMetricsTool{}
 
-	args, failEnv := tool.Validate(json.RawMessage(`{"cluster":"prod-cluster","service":"api-service"}`))
-	assert.Nil(t, failEnv)
-	a := args.(ecstools.GetServiceMetricsArgs)
-	assert.Equal(t, "prod-cluster", a.Cluster)
-	assert.Equal(t, "api-service", a.Service)
+	t.Run("valid", func(t *testing.T) {
+		args, failEnv := tool.Validate(json.RawMessage(`{"cluster":"prod-cluster","service":"api-service"}`))
+		assert.Nil(t, failEnv)
+		a := args.(ecstools.GetServiceMetricsArgs)
+		assert.Equal(t, "prod-cluster", a.Cluster)
+		assert.Equal(t, "api-service", a.Service)
+	})
+
+	t.Run("valid with ARN", func(t *testing.T) {
+		args, failEnv := tool.Validate(json.RawMessage(`{"cluster":"arn:aws:ecs:us-west-2:1234:cluster/prod-cluster","service":"arn:aws:ecs:us-west-2:1234:service/prod-cluster/api-service"}`))
+		assert.Nil(t, failEnv)
+		a := args.(ecstools.GetServiceMetricsArgs)
+		assert.Equal(t, "arn:aws:ecs:us-west-2:1234:cluster/prod-cluster", a.Cluster)
+		assert.Equal(t, "arn:aws:ecs:us-west-2:1234:service/prod-cluster/api-service", a.Service)
+	})
 }
 
 func TestGetServiceMetrics_Execute_Success(t *testing.T) {
@@ -538,6 +548,14 @@ func TestGetServiceMetrics_Execute_Success(t *testing.T) {
 			assert.Equal(t, fixedTime, *in.EndTime)
 			assert.Equal(t, 2, len(in.MetricDataQueries))
 			callCount++
+
+			// Assert that ARNs are normalized to names for CloudWatch dimensions
+			dimMap := make(map[string]string)
+			for _, d := range in.MetricDataQueries[0].MetricStat.Metric.Dimensions {
+				dimMap[*d.Name] = *d.Value
+			}
+			assert.Equal(t, "prod-cluster", dimMap["ClusterName"])
+			assert.Equal(t, "api-service", dimMap["ServiceName"])
 
 			if callCount == 1 {
 				assert.Equal(t, "cpu", *in.MetricDataQueries[0].Id)
@@ -588,7 +606,10 @@ func TestGetServiceMetrics_Execute_Success(t *testing.T) {
 		Limits: tools.Limits{MaxToolBytes: 4096},
 	}
 
-	env, err := tool.Execute(context.Background(), ecstools.GetServiceMetricsArgs{Cluster: "prod-cluster", Service: "api-service"}, deps)
+	env, err := tool.Execute(context.Background(), ecstools.GetServiceMetricsArgs{
+		Cluster: "arn:aws:ecs:us-west-2:1234:cluster/prod-cluster",
+		Service: "arn:aws:ecs:us-west-2:1234:service/prod-cluster/api-service",
+	}, deps)
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeOK, env.Outcome)
 	assert.Contains(t, env.Summary, "Service api-service Metrics: returned 4 data point(s)")
