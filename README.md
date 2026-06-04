@@ -241,9 +241,9 @@ All gates are **off by default**.
 | `--enable-flux` | `OPSLLAMA_ENABLE_FLUX` | `false` | `flux_list_kustomizations`, `flux_list_helmreleases` |
 | `--enable-keda` | `OPSLLAMA_ENABLE_KEDA` | `false` | KEDA ScaledObject/ScaledJob tools |
 | `--enable-karpenter` | `OPSLLAMA_ENABLE_KARPENTER` | `false` | Karpenter NodePool/NodeClaim tools |
-| `--enable-prometheus` | `OPSLLAMA_ENABLE_PROMETHEUS` | `false` | 7 Prometheus tools |
-| `--enable-datadog` | `OPSLLAMA_ENABLE_DATADOG` | `false` | Datadog tools |
-| `--enable-newrelic` | `OPSLLAMA_ENABLE_NEWRELIC` | `false` | NewRelic tools |
+| `--enable-prometheus` | `OPSLLAMA_ENABLE_PROMETHEUS` | `false` | 7 Prometheus tools (requires `--prometheus-url`) |
+| `--enable-datadog` | `OPSLLAMA_ENABLE_DATADOG` | `false` | Datadog tools (requires `--datadog-url` and `--datadog-headers`) |
+| `--enable-newrelic` | `OPSLLAMA_ENABLE_NEWRELIC` | `false` | NewRelic tools (requires `--newrelic-url` and `--newrelic-headers`) |
 | `--enable-cloudwatch` | `OPSLLAMA_ENABLE_CLOUDWATCH` | `false` | AWS CloudWatch and DynamoDB diagnostic tools: `cloudwatch_*` and `dynamodb_*` (requires `--region` + AWS credentials) |
 | `--enable-rds` | `OPSLLAMA_ENABLE_RDS` | `false` | AWS RDS diagnostic tools: topology/events/maintenance/metrics (`rds_describe_instance`, `rds_describe_cluster`, `rds_describe_events`, `rds_describe_pending_maintenance`, `rds_get_connections_metric`, `rds_get_io_metrics`, `rds_get_capacity_metrics`) plus Performance Insights (`rds_pi_db_load`, `rds_pi_top_sql`, `rds_pi_sql_text`), slow-query log (`rds_query_slow_log`), and enhanced OS metrics (`rds_enhanced_os_metrics`) (requires `--region` + AWS credentials) |
 | `--enable-sqs` | `OPSLLAMA_ENABLE_SQS` | `false` | AWS SQS diagnostic tools: `sqs_get_queue_depth`, `sqs_get_age_of_oldest_message`, `sqs_get_throughput_metrics`, `sqs_describe_dlq` (requires `--region` + AWS credentials) |

@@ -38,6 +38,15 @@ import (
 	ecstools "github.com/devops-thiago/opsllama/internal/tools/ecs"
 )
 
+// TestECS_Integration_DescribeService_DescribeTask_RealSDK drives ECS describe tools
+// through a real AWS SDK client pointed at a local httptest server.
+//
+// Note: This exercises the actual request serialization and response deserialization
+// (AWS JSON 1.1) end-to-end. This is chosen as a hermetic, lightweight stand-in for
+// a full LocalStack integration test to keep the test suite fast and self-contained,
+// avoiding external Docker/LocalStack runtime dependencies during unit test execution,
+// which is the established pattern for AWS integrations across this codebase (e.g. SQS,
+// RDS, and CloudWatch tools).
 func TestECS_Integration_DescribeService_DescribeTask_RealSDK(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		target := r.Header.Get("X-Amz-Target")
