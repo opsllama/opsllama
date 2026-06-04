@@ -323,7 +323,7 @@ credentials; works on both the EKS (`--cluster`) and kubeconfig paths. See the
 AWS credentials / IAM permissions section above (EC2 needs both the CloudWatch
 and EC2 read policies).
 
-`--enable-ecs` — opt in to register the read-only AWS ECS diagnostic tools: `ecs_describe_service` (desired/running/pending counts, deployments, events), `ecs_list_stopped_tasks` (recently stopped task ARNs/reasons), `ecs_describe_task` (container exit codes, health, category mapping), `ecs_describe_task_definition` (cpu/memory, log configuration), and `ecs_get_service_metrics` (CPU/memory utilization and running/pending task count metrics via CloudWatch). Requires `--region` and AWS credentials; works on both the EKS (`--cluster`) and kubeconfig paths. See the AWS credentials / IAM permissions section above for the explicit read-only actions required.
+`--enable-ecs` — opt in to register the read-only AWS ECS diagnostic tools: `ecs_describe_service` (desired/running/pending counts, deployments, events), `ecs_list_stopped_tasks` (recently stopped task ARNs/reasons), `ecs_describe_task` (container exit codes, health, category mapping), `ecs_describe_task_definition` (cpu/memory, log configuration), and `ecs_get_service_metrics` (CPU/memory utilization and running/pending task count metrics via CloudWatch). Requires `--region` and AWS credentials; works on both the EKS (`--cluster`) and kubeconfig paths. See the AWS credentials / IAM permissions section above for the recommended managed policies.
 
 `--enable-rollout-restart` — opt in to register the `k8s_rollout_restart`,
 `k8s_watch_rollout_status`, and `k8s_poll_operation` tools and allow the

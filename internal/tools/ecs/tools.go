@@ -34,8 +34,11 @@ import (
 const (
 	errInvalidJSON     = "invalid JSON"
 	errClusterRequired = "cluster is required"
-	ecsARNPrefix       = "arn:aws:ecs:"
 )
+
+func isECSArn(val string) bool {
+	return strings.HasPrefix(val, "arn:") && strings.Contains(val, ":ecs:")
+}
 
 func validateClusterAndService(cluster, service string) *tools.Envelope {
 	if cluster == "" {
@@ -99,7 +102,7 @@ func nextToolsForCategory(category string) []string {
 	case "OutOfMemoryError":
 		return []string{"ecs_describe_task_definition", "ecs_get_service_metrics"}
 	case "SpotInterruptionError", "ContainerRuntimeError", "ResourceInitializationError":
-		return []string{"ecs_describe_service"}
+		return []string{"ecs_describe_service", "ec2_get_instance_status"}
 	default:
 		return nil
 	}
@@ -853,10 +856,10 @@ func (GetServiceMetricsTool) Validate(raw json.RawMessage) (any, *tools.Envelope
 	if env := validateClusterAndService(a.Cluster, a.Service); env != nil {
 		return nil, env
 	}
-	if strings.HasPrefix(a.Cluster, ecsARNPrefix) {
+	if isECSArn(a.Cluster) {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "cluster must be a name, not an ARN"}
 	}
-	if strings.HasPrefix(a.Service, ecsARNPrefix) {
+	if isECSArn(a.Service) {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "service must be a name, not an ARN"}
 	}
 	return a, nil

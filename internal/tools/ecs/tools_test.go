@@ -914,13 +914,15 @@ func TestDescribeTask_Execute_NextTools(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeOK, env.Outcome)
 
-	// Since we had OutOfMemoryError and SpotInterruptionError:
+	// Since we had OutOfMemoryError, SpotInterruptionError, and ContainerRuntimeError:
 	// OutOfMemoryError -> ecs_describe_task_definition, ecs_get_service_metrics
-	// SpotInterruptionError -> ecs_describe_service
+	// SpotInterruptionError -> ecs_describe_service, ec2_get_instance_status
+	// ContainerRuntimeError -> ecs_describe_service, ec2_get_instance_status
 	// Plus default: ecs_describe_task_definition
 	assert.Contains(t, env.NextTools, "ecs_describe_task_definition")
 	assert.Contains(t, env.NextTools, "ecs_get_service_metrics")
 	assert.Contains(t, env.NextTools, "ecs_describe_service")
+	assert.Contains(t, env.NextTools, "ec2_get_instance_status")
 }
 
 func TestDescribeService_Execute_DeploymentCircuitBreakerAndLimitEventsAndTruncation(t *testing.T) {
