@@ -17,7 +17,7 @@
 // storage, enhanced-monitoring level, bootstrap brokers), consumer-group lag
 // (SumOffsetLag/MaxOffsetLag/EstimatedMaxTimeLag), and broker-level metrics
 // (CpuUser/KafkaDataLogsDiskUsed/UnderReplicatedPartitions/ActiveControllerCount).
-// Control-plane calls (DescribeCluster, ListClusters, GetBootstrapBrokers) route
+// Control-plane calls (DescribeCluster, GetBootstrapBrokers) route
 // through a dedicated MSK circuit breaker; metric reads use the shared CloudWatch
 // breaker via the cloudwatch package. There is no cluster create/update/delete,
 // topic admin, or produce/consume operation: the client interface only exposes

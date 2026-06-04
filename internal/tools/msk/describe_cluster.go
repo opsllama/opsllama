@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/kafka"
@@ -60,6 +61,7 @@ func (DescribeClusterTool) Validate(raw json.RawMessage) (any, *tools.Envelope) 
 	if err := json.Unmarshal(raw, &a); err != nil {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "invalid JSON", Error: err.Error()}
 	}
+	a.ClusterArn = strings.TrimSpace(a.ClusterArn)
 	if a.ClusterArn == "" {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "cluster_arn is required"}
 	}

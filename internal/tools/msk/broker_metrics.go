@@ -18,6 +18,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/devops-thiago/opsllama/internal/tools"
 	cwtools "github.com/devops-thiago/opsllama/internal/tools/cloudwatch"
@@ -65,6 +66,10 @@ func (GetBrokerMetricsTool) Validate(raw json.RawMessage) (any, *tools.Envelope)
 	if err := json.Unmarshal(raw, &a); err != nil {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "invalid JSON", Error: err.Error()}
 	}
+	a.ClusterName = strings.TrimSpace(a.ClusterName)
+	a.BrokerID = strings.TrimSpace(a.BrokerID)
+	a.StartTime = strings.TrimSpace(a.StartTime)
+	a.EndTime = strings.TrimSpace(a.EndTime)
 	if a.ClusterName == "" {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "cluster_name is required"}
 	}
