@@ -549,9 +549,9 @@ func (DescribeTaskTool) Schema() json.RawMessage {
 			"cluster":{"type":"string","description":"ECS Cluster name or ARN","minLength":1,"maxLength":255},
 			"tasks":{
 				"type":"array",
-				"description":"List of ECS Task names, ARNs, or IDs (max 10)",
+				"description":"List of ECS Task names, ARNs, or IDs (max 100)",
 				"minItems":1,
-				"maxItems":10,
+				"maxItems":100,
 				"items":{"type":"string","minLength":1}
 			}
 		},
@@ -572,8 +572,8 @@ func (DescribeTaskTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	if len(a.Tasks) == 0 {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "at least one task is required"}
 	}
-	if len(a.Tasks) > 10 {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "at most 10 tasks are allowed"}
+	if len(a.Tasks) > 100 {
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "at most 100 tasks are allowed"}
 	}
 	for i := range a.Tasks {
 		a.Tasks[i] = strings.TrimSpace(a.Tasks[i])

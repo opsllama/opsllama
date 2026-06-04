@@ -24,7 +24,7 @@ go install github.com/devops-thiago/opsllama/cmd/opsllama@latest
 ollama pull qwen3.6:35b
 
 # 3. Run a diagnostic task
-opsllama "Why are pods in the 'payments' namespace failing?" --cluster prod-east
+opsllama "Why are pods in the 'payments' namespace failing?" --cluster prod-east --region us-east-1
 ```
 
 ---

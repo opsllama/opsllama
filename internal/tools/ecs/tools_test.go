@@ -320,7 +320,13 @@ func TestDescribeTask_Validate(t *testing.T) {
 	})
 
 	t.Run("too many tasks", func(t *testing.T) {
-		_, failEnv := tool.Validate(json.RawMessage(`{"cluster":"c","tasks":["1","2","3","4","5","6","7","8","9","10","11"]}`))
+		var tasks []string
+		for i := 0; i < 101; i++ {
+			tasks = append(tasks, fmt.Sprintf("task-%d", i))
+		}
+		tasksJSON, err := json.Marshal(tasks)
+		require.NoError(t, err)
+		_, failEnv := tool.Validate(json.RawMessage(fmt.Sprintf(`{"cluster":"c","tasks":%s}`, string(tasksJSON))))
 		assert.NotNil(t, failEnv)
 		assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 	})
@@ -767,6 +773,19 @@ func TestDescribeTask_Validate_EdgeCases(t *testing.T) {
 		_, failEnv := tool.Validate(json.RawMessage(`{"cluster":"c","tasks":[""]}`))
 		assert.NotNil(t, failEnv)
 		assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+	})
+
+	t.Run("too many tasks", func(t *testing.T) {
+		var tasks []string
+		for i := 0; i < 101; i++ {
+			tasks = append(tasks, fmt.Sprintf("task-%d", i))
+		}
+		tasksJSON, err := json.Marshal(tasks)
+		require.NoError(t, err)
+		_, failEnv := tool.Validate(json.RawMessage(fmt.Sprintf(`{"cluster":"c","tasks":%s}`, string(tasksJSON))))
+		assert.NotNil(t, failEnv)
+		assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+		assert.Contains(t, failEnv.Summary, "at most 100 tasks are allowed")
 	})
 }
 
