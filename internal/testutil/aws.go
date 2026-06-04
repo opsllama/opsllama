@@ -57,7 +57,7 @@ func AWSTestConfig(t *testing.T) aws.Config {
 // TripBreaker forces a circuit breaker open by recording repeated failures, so
 // the next call through it short-circuits with OutcomeBreakerOpen.
 func TripBreaker(b *gobreaker.CircuitBreaker[any]) {
-	for i := 0; i < 5; i++ {
+	for i := 0; i < 15; i++ {
 		_, _ = b.Execute(func() (any, error) { return nil, errors.New("boom") })
 	}
 }
