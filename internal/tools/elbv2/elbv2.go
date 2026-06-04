@@ -32,7 +32,7 @@ func requireELBv2(deps tools.Deps, tool string) (clients.ELBv2Describer, *tools.
 	if deps.AWS == nil || deps.AWS.ELBv2 == nil {
 		return nil, &tools.Envelope{
 			Outcome:   tools.OutcomeError,
-			Summary:   tool + " requires AWS credentials and region to be configured",
+			Summary:   tool + " requires AWS access; start opsllama with --enable-cloudwatch and --region (plus AWS credentials)",
 			Retryable: false,
 		}
 	}
@@ -44,7 +44,7 @@ func requireCloudWatch(deps tools.Deps, tool string) (clients.CloudWatchAPI, *to
 	if deps.AWS == nil || deps.AWS.CloudWatch == nil {
 		return nil, &tools.Envelope{
 			Outcome:   tools.OutcomeError,
-			Summary:   tool + " requires AWS credentials and region to be configured",
+			Summary:   tool + " requires AWS access; start opsllama with --enable-cloudwatch and --region (plus AWS credentials)",
 			Retryable: false,
 		}
 	}

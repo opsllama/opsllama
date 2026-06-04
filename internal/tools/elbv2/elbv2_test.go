@@ -137,7 +137,7 @@ func TestDescribeTargetGroupHealth_Execute_NoClient(t *testing.T) {
 	env, err := tool.Execute(context.Background(), args, tools.Deps{})
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "requires AWS credentials")
+	assert.Contains(t, env.Summary, "requires AWS access")
 }
 
 func TestDescribeTargetGroupHealth_Execute_OK(t *testing.T) {
