@@ -20,7 +20,6 @@ import (
 	"fmt"
 
 	"github.com/devops-thiago/opsllama/internal/tools"
-	"github.com/devops-thiago/opsllama/internal/tools/cloudwatch"
 )
 
 // GetThrottleMetricsTool implements dynamodb_get_throttle_metrics.
@@ -65,26 +64,19 @@ type throttleMetrics struct {
 func (GetThrottleMetricsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(MetricArgs)
 
-	dims := []cloudwatch.Dimension{{Name: "TableName", Value: a.TableName}}
-	return runMetrics(ctx, deps, "dynamodb_get_throttle_metrics", metricRequest{
-		args: a,
-		specs: []cloudwatch.MetricSpec{
-			{ID: "m0", MetricName: "ReadThrottleEvents", Dimensions: dims, Stat: "Sum", Period: a.Period},
-			{ID: "m1", MetricName: "WriteThrottleEvents", Dimensions: dims, Stat: "Sum", Period: a.Period},
-			{ID: "m2", MetricName: "ThrottledRequests", Dimensions: dims, Stat: "Sum", Period: a.Period},
-		},
-		summary:   fmt.Sprintf("Throttle metrics retrieved for table %s (ReadThrottleEvents, WriteThrottleEvents, ThrottledRequests)", tools.ScrubRedact(a.TableName)),
-		nextTools: []string{"dynamodb_describe_table", "dynamodb_get_capacity_metrics", "dynamodb_get_latency_metrics"},
-		build: func(series []cloudwatch.MetricSeries) (any, bool) {
-			readData, t0 := seriesField(series[0], deps.Limits.MaxToolBytes)
-			writeData, t1 := seriesField(series[1], deps.Limits.MaxToolBytes)
-			reqData, t2 := seriesField(series[2], deps.Limits.MaxToolBytes)
+	return executeSimpleMetricTool(
+		ctx, deps, "dynamodb_get_throttle_metrics", a,
+		[]string{"ReadThrottleEvents", "WriteThrottleEvents", "ThrottledRequests"},
+		[]string{"Sum", "Sum", "Sum"},
+		fmt.Sprintf("Throttle metrics retrieved for table %s (ReadThrottleEvents, WriteThrottleEvents, ThrottledRequests)", tools.ScrubRedact(a.TableName)),
+		[]string{"dynamodb_describe_table", "dynamodb_get_capacity_metrics", "dynamodb_get_latency_metrics"},
+		func(results []json.RawMessage) any {
 			return throttleMetrics{
 				TableName:           a.TableName,
-				ReadThrottleEvents:  readData,
-				WriteThrottleEvents: writeData,
-				ThrottledRequests:   reqData,
-			}, t0 || t1 || t2
+				ReadThrottleEvents:  results[0],
+				WriteThrottleEvents: results[1],
+				ThrottledRequests:   results[2],
+			}
 		},
-	})
+	)
 }

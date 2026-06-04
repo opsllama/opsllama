@@ -155,6 +155,37 @@ func runMetrics(ctx context.Context, deps tools.Deps, toolName string, req metri
 	}, nil
 }
 
+// executeSimpleMetricTool deduplicates the boilerplate of building CloudWatch specs.
+func executeSimpleMetricTool(ctx context.Context, deps tools.Deps, toolName string, a MetricArgs, metricNames []string, stats []string, summary string, nextTools []string, build func([]json.RawMessage) any) (tools.Envelope, error) {
+	dims := []cloudwatch.Dimension{{Name: "TableName", Value: a.TableName}}
+	specs := make([]cloudwatch.MetricSpec, len(metricNames))
+	for i, name := range metricNames {
+		specs[i] = cloudwatch.MetricSpec{
+			ID:         fmt.Sprintf("m%d", i),
+			MetricName: name,
+			Dimensions: dims,
+			Stat:       stats[i],
+			Period:     a.Period,
+		}
+	}
+	return runMetrics(ctx, deps, toolName, metricRequest{
+		args:      a,
+		specs:     specs,
+		summary:   summary,
+		nextTools: nextTools,
+		build: func(series []cloudwatch.MetricSeries) (any, bool) {
+			var truncated bool
+			results := make([]json.RawMessage, len(series))
+			for i, s := range series {
+				data, t := seriesField(s, deps.Limits.MaxToolBytes)
+				results[i] = data
+				truncated = truncated || t
+			}
+			return build(results), truncated
+		},
+	})
+}
+
 // seriesField marshals a single metric series into the per-stat response field
 // shape (a one-element array, matching the legacy per-stat cloudwatch_get_metric
 // output) and reports whether the byte cap truncated it. The batched query ID

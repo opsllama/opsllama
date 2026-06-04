@@ -20,7 +20,6 @@ import (
 	"fmt"
 
 	"github.com/devops-thiago/opsllama/internal/tools"
-	"github.com/devops-thiago/opsllama/internal/tools/cloudwatch"
 )
 
 // GetCapacityMetricsTool implements dynamodb_get_capacity_metrics.
@@ -67,32 +66,21 @@ type capacityMetrics struct {
 func (GetCapacityMetricsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(MetricArgs)
 
-	dims := []cloudwatch.Dimension{{Name: "TableName", Value: a.TableName}}
-	return runMetrics(ctx, deps, "dynamodb_get_capacity_metrics", metricRequest{
-		args: a,
-		specs: []cloudwatch.MetricSpec{
-			{ID: "m0", MetricName: "ConsumedReadCapacityUnits", Dimensions: dims, Stat: "Sum", Period: a.Period},
-			{ID: "m1", MetricName: "ConsumedWriteCapacityUnits", Dimensions: dims, Stat: "Sum", Period: a.Period},
-			{ID: "m2", MetricName: "ProvisionedReadCapacityUnits", Dimensions: dims, Stat: "Average", Period: a.Period},
-			{ID: "m3", MetricName: "ProvisionedWriteCapacityUnits", Dimensions: dims, Stat: "Average", Period: a.Period},
-			{ID: "m4", MetricName: "SystemErrors", Dimensions: dims, Stat: "Sum", Period: a.Period},
-		},
-		summary:   fmt.Sprintf("Capacity metrics retrieved for table %s (Consumed/Provisioned capacity units, SystemErrors)", tools.ScrubRedact(a.TableName)),
-		nextTools: []string{"dynamodb_describe_table", "dynamodb_get_throttle_metrics", "dynamodb_get_latency_metrics"},
-		build: func(series []cloudwatch.MetricSeries) (any, bool) {
-			consumedReadData, t0 := seriesField(series[0], deps.Limits.MaxToolBytes)
-			consumedWriteData, t1 := seriesField(series[1], deps.Limits.MaxToolBytes)
-			provisionedReadData, t2 := seriesField(series[2], deps.Limits.MaxToolBytes)
-			provisionedWriteData, t3 := seriesField(series[3], deps.Limits.MaxToolBytes)
-			sysErrorsData, t4 := seriesField(series[4], deps.Limits.MaxToolBytes)
+	return executeSimpleMetricTool(
+		ctx, deps, "dynamodb_get_capacity_metrics", a,
+		[]string{"ConsumedReadCapacityUnits", "ConsumedWriteCapacityUnits", "ProvisionedReadCapacityUnits", "ProvisionedWriteCapacityUnits", "SystemErrors"},
+		[]string{"Sum", "Sum", "Average", "Average", "Sum"},
+		fmt.Sprintf("Capacity metrics retrieved for table %s (Consumed/Provisioned capacity units, SystemErrors)", tools.ScrubRedact(a.TableName)),
+		[]string{"dynamodb_describe_table", "dynamodb_get_throttle_metrics", "dynamodb_get_latency_metrics"},
+		func(results []json.RawMessage) any {
 			return capacityMetrics{
 				TableName:                     a.TableName,
-				ConsumedReadCapacityUnits:     consumedReadData,
-				ConsumedWriteCapacityUnits:    consumedWriteData,
-				ProvisionedReadCapacityUnits:  provisionedReadData,
-				ProvisionedWriteCapacityUnits: provisionedWriteData,
-				SystemErrors:                  sysErrorsData,
-			}, t0 || t1 || t2 || t3 || t4
+				ConsumedReadCapacityUnits:     results[0],
+				ConsumedWriteCapacityUnits:    results[1],
+				ProvisionedReadCapacityUnits:  results[2],
+				ProvisionedWriteCapacityUnits: results[3],
+				SystemErrors:                  results[4],
+			}
 		},
-	})
+	)
 }
