@@ -66,8 +66,8 @@ func validateMetricParams(loadBalancer, targetGroup string, period int32) (strin
 	if loadBalancer == "" {
 		return "", "", 0, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "load_balancer is required"}
 	}
-	if !strings.HasPrefix(loadBalancer, "app/") {
-		return "", "", 0, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "load_balancer must be an Application Load Balancer (must start with app/), but a different format was provided"}
+	if !strings.HasPrefix(loadBalancer, "app/") && !strings.HasPrefix(loadBalancer, "net/") {
+		return "", "", 0, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "load_balancer must be an Application or Network Load Balancer (must start with app/ or net/), but a different format was provided"}
 	}
 	if len(loadBalancer) > 255 {
 		return "", "", 0, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "load_balancer must be ≤255 characters"}
