@@ -74,51 +74,32 @@ func (GetCapacityMetricsTool) Execute(ctx context.Context, args any, deps tools.
 	}
 	a := args.(MetricArgs)
 
-	next := []string{"dynamodb_describe_table", "dynamodb_get_throttle_metrics", "dynamodb_get_latency_metrics"}
 	dims := []cloudwatch.Dimension{{Name: "TableName", Value: a.TableName}}
-	specs := []cloudwatch.MetricSpec{
-		{ID: "m0", MetricName: "ConsumedReadCapacityUnits", Dimensions: dims, Stat: "Sum", Period: a.Period},
-		{ID: "m1", MetricName: "ConsumedWriteCapacityUnits", Dimensions: dims, Stat: "Sum", Period: a.Period},
-		{ID: "m2", MetricName: "ProvisionedReadCapacityUnits", Dimensions: dims, Stat: "Average", Period: a.Period},
-		{ID: "m3", MetricName: "ProvisionedWriteCapacityUnits", Dimensions: dims, Stat: "Average", Period: a.Period},
-		{ID: "m4", MetricName: "SystemErrors", Dimensions: dims, Stat: "Sum", Period: a.Period},
-	}
-
-	series, env, err := fetchSeries(ctx, deps, a.TableName, a.StartTime, a.EndTime, specs, next)
-	if err != nil {
-		return tools.Envelope{}, err
-	}
-	if env != nil {
-		return *env, nil
-	}
-
-	consumedReadData, t0 := seriesField(series[0], deps.Limits.MaxToolBytes)
-	consumedWriteData, t1 := seriesField(series[1], deps.Limits.MaxToolBytes)
-	provisionedReadData, t2 := seriesField(series[2], deps.Limits.MaxToolBytes)
-	provisionedWriteData, t3 := seriesField(series[3], deps.Limits.MaxToolBytes)
-	sysErrorsData, t4 := seriesField(series[4], deps.Limits.MaxToolBytes)
-
-	metrics := capacityMetrics{
-		TableName:                     a.TableName,
-		ConsumedReadCapacityUnits:     consumedReadData,
-		ConsumedWriteCapacityUnits:    consumedWriteData,
-		ProvisionedReadCapacityUnits:  provisionedReadData,
-		ProvisionedWriteCapacityUnits: provisionedWriteData,
-		SystemErrors:                  sysErrorsData,
-	}
-
-	data, truncated := tools.TruncateForModel(metrics, deps.Limits.MaxToolBytes)
-	truncated = truncated || t0 || t1 || t2 || t3 || t4
-	summary := fmt.Sprintf("Capacity metrics retrieved for table %s (Consumed/Provisioned capacity units, SystemErrors)", tools.ScrubRedact(a.TableName))
-	if truncated {
-		summary += " (output truncated to byte limit)"
-	}
-
-	return tools.Envelope{
-		Outcome:   tools.OutcomeOK,
-		Summary:   summary,
-		Data:      data,
-		Truncated: truncated,
-		NextTools: next,
-	}, nil
+	return runMetrics(ctx, deps, metricRequest{
+		args: a,
+		specs: []cloudwatch.MetricSpec{
+			{ID: "m0", MetricName: "ConsumedReadCapacityUnits", Dimensions: dims, Stat: "Sum", Period: a.Period},
+			{ID: "m1", MetricName: "ConsumedWriteCapacityUnits", Dimensions: dims, Stat: "Sum", Period: a.Period},
+			{ID: "m2", MetricName: "ProvisionedReadCapacityUnits", Dimensions: dims, Stat: "Average", Period: a.Period},
+			{ID: "m3", MetricName: "ProvisionedWriteCapacityUnits", Dimensions: dims, Stat: "Average", Period: a.Period},
+			{ID: "m4", MetricName: "SystemErrors", Dimensions: dims, Stat: "Sum", Period: a.Period},
+		},
+		summary:   fmt.Sprintf("Capacity metrics retrieved for table %s (Consumed/Provisioned capacity units, SystemErrors)", tools.ScrubRedact(a.TableName)),
+		nextTools: []string{"dynamodb_describe_table", "dynamodb_get_throttle_metrics", "dynamodb_get_latency_metrics"},
+		build: func(series []cloudwatch.MetricSeries) (any, bool) {
+			consumedReadData, t0 := seriesField(series[0], deps.Limits.MaxToolBytes)
+			consumedWriteData, t1 := seriesField(series[1], deps.Limits.MaxToolBytes)
+			provisionedReadData, t2 := seriesField(series[2], deps.Limits.MaxToolBytes)
+			provisionedWriteData, t3 := seriesField(series[3], deps.Limits.MaxToolBytes)
+			sysErrorsData, t4 := seriesField(series[4], deps.Limits.MaxToolBytes)
+			return capacityMetrics{
+				TableName:                     a.TableName,
+				ConsumedReadCapacityUnits:     consumedReadData,
+				ConsumedWriteCapacityUnits:    consumedWriteData,
+				ProvisionedReadCapacityUnits:  provisionedReadData,
+				ProvisionedWriteCapacityUnits: provisionedWriteData,
+				SystemErrors:                  sysErrorsData,
+			}, t0 || t1 || t2 || t3 || t4
+		},
+	})
 }

@@ -278,47 +278,12 @@ func TestGetThrottleMetrics_Execute_OK(t *testing.T) {
 	assert.NotEmpty(t, got["read_throttle_events"])
 	assert.NotEmpty(t, got["write_throttle_events"])
 	assert.NotEmpty(t, got["throttled_requests"])
-}
 
-// TestGetThrottleMetrics_Execute_FieldShape locks the per-stat response format:
-// each field is a one-element array whose series ID is normalized to "m1" (the
-// legacy cloudwatch_get_metric shape) regardless of the batched query ID, so the
-// model-facing payload is unchanged by batching.
-func TestGetThrottleMetrics_Execute_FieldShape(t *testing.T) {
-	ts := time.Date(2026, 5, 31, 12, 0, 0, 0, time.UTC)
-	cw := &fakeCW{
-		getOut: &cloudwatch.GetMetricDataOutput{
-			MetricDataResults: []cwtypes.MetricDataResult{
-				{
-					Id:         aws.String("m0"),
-					Label:      aws.String("ReadThrottleEvents"),
-					StatusCode: cwtypes.StatusCodeComplete,
-					Timestamps: []time.Time{ts},
-					Values:     []float64{5.0},
-				},
-			},
-		},
-	}
-
-	tool := ddbtools.GetThrottleMetricsTool{}
-	args, _ := tool.Validate(json.RawMessage(`{"table_name":"my-table","period":60}`))
-	env, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
-	require.NoError(t, err)
-	require.Equal(t, tools.OutcomeOK, env.Outcome)
-
-	var got struct {
-		ReadThrottleEvents []struct {
-			ID     string `json:"id"`
-			Points []struct {
-				Value string `json:"value"`
-			} `json:"points"`
-		} `json:"read_throttle_events"`
-	}
-	require.NoError(t, json.Unmarshal(env.Data, &got))
-	require.Len(t, got.ReadThrottleEvents, 1)
-	assert.Equal(t, "m1", got.ReadThrottleEvents[0].ID)
-	require.Len(t, got.ReadThrottleEvents[0].Points, 1)
-	assert.Equal(t, "5", got.ReadThrottleEvents[0].Points[0].Value)
+	// Each per-stat field keeps the legacy one-element-array shape with the
+	// series ID normalized to "m1", so batching does not alter the payload.
+	readField := got["read_throttle_events"].([]any)
+	require.Len(t, readField, 1)
+	assert.Equal(t, "m1", readField[0].(map[string]any)["id"])
 }
 
 // ─── GetCapacityMetricsTool Tests ─────────────────────────────────────────────

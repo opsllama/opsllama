@@ -85,35 +85,61 @@ func requireCloudWatch(deps tools.Deps, tool string) (clients.CloudWatchAPI, *to
 	return deps.AWS.CloudWatch, nil
 }
 
-// fetchSeries resolves the window and runs a single batched GetMetricData for
-// specs through the shared CloudWatch path, so every DynamoDB metric tool issues
-// exactly one GetMetricData call and trips the shared CloudWatch breaker at most
-// once. On success it returns the per-spec series in spec order. It returns a
-// populated envelope (and nil error) for window/spec validation, breaker-open,
-// and general AWS failures, and a non-nil error only for context
-// cancellation/deadline so the agent loop can stop promptly. nextTools is applied
-// to any returned envelope.
-func fetchSeries(ctx context.Context, deps tools.Deps, tableName, startStr, endStr string, specs []cloudwatch.MetricSpec, nextTools []string) ([]cloudwatch.MetricSeries, *tools.Envelope, error) {
-	start, end, wenv := cloudwatch.ResolveWindow(deps, startStr, endStr)
+// metricRequest describes a DynamoDB metric tool's single batched CloudWatch
+// read: the table/window args, the specs to fetch, the summary and NextTools for
+// the OK envelope, and a build callback that maps the returned series (in spec
+// order) into the tool's response payload plus a per-series truncation flag.
+type metricRequest struct {
+	args      MetricArgs
+	specs     []cloudwatch.MetricSpec
+	summary   string
+	nextTools []string
+	build     func(series []cloudwatch.MetricSeries) (payload any, subTruncated bool)
+}
+
+// runMetrics resolves the window and runs a single batched GetMetricData for
+// req.specs through the shared CloudWatch path, so every DynamoDB metric tool
+// issues exactly one GetMetricData call and trips the shared CloudWatch breaker
+// at most once. It returns a populated error envelope (and nil error) for
+// window/spec validation, breaker-open, and general AWS failures, and a non-nil
+// error only for context cancellation/deadline so the agent loop can stop
+// promptly. On success it builds the response payload via req.build and returns
+// an OK envelope, folding per-series truncation into the byte-cap result.
+func runMetrics(ctx context.Context, deps tools.Deps, req metricRequest) (tools.Envelope, error) {
+	start, end, wenv := cloudwatch.ResolveWindow(deps, req.args.StartTime, req.args.EndTime)
 	if wenv != nil {
-		wenv.NextTools = nextTools
-		return nil, wenv, nil
+		wenv.NextTools = req.nextTools
+		return *wenv, nil
 	}
 
-	series, _, env, err := cloudwatch.FetchMetrics(ctx, deps, DynamoDBNamespace, specs, start, end)
+	series, _, env, err := cloudwatch.FetchMetrics(ctx, deps, DynamoDBNamespace, req.specs, start, end)
 	if env != nil {
-		env.NextTools = nextTools
-		return nil, env, nil
+		env.NextTools = req.nextTools
+		return *env, nil
 	}
 	if err != nil {
-		mapped, mErr := tools.MapExecutionError(err, fmt.Sprintf("Failed to retrieve metrics for table %s", tools.ScrubRedact(tableName)))
+		mapped, mErr := tools.MapExecutionError(err, fmt.Sprintf("Failed to retrieve metrics for table %s", tools.ScrubRedact(req.args.TableName)))
 		if mErr != nil {
-			return nil, nil, mErr
+			return tools.Envelope{}, mErr
 		}
-		mapped.NextTools = nextTools
-		return nil, &mapped, nil
+		mapped.NextTools = req.nextTools
+		return mapped, nil
 	}
-	return series, nil, nil
+
+	payload, subTruncated := req.build(series)
+	data, truncated := tools.TruncateForModel(payload, deps.Limits.MaxToolBytes)
+	truncated = truncated || subTruncated
+	summary := req.summary
+	if truncated {
+		summary += " (output truncated to byte limit)"
+	}
+	return tools.Envelope{
+		Outcome:   tools.OutcomeOK,
+		Summary:   summary,
+		Data:      data,
+		Truncated: truncated,
+		NextTools: req.nextTools,
+	}, nil
 }
 
 // seriesField marshals a single metric series into the per-stat response field

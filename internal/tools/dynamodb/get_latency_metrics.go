@@ -116,51 +116,35 @@ func (GetLatencyMetricsTool) Execute(ctx context.Context, args any, deps tools.D
 		}
 	}
 
-	series, env, err := fetchSeries(ctx, deps, a.TableName, a.StartTime, a.EndTime, specs, next)
-	if err != nil {
-		return tools.Envelope{}, err
-	}
-	if env != nil {
-		return *env, nil
-	}
-
-	metrics := latencyMetrics{
-		TableName: a.TableName,
-	}
-	var anySubTruncated bool
-	for opIdx, op := range ops {
-		base := opIdx * len(latencyStats)
-		p50, t50 := seriesField(series[base], deps.Limits.MaxToolBytes)
-		p95, t95 := seriesField(series[base+1], deps.Limits.MaxToolBytes)
-		p99, t99 := seriesField(series[base+2], deps.Limits.MaxToolBytes)
-		if t50 || t95 || t99 {
-			anySubTruncated = true
-		}
-		metrics.Operations = append(metrics.Operations, operationLatency{
-			Operation: op,
-			P50:       p50,
-			P95:       p95,
-			P99:       p99,
-		})
-	}
-
-	var scrubbedOps []string
+	scrubbedOps := make([]string, 0, len(ops))
 	for _, op := range ops {
 		scrubbedOps = append(scrubbedOps, tools.ScrubRedact(op))
 	}
 
-	data, truncated := tools.TruncateForModel(metrics, deps.Limits.MaxToolBytes)
-	truncated = truncated || anySubTruncated
-	summary := fmt.Sprintf("Latency metrics for table %s operations: %s", tools.ScrubRedact(a.TableName), strings.Join(scrubbedOps, ", "))
-	if truncated {
-		summary += " (output truncated to byte limit)"
-	}
-
-	return tools.Envelope{
-		Outcome:   tools.OutcomeOK,
-		Summary:   summary,
-		Data:      data,
-		Truncated: truncated,
-		NextTools: next,
-	}, nil
+	return runMetrics(ctx, deps, metricRequest{
+		args:      a.MetricArgs,
+		specs:     specs,
+		summary:   fmt.Sprintf("Latency metrics for table %s operations: %s", tools.ScrubRedact(a.TableName), strings.Join(scrubbedOps, ", ")),
+		nextTools: next,
+		build: func(series []cloudwatch.MetricSeries) (any, bool) {
+			metrics := latencyMetrics{TableName: a.TableName}
+			var anySubTruncated bool
+			for opIdx, op := range ops {
+				base := opIdx * len(latencyStats)
+				p50, t50 := seriesField(series[base], deps.Limits.MaxToolBytes)
+				p95, t95 := seriesField(series[base+1], deps.Limits.MaxToolBytes)
+				p99, t99 := seriesField(series[base+2], deps.Limits.MaxToolBytes)
+				if t50 || t95 || t99 {
+					anySubTruncated = true
+				}
+				metrics.Operations = append(metrics.Operations, operationLatency{
+					Operation: op,
+					P50:       p50,
+					P95:       p95,
+					P99:       p99,
+				})
+			}
+			return metrics, anySubTruncated
+		},
+	})
 }
