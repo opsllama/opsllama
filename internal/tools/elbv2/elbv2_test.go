@@ -439,15 +439,15 @@ func TestDescribeTargetGroupHealth_EdgeCases(t *testing.T) {
 
 func TestElbv2_HelperEdgeCases(t *testing.T) {
 	// 1. requireCloudWatch when AWS is nil for all three tools
-	envNoAWS5xx, err := elbv2.Get5xxMetricTool{}.Execute(context.Background(), elbv2.Get5xxMetricArgs{LoadBalancer: "lb"}, tools.Deps{})
+	envNoAWS5xx, err := elbv2.Get5xxMetricTool{}.Execute(context.Background(), elbv2.Get5xxMetricArgs{LoadBalancer: "app/lb"}, tools.Deps{})
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeError, envNoAWS5xx.Outcome)
 
-	envNoAWSCons, err := elbv2.GetConnectionMetricsTool{}.Execute(context.Background(), elbv2.GetConnectionMetricsArgs{LoadBalancer: "lb"}, tools.Deps{})
+	envNoAWSCons, err := elbv2.GetConnectionMetricsTool{}.Execute(context.Background(), elbv2.GetConnectionMetricsArgs{LoadBalancer: "app/lb"}, tools.Deps{})
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeError, envNoAWSCons.Outcome)
 
-	envNoAWSLat, err := elbv2.GetLatencyMetricTool{}.Execute(context.Background(), elbv2.GetLatencyMetricArgs{LoadBalancer: "lb"}, tools.Deps{})
+	envNoAWSLat, err := elbv2.GetLatencyMetricTool{}.Execute(context.Background(), elbv2.GetLatencyMetricArgs{LoadBalancer: "app/lb"}, tools.Deps{})
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeError, envNoAWSLat.Outcome)
 
@@ -492,7 +492,7 @@ func TestGet5xxMetric_EdgeCases(t *testing.T) {
 			},
 		},
 	}
-	args := elbv2.Get5xxMetricArgs{LoadBalancer: "lb", TargetGroup: "tg", Period: 60}
+	args := elbv2.Get5xxMetricArgs{LoadBalancer: "app/lb", TargetGroup: "tg", Period: 60}
 	env, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeOK, env.Outcome)
@@ -542,7 +542,7 @@ func TestGetConnectionMetrics_EdgeCases(t *testing.T) {
 	cwQueryFail := &fakeCW{
 		getErr: errors.New("AWS API failure"),
 	}
-	env, err := tool.Execute(context.Background(), elbv2.GetConnectionMetricsArgs{LoadBalancer: "lb", Period: 60}, depsWithClients(nil, cwQueryFail))
+	env, err := tool.Execute(context.Background(), elbv2.GetConnectionMetricsArgs{LoadBalancer: "app/lb", Period: 60}, depsWithClients(nil, cwQueryFail))
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeError, env.Outcome)
 
@@ -561,14 +561,14 @@ func TestGetConnectionMetrics_EdgeCases(t *testing.T) {
 	}
 	depsTrunc := depsWithClients(nil, cw)
 	depsTrunc.Limits.MaxToolBytes = 180
-	envTrunc, err := tool.Execute(context.Background(), elbv2.GetConnectionMetricsArgs{LoadBalancer: "lb", Period: 60}, depsTrunc)
+	envTrunc, err := tool.Execute(context.Background(), elbv2.GetConnectionMetricsArgs{LoadBalancer: "app/lb", Period: 60}, depsTrunc)
 	require.NoError(t, err)
 	assert.True(t, envTrunc.Truncated)
 
 	// 4. Go context canceled error path
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, errCancel := tool.Execute(ctx, elbv2.GetConnectionMetricsArgs{LoadBalancer: "lb", Period: 60}, depsWithClients(nil, cw))
+	_, errCancel := tool.Execute(ctx, elbv2.GetConnectionMetricsArgs{LoadBalancer: "app/lb", Period: 60}, depsWithClients(nil, cw))
 	assert.Error(t, errCancel)
 }
 
@@ -583,7 +583,7 @@ func TestGetLatencyMetric_EdgeCases(t *testing.T) {
 	cwQueryFail := &fakeCW{
 		getErr: errors.New("AWS API failure"),
 	}
-	env, err := tool.Execute(context.Background(), elbv2.GetLatencyMetricArgs{LoadBalancer: "lb", Period: 60}, depsWithClients(nil, cwQueryFail))
+	env, err := tool.Execute(context.Background(), elbv2.GetLatencyMetricArgs{LoadBalancer: "app/lb", Period: 60}, depsWithClients(nil, cwQueryFail))
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeError, env.Outcome)
 
@@ -602,14 +602,14 @@ func TestGetLatencyMetric_EdgeCases(t *testing.T) {
 	}
 	depsTrunc := depsWithClients(nil, cw)
 	depsTrunc.Limits.MaxToolBytes = 180
-	envTrunc, err := tool.Execute(context.Background(), elbv2.GetLatencyMetricArgs{LoadBalancer: "lb", Period: 60}, depsTrunc)
+	envTrunc, err := tool.Execute(context.Background(), elbv2.GetLatencyMetricArgs{LoadBalancer: "app/lb", Period: 60}, depsTrunc)
 	require.NoError(t, err)
 	assert.True(t, envTrunc.Truncated)
 
 	// 4. Go context canceled error path
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, errCancel := tool.Execute(ctx, elbv2.GetLatencyMetricArgs{LoadBalancer: "lb", Period: 60}, depsWithClients(nil, cw))
+	_, errCancel := tool.Execute(ctx, elbv2.GetLatencyMetricArgs{LoadBalancer: "app/lb", Period: 60}, depsWithClients(nil, cw))
 	assert.Error(t, errCancel)
 }
 
@@ -628,7 +628,7 @@ func TestWithELBv2Breaker_NilBreakers(t *testing.T) {
 
 func TestGet5xxMetric_ResolveWindowError(t *testing.T) {
 	tool := elbv2.Get5xxMetricTool{}
-	args := elbv2.Get5xxMetricArgs{LoadBalancer: "lb", StartTime: "invalid"}
+	args := elbv2.Get5xxMetricArgs{LoadBalancer: "app/lb", StartTime: "invalid"}
 	deps := depsWithClients(nil, &fakeCW{})
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
@@ -638,7 +638,7 @@ func TestGet5xxMetric_ResolveWindowError(t *testing.T) {
 
 func TestGetConnectionMetrics_ResolveWindowError(t *testing.T) {
 	tool := elbv2.GetConnectionMetricsTool{}
-	args := elbv2.GetConnectionMetricsArgs{LoadBalancer: "lb", StartTime: "invalid"}
+	args := elbv2.GetConnectionMetricsArgs{LoadBalancer: "app/lb", StartTime: "invalid"}
 	deps := depsWithClients(nil, &fakeCW{})
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
@@ -647,7 +647,7 @@ func TestGetConnectionMetrics_ResolveWindowError(t *testing.T) {
 
 func TestGetLatencyMetric_ResolveWindowError(t *testing.T) {
 	tool := elbv2.GetLatencyMetricTool{}
-	args := elbv2.GetLatencyMetricArgs{LoadBalancer: "lb", StartTime: "invalid"}
+	args := elbv2.GetLatencyMetricArgs{LoadBalancer: "app/lb", StartTime: "invalid"}
 	deps := depsWithClients(nil, &fakeCW{})
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
@@ -671,7 +671,7 @@ func TestGet5xxMetric_FetchMetricsEnvelope(t *testing.T) {
 		},
 	}
 	tool := elbv2.Get5xxMetricTool{}
-	args := elbv2.Get5xxMetricArgs{LoadBalancer: "lb", Period: 60}
+	args := elbv2.Get5xxMetricArgs{LoadBalancer: "app/lb", Period: 60}
 	deps := depsWithClients(nil, cw)
 	deps.Limits.MaxToolBytes = 10 // force truncation
 

@@ -97,12 +97,12 @@ func (GetLatencyMetricTool) Execute(ctx context.Context, args any, deps tools.De
 
 	percentiles := []string{"p50", "p95", "p99"}
 	cwSpecs := make([]cloudwatchtools.MetricSpec, 0, len(percentiles))
-	for _, p := range percentiles {
+	for _, stat := range percentiles {
 		cwSpecs = append(cwSpecs, cloudwatchtools.MetricSpec{
-			ID:         p,
+			ID:         stat,
 			MetricName: "TargetResponseTime",
 			Dimensions: dims,
-			Stat:       p,
+			Stat:       stat,
 			Period:     a.Period,
 		})
 	}
