@@ -373,6 +373,57 @@ func TestDescribeCluster_Execute_ContextCanceled(t *testing.T) {
 	assert.ErrorIs(t, err, context.DeadlineExceeded)
 }
 
+// DescribeCluster succeeds but GetBootstrapBrokers is canceled: the context
+// error must propagate as a non-nil error rather than be swallowed.
+func TestDescribeCluster_Execute_BootstrapContextCanceled(t *testing.T) {
+	k := &fakeKafka{
+		describeOut: &kafka.DescribeClusterOutput{
+			ClusterInfo: &types.ClusterInfo{
+				ClusterName:         aws.String("demo"),
+				State:               types.ClusterStateActive,
+				NumberOfBrokerNodes: aws.Int32(1),
+			},
+		},
+		bootErr: context.Canceled,
+	}
+	tool := msk.DescribeClusterTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"cluster_arn":"arn:123"}`))
+	_, err := tool.Execute(context.Background(), args, depsWithClients(k, nil))
+	require.Error(t, err)
+	assert.ErrorIs(t, err, context.Canceled)
+}
+
+func TestDescribeCluster_Execute_Truncated(t *testing.T) {
+	k := &fakeKafka{
+		describeOut: &kafka.DescribeClusterOutput{
+			ClusterInfo: &types.ClusterInfo{
+				ClusterName:         aws.String("demo-cluster-with-a-long-name"),
+				ClusterArn:          aws.String("arn:aws:kafka:us-east-1:123456789012:cluster/demo"),
+				State:               types.ClusterStateActive,
+				CurrentVersion:      aws.String("3.6.0"),
+				NumberOfBrokerNodes: aws.Int32(6),
+				BrokerNodeGroupInfo: &types.BrokerNodeGroupInfo{
+					ClientSubnets: []string{"subnet-aaaa", "subnet-bbbb", "subnet-cccc"},
+				},
+			},
+		},
+		bootOut: &kafka.GetBootstrapBrokersOutput{BootstrapBrokerStringTls: aws.String("b-1.demo:9094,b-2.demo:9094")},
+	}
+	tool := msk.DescribeClusterTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"cluster_arn":"arn:123"}`))
+	// Tiny byte limit forces the truncation branch.
+	deps := tools.Deps{
+		AWS:      &clients.AWSClients{Kafka: k},
+		Breakers: guard.NewBreakers(),
+		Limits:   tools.Limits{MaxToolBytes: 16},
+	}
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.True(t, env.Truncated)
+	assert.Contains(t, env.Summary, "output truncated")
+}
+
 // depsNoBreakers exercises the nil-breaker fallthrough in withMSKBreaker.
 func depsNoBreakers(k clients.KafkaAPI) tools.Deps {
 	return tools.Deps{

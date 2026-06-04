@@ -421,6 +421,7 @@ func TestRegisterStandard_AllGatesEnabled(t *testing.T) {
 		EnableEC2:            true,
 		EnableECS:            true,
 		EnableOpenSearch:     true,
+		EnableMSK:            true,
 	})
 	assert.Greater(t, reg.Len(), 14)
 }
@@ -479,6 +480,34 @@ func TestRegisterStandard_EC2ToolsEnabled(t *testing.T) {
 		"ec2_get_console_output",
 		"ec2_get_metrics",
 		"ec2_describe_spot_interruptions",
+	} {
+		_, ok := reg.Lookup(name)
+		assert.True(t, ok)
+	}
+}
+
+func TestRegisterStandard_MSKToolsGated(t *testing.T) {
+	reg := tools.NewRegistry()
+	registry.RegisterStandard(reg, registry.StandardOptions{EnableMSK: false})
+
+	for _, name := range []string{
+		"msk_describe_cluster",
+		"msk_get_partition_lag_metric",
+		"msk_get_broker_metrics",
+	} {
+		_, ok := reg.Lookup(name)
+		assert.False(t, ok, name+" must be absent without EnableMSK")
+	}
+}
+
+func TestRegisterStandard_MSKToolsEnabled(t *testing.T) {
+	reg := tools.NewRegistry()
+	registry.RegisterStandard(reg, registry.StandardOptions{EnableMSK: true})
+
+	for _, name := range []string{
+		"msk_describe_cluster",
+		"msk_get_partition_lag_metric",
+		"msk_get_broker_metrics",
 	} {
 		_, ok := reg.Lookup(name)
 		assert.True(t, ok)
