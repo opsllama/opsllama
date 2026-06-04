@@ -267,6 +267,8 @@ subjects:
 - `ec2_get_console_output`: Fetch instance boot logs for hardware/OS failures.
 - `dynamodb_describe_table`: Fetch table schema, billing mode, and TTL status.
 - `dynamodb_get_metrics`: Query read/write capacity, throttling, and system errors.
+- `elbv2_describe_target_group_health`: Describe target group health and target states.
+- `elbv2_get_metrics`: Retrieve latency, 5xx, and connection metrics for an ALB.
 
 ### Recovery (opt-in via `--enable-rollout-restart`, `--enable-rollout-undo`)
 - `k8s_rollout_restart`: Trigger a rolling restart by patching `restartedAt`.
