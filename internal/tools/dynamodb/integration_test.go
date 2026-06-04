@@ -182,6 +182,46 @@ func TestGetLatencyMetrics_Execute_Errors(t *testing.T) {
 	assertMetricExecuteErrors(t, ddbtools.GetLatencyMetricsTool{}, `{"table_name":"my-table","operation":"GetItem"}`)
 }
 
+// TestGetLatencyMetrics_Execute_Truncated drives the truncation paths: a tiny
+// MaxToolBytes forces both the per-series field truncation (anySubTruncated) and
+// the whole-payload truncation, so the envelope is marked truncated and the
+// summary gains the byte-limit note.
+func TestGetLatencyMetrics_Execute_Truncated(t *testing.T) {
+	cw := singleResultCW("SuccessfulRequestLatency", 2.5)
+	tool := ddbtools.GetLatencyMetricsTool{}
+	args, failEnv := tool.Validate(json.RawMessage(`{"table_name":"my-table","operation":"GetItem","period":60}`))
+	require.Nil(t, failEnv)
+
+	deps := tools.Deps{
+		AWS:      &clients.AWSClients{CloudWatch: cw},
+		Breakers: guard.NewBreakers(),
+		Limits:   tools.Limits{MaxToolBytes: 8},
+	}
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.True(t, env.Truncated)
+	assert.Contains(t, env.Summary, "truncated")
+}
+
+// TestGetThrottleMetrics_Execute_DatapointCap exercises the shared spec
+// validation: batching caps the combined datapoint count across all specs, so a
+// wide window with a small period is rejected as invalid_args before any AWS
+// call (the fake would error if GetMetricData were reached).
+func TestGetThrottleMetrics_Execute_DatapointCap(t *testing.T) {
+	tool := ddbtools.GetThrottleMetricsTool{}
+	// 2-day window at 60s = 2880 datapoints per spec × 3 specs, far above the cap.
+	args, failEnv := tool.Validate(json.RawMessage(`{"table_name":"my-table","period":60,"start_time":"2026-05-01T00:00:00Z","end_time":"2026-05-03T00:00:00Z"}`))
+	require.Nil(t, failEnv)
+
+	cw := &sequenceCW{} // no responses: any GetMetricData call would fail the test
+	env, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	assert.Equal(t, 0, cw.callCount)
+	assert.NotEmpty(t, env.NextTools)
+}
+
 func TestGetLatencyMetrics_Execute_InvalidTimes(t *testing.T) {
 	tool := ddbtools.GetLatencyMetricsTool{}
 	args, _ := tool.Validate(json.RawMessage(`{"table_name":"my-table","start_time":"not-a-date"}`))
