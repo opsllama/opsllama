@@ -83,7 +83,7 @@ aws eks associate-access-policy \
 ```
 
 When `--enable-cloudwatch` is set, the identity additionally needs read-only
-CloudWatch and DynamoDB permissions:
+CloudWatch and DynamoDB permissions. If utilizing ELBv2 diagnostic tools that query the ELBv2 API directly (e.g., target health), read-only Elastic Load Balancing permissions are also required. Note that DescribeTargetGroups and DescribeLoadBalancers are included in this policy for future-proofing and consistency with planned ELBv2 name resolution tools:
 
 ```json
 {
@@ -98,6 +98,16 @@ CloudWatch and DynamoDB permissions:
         "logs:StartQuery",
         "logs:GetQueryResults",
         "logs:StopQuery"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "ELBv2Read",
+      "Effect": "Allow",
+      "Action": [
+        "elasticloadbalancing:DescribeTargetHealth",
+        "elasticloadbalancing:DescribeTargetGroups",
+        "elasticloadbalancing:DescribeLoadBalancers"
       ],
       "Resource": "*"
     },
@@ -257,6 +267,8 @@ subjects:
 - `ec2_get_console_output`: Fetch instance boot logs for hardware/OS failures.
 - `dynamodb_describe_table`: Fetch table schema, billing mode, and TTL status.
 - `dynamodb_get_metrics`: Query read/write capacity, throttling, and system errors.
+- `elbv2_describe_target_group_health`: Describe target group health and target states.
+- `elbv2_get_5xx_metric` / `elbv2_get_latency_metric` / `elbv2_get_connection_metrics`: Retrieve latency, 5xx, and connection metrics for an ALB.
 
 ### Recovery (opt-in via `--enable-rollout-restart`, `--enable-rollout-undo`)
 - `k8s_rollout_restart`: Trigger a rolling restart by patching `restartedAt`.

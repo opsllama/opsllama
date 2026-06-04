@@ -28,6 +28,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/eks"
 	eksTypes "github.com/aws/aws-sdk-go-v2/service/eks/types"
 	"github.com/aws/aws-sdk-go-v2/service/elasticache"
+	"github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2"
 	"github.com/aws/aws-sdk-go-v2/service/pi"
 	"github.com/aws/aws-sdk-go-v2/service/rds"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
@@ -65,6 +66,12 @@ type CloudWatchLogsAPI interface {
 type DynamoDBAPI interface {
 	DescribeTable(ctx context.Context, in *dynamodb.DescribeTableInput, optFns ...func(*dynamodb.Options)) (*dynamodb.DescribeTableOutput, error)
 	DescribeTimeToLive(ctx context.Context, in *dynamodb.DescribeTimeToLiveInput, optFns ...func(*dynamodb.Options)) (*dynamodb.DescribeTimeToLiveOutput, error)
+}
+
+// ELBv2Describer is the read-only subset of the Elastic Load Balancing v2 client used by
+// the AWS provider ELBv2 tools. Declaring it as an interface lets tests inject a fake.
+type ELBv2Describer interface {
+	DescribeTargetHealth(ctx context.Context, in *elasticloadbalancingv2.DescribeTargetHealthInput, optFns ...func(*elasticloadbalancingv2.Options)) (*elasticloadbalancingv2.DescribeTargetHealthOutput, error)
 }
 
 // RDSAPI is the read-only subset of the RDS client used by the AWS provider RDS
@@ -135,6 +142,7 @@ type AWSClients struct {
 	CloudWatch     CloudWatchAPI
 	CloudWatchLogs CloudWatchLogsAPI
 	DynamoDB       DynamoDBAPI
+	ELBv2          ELBv2Describer
 	RDS            RDSAPI
 	SQS            SQSAPI
 	ElastiCache    ElastiCacheAPI
@@ -173,6 +181,7 @@ func NewAWSClients(ctx context.Context, profile, region string) (*AWSClients, er
 		CloudWatch:     cloudwatch.NewFromConfig(cfg),
 		CloudWatchLogs: cloudwatchlogs.NewFromConfig(cfg),
 		DynamoDB:       dynamodb.NewFromConfig(cfg),
+		ELBv2:          elasticloadbalancingv2.NewFromConfig(cfg),
 		RDS:            rds.NewFromConfig(cfg),
 		SQS:            sqs.NewFromConfig(cfg),
 		ElastiCache:    elasticache.NewFromConfig(cfg),
