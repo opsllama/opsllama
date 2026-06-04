@@ -17,7 +17,6 @@ package elbv2
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 
 	"github.com/devops-thiago/opsllama/internal/tools"
 	cloudwatchtools "github.com/devops-thiago/opsllama/internal/tools/cloudwatch"
@@ -105,26 +104,6 @@ func (GetConnectionMetricsTool) Execute(ctx context.Context, args any, deps tool
 		})
 	}
 
-	series, total, fenv, err := cloudwatchtools.FetchMetrics(ctx, deps, "AWS/ApplicationELB", cwSpecs, start, end)
-	if fenv != nil {
-		return *fenv, nil
-	}
-	if err != nil {
-		return tools.MapExecutionError(err, "elbv2_get_connection_metrics failed")
-	}
-
-	data, truncated := tools.TruncateForModel(series, deps.Limits.MaxToolBytes)
-	summary := fmt.Sprintf("Retrieved connection metrics for load balancer %s: %d datapoint(s) across %d metric(s)",
-		tools.ScrubRedact(a.LoadBalancer), total, len(series))
-	if truncated {
-		summary += " (output truncated to byte limit)"
-	}
-
-	return tools.Envelope{
-		Outcome:   tools.OutcomeOK,
-		Summary:   summary,
-		Data:      data,
-		Truncated: truncated,
-		NextTools: []string{"elbv2_describe_target_group_health", "elbv2_get_5xx_metric"},
-	}, nil
+	return handleMetricFetch(ctx, deps, a.LoadBalancer, "elbv2_get_connection_metrics", "connection", cwSpecs, start, end,
+		[]string{"elbv2_describe_target_group_health", "elbv2_get_5xx_metric"})
 }

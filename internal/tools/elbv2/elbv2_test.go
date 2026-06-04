@@ -625,3 +625,50 @@ func TestWithELBv2Breaker_NilBreakers(t *testing.T) {
 	_, err := tool.Execute(context.Background(), elbv2.DescribeTargetGroupHealthArgs{TargetGroupArn: "arn:tg"}, deps)
 	require.NoError(t, err)
 }
+
+func TestGet5xxMetric_ResolveWindowError(t *testing.T) {
+	tool := elbv2.Get5xxMetricTool{}
+	args := elbv2.Get5xxMetricArgs{LoadBalancer: "lb", StartTime: "invalid"}
+	deps := depsWithClients(nil, &fakeCW{})
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	assert.Contains(t, env.Summary, "start_time")
+}
+
+func TestGetConnectionMetrics_ResolveWindowError(t *testing.T) {
+	tool := elbv2.GetConnectionMetricsTool{}
+	args := elbv2.GetConnectionMetricsArgs{LoadBalancer: "lb", StartTime: "invalid"}
+	deps := depsWithClients(nil, &fakeCW{})
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+}
+
+func TestGetLatencyMetric_ResolveWindowError(t *testing.T) {
+	tool := elbv2.GetLatencyMetricTool{}
+	args := elbv2.GetLatencyMetricArgs{LoadBalancer: "lb", StartTime: "invalid"}
+	deps := depsWithClients(nil, &fakeCW{})
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+}
+
+func TestGet5xxMetric_FetchMetricsEnvelope(t *testing.T) {
+	cw := &fakeCW{
+		getOut: &cloudwatch.GetMetricDataOutput{
+			Messages: []cwtypes.MessageData{
+				{
+					Code:  aws.String("MaxMetricsExceeded"),
+					Value: aws.String("Too many metrics"),
+				},
+			},
+		},
+	}
+	tool := elbv2.Get5xxMetricTool{}
+	args := elbv2.Get5xxMetricArgs{LoadBalancer: "lb"}
+	env, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
+	require.NoError(t, err)
+	// FetchMetrics should return OutcomeInvalidArgs for MaxMetricsExceeded or similar messages
+	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+}

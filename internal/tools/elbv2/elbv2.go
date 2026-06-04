@@ -16,11 +16,15 @@
 package elbv2
 
 import (
+	"context"
+	"fmt"
 	"strings"
+	"time"
 
 	"github.com/devops-thiago/opsllama/internal/clients"
 	"github.com/devops-thiago/opsllama/internal/guard"
 	"github.com/devops-thiago/opsllama/internal/tools"
+	cloudwatchtools "github.com/devops-thiago/opsllama/internal/tools/cloudwatch"
 )
 
 // requireELBv2 returns the configured ELBv2 client or an error envelope if not configured.
@@ -75,4 +79,36 @@ func validateMetricParams(loadBalancer, targetGroup string, period int32) (strin
 		period = 60
 	}
 	return loadBalancer, targetGroup, period, nil
+}
+
+// handleMetricFetch is a helper to fetch ELBv2 metrics from CloudWatch and build a standard result envelope.
+func handleMetricFetch(
+	ctx context.Context, deps tools.Deps,
+	lbName, toolName, metricType string,
+	cwSpecs []cloudwatchtools.MetricSpec,
+	start, end time.Time,
+	nextTools []string,
+) (tools.Envelope, error) {
+	series, total, fenv, err := cloudwatchtools.FetchMetrics(ctx, deps, "AWS/ApplicationELB", cwSpecs, start, end)
+	if fenv != nil {
+		return *fenv, nil
+	}
+	if err != nil {
+		return tools.MapExecutionError(err, toolName+" failed")
+	}
+
+	data, truncated := tools.TruncateForModel(series, deps.Limits.MaxToolBytes)
+	summary := fmt.Sprintf("Retrieved %s metrics for load balancer %s: %d datapoint(s) across %d metric(s)",
+		metricType, tools.ScrubRedact(lbName), total, len(series))
+	if truncated {
+		summary += " (output truncated to byte limit)"
+	}
+
+	return tools.Envelope{
+		Outcome:   tools.OutcomeOK,
+		Summary:   summary,
+		Data:      data,
+		Truncated: truncated,
+		NextTools: nextTools,
+	}, nil
 }
