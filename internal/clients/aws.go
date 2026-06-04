@@ -30,6 +30,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/elasticache"
 	"github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2"
 	"github.com/aws/aws-sdk-go-v2/service/opensearch"
+	"github.com/aws/aws-sdk-go-v2/service/kafka"
 	"github.com/aws/aws-sdk-go-v2/service/pi"
 	"github.com/aws/aws-sdk-go-v2/service/rds"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
@@ -145,6 +146,18 @@ type ECSAPI interface {
 	DescribeTaskDefinition(ctx context.Context, in *ecs.DescribeTaskDefinitionInput, optFns ...func(*ecs.Options)) (*ecs.DescribeTaskDefinitionOutput, error)
 }
 
+// KafkaAPI is the read-only subset of the AWS MSK (kafka) client used by the AWS
+// provider MSK diagnostics tools. Only Describe*/List*/Get* control-plane
+// operations are included; the interface deliberately omits any cluster
+// create/update/delete or topic/record operations so the tools cannot mutate
+// clusters or produce/consume records. Declaring it as an interface lets tests
+// inject a fake without reaching the AWS SDK or the network.
+type KafkaAPI interface {
+	DescribeCluster(ctx context.Context, in *kafka.DescribeClusterInput, optFns ...func(*kafka.Options)) (*kafka.DescribeClusterOutput, error)
+	ListClusters(ctx context.Context, in *kafka.ListClustersInput, optFns ...func(*kafka.Options)) (*kafka.ListClustersOutput, error)
+	GetBootstrapBrokers(ctx context.Context, in *kafka.GetBootstrapBrokersInput, optFns ...func(*kafka.Options)) (*kafka.GetBootstrapBrokersOutput, error)
+}
+
 // AWSClients bundles the AWS SDK clients needed for EKS discovery and the AWS
 // provider observability tools.
 type AWSClients struct {
@@ -160,6 +173,7 @@ type AWSClients struct {
 	PI             PIAPI
 	EC2            EC2API
 	ECS            ECSAPI
+	Kafka          KafkaAPI
 	Config         aws.Config
 }
 
@@ -200,6 +214,7 @@ func NewAWSClients(ctx context.Context, profile, region string) (*AWSClients, er
 		PI:             pi.NewFromConfig(cfg),
 		EC2:            ec2.NewFromConfig(cfg),
 		ECS:            ecs.NewFromConfig(cfg),
+		Kafka:          kafka.NewFromConfig(cfg),
 		Config:         cfg,
 	}, nil
 }
