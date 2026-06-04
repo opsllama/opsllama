@@ -132,11 +132,19 @@ func (DescribeClusterTool) Execute(ctx context.Context, args any, deps tools.Dep
 		}
 	}
 
+	// KafkaVersion is the broker software version (CurrentBrokerSoftwareInfo),
+	// not ClusterInfo.CurrentVersion — the latter is an opaque configuration
+	// concurrency token used by update operations, not the Kafka version.
+	var kafkaVersion string
+	if info.CurrentBrokerSoftwareInfo != nil {
+		kafkaVersion = safeStr(info.CurrentBrokerSoftwareInfo.KafkaVersion)
+	}
+
 	s := clusterSummary{
 		ClusterName:           tools.ScrubRedact(safeStr(info.ClusterName)),
 		ClusterArn:            tools.ScrubRedact(safeStr(info.ClusterArn)),
 		State:                 string(info.State),
-		KafkaVersion:          tools.ScrubRedact(safeStr(info.CurrentVersion)),
+		KafkaVersion:          tools.ScrubRedact(kafkaVersion),
 		EnhancedMonitoring:    string(info.EnhancedMonitoring),
 		BrokerNodes:           aws.ToInt32(info.NumberOfBrokerNodes),
 		InstanceType:          tools.ScrubRedact(instanceType),

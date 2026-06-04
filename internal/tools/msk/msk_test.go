@@ -123,12 +123,13 @@ func TestDescribeCluster_Execute_OK(t *testing.T) {
 	k := &fakeKafka{
 		describeOut: &kafka.DescribeClusterOutput{
 			ClusterInfo: &types.ClusterInfo{
-				ClusterName:         aws.String("demo-cluster"),
-				ClusterArn:          aws.String("arn:aws:kafka:us-east-1:123:cluster/demo"),
-				State:               types.ClusterStateActive,
-				CurrentVersion:      aws.String("2.8.1"),
-				EnhancedMonitoring:  types.EnhancedMonitoringPerBroker,
-				NumberOfBrokerNodes: aws.Int32(3),
+				ClusterName:               aws.String("demo-cluster"),
+				ClusterArn:                aws.String("arn:aws:kafka:us-east-1:123:cluster/demo"),
+				State:                     types.ClusterStateActive,
+				CurrentVersion:            aws.String("K2EUQ1WTGCTBG2"),
+				CurrentBrokerSoftwareInfo: &types.BrokerSoftwareInfo{KafkaVersion: aws.String("2.8.1")},
+				EnhancedMonitoring:        types.EnhancedMonitoringPerBroker,
+				NumberOfBrokerNodes:       aws.Int32(3),
 				BrokerNodeGroupInfo: &types.BrokerNodeGroupInfo{
 					InstanceType:  aws.String("kafka.m5.large"),
 					ClientSubnets: []string{"subnet-1", "subnet-2"},
@@ -152,6 +153,10 @@ func TestDescribeCluster_Execute_OK(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeOK, env.Outcome)
 	assert.Contains(t, env.Summary, "brokers=3")
+	// KafkaVersion must come from CurrentBrokerSoftwareInfo, not CurrentVersion
+	// (the opaque config concurrency token).
+	assert.Contains(t, env.Summary, "version=2.8.1")
+	assert.Contains(t, string(env.Data), `"kafka_version":"2.8.1"`)
 	assert.Equal(t, []string{"msk_get_partition_lag_metric", "msk_get_broker_metrics"}, env.NextTools)
 }
 
