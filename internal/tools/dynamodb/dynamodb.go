@@ -107,7 +107,11 @@ type metricRequest struct {
 // error only for context cancellation/deadline so the agent loop can stop
 // promptly. On success it builds the response payload via req.build and returns
 // an OK envelope, folding per-series truncation into the byte-cap result.
-func runMetrics(ctx context.Context, deps tools.Deps, req metricRequest) (tools.Envelope, error) {
+func runMetrics(ctx context.Context, deps tools.Deps, toolName string, req metricRequest) (tools.Envelope, error) {
+	if _, env := requireCloudWatch(deps, toolName); env != nil {
+		return *env, nil
+	}
+
 	start, end, wenv := cloudwatch.ResolveWindow(deps, req.args.StartTime, req.args.EndTime)
 	if wenv != nil {
 		wenv.NextTools = req.nextTools
@@ -199,7 +203,7 @@ func ValidateDescribeTableArgs(raw json.RawMessage) (*DescribeTableArgs, *tools.
 }
 
 // ValidateMetricArgs unmarshals and validates common metric query arguments.
-func ValidateMetricArgs(raw json.RawMessage) (*MetricArgs, *tools.Envelope) {
+func ValidateMetricArgs(raw json.RawMessage) (any, *tools.Envelope) {
 	var a MetricArgs
 	if err := json.Unmarshal(raw, &a); err != nil {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: invalidJSONArgs, Error: err.Error()}
@@ -219,27 +223,28 @@ func ValidateMetricArgs(raw json.RawMessage) (*MetricArgs, *tools.Envelope) {
 	a.StartTime = strings.TrimSpace(a.StartTime)
 	a.EndTime = strings.TrimSpace(a.EndTime)
 
-	return &a, nil
+	return a, nil
 }
 
 // ValidateLatencyArgs unmarshals and validates latency query arguments, reusing ValidateMetricArgs.
 func ValidateLatencyArgs(raw json.RawMessage) (*GetLatencyMetricsArgs, *tools.Envelope) {
-	mArgs, errEnv := ValidateMetricArgs(raw)
+	mArgsAny, errEnv := ValidateMetricArgs(raw)
 	if errEnv != nil {
 		return nil, errEnv
 	}
-	var op struct {
-		Operation string `json:"operation,omitempty"`
-	}
-	if err := json.Unmarshal(raw, &op); err != nil {
+	mArgs := mArgsAny.(MetricArgs)
+
+	var a GetLatencyMetricsArgs
+	if err := json.Unmarshal(raw, &a); err != nil {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: invalidJSONArgs, Error: err.Error()}
 	}
-	opName := strings.TrimSpace(op.Operation)
+
+	opName := strings.TrimSpace(a.Operation)
 	if len(opName) > 1024 {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "operation must be ≤1024 characters"}
 	}
 	return &GetLatencyMetricsArgs{
-		MetricArgs: *mArgs,
+		MetricArgs: mArgs,
 		Operation:  opName,
 	}, nil
 }

@@ -51,11 +51,7 @@ func (GetCapacityMetricsTool) Schema() json.RawMessage {
 
 // Validate parses and validates raw JSON arguments.
 func (GetCapacityMetricsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
-	args, errEnv := ValidateMetricArgs(raw)
-	if errEnv != nil {
-		return nil, errEnv
-	}
-	return *args, nil
+	return ValidateMetricArgs(raw)
 }
 
 type capacityMetrics struct {
@@ -69,13 +65,10 @@ type capacityMetrics struct {
 
 // Execute runs the tool and returns an envelope.
 func (GetCapacityMetricsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
-	if _, env := requireCloudWatch(deps, "dynamodb_get_capacity_metrics"); env != nil {
-		return *env, nil
-	}
 	a := args.(MetricArgs)
 
 	dims := []cloudwatch.Dimension{{Name: "TableName", Value: a.TableName}}
-	return runMetrics(ctx, deps, metricRequest{
+	return runMetrics(ctx, deps, "dynamodb_get_capacity_metrics", metricRequest{
 		args: a,
 		specs: []cloudwatch.MetricSpec{
 			{ID: "m0", MetricName: "ConsumedReadCapacityUnits", Dimensions: dims, Stat: "Sum", Period: a.Period},

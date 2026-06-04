@@ -80,9 +80,6 @@ var latencyStats = []string{"p50", "p95", "p99"}
 
 // Execute runs the tool and returns an envelope.
 func (GetLatencyMetricsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
-	if _, env := requireCloudWatch(deps, "dynamodb_get_latency_metrics"); env != nil {
-		return *env, nil
-	}
 	a := args.(GetLatencyMetricsArgs)
 
 	next := []string{"dynamodb_describe_table", "dynamodb_get_throttle_metrics", "dynamodb_get_capacity_metrics"}
@@ -121,7 +118,7 @@ func (GetLatencyMetricsTool) Execute(ctx context.Context, args any, deps tools.D
 		scrubbedOps = append(scrubbedOps, tools.ScrubRedact(op))
 	}
 
-	return runMetrics(ctx, deps, metricRequest{
+	return runMetrics(ctx, deps, "dynamodb_get_latency_metrics", metricRequest{
 		args:      a.MetricArgs,
 		specs:     specs,
 		summary:   fmt.Sprintf("Latency metrics for table %s operations: %s", tools.ScrubRedact(a.TableName), strings.Join(scrubbedOps, ", ")),

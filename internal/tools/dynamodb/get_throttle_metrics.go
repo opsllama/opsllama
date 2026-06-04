@@ -51,11 +51,7 @@ func (GetThrottleMetricsTool) Schema() json.RawMessage {
 
 // Validate parses and validates raw JSON arguments.
 func (GetThrottleMetricsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
-	args, errEnv := ValidateMetricArgs(raw)
-	if errEnv != nil {
-		return nil, errEnv
-	}
-	return *args, nil
+	return ValidateMetricArgs(raw)
 }
 
 type throttleMetrics struct {
@@ -67,13 +63,10 @@ type throttleMetrics struct {
 
 // Execute runs the tool and returns an envelope.
 func (GetThrottleMetricsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
-	if _, env := requireCloudWatch(deps, "dynamodb_get_throttle_metrics"); env != nil {
-		return *env, nil
-	}
 	a := args.(MetricArgs)
 
 	dims := []cloudwatch.Dimension{{Name: "TableName", Value: a.TableName}}
-	return runMetrics(ctx, deps, metricRequest{
+	return runMetrics(ctx, deps, "dynamodb_get_throttle_metrics", metricRequest{
 		args: a,
 		specs: []cloudwatch.MetricSpec{
 			{ID: "m0", MetricName: "ReadThrottleEvents", Dimensions: dims, Stat: "Sum", Period: a.Period},
