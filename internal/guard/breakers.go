@@ -56,6 +56,11 @@ type Breakers struct {
 	// (DescribeCacheClusters, DescribeEvents). Metric reads route through the
 	// shared CloudWatch breaker instead.
 	ElastiCache *gobreaker.CircuitBreaker[any]
+	// OpenSearch is the circuit breaker for AWS OpenSearch Service calls: the
+	// typed DescribeDomain control-plane call and the SigV4-signed
+	// _cluster/health GET. Capacity metric reads route through the shared
+	// CloudWatch breaker instead.
+	OpenSearch *gobreaker.CircuitBreaker[any]
 	// PI is the single shared circuit breaker for all RDS Performance Insights
 	// calls (GetResourceMetrics, DescribeDimensionKeys, GetDimensionKeyDetails).
 	// A PI outage trips one circuit instead of many.
@@ -85,6 +90,7 @@ func NewBreakers() *Breakers {
 		RDS:         newBreaker("rds", 5, 30*time.Second),
 		SQS:         newBreaker("sqs", 3, 20*time.Second),
 		ElastiCache: newBreaker("elasticache", 5, 30*time.Second),
+		OpenSearch:  newBreaker("opensearch", 5, 30*time.Second),
 		PI:          newBreaker("pi", 3, 20*time.Second),
 		EC2:         newBreaker("ec2", 5, 30*time.Second),
 		ELBv2:       newBreaker("elbv2", 5, 30*time.Second),

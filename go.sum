@@ -106,6 +106,8 @@ github.com/aws/aws-sdk-go-v2/service/internal/endpoint-discovery v1.11.21 h1:FTg
 github.com/aws/aws-sdk-go-v2/service/internal/endpoint-discovery v1.11.21/go.mod h1:92xP4VIS1yO3eF2NPBaHGF4cmyZow8TmFzSaz1nNgzo=
 github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.13.25 h1:dD3dhHNglpd98gs72my22Ndqi1hqQGllFFg1F+twfxg=
 github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.13.25/go.mod h1:0yAbjPfd64gG7mj85RW+fMEYdfBgCRZw8g/oWcL1pjc=
+github.com/aws/aws-sdk-go-v2/service/opensearch v1.70.4 h1:Kwwn7pVG74xQ7p2MljtVvFyRk9kWT14gZqoD7RAls4E=
+github.com/aws/aws-sdk-go-v2/service/opensearch v1.70.4/go.mod h1:M3CpyZzgAwT0R/3JCYww18G/SViAjjsUlIFNc7dVNQ0=
 github.com/aws/aws-sdk-go-v2/service/pi v1.37.1 h1:MTcGHDcd09HH7HtfD1lFKJxzD9Tb9py2IcpM6K0eZuQ=
 github.com/aws/aws-sdk-go-v2/service/pi v1.37.1/go.mod h1:rC9MGQwnSLoN2k97T2PZywIwDiAHytEjgniIT78c33w=
 github.com/aws/aws-sdk-go-v2/service/rds v1.118.4 h1:hcJ+L88hT1lgikQ066UteYQz1WIChgVFIo1SW0FviIE=

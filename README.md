@@ -154,6 +154,35 @@ When `--enable-ecs` is set, the identity additionally needs minimal read-only EC
 }
 ```
 
+When `--enable-opensearch` is set, the identity additionally needs minimal read-only OpenSearch Service and CloudWatch permissions. `opensearch_get_cluster_health` issues a SigV4-signed `GET` to the domain's `_cluster/health` endpoint (`es:ESHttpGet`), and the capacity metric tool reads from CloudWatch:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "OpenSearchRead",
+      "Effect": "Allow",
+      "Action": [
+        "es:DescribeDomain",
+        "es:ESHttpGet"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "OpenSearchMetricsRead",
+      "Effect": "Allow",
+      "Action": [
+        "cloudwatch:GetMetricData"
+      ],
+      "Resource": "*"
+    }
+  ]
+}
+```
+
+The OpenSearch tools are strictly read-only: the only HTTP endpoint they touch is `_cluster/health`, reached through a domain endpoint resolved from `DescribeDomain` (never model-supplied). They never read or write index or document data, and never call any `_cat`/admin endpoint.
+
 **Legacy aws-auth ConfigMap:**
 ```yaml
 mapUsers:
@@ -301,6 +330,7 @@ All gates are **off by default**.
 | `--enable-elasticache` | `OPSLLAMA_ENABLE_ELASTICACHE` | `false` | AWS ElastiCache diagnostics tools: `elasticache_describe_cluster`, `elasticache_get_evictions_metric`, `elasticache_get_replication_lag_metric`, `elasticache_get_capacity_metrics`, `elasticache_describe_events` (requires `--region` + AWS credentials) |
 | `--enable-ec2` | `OPSLLAMA_ENABLE_EC2` | `false` | AWS EC2 diagnostics tools: `ec2_describe_instance`, `ec2_get_instance_status`, `ec2_get_console_output`, `ec2_get_metrics`, `ec2_describe_spot_interruptions` (requires `--region` + AWS credentials) |
 | `--enable-ecs` | `OPSLLAMA_ENABLE_ECS` | `false` | AWS ECS diagnostic tools: `ecs_describe_service`, `ecs_list_stopped_tasks`, `ecs_describe_task`, `ecs_describe_task_definition`, `ecs_get_service_metrics` (requires `--region` + AWS credentials) |
+| `--enable-opensearch` | `OPSLLAMA_ENABLE_OPENSEARCH` | `false` | AWS OpenSearch Service diagnostics tools: `opensearch_describe_domain`, `opensearch_get_cluster_health`, `opensearch_get_capacity_metrics` (requires `--region` + AWS credentials) |
 
 
 `--enable-cloudwatch` — opt in to register the read-only AWS CloudWatch and DynamoDB diagnostic tools.
@@ -375,6 +405,8 @@ AWS credentials / IAM permissions section above (EC2 needs both the CloudWatch
 and EC2 read policies).
 
 `--enable-ecs` — opt in to register the read-only AWS ECS diagnostic tools: `ecs_describe_service` (desired/running/pending counts, deployments, events), `ecs_list_stopped_tasks` (recently stopped task ARNs/reasons), `ecs_describe_task` (container exit codes, health, category mapping), `ecs_describe_task_definition` (cpu/memory, log configuration), and `ecs_get_service_metrics` (CPU/memory utilization and running/pending task count metrics via CloudWatch). Requires `--region` and AWS credentials; works on both the EKS (`--cluster`) and kubeconfig paths. See the AWS credentials / IAM permissions section above for the recommended managed policies.
+
+`--enable-opensearch` — opt in to register the read-only Amazon OpenSearch Service diagnostics tools: `opensearch_describe_domain` (processing/upgrade state, engine version, instance count/type, dedicated-master and zone-awareness config, EBS settings), `opensearch_get_cluster_health` (green/yellow/red, node counts, active/relocating/initializing/unassigned shards, pending tasks via a SigV4-signed `GET` to the domain's `_cluster/health` endpoint), and `opensearch_get_capacity_metrics` (`ClusterIndexWritesBlocked`, `FreeStorageSpace`, `JVMMemoryPressure`, `CPUUtilization` via CloudWatch). The domain endpoint used for the signed call is always resolved from `DescribeDomain` and never supplied by the model, and the signed request uses the run's AWS credential chain. Metric reads default to the last hour (hard-capped at 7 days) and route through the shared CloudWatch circuit breaker; the `DescribeDomain` control-plane call and the `_cluster/health` GET use a dedicated OpenSearch breaker. The tools never read or write index/document data and never touch any `_cat`/admin endpoint beyond `_cluster/health`. Requires `--region` and AWS credentials; works on both the EKS (`--cluster`) and kubeconfig paths. See the AWS credentials / IAM permissions section above (OpenSearch needs both the CloudWatch and OpenSearch read policies).
 
 `--enable-rollout-restart` — opt in to register the `k8s_rollout_restart`,
 `k8s_watch_rollout_status`, and `k8s_poll_operation` tools and allow the

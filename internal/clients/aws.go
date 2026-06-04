@@ -29,6 +29,7 @@ import (
 	eksTypes "github.com/aws/aws-sdk-go-v2/service/eks/types"
 	"github.com/aws/aws-sdk-go-v2/service/elasticache"
 	"github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2"
+	"github.com/aws/aws-sdk-go-v2/service/opensearch"
 	"github.com/aws/aws-sdk-go-v2/service/pi"
 	"github.com/aws/aws-sdk-go-v2/service/rds"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
@@ -104,6 +105,15 @@ type ElastiCacheAPI interface {
 	DescribeEvents(ctx context.Context, in *elasticache.DescribeEventsInput, optFns ...func(*elasticache.Options)) (*elasticache.DescribeEventsOutput, error)
 }
 
+// OpenSearchAPI is the read-only subset of the OpenSearch Service client used by
+// the AWS provider OpenSearch diagnostics tools. Only DescribeDomain is
+// included; the interface deliberately omits any create/update/delete/upgrade
+// operations so the tools cannot mutate domains. Declaring it as an interface
+// lets tests inject a fake without reaching the AWS SDK or the network.
+type OpenSearchAPI interface {
+	DescribeDomain(ctx context.Context, in *opensearch.DescribeDomainInput, optFns ...func(*opensearch.Options)) (*opensearch.DescribeDomainOutput, error)
+}
+
 // PIAPI is the read-only subset of the RDS Performance Insights client used by
 // the rds_pi_* tools. Declaring it as an interface lets tests inject a fake
 // without reaching the AWS SDK or the network.
@@ -146,6 +156,7 @@ type AWSClients struct {
 	RDS            RDSAPI
 	SQS            SQSAPI
 	ElastiCache    ElastiCacheAPI
+	OpenSearch     OpenSearchAPI
 	PI             PIAPI
 	EC2            EC2API
 	ECS            ECSAPI
@@ -185,6 +196,7 @@ func NewAWSClients(ctx context.Context, profile, region string) (*AWSClients, er
 		RDS:            rds.NewFromConfig(cfg),
 		SQS:            sqs.NewFromConfig(cfg),
 		ElastiCache:    elasticache.NewFromConfig(cfg),
+		OpenSearch:     opensearch.NewFromConfig(cfg),
 		PI:             pi.NewFromConfig(cfg),
 		EC2:            ec2.NewFromConfig(cfg),
 		ECS:            ecs.NewFromConfig(cfg),
