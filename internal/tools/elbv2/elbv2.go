@@ -66,6 +66,9 @@ func validateMetricParams(loadBalancer, targetGroup string, period int32) (strin
 	if loadBalancer == "" {
 		return "", "", 0, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "load_balancer is required"}
 	}
+	if strings.HasPrefix(loadBalancer, "net/") {
+		return "", "", 0, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "load_balancer must be an Application Load Balancer (ALB), but a Network Load Balancer (NLB) was provided"}
+	}
 	if len(loadBalancer) > 255 {
 		return "", "", 0, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "load_balancer must be ≤255 characters"}
 	}
@@ -81,25 +84,30 @@ func validateMetricParams(loadBalancer, targetGroup string, period int32) (strin
 	return loadBalancer, targetGroup, period, nil
 }
 
+// MetricFetchArgs groups arguments for handleMetricFetch
+type MetricFetchArgs struct {
+	LBName     string
+	ToolName   string
+	MetricType string
+	CWSpecs    []cloudwatchtools.MetricSpec
+	Start      time.Time
+	End        time.Time
+	NextTools  []string
+}
+
 // handleMetricFetch is a helper to fetch ELBv2 metrics from CloudWatch and build a standard result envelope.
-func handleMetricFetch(
-	ctx context.Context, deps tools.Deps,
-	lbName, toolName, metricType string,
-	cwSpecs []cloudwatchtools.MetricSpec,
-	start, end time.Time,
-	nextTools []string,
-) (tools.Envelope, error) {
-	series, total, fenv, err := cloudwatchtools.FetchMetrics(ctx, deps, "AWS/ApplicationELB", cwSpecs, start, end)
+func handleMetricFetch(ctx context.Context, deps tools.Deps, args MetricFetchArgs) (tools.Envelope, error) {
+	series, total, fenv, err := cloudwatchtools.FetchMetrics(ctx, deps, "AWS/ApplicationELB", args.CWSpecs, args.Start, args.End)
 	if fenv != nil {
 		return *fenv, nil
 	}
 	if err != nil {
-		return tools.MapExecutionError(err, toolName+" failed")
+		return tools.MapExecutionError(err, args.ToolName+" failed")
 	}
 
 	data, truncated := tools.TruncateForModel(series, deps.Limits.MaxToolBytes)
 	summary := fmt.Sprintf("Retrieved %s metrics for load balancer %s: %d datapoint(s) across %d metric(s)",
-		metricType, tools.ScrubRedact(lbName), total, len(series))
+		args.MetricType, tools.ScrubRedact(args.LBName), total, len(series))
 	if truncated {
 		summary += " (output truncated to byte limit)"
 	}
@@ -109,6 +117,6 @@ func handleMetricFetch(
 		Summary:   summary,
 		Data:      data,
 		Truncated: truncated,
-		NextTools: nextTools,
+		NextTools: args.NextTools,
 	}, nil
 }

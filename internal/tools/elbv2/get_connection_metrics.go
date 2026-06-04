@@ -105,6 +105,13 @@ func (GetConnectionMetricsTool) Execute(ctx context.Context, args any, deps tool
 		})
 	}
 
-	return handleMetricFetch(ctx, deps, a.LoadBalancer, "elbv2_get_connection_metrics", "connection", cwSpecs, start, end,
-		[]string{"elbv2_describe_target_group_health", "elbv2_get_5xx_metric"})
+	return handleMetricFetch(ctx, deps, MetricFetchArgs{
+		LBName:     a.LoadBalancer,
+		ToolName:   "elbv2_get_connection_metrics",
+		MetricType: "connection",
+		CWSpecs:    cwSpecs,
+		Start:      start,
+		End:        end,
+		NextTools:  []string{"elbv2_describe_target_group_health", "elbv2_get_5xx_metric"},
+	})
 }

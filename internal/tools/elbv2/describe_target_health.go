@@ -127,7 +127,7 @@ func (DescribeTargetGroupHealthTool) Execute(ctx context.Context, args any, deps
 		Summary:   summary,
 		Data:      data,
 		Truncated: truncated,
-		NextTools: []string{"cloudwatch_get_metric", "cloudwatch_describe_alarms"},
+		NextTools: []string{"elbv2_get_5xx_metric", "elbv2_get_latency_metric", "elbv2_get_connection_metrics"},
 	}, nil
 }
 
