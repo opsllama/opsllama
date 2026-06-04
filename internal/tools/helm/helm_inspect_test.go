@@ -1033,5 +1033,5 @@ func TestReleaseHistoryTool_Execute_Truncation(t *testing.T) {
 	env, err := tool.Execute(context.Background(), helmtools.ReleaseHistoryArgs{Namespace: "default", Release: "app"}, deps)
 	require.NoError(t, err)
 	assert.True(t, env.Truncated)
-	assert.Contains(t, env.Summary, " (output truncated)")
+	assert.Contains(t, env.Summary, tools.OutputTruncatedSuffix)
 }

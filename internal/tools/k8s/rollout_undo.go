@@ -113,13 +113,15 @@ func (RolloutUndoTool) Execute(ctx context.Context, args any, deps tools.Deps) (
 
 	if undoErr != nil {
 		if errors.Is(undoErr, context.Canceled) || errors.Is(undoErr, context.DeadlineExceeded) {
-			env = tools.Envelope{Outcome: tools.OutcomeError}
+			// Ensure env.Outcome is set before returning on cancellation.
+			env.Outcome = tools.OutcomeError
 			return tools.Envelope{}, undoErr
 		}
 		if guard.IsOpenCircuit(undoErr) {
 			env = tools.Envelope{Outcome: tools.OutcomeBreakerOpen, Summary: undoErr.Error(), Retryable: false}
 			return env, nil
 		}
+
 		// Only real Kubernetes API StatusErrors are classified via TryMapKubeError.
 		// Domain-logic failures (no previous revision, revision not found, decode
 		// errors, etc.) carry their own descriptive message and would otherwise be
@@ -134,6 +136,7 @@ func (RolloutUndoTool) Execute(ctx context.Context, args any, deps tools.Deps) (
 			}
 			return env, nil
 		}
+
 		var execErr error
 		env, execErr = tools.TryMapKubeError(undoErr)
 		return env, execErr
@@ -166,6 +169,7 @@ func stripControllerLabels(labels map[string]string) map[string]string {
 	}
 	cleaned := make(map[string]string, len(labels))
 	for k, v := range labels {
+		// Remove controller-managed labels to better match kubectl behavior.
 		if k != "pod-template-hash" && k != "controller-revision-hash" && k != "controller.kubernetes.io/hash" {
 			cleaned[k] = v
 		}
@@ -195,6 +199,7 @@ func undoDeployment(ctx context.Context, deps tools.Deps, ns, name string, revis
 	templateCopy := target.Spec.Template.DeepCopy()
 	templateCopy.Labels = stripControllerLabels(templateCopy.Labels)
 
+	// Use JSON Patch (replace) to ensure the workload template exactly matches the revision.
 	patchBytes, marshalErr := json.Marshal([]map[string]any{
 		{"op": "replace", "path": "/spec/template", "value": templateCopy},
 	})
@@ -217,6 +222,7 @@ func getDeploymentAndSelector(ctx context.Context, deps tools.Deps, ns, name str
 	}
 	dep := result.(*appsv1.Deployment)
 
+	// Explicitly guard against nil or empty selectors.
 	if dep.Spec.Selector == nil {
 		return nil, "", fmt.Errorf("deployment %s/%s has no selector", ns, name)
 	}
@@ -246,6 +252,7 @@ func getSortedOwnedReplicaSets(ctx context.Context, deps tools.Deps, ns, selStr 
 			if ref.UID != depUID {
 				continue
 			}
+			// Explicitly handle ParseInt errors for revision history.
 			rev, parseErr := strconv.ParseInt(rs.Annotations[deploymentRevisionAnnotation], 10, 64)
 			if parseErr != nil || rev <= 0 {
 				break
@@ -261,6 +268,7 @@ func getSortedOwnedReplicaSets(ctx context.Context, deps tools.Deps, ns, selStr 
 func findTargetReplicaSet(owned []revRS, revision int64, ns, name string) (*appsv1.ReplicaSet, int64, error) {
 	if revision == 0 {
 		if len(owned) < 2 {
+			// Include identity in "no previous revision" error.
 			return nil, 0, fmt.Errorf("no previous revision available for Deployment %s/%s", ns, name)
 		}
 		return &owned[len(owned)-2].rs, owned[len(owned)-2].rev, nil
@@ -270,6 +278,7 @@ func findTargetReplicaSet(owned []revRS, revision int64, ns, name string) (*apps
 			return &owned[i].rs, owned[i].rev, nil
 		}
 	}
+	// Include identity in "revision not found" error.
 	return nil, 0, fmt.Errorf("revision %d not found for Deployment %s/%s", revision, ns, name)
 }
 
@@ -327,6 +336,7 @@ func undoStatefulSet(ctx context.Context, deps tools.Deps, ns, name string, revi
 // locates the target ControllerRevision via undoViaControllerRevision, and applies the
 // resulting patch via applyPatch.
 func undoWithControllerRevision(ctx context.Context, deps tools.Deps, q rolloutUndoQuery, selector *metav1.LabelSelector, applyPatch func([]byte) error) (int64, error) {
+	// Explicitly guard against nil or empty selectors.
 	if selector == nil {
 		return 0, fmt.Errorf("%s %s/%s has no selector", q.kind, q.namespace, q.name)
 	}
@@ -335,6 +345,10 @@ func undoWithControllerRevision(ctx context.Context, deps tools.Deps, q rolloutU
 		return 0, fmt.Errorf("invalid selector for %s %s/%s: %w", q.kind, q.namespace, q.name, selErr)
 	}
 	q.labelSelector = sel.String()
+	if q.labelSelector == "" {
+		return 0, fmt.Errorf("empty selector for %s %s/%s would list all ControllerRevisions", q.kind, q.namespace, q.name)
+	}
+
 	targetRev, patch, err := undoViaControllerRevision(ctx, deps, q)
 	if err != nil {
 		return 0, err
@@ -346,10 +360,6 @@ func undoWithControllerRevision(ctx context.Context, deps tools.Deps, q rolloutU
 // extracts spec.template from its stored data, and returns a JSON patch and revision number.
 // labelSelector narrows the List call to avoid a full-namespace scan.
 func undoViaControllerRevision(ctx context.Context, deps tools.Deps, q rolloutUndoQuery) (int64, []byte, error) {
-	if q.labelSelector == "" {
-		return 0, nil, fmt.Errorf("empty selector for %s %s/%s would list all ControllerRevisions", q.kind, q.namespace, q.name)
-	}
-
 	owned, err := getSortedOwnedControllerRevisions(ctx, deps, q)
 	if err != nil {
 		return 0, nil, err
@@ -383,6 +393,7 @@ func undoViaControllerRevision(ctx context.Context, deps tools.Deps, q rolloutUn
 		return 0, nil, fmt.Errorf("failed to marshal cleaned template: %w", marshalErr)
 	}
 
+	// Use JSON Patch (replace) to ensure the workload template exactly matches the revision.
 	patch := []byte(fmt.Sprintf(`[{"op":"replace","path":"/spec/template","value":%s}]`, string(templateBytes)))
 	return targetRev, patch, nil
 }
@@ -414,6 +425,7 @@ func getSortedOwnedControllerRevisions(ctx context.Context, deps tools.Deps, q r
 func findTargetControllerRevision(owned []appsv1.ControllerRevision, q rolloutUndoQuery) (*appsv1.ControllerRevision, int64, error) {
 	if q.revision == 0 {
 		if len(owned) < 2 {
+			// Include identity in "no previous revision" error.
 			return nil, 0, fmt.Errorf("no previous revision available for %s %s/%s", q.kind, q.namespace, q.name)
 		}
 		target := &owned[len(owned)-2]
@@ -424,5 +436,6 @@ func findTargetControllerRevision(owned []appsv1.ControllerRevision, q rolloutUn
 			return &owned[i], owned[i].Revision, nil
 		}
 	}
+	// Include identity in "revision not found" error.
 	return nil, 0, fmt.Errorf("revision %d not found for %s %s/%s", q.revision, q.kind, q.namespace, q.name)
 }

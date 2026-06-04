@@ -361,7 +361,7 @@ func (GetNodePoolTool) Execute(ctx context.Context, args any, deps tools.Deps) (
 	data, truncated := tools.TruncateForModel(json.RawMessage(raw), deps.Limits.MaxToolBytes)
 	sum := fmt.Sprintf("Karpenter NodePool %s", a.Name)
 	if truncated {
-		sum += " (output truncated)"
+		sum += tools.OutputTruncatedSuffix
 	}
 	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
 }

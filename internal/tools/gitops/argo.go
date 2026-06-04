@@ -180,7 +180,7 @@ func (ArgoGetAppTool) Execute(ctx context.Context, args any, deps tools.Deps) (t
 	data, truncated := tools.TruncateForModel(json.RawMessage(raw), deps.Limits.MaxToolBytes)
 	sum := fmt.Sprintf("Argo CD app %s/%s", a.Namespace, a.Name)
 	if truncated {
-		sum += " (output truncated)"
+		sum += tools.OutputTruncatedSuffix
 	}
 	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
 }

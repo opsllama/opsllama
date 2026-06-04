@@ -365,6 +365,40 @@ func TestRegisterStandard_ElastiCacheToolsEnabled(t *testing.T) {
 	}
 }
 
+func TestRegisterStandard_ECSToolsGated(t *testing.T) {
+	reg := tools.NewRegistry()
+	registry.RegisterStandard(reg, registry.StandardOptions{EnableECS: false})
+
+	ecsTools := []string{
+		"ecs_describe_service",
+		"ecs_list_stopped_tasks",
+		"ecs_describe_task",
+		"ecs_describe_task_definition",
+		"ecs_get_service_metrics",
+	}
+	for _, name := range ecsTools {
+		_, ok := reg.Lookup(name)
+		assert.False(t, ok, name+" must be absent without EnableECS")
+	}
+}
+
+func TestRegisterStandard_ECSToolsEnabled(t *testing.T) {
+	reg := tools.NewRegistry()
+	registry.RegisterStandard(reg, registry.StandardOptions{EnableECS: true})
+
+	ecsTools := []string{
+		"ecs_describe_service",
+		"ecs_list_stopped_tasks",
+		"ecs_describe_task",
+		"ecs_describe_task_definition",
+		"ecs_get_service_metrics",
+	}
+	for _, name := range ecsTools {
+		_, ok := reg.Lookup(name)
+		assert.True(t, ok, name+" must be registered with EnableECS")
+	}
+}
+
 func TestRegisterStandard_AllGatesEnabled(t *testing.T) {
 	reg := tools.NewRegistry()
 	registry.RegisterStandard(reg, registry.StandardOptions{
@@ -383,6 +417,7 @@ func TestRegisterStandard_AllGatesEnabled(t *testing.T) {
 		EnableSQS:            true,
 		EnableElastiCache:    true,
 		EnableEC2:            true,
+		EnableECS:            true,
 	})
 	assert.Greater(t, reg.Len(), 14)
 }

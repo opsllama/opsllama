@@ -237,7 +237,7 @@ func buildQueryEnvelope(ctx context.Context, val prometheusmodel.Value, warnings
 	data, truncated := tools.TruncateForModel(result, maxBytes)
 	sumText := fmt.Sprintf("%s %s", sumPrefix, val.Type())
 	if truncated {
-		sumText += " (output truncated)"
+		sumText += tools.OutputTruncatedSuffix
 	}
 	if len(warnings) > 0 {
 		sumText += " (warnings: " + strings.Join(scrubWarnings(warnings), "; ") + ")"

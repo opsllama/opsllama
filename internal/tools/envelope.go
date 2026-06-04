@@ -30,6 +30,9 @@ const (
 	OutcomeError       Outcome = "error"
 )
 
+// OutputTruncatedSuffix is a common suffix appended to tool summaries when Data is truncated.
+const OutputTruncatedSuffix = " (output truncated)"
+
 // Envelope is the shared result type returned by every tool.
 // Use status (reserved) only in final_report; use Outcome here.
 // When Truncated is true, Summary must describe what was elided.

@@ -24,6 +24,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
+	"github.com/aws/aws-sdk-go-v2/service/ecs"
 	"github.com/aws/aws-sdk-go-v2/service/eks"
 	eksTypes "github.com/aws/aws-sdk-go-v2/service/eks/types"
 	"github.com/aws/aws-sdk-go-v2/service/elasticache"
@@ -118,6 +119,15 @@ type EC2API interface {
 	DescribeSpotInstanceRequests(ctx context.Context, in *ec2.DescribeSpotInstanceRequestsInput, optFns ...func(*ec2.Options)) (*ec2.DescribeSpotInstanceRequestsOutput, error)
 }
 
+// ECSAPI is the subset of the ECS client used by the AWS provider ECS tools.
+// Declaring it as an interface lets tests inject a fake.
+type ECSAPI interface {
+	DescribeServices(ctx context.Context, in *ecs.DescribeServicesInput, optFns ...func(*ecs.Options)) (*ecs.DescribeServicesOutput, error)
+	ListTasks(ctx context.Context, in *ecs.ListTasksInput, optFns ...func(*ecs.Options)) (*ecs.ListTasksOutput, error)
+	DescribeTasks(ctx context.Context, in *ecs.DescribeTasksInput, optFns ...func(*ecs.Options)) (*ecs.DescribeTasksOutput, error)
+	DescribeTaskDefinition(ctx context.Context, in *ecs.DescribeTaskDefinitionInput, optFns ...func(*ecs.Options)) (*ecs.DescribeTaskDefinitionOutput, error)
+}
+
 // AWSClients bundles the AWS SDK clients needed for EKS discovery and the AWS
 // provider observability tools.
 type AWSClients struct {
@@ -130,6 +140,7 @@ type AWSClients struct {
 	ElastiCache    ElastiCacheAPI
 	PI             PIAPI
 	EC2            EC2API
+	ECS            ECSAPI
 	Config         aws.Config
 }
 
@@ -167,6 +178,7 @@ func NewAWSClients(ctx context.Context, profile, region string) (*AWSClients, er
 		ElastiCache:    elasticache.NewFromConfig(cfg),
 		PI:             pi.NewFromConfig(cfg),
 		EC2:            ec2.NewFromConfig(cfg),
+		ECS:            ecs.NewFromConfig(cfg),
 		Config:         cfg,
 	}, nil
 }

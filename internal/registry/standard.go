@@ -8,6 +8,7 @@ import (
 	datadogtools "github.com/devops-thiago/opsllama/internal/tools/datadog"
 	dynamodbtools "github.com/devops-thiago/opsllama/internal/tools/dynamodb"
 	ec2tools "github.com/devops-thiago/opsllama/internal/tools/ec2"
+	ecstools "github.com/devops-thiago/opsllama/internal/tools/ecs"
 	ekstools "github.com/devops-thiago/opsllama/internal/tools/eks"
 	elasticachetools "github.com/devops-thiago/opsllama/internal/tools/elasticache"
 	gitopstools "github.com/devops-thiago/opsllama/internal/tools/gitops"
@@ -43,6 +44,7 @@ type StandardOptions struct {
 	EnableSQS                     bool
 	EnableElastiCache             bool
 	EnableEC2                     bool
+	EnableECS                     bool
 }
 
 // RegisterStandard registers the baseline opsllama tool set on reg.
@@ -72,6 +74,12 @@ func RegisterStandard(reg *tools.Registry, opts StandardOptions) {
 	reg.Register(helmtools.GetValuesTool{})
 	reg.Register(helmtools.GetManifestTool{})
 	reg.Register(helmtools.ReleaseHistoryTool{})
+
+	registerGatedTools(reg, opts)
+	reg.Register(agentpkg.FinalReportTool{})
+}
+
+func registerGatedTools(reg *tools.Registry, opts StandardOptions) {
 	if opts.EnableRolloutRestart {
 		reg.Register(k8stools.RolloutRestartTool{})
 		reg.Register(k8stools.WatchRolloutStatusTool{})
@@ -117,6 +125,10 @@ func RegisterStandard(reg *tools.Registry, opts StandardOptions) {
 	if opts.EnableNewRelic {
 		reg.Register(newrelictools.NRQLQueryTool{})
 	}
+	registerAWSGatedTools(reg, opts)
+}
+
+func registerAWSGatedTools(reg *tools.Registry, opts StandardOptions) {
 	if opts.EnableCloudWatch {
 		reg.Register(cloudwatchtools.GetMetricTool{})
 		reg.Register(cloudwatchtools.DescribeAlarmsTool{})
@@ -161,5 +173,11 @@ func RegisterStandard(reg *tools.Registry, opts StandardOptions) {
 		reg.Register(ec2tools.GetMetricsTool{})
 		reg.Register(ec2tools.DescribeSpotInterruptionsTool{})
 	}
-	reg.Register(agentpkg.FinalReportTool{})
+	if opts.EnableECS {
+		reg.Register(ecstools.DescribeServiceTool{})
+		reg.Register(ecstools.ListStoppedTasksTool{})
+		reg.Register(ecstools.DescribeTaskTool{})
+		reg.Register(ecstools.DescribeTaskDefTool{})
+		reg.Register(ecstools.GetServiceMetricsTool{})
+	}
 }

@@ -187,7 +187,7 @@ func (t ListRestartedPodsTool) Execute(ctx context.Context, args any, deps tools
 	data, truncated := tools.TruncateForModel(results, deps.Limits.MaxToolBytes)
 	sum := fmt.Sprintf("%d container(s) with ≥%d restarts found", len(results), a.MinRestarts)
 	if truncated {
-		sum += " (output truncated)"
+		sum += tools.OutputTruncatedSuffix
 	}
 	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
 }

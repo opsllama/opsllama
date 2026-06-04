@@ -30,8 +30,7 @@ import (
 )
 
 const (
-	outputTruncatedSuffix = " (output truncated)"
-	errInvalidJSON        = "invalid JSON"
+	errInvalidJSON = "invalid JSON"
 )
 
 // ReleaseSummary holds structured information for a listed Helm release.
@@ -130,7 +129,7 @@ func (ListReleasesTool) Execute(ctx context.Context, args any, deps tools.Deps) 
 	data, truncated := tools.TruncateForModel(summaries, deps.Limits.MaxToolBytes)
 	sum := fmt.Sprintf("%d Helm release(s) found in namespace %q", len(summaries), ns)
 	if truncated {
-		sum += outputTruncatedSuffix
+		sum += tools.OutputTruncatedSuffix
 	}
 
 	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
@@ -289,7 +288,7 @@ func (GetValuesTool) Execute(ctx context.Context, args any, deps tools.Deps) (to
 	data, truncated := tools.TruncateForModel(scrubbed, deps.Limits.MaxToolBytes)
 	sum := fmt.Sprintf("User-supplied values for release %s/%s revision %d", a.Namespace, a.Release, rel.Version)
 	if truncated {
-		sum += outputTruncatedSuffix
+		sum += tools.OutputTruncatedSuffix
 	}
 
 	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
@@ -361,7 +360,7 @@ func (GetManifestTool) Execute(ctx context.Context, args any, deps tools.Deps) (
 
 	sum := fmt.Sprintf("Rendered manifests for release %s/%s revision %d", a.Namespace, a.Release, rel.Version)
 	if truncated {
-		sum += outputTruncatedSuffix
+		sum += tools.OutputTruncatedSuffix
 	}
 
 	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
@@ -456,7 +455,7 @@ func (ReleaseHistoryTool) Execute(ctx context.Context, args any, deps tools.Deps
 	data, truncated := tools.TruncateForModel(summaries, deps.Limits.MaxToolBytes)
 	sum := fmt.Sprintf("%d revision(s) in history for release %s/%s", len(summaries), a.Namespace, a.Release)
 	if truncated {
-		sum += outputTruncatedSuffix
+		sum += tools.OutputTruncatedSuffix
 	}
 
 	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil

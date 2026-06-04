@@ -102,7 +102,7 @@ func (ListAlertsTool) Execute(ctx context.Context, args any, deps tools.Deps) (t
 
 		sumText := fmt.Sprintf("%d active alert(s)%s", len(rows), buildAlertFilterDesc(a.Severity, a.State))
 		if truncated {
-			sumText += " (output truncated)"
+			sumText += tools.OutputTruncatedSuffix
 		}
 
 		return tools.Envelope{
@@ -246,7 +246,7 @@ func (ListRulesTool) Execute(ctx context.Context, args any, deps tools.Deps) (to
 			sumText += " (type=" + typeFilter + ")"
 		}
 		if truncated {
-			sumText += " (output truncated)"
+			sumText += tools.OutputTruncatedSuffix
 		}
 
 		return tools.Envelope{

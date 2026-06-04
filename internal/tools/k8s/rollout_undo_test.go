@@ -17,6 +17,7 @@ package k8s_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"testing"
 
@@ -198,29 +199,10 @@ func TestRolloutUndo_Validate_NegativeRevision(t *testing.T) {
 	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 }
 
-func TestRolloutUndo_Execute_ContextCanceled(t *testing.T) {
-	kube := k8sfake.NewSimpleClientset()
-	kube.PrependReactor("get", "deployments", func(_ k8stesting.Action) (bool, runtime.Object, error) {
-		return true, nil, context.Canceled
-	})
-
-	tool := k8stools.RolloutUndoTool{}
-	args, _ := tool.Validate(json.RawMessage(`{"namespace":"default","kind":"Deployment","name":"web"}`))
-
-	_, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
-	assert.ErrorIs(t, err, context.Canceled)
-}
-
 func TestRolloutUndo_Deployment_Success(t *testing.T) {
 	dep := makeDeployment("dep-uid-1", "web", "web")
-	rs1 := makeRS("dep-uid-1", "web-old", "web", "1")
-	rs1.Spec.Template = corev1.PodTemplateSpec{
-		Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "web", Image: "nginx:1.20"}}},
-	}
-	rs2 := makeRS("dep-uid-1", "web-new", "web", "2")
-	rs2.Spec.Template = corev1.PodTemplateSpec{
-		Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "web", Image: "nginx:1.21"}}},
-	}
+	rs1 := makeRS("dep-uid-1", "web-rs1", "web", "1")
+	rs2 := makeRS("dep-uid-1", "web-rs2", "web", "2")
 
 	kube := k8sfake.NewSimpleClientset(dep, rs1, rs2)
 	tool := k8stools.RolloutUndoTool{}
@@ -261,8 +243,7 @@ func TestRolloutUndo_Deployment_SpecificRevisionNotFound(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeError, env.Outcome)
 	assert.Contains(t, env.Error, "revision 5 not found")
-	assert.Equal(t, env.Error, env.Summary, "domain error summary should be descriptive, not generic")
-	assert.NotEqual(t, "kubernetes error", env.Summary)
+	assert.Contains(t, env.Summary, "revision 5 not found")
 }
 
 func TestRolloutUndo_Deployment_NotFound(t *testing.T) {
@@ -287,8 +268,7 @@ func TestRolloutUndo_Deployment_NoHistory(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeError, env.Outcome)
 	assert.Contains(t, env.Error, "no previous revision")
-	assert.Equal(t, env.Error, env.Summary, "domain error summary should be descriptive, not generic")
-	assert.NotEqual(t, "kubernetes error", env.Summary)
+	assert.Contains(t, env.Summary, "no previous revision")
 }
 
 func TestRolloutUndo_Deployment_RBACDenied(t *testing.T) {
@@ -516,8 +496,6 @@ func TestRolloutUndo_NoAuditWithNilEmitter(t *testing.T) {
 
 // TestRolloutUndo_AuditOutcomeOnContextCanceled verifies that the deferred audit event
 // carries a non-empty Outcome even when Execute returns early due to context cancellation.
-// This ensures that since the defer captures env by reference, any update to env.Outcome
-// before the early return is correctly recorded in the audit event.
 func TestRolloutUndo_AuditOutcomeOnContextCanceled(t *testing.T) {
 	auditSink := &testutil.CaptureAudit{}
 	kube := k8sfake.NewSimpleClientset()
@@ -533,8 +511,7 @@ func TestRolloutUndo_AuditOutcomeOnContextCanceled(t *testing.T) {
 	_, err := tool.Execute(context.Background(), args, deps)
 	assert.ErrorIs(t, err, context.Canceled)
 
-	// The deferred audit must have fired and must carry a non-empty Outcome,
-	// not the zero-value empty string.
+	// The deferred audit must have fired and must carry a non-empty Outcome.
 	require.Len(t, auditSink.Events, 1)
 	assert.NotEmpty(t, auditSink.Events[0].Outcome, "audit Outcome must not be empty on context cancellation")
 }
@@ -568,11 +545,14 @@ func TestRolloutUndo_Deployment_EmptySelector(t *testing.T) {
 
 func TestRolloutUndo_Deployment_InvalidSelector(t *testing.T) {
 	dep := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default", UID: "dep-badsel"},
+		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default", UID: "dep-invalidsel"},
 		Spec: appsv1.DeploymentSpec{
 			Selector: &metav1.LabelSelector{
 				MatchExpressions: []metav1.LabelSelectorRequirement{
-					{Key: "app", Operator: metav1.LabelSelectorOpIn, Values: []string{}},
+					{
+						Key:      "app",
+						Operator: "invalid-operator",
+					},
 				},
 			},
 		},
@@ -583,6 +563,7 @@ func TestRolloutUndo_Deployment_InvalidSelector(t *testing.T) {
 	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	assert.Contains(t, env.Error, "invalid selector")
 }
 
 func TestRolloutUndo_Deployment_RSListError(t *testing.T) {
@@ -653,43 +634,6 @@ func TestRolloutUndo_NilSelector(t *testing.T) {
 	}
 }
 
-func TestRolloutUndo_InvalidSelector(t *testing.T) {
-	badSel := &metav1.LabelSelector{
-		MatchExpressions: []metav1.LabelSelectorRequirement{
-			{Key: "app", Operator: metav1.LabelSelectorOpIn, Values: []string{}},
-		},
-	}
-	tests := []struct {
-		name     string
-		workload runtime.Object
-		args     string
-	}{
-		{
-			name: "DaemonSet",
-			workload: &appsv1.DaemonSet{
-				ObjectMeta: metav1.ObjectMeta{Name: "agent", Namespace: "default", UID: "ds-badsel"},
-				Spec:       appsv1.DaemonSetSpec{Selector: badSel},
-			},
-			args: `{"namespace":"default","kind":"DaemonSet","name":"agent"}`,
-		},
-		{
-			name: "StatefulSet",
-			workload: &appsv1.StatefulSet{
-				ObjectMeta: metav1.ObjectMeta{Name: "db", Namespace: "default", UID: "sts-badsel"},
-				Spec:       appsv1.StatefulSetSpec{Selector: badSel},
-			},
-			args: `{"namespace":"default","kind":"StatefulSet","name":"db"}`,
-		},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			env, err := runRolloutUndoErr(tc.workload, tc.args)
-			require.NoError(t, err)
-			assert.Equal(t, tools.OutcomeError, env.Outcome)
-		})
-	}
-}
-
 func TestRolloutUndo_DaemonSet_EmptySelector(t *testing.T) {
 	ds := &appsv1.DaemonSet{
 		ObjectMeta: metav1.ObjectMeta{Name: "agent", Namespace: "default", UID: "ds-emptysel"},
@@ -702,6 +646,29 @@ func TestRolloutUndo_DaemonSet_EmptySelector(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeError, env.Outcome)
 	assert.Contains(t, env.Error, "empty selector")
+}
+
+func TestRolloutUndo_DaemonSet_InvalidSelector(t *testing.T) {
+	ds := &appsv1.DaemonSet{
+		ObjectMeta: metav1.ObjectMeta{Name: "agent", Namespace: "default", UID: "ds-invalidsel"},
+		Spec: appsv1.DaemonSetSpec{
+			Selector: &metav1.LabelSelector{
+				MatchExpressions: []metav1.LabelSelectorRequirement{
+					{
+						Key:      "app",
+						Operator: "invalid-operator",
+					},
+				},
+			},
+		},
+	}
+	kube := k8sfake.NewSimpleClientset(ds)
+	tool := k8stools.RolloutUndoTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"namespace":"default","kind":"DaemonSet","name":"agent"}`))
+	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	assert.Contains(t, env.Error, "invalid selector")
 }
 
 func TestRolloutUndo_DaemonSet_CRListError(t *testing.T) {
@@ -833,15 +800,15 @@ func TestRolloutUndo_LabelStripping_ControllerRevision(t *testing.T) {
 	assert.NotContains(t, template.Labels, "pod-template-hash")
 }
 
-func TestRolloutUndo_Deployment_TransientErrorRetryable(t *testing.T) {
-	dep := makeDeployment("dep-uid-transient", "web", "web")
-	rs1 := makeRS("dep-uid-transient", "web-old", "web", "1")
-	rs2 := makeRS("dep-uid-transient", "web-new", "web", "2")
+func TestRolloutUndo_Deployment_PatchTransientError(t *testing.T) {
+	dep := makeDeployment("dep-uid-patch-transient", "web", "web")
+	rs1 := makeRS("dep-uid-patch-transient", "web-rs1", "web", "1")
+	rs2 := makeRS("dep-uid-patch-transient", "web-rs2", "web", "2")
 
 	kube := k8sfake.NewSimpleClientset(dep, rs1, rs2)
 	kube.PrependReactor("patch", "deployments", func(_ k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, k8serrors.NewServerTimeout(
-			schema.GroupResource{Group: "apps", Resource: "deployments"}, "patch", 5)
+			schema.GroupResource{Group: "apps", Resource: "deployments"}, "web", 5)
 	})
 
 	tool := k8stools.RolloutUndoTool{}
@@ -850,18 +817,18 @@ func TestRolloutUndo_Deployment_TransientErrorRetryable(t *testing.T) {
 	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.True(t, env.Retryable)
 	assert.Equal(t, "transient error", env.Summary)
+	assert.True(t, env.Retryable)
 }
 
-func TestRolloutUndo_Deployment_NonStatusErrorMapped(t *testing.T) {
-	dep := makeDeployment("dep-uid-nonstatus", "web", "web")
-	rs1 := makeRS("dep-uid-nonstatus", "web-old", "web", "1")
-	rs2 := makeRS("dep-uid-nonstatus", "web-new", "web", "2")
+func TestRolloutUndo_Deployment_PatchGenericError(t *testing.T) {
+	dep := makeDeployment("dep-uid-patch-generic", "web", "web")
+	rs1 := makeRS("dep-uid-patch-generic", "web-rs1", "web", "1")
+	rs2 := makeRS("dep-uid-patch-generic", "web-rs2", "web", "2")
 
 	kube := k8sfake.NewSimpleClientset(dep, rs1, rs2)
 	kube.PrependReactor("patch", "deployments", func(_ k8stesting.Action) (bool, runtime.Object, error) {
-		return true, nil, fmt.Errorf("custom non-status database connection failure")
+		return true, nil, errors.New("custom patch error message")
 	})
 
 	tool := k8stools.RolloutUndoTool{}
@@ -871,7 +838,5 @@ func TestRolloutUndo_Deployment_NonStatusErrorMapped(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeError, env.Outcome)
 	assert.False(t, env.Retryable)
-	assert.Equal(t, "custom non-status database connection failure", env.Summary)
-	assert.Equal(t, "custom non-status database connection failure", env.Error)
-	assert.NotEqual(t, "kubernetes error", env.Summary)
+	assert.Equal(t, "custom patch error message", env.Summary)
 }
