@@ -84,7 +84,14 @@ func (DescribeClusterTool) Execute(ctx context.Context, args any, deps tools.Dep
 		// error string.
 		return tools.MapExecutionError(err, "msk_describe_cluster failed")
 	}
-	out := res.(*kafka.DescribeClusterOutput)
+	out, ok := res.(*kafka.DescribeClusterOutput)
+	if !ok || out == nil || out.ClusterInfo == nil {
+		return tools.Envelope{
+			Outcome:   tools.OutcomeError,
+			Summary:   "msk_describe_cluster: AWS returned no cluster information",
+			Retryable: true,
+		}, nil
+	}
 	info := out.ClusterInfo
 
 	// Fetch bootstrap brokers (best-effort): a missing IAM permission or a
@@ -98,11 +105,13 @@ func (DescribeClusterTool) Execute(ctx context.Context, args any, deps tools.Dep
 	var bootErrMsg string
 	switch {
 	case bootErr == nil:
-		bootOut := bootRes.(*kafka.GetBootstrapBrokersOutput)
-		boot = bootstrapSummary{
-			Plaintext: safeStr(bootOut.BootstrapBrokerString),
-			TLS:       safeStr(bootOut.BootstrapBrokerStringTls),
-			SASLIAM:   safeStr(bootOut.BootstrapBrokerStringSaslIam),
+		bootOut, _ := bootRes.(*kafka.GetBootstrapBrokersOutput)
+		if bootOut != nil {
+			boot = bootstrapSummary{
+				Plaintext: tools.ScrubRedact(safeStr(bootOut.BootstrapBrokerString)),
+				TLS:       tools.ScrubRedact(safeStr(bootOut.BootstrapBrokerStringTls)),
+				SASLIAM:   tools.ScrubRedact(safeStr(bootOut.BootstrapBrokerStringSaslIam)),
+			}
 		}
 	case errors.Is(bootErr, context.Canceled) || errors.Is(bootErr, context.DeadlineExceeded):
 		return tools.Envelope{}, bootErr
@@ -115,20 +124,22 @@ func (DescribeClusterTool) Execute(ctx context.Context, args any, deps tools.Dep
 	var storageGB int32
 	if info.BrokerNodeGroupInfo != nil {
 		instanceType = safeStr(info.BrokerNodeGroupInfo.InstanceType)
-		subnets = info.BrokerNodeGroupInfo.ClientSubnets
+		for _, sn := range info.BrokerNodeGroupInfo.ClientSubnets {
+			subnets = append(subnets, tools.ScrubRedact(sn))
+		}
 		if info.BrokerNodeGroupInfo.StorageInfo != nil && info.BrokerNodeGroupInfo.StorageInfo.EbsStorageInfo != nil {
 			storageGB = aws.ToInt32(info.BrokerNodeGroupInfo.StorageInfo.EbsStorageInfo.VolumeSize)
 		}
 	}
 
 	s := clusterSummary{
-		ClusterName:           safeStr(info.ClusterName),
-		ClusterArn:            safeStr(info.ClusterArn),
+		ClusterName:           tools.ScrubRedact(safeStr(info.ClusterName)),
+		ClusterArn:            tools.ScrubRedact(safeStr(info.ClusterArn)),
 		State:                 string(info.State),
-		KafkaVersion:          safeStr(info.CurrentVersion),
+		KafkaVersion:          tools.ScrubRedact(safeStr(info.CurrentVersion)),
 		EnhancedMonitoring:    string(info.EnhancedMonitoring),
 		BrokerNodes:           aws.ToInt32(info.NumberOfBrokerNodes),
-		InstanceType:          instanceType,
+		InstanceType:          tools.ScrubRedact(instanceType),
 		ClientSubnets:         subnets,
 		StorageGB:             storageGB,
 		BootstrapBrokers:      boot,
