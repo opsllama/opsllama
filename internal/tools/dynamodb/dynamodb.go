@@ -118,8 +118,12 @@ func fetchSeries(ctx context.Context, deps tools.Deps, tableName, startStr, endS
 
 // seriesField marshals a single metric series into the per-stat response field
 // shape (a one-element array, matching the legacy per-stat cloudwatch_get_metric
-// output) and reports whether the byte cap truncated it.
+// output) and reports whether the byte cap truncated it. The batched query ID
+// (m0/m1/…) is normalized back to "m1" so the model-facing payload is identical
+// to the pre-batching output, which always came from cloudwatch_get_metric's
+// single "m1" query (see internal/tools/cloudwatch/get_metric.go).
 func seriesField(s cloudwatch.MetricSeries, maxBytes int) (json.RawMessage, bool) {
+	s.ID = "m1"
 	return tools.TruncateForModel([]cloudwatch.MetricSeries{s}, maxBytes)
 }
 
