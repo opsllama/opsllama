@@ -83,7 +83,7 @@ aws eks associate-access-policy \
 ```
 
 When `--enable-cloudwatch` is set, the identity additionally needs read-only
-CloudWatch and DynamoDB permissions. If utilizing ELBv2 diagnostic tools that query the ELBv2 API directly (e.g., target health), read-only Elastic Load Balancing permissions are also required:
+CloudWatch and DynamoDB permissions. If utilizing ELBv2 diagnostic tools that query the ELBv2 API directly (e.g., target health), read-only Elastic Load Balancing permissions are also required. Note that DescribeTargetGroups and DescribeLoadBalancers are included in this policy for future-proofing and consistency with planned ELBv2 name resolution tools:
 
 ```json
 {
