@@ -155,24 +155,34 @@ func runMetrics(ctx context.Context, deps tools.Deps, toolName string, req metri
 	}, nil
 }
 
+type simpleMetricReq struct {
+	toolName    string
+	args        MetricArgs
+	metricNames []string
+	stats       []string
+	summary     string
+	nextTools   []string
+	build       func([]json.RawMessage) any
+}
+
 // executeSimpleMetricTool deduplicates the boilerplate of building CloudWatch specs.
-func executeSimpleMetricTool(ctx context.Context, deps tools.Deps, toolName string, a MetricArgs, metricNames []string, stats []string, summary string, nextTools []string, build func([]json.RawMessage) any) (tools.Envelope, error) {
-	dims := []cloudwatch.Dimension{{Name: "TableName", Value: a.TableName}}
-	specs := make([]cloudwatch.MetricSpec, len(metricNames))
-	for i, name := range metricNames {
+func executeSimpleMetricTool(ctx context.Context, deps tools.Deps, req simpleMetricReq) (tools.Envelope, error) {
+	dims := []cloudwatch.Dimension{{Name: "TableName", Value: req.args.TableName}}
+	specs := make([]cloudwatch.MetricSpec, len(req.metricNames))
+	for i, name := range req.metricNames {
 		specs[i] = cloudwatch.MetricSpec{
 			ID:         fmt.Sprintf("m%d", i),
 			MetricName: name,
 			Dimensions: dims,
-			Stat:       stats[i],
-			Period:     a.Period,
+			Stat:       req.stats[i],
+			Period:     req.args.Period,
 		}
 	}
-	return runMetrics(ctx, deps, toolName, metricRequest{
-		args:      a,
+	return runMetrics(ctx, deps, req.toolName, metricRequest{
+		args:      req.args,
 		specs:     specs,
-		summary:   summary,
-		nextTools: nextTools,
+		summary:   req.summary,
+		nextTools: req.nextTools,
 		build: func(series []cloudwatch.MetricSeries) (any, bool) {
 			var truncated bool
 			results := make([]json.RawMessage, len(series))
@@ -181,7 +191,7 @@ func executeSimpleMetricTool(ctx context.Context, deps tools.Deps, toolName stri
 				results[i] = data
 				truncated = truncated || t
 			}
-			return build(results), truncated
+			return req.build(results), truncated
 		},
 	})
 }

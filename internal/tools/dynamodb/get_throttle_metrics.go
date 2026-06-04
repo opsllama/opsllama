@@ -64,13 +64,14 @@ type throttleMetrics struct {
 func (GetThrottleMetricsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(MetricArgs)
 
-	return executeSimpleMetricTool(
-		ctx, deps, "dynamodb_get_throttle_metrics", a,
-		[]string{"ReadThrottleEvents", "WriteThrottleEvents", "ThrottledRequests"},
-		[]string{"Sum", "Sum", "Sum"},
-		fmt.Sprintf("Throttle metrics retrieved for table %s (ReadThrottleEvents, WriteThrottleEvents, ThrottledRequests)", tools.ScrubRedact(a.TableName)),
-		[]string{"dynamodb_describe_table", "dynamodb_get_capacity_metrics", "dynamodb_get_latency_metrics"},
-		func(results []json.RawMessage) any {
+	return executeSimpleMetricTool(ctx, deps, simpleMetricReq{
+		toolName:    "dynamodb_get_throttle_metrics",
+		args:        a,
+		metricNames: []string{"ReadThrottleEvents", "WriteThrottleEvents", "ThrottledRequests"},
+		stats:       []string{"Sum", "Sum", "Sum"},
+		summary:     fmt.Sprintf("Throttle metrics retrieved for table %s (ReadThrottleEvents, WriteThrottleEvents, ThrottledRequests)", tools.ScrubRedact(a.TableName)),
+		nextTools:   []string{"dynamodb_describe_table", "dynamodb_get_capacity_metrics", "dynamodb_get_latency_metrics"},
+		build: func(results []json.RawMessage) any {
 			return throttleMetrics{
 				TableName:           a.TableName,
 				ReadThrottleEvents:  results[0],
@@ -78,5 +79,5 @@ func (GetThrottleMetricsTool) Execute(ctx context.Context, args any, deps tools.
 				ThrottledRequests:   results[2],
 			}
 		},
-	)
+	})
 }

@@ -66,13 +66,14 @@ type capacityMetrics struct {
 func (GetCapacityMetricsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(MetricArgs)
 
-	return executeSimpleMetricTool(
-		ctx, deps, "dynamodb_get_capacity_metrics", a,
-		[]string{"ConsumedReadCapacityUnits", "ConsumedWriteCapacityUnits", "ProvisionedReadCapacityUnits", "ProvisionedWriteCapacityUnits", "SystemErrors"},
-		[]string{"Sum", "Sum", "Average", "Average", "Sum"},
-		fmt.Sprintf("Capacity metrics retrieved for table %s (Consumed/Provisioned capacity units, SystemErrors)", tools.ScrubRedact(a.TableName)),
-		[]string{"dynamodb_describe_table", "dynamodb_get_throttle_metrics", "dynamodb_get_latency_metrics"},
-		func(results []json.RawMessage) any {
+	return executeSimpleMetricTool(ctx, deps, simpleMetricReq{
+		toolName:    "dynamodb_get_capacity_metrics",
+		args:        a,
+		metricNames: []string{"ConsumedReadCapacityUnits", "ConsumedWriteCapacityUnits", "ProvisionedReadCapacityUnits", "ProvisionedWriteCapacityUnits", "SystemErrors"},
+		stats:       []string{"Sum", "Sum", "Average", "Average", "Sum"},
+		summary:     fmt.Sprintf("Capacity metrics retrieved for table %s (Consumed/Provisioned capacity units, SystemErrors)", tools.ScrubRedact(a.TableName)),
+		nextTools:   []string{"dynamodb_describe_table", "dynamodb_get_throttle_metrics", "dynamodb_get_latency_metrics"},
+		build: func(results []json.RawMessage) any {
 			return capacityMetrics{
 				TableName:                     a.TableName,
 				ConsumedReadCapacityUnits:     results[0],
@@ -82,5 +83,5 @@ func (GetCapacityMetricsTool) Execute(ctx context.Context, args any, deps tools.
 				SystemErrors:                  results[4],
 			}
 		},
-	)
+	})
 }
