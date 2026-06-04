@@ -355,7 +355,183 @@ func TestGetCapacityMetrics_PeriodValidation(t *testing.T) {
 	assert.Equal(t, int32(defaultMetricPeriod), args.(GetCapacityMetricsArgs).Period)
 }
 
+func TestGetClusterHealth_RequiresClient(t *testing.T) {
+	tool := GetClusterHealthTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"domain_name":"prod-logs"}`))
+	res, err := tool.Execute(context.Background(), args, tools.Deps{Breakers: guard.NewBreakers()})
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, res.Outcome)
+	assert.Contains(t, res.Summary, "--enable-opensearch")
+}
+
+func TestGetClusterHealth_SDKError(t *testing.T) {
+	osc := &fakeOS{err: errors.New("AccessDenied")}
+	tool := GetClusterHealthTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"domain_name":"prod-logs"}`))
+	res, err := tool.Execute(context.Background(), args, osDeps(osc, nil))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, res.Outcome)
+}
+
+func TestGetClusterHealth_FetcherError(t *testing.T) {
+	restore := stubHealthFetcher(func(_ context.Context, _ aws.Config, _ string, _ int) ([]byte, int, error) {
+		return nil, 0, errors.New("connection refused")
+	})
+	defer restore()
+
+	osc := &fakeOS{out: &opensearch.DescribeDomainOutput{DomainStatus: domainStatus()}}
+	tool := GetClusterHealthTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"domain_name":"prod-logs"}`))
+	res, err := tool.Execute(context.Background(), args, osDeps(osc, nil))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, res.Outcome)
+	assert.Contains(t, res.Summary, "_cluster/health request failed")
+}
+
+func TestGetCapacityMetrics_NotFound(t *testing.T) {
+	osc := &fakeOS{out: &opensearch.DescribeDomainOutput{DomainStatus: nil}}
+	cw := &fakeCW{getOut: &cloudwatch.GetMetricDataOutput{}}
+	tool := GetCapacityMetricsTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"domain_name":"missing"}`))
+	res, err := tool.Execute(context.Background(), args, osDeps(osc, cw))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, res.Outcome)
+	assert.Contains(t, res.Summary, "No OpenSearch domain found")
+}
+
+func TestGetCapacityMetrics_SDKError(t *testing.T) {
+	osc := &fakeOS{err: errors.New("AccessDenied")}
+	cw := &fakeCW{getOut: &cloudwatch.GetMetricDataOutput{}}
+	tool := GetCapacityMetricsTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"domain_name":"prod-logs"}`))
+	res, err := tool.Execute(context.Background(), args, osDeps(osc, cw))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, res.Outcome)
+}
+
+func TestGetCapacityMetrics_BadARN(t *testing.T) {
+	status := domainStatus()
+	status.ARN = aws.String("not-an-arn")
+	osc := &fakeOS{out: &opensearch.DescribeDomainOutput{DomainStatus: status}}
+	cw := &fakeCW{getOut: &cloudwatch.GetMetricDataOutput{}}
+	tool := GetCapacityMetricsTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"domain_name":"prod-logs"}`))
+	res, err := tool.Execute(context.Background(), args, osDeps(osc, cw))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, res.Outcome)
+	assert.Contains(t, res.Summary, "could not resolve account id")
+}
+
+func TestGetCapacityMetrics_CloudWatchError(t *testing.T) {
+	osc := &fakeOS{out: &opensearch.DescribeDomainOutput{DomainStatus: domainStatus()}}
+	cw := &fakeCW{getErr: errors.New("Throttling")}
+	tool := GetCapacityMetricsTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"domain_name":"prod-logs"}`))
+	res, err := tool.Execute(context.Background(), args, osDeps(osc, cw))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, res.Outcome)
+}
+
+func TestGetCapacityMetrics_BadWindow(t *testing.T) {
+	osc := &fakeOS{out: &opensearch.DescribeDomainOutput{DomainStatus: domainStatus()}}
+	cw := &fakeCW{getOut: &cloudwatch.GetMetricDataOutput{}}
+	tool := GetCapacityMetricsTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"domain_name":"prod-logs","start_time":"not-a-time"}`))
+	res, err := tool.Execute(context.Background(), args, osDeps(osc, cw))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeInvalidArgs, res.Outcome)
+}
+
+func TestDescribeDomain_ContextCanceled(t *testing.T) {
+	osc := &fakeOS{err: context.Canceled}
+	tool := DescribeDomainTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"domain_name":"prod-logs"}`))
+	_, err := tool.Execute(context.Background(), args, osDeps(osc, nil))
+	require.ErrorIs(t, err, context.Canceled)
+}
+
+func TestDescribeDomain_Truncated(t *testing.T) {
+	osc := &fakeOS{out: &opensearch.DescribeDomainOutput{DomainStatus: domainStatus()}}
+	deps := osDeps(osc, nil)
+	deps.Limits.MaxToolBytes = 16 // force truncation
+	tool := DescribeDomainTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"domain_name":"prod-logs"}`))
+	res, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.True(t, res.Truncated)
+	assert.Contains(t, res.Summary, "truncated")
+}
+
+func TestGetCapacityMetrics_ValidateBadDomain(t *testing.T) {
+	tool := GetCapacityMetricsTool{}
+	_, env := tool.Validate(json.RawMessage(`{"domain_name":"ab"}`))
+	require.NotNil(t, env)
+	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+}
+
+func TestGetClusterHealth_ValidateBadJSON(t *testing.T) {
+	tool := GetClusterHealthTool{}
+	_, env := tool.Validate(json.RawMessage(`{`))
+	require.NotNil(t, env)
+	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+}
+
+// TestDescribeDomain_MinimalNoBreakers exercises the no-breaker fallback in
+// withOpenSearchBreaker and the nil-ClusterConfig branches of the summary.
+func TestDescribeDomain_MinimalNoBreakers(t *testing.T) {
+	status := &ostypes.DomainStatus{
+		ARN:           aws.String("arn:aws:es:us-east-1:123456789012:domain/prod-logs"),
+		DomainName:    aws.String("prod-logs"),
+		EngineVersion: aws.String("OpenSearch_2.13"),
+	}
+	osc := &fakeOS{out: &opensearch.DescribeDomainOutput{DomainStatus: status}}
+	deps := tools.Deps{
+		AWS:    &clients.AWSClients{OpenSearch: osc},
+		Limits: tools.Limits{MaxToolBytes: 64 * 1024},
+	}
+	tool := DescribeDomainTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"domain_name":"prod-logs"}`))
+	res, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, res.Outcome)
+	assert.Contains(t, res.Summary, "nodes=0")
+}
+
+func TestSignedClusterHealthGet_NetworkError(t *testing.T) {
+	cfg := aws.Config{
+		Region:      "us-east-1",
+		Credentials: credentials.NewStaticCredentialsProvider("AKID", "SECRET", ""),
+	}
+	// Port 1 is unroutable; the signed request is built and the HTTP call fails fast.
+	_, _, err := signedClusterHealthGet(context.Background(), cfg, "127.0.0.1:1", 1024)
+	require.Error(t, err)
+}
+
+type errCredsProvider struct{}
+
+func (errCredsProvider) Retrieve(context.Context) (aws.Credentials, error) {
+	return aws.Credentials{}, errors.New("no credentials")
+}
+
+func TestBuildSignedHealthRequest_CredsError(t *testing.T) {
+	cfg := aws.Config{Region: "us-east-1", Credentials: errCredsProvider{}}
+	_, err := buildSignedHealthRequest(context.Background(), cfg, "search-x.us-east-1.es.amazonaws.com")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "credentials")
+}
+
 // ─── helpers ────────────────────────────────────────────────────────────────
+
+func TestValidateDomainName_MinLength(t *testing.T) {
+	_, env := validateDomainName("ab")
+	require.NotNil(t, env)
+	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	assert.Contains(t, env.Summary, "between 3 and 28")
+
+	name, env := validateDomainName("  abc  ")
+	require.Nil(t, env)
+	assert.Equal(t, "abc", name)
+}
 
 func TestAccountIDFromARN(t *testing.T) {
 	assert.Equal(t, "123456789012", accountIDFromARN("arn:aws:es:us-east-1:123456789012:domain/prod-logs"))

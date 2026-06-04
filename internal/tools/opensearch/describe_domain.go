@@ -20,7 +20,6 @@ import (
 	"fmt"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/service/opensearch"
 	ostypes "github.com/aws/aws-sdk-go-v2/service/opensearch/types"
 
 	"github.com/devops-thiago/opsllama/internal/tools"
@@ -43,28 +42,14 @@ func (DescribeDomainTool) Description() string {
 }
 
 // Schema returns the JSON Schema for the tool's arguments.
-func (DescribeDomainTool) Schema() json.RawMessage {
-	return json.RawMessage(`{
-		"type":"object",
-		"additionalProperties":false,
-		"properties":{
-			"domain_name":{"type":"string","description":"OpenSearch Service domain name (e.g. 'prod-logs')","minLength":3,"maxLength":28}
-		},
-		"required":["domain_name"]
-	}`)
-}
+func (DescribeDomainTool) Schema() json.RawMessage { return domainOnlySchema() }
 
 // Validate parses and validates raw JSON arguments.
 func (DescribeDomainTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	var a DescribeDomainArgs
-	if err := json.Unmarshal(raw, &a); err != nil {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "invalid JSON arguments", Error: err.Error()}
-	}
-	name, env := validateDomainName(a.DomainName)
-	if env != nil {
+	if env := parseDomainArgs(raw, &a, &a.DomainName); env != nil {
 		return nil, env
 	}
-	a.DomainName = name
 	return a, nil
 }
 
@@ -111,23 +96,15 @@ func (DescribeDomainTool) Execute(ctx context.Context, args any, deps tools.Deps
 	}
 	a := args.(DescribeDomainArgs)
 
-	res, err := withOpenSearchBreaker(deps, func() (any, error) {
-		return client.DescribeDomain(ctx, &opensearch.DescribeDomainInput{
-			DomainName: aws.String(a.DomainName),
-		})
-	})
+	status, env, err := describeDomainStatus(ctx, deps, client, a.DomainName)
 	if err != nil {
-		return tools.MapExecutionError(err, "OpenSearch DescribeDomain failed")
+		return tools.Envelope{}, err
 	}
-	out := res.(*opensearch.DescribeDomainOutput)
-	if out.DomainStatus == nil {
-		return tools.Envelope{
-			Outcome: tools.OutcomeOK,
-			Summary: fmt.Sprintf("No OpenSearch domain found with name %q", tools.ScrubRedact(a.DomainName)),
-		}, nil
+	if env != nil {
+		return *env, nil
 	}
 
-	info := buildDomainInfo(out.DomainStatus)
+	info := buildDomainInfo(status)
 	data, truncated := tools.TruncateForModel(info, deps.Limits.MaxToolBytes)
 	summary := fmt.Sprintf("Domain %q: engine=%s processing=%t nodes=%d type=%s",
 		info.Name, info.EngineVersion, info.Processing, info.instanceCount(), info.instanceType())

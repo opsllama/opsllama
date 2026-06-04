@@ -23,7 +23,6 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
-	"github.com/aws/aws-sdk-go-v2/service/opensearch"
 	ostypes "github.com/aws/aws-sdk-go-v2/service/opensearch/types"
 
 	"github.com/devops-thiago/opsllama/internal/tools"
@@ -63,28 +62,14 @@ func (GetClusterHealthTool) Description() string {
 }
 
 // Schema returns the JSON Schema for the tool's arguments.
-func (GetClusterHealthTool) Schema() json.RawMessage {
-	return json.RawMessage(`{
-		"type":"object",
-		"additionalProperties":false,
-		"properties":{
-			"domain_name":{"type":"string","description":"OpenSearch Service domain name (e.g. 'prod-logs')","minLength":3,"maxLength":28}
-		},
-		"required":["domain_name"]
-	}`)
-}
+func (GetClusterHealthTool) Schema() json.RawMessage { return domainOnlySchema() }
 
 // Validate parses and validates raw JSON arguments.
 func (GetClusterHealthTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	var a GetClusterHealthArgs
-	if err := json.Unmarshal(raw, &a); err != nil {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "invalid JSON arguments", Error: err.Error()}
-	}
-	name, env := validateDomainName(a.DomainName)
-	if env != nil {
+	if env := parseDomainArgs(raw, &a, &a.DomainName); env != nil {
 		return nil, env
 	}
-	a.DomainName = name
 	return a, nil
 }
 
@@ -117,23 +102,15 @@ func (GetClusterHealthTool) Execute(ctx context.Context, args any, deps tools.De
 	// Resolve the domain endpoint from the control plane. The endpoint is never
 	// model-supplied, so the signed HTTP call can only target a real domain in
 	// the run's account/region.
-	res, err := withOpenSearchBreaker(deps, func() (any, error) {
-		return client.DescribeDomain(ctx, &opensearch.DescribeDomainInput{
-			DomainName: aws.String(a.DomainName),
-		})
-	})
+	status, env, err := describeDomainStatus(ctx, deps, client, a.DomainName)
 	if err != nil {
-		return tools.MapExecutionError(err, "OpenSearch DescribeDomain failed")
+		return tools.Envelope{}, err
 	}
-	out := res.(*opensearch.DescribeDomainOutput)
-	if out.DomainStatus == nil {
-		return tools.Envelope{
-			Outcome: tools.OutcomeOK,
-			Summary: fmt.Sprintf("No OpenSearch domain found with name %q", tools.ScrubRedact(a.DomainName)),
-		}, nil
+	if env != nil {
+		return *env, nil
 	}
 
-	endpoint := resolveEndpoint(out.DomainStatus)
+	endpoint := resolveEndpoint(status)
 	if endpoint == "" {
 		return tools.Envelope{
 			Outcome:   tools.OutcomeError,
@@ -142,14 +119,14 @@ func (GetClusterHealthTool) Execute(ctx context.Context, args any, deps tools.De
 		}, nil
 	}
 
-	body, status, err := withHealthBreaker(deps, func() ([]byte, int, error) {
+	body, httpStatus, err := withHealthBreaker(deps, func() ([]byte, int, error) {
 		return clusterHealthFetcher(ctx, deps.AWS.Config, endpoint, deps.Limits.MaxToolBytes)
 	})
 	if err != nil {
 		return tools.MapExecutionError(err, "OpenSearch _cluster/health request failed")
 	}
-	if status < 200 || status >= 300 {
-		return tools.MapAPIResponseError("OpenSearch", status, body)
+	if httpStatus < 200 || httpStatus >= 300 {
+		return tools.MapAPIResponseError("OpenSearch", httpStatus, body)
 	}
 
 	var health clusterHealth

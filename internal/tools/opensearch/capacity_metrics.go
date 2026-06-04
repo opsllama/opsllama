@@ -20,7 +20,6 @@ import (
 	"fmt"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/service/opensearch"
 
 	"github.com/devops-thiago/opsllama/internal/tools"
 	cwtools "github.com/devops-thiago/opsllama/internal/tools/cloudwatch"
@@ -63,14 +62,9 @@ func (GetCapacityMetricsTool) Schema() json.RawMessage {
 // Validate parses and validates raw JSON arguments.
 func (GetCapacityMetricsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	var a GetCapacityMetricsArgs
-	if err := json.Unmarshal(raw, &a); err != nil {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "invalid JSON arguments", Error: err.Error()}
-	}
-	name, env := validateDomainName(a.DomainName)
-	if env != nil {
+	if env := parseDomainArgs(raw, &a, &a.DomainName); env != nil {
 		return nil, env
 	}
-	a.DomainName = name
 	if a.Period != 0 && (a.Period < 60 || a.Period > 86400 || a.Period%60 != 0) {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "period must be a multiple of 60 between 60 and 86400 seconds (0 uses the default of 60)"}
 	}
@@ -99,22 +93,14 @@ func (GetCapacityMetricsTool) Execute(ctx context.Context, args any, deps tools.
 
 	// Resolve the account id (ClientId dimension) from the domain ARN rather than
 	// accepting it from the model.
-	res, err := withOpenSearchBreaker(deps, func() (any, error) {
-		return client.DescribeDomain(ctx, &opensearch.DescribeDomainInput{
-			DomainName: aws.String(a.DomainName),
-		})
-	})
+	status, env, err := describeDomainStatus(ctx, deps, client, a.DomainName)
 	if err != nil {
-		return tools.MapExecutionError(err, "OpenSearch DescribeDomain failed")
+		return tools.Envelope{}, err
 	}
-	out := res.(*opensearch.DescribeDomainOutput)
-	if out.DomainStatus == nil {
-		return tools.Envelope{
-			Outcome: tools.OutcomeOK,
-			Summary: fmt.Sprintf("No OpenSearch domain found with name %q", tools.ScrubRedact(a.DomainName)),
-		}, nil
+	if env != nil {
+		return *env, nil
 	}
-	clientID := accountIDFromARN(aws.ToString(out.DomainStatus.ARN))
+	clientID := accountIDFromARN(aws.ToString(status.ARN))
 	if clientID == "" {
 		return tools.Envelope{
 			Outcome: tools.OutcomeError,

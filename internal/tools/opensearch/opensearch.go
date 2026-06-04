@@ -15,8 +15,14 @@
 package opensearch
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/opensearch"
+	ostypes "github.com/aws/aws-sdk-go-v2/service/opensearch/types"
 
 	"github.com/devops-thiago/opsllama/internal/clients"
 	"github.com/devops-thiago/opsllama/internal/guard"
@@ -27,9 +33,10 @@ const (
 	// namespace is the CloudWatch namespace for Amazon OpenSearch Service
 	// (still "AWS/ES" for both Elasticsearch and OpenSearch engines).
 	namespace = "AWS/ES"
-	// maxDomainNameLen bounds the domain_name argument. OpenSearch domain names
-	// are 3–28 characters; the bound is deliberately loose to give a clear
-	// validation error rather than rejecting near-limit names.
+	// minDomainNameLen and maxDomainNameLen bound the domain_name argument.
+	// OpenSearch Service domain names are 3–28 characters; enforcing the same
+	// range in code keeps runtime validation consistent with the tool schemas.
+	minDomainNameLen = 3
 	maxDomainNameLen = 28
 	// defaultMetricPeriod is the aggregation period (seconds) used for the
 	// capacity metric tool when the caller does not override it. 60s matches the
@@ -69,10 +76,71 @@ func validateDomainName(name string) (string, *tools.Envelope) {
 	if name == "" {
 		return "", &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "domain_name is required"}
 	}
-	if len(name) > maxDomainNameLen {
-		return "", &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: fmt.Sprintf("domain_name must be ≤%d characters", maxDomainNameLen)}
+	if len(name) < minDomainNameLen || len(name) > maxDomainNameLen {
+		return "", &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: fmt.Sprintf("domain_name must be between %d and %d characters", minDomainNameLen, maxDomainNameLen)}
 	}
 	return name, nil
+}
+
+// domainOnlySchema is the shared JSON Schema for tools whose only argument is a
+// domain_name (describe_domain and get_cluster_health). Centralising it avoids
+// duplicating the identical schema literal across tools.
+func domainOnlySchema() json.RawMessage {
+	return json.RawMessage(`{
+		"type":"object",
+		"additionalProperties":false,
+		"properties":{
+			"domain_name":{"type":"string","description":"OpenSearch Service domain name (e.g. 'prod-logs')","minLength":3,"maxLength":28}
+		},
+		"required":["domain_name"]
+	}`)
+}
+
+// parseDomainArgs unmarshals raw into dst and validates the domain field that
+// domain points at, writing back the trimmed value. It returns an invalid-args
+// envelope on bad JSON or an invalid name, nil otherwise. Shared by all three
+// tools so the parse+validate boilerplate lives in one place.
+func parseDomainArgs(raw json.RawMessage, dst any, domain *string) *tools.Envelope {
+	if err := json.Unmarshal(raw, dst); err != nil {
+		return &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "invalid JSON arguments", Error: err.Error()}
+	}
+	name, env := validateDomainName(*domain)
+	if env != nil {
+		return env
+	}
+	*domain = name
+	return nil
+}
+
+// describeDomainStatus resolves a domain's status through the OpenSearch circuit
+// breaker. It returns:
+//   - (status, nil, nil) on success;
+//   - (nil, envelope, nil) for a not-found OK envelope or a mapped execution-error
+//     envelope (e.g. breaker open, AccessDenied);
+//   - (nil, nil, err) only for context cancellation/deadline, so the agent loop
+//     can stop promptly.
+//
+// All three tools start from a DescribeDomain lookup, so centralising it keeps
+// the breaker routing, error mapping, and not-found handling identical.
+func describeDomainStatus(ctx context.Context, deps tools.Deps, client clients.OpenSearchAPI, domainName string) (*ostypes.DomainStatus, *tools.Envelope, error) {
+	res, err := withOpenSearchBreaker(deps, func() (any, error) {
+		return client.DescribeDomain(ctx, &opensearch.DescribeDomainInput{DomainName: aws.String(domainName)})
+	})
+	if err != nil {
+		env, eerr := tools.MapExecutionError(err, "OpenSearch DescribeDomain failed")
+		if eerr != nil {
+			return nil, nil, eerr
+		}
+		return nil, &env, nil
+	}
+	out := res.(*opensearch.DescribeDomainOutput)
+	if out.DomainStatus == nil {
+		return nil, &tools.Envelope{
+			Outcome: tools.OutcomeOK,
+			Summary: fmt.Sprintf("No OpenSearch domain found with name %q", tools.ScrubRedact(domainName)),
+		}, nil
+	}
+	return out.DomainStatus, nil, nil
 }
 
 // accountIDFromARN extracts the account-id segment from an AWS ARN of the form
