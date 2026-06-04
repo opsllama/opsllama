@@ -192,5 +192,4 @@ func registerAWSGatedTools(reg *tools.Registry, opts StandardOptions) {
 		reg.Register(opensearchtools.GetClusterHealthTool{})
 		reg.Register(opensearchtools.GetCapacityMetricsTool{})
 	}
-	reg.Register(agentpkg.FinalReportTool{})
 }

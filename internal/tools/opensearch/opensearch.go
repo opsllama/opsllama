@@ -17,6 +17,7 @@ package opensearch
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -127,6 +128,13 @@ func describeDomainStatus(ctx context.Context, deps tools.Deps, client clients.O
 		return client.DescribeDomain(ctx, &opensearch.DescribeDomainInput{DomainName: aws.String(domainName)})
 	})
 	if err != nil {
+		// DescribeDomain returns ResourceNotFoundException for a non-existent
+		// domain; surface that as a clean OK/not-found envelope rather than a
+		// retryable error.
+		var notFound *ostypes.ResourceNotFoundException
+		if errors.As(err, &notFound) {
+			return nil, notFoundEnvelope(domainName), nil
+		}
 		env, eerr := tools.MapExecutionError(err, "OpenSearch DescribeDomain failed")
 		if eerr != nil {
 			return nil, nil, eerr
@@ -135,12 +143,19 @@ func describeDomainStatus(ctx context.Context, deps tools.Deps, client clients.O
 	}
 	out := res.(*opensearch.DescribeDomainOutput)
 	if out.DomainStatus == nil {
-		return nil, &tools.Envelope{
-			Outcome: tools.OutcomeOK,
-			Summary: fmt.Sprintf("No OpenSearch domain found with name %q", tools.ScrubRedact(domainName)),
-		}, nil
+		// Defensive: the API normally errors for a missing domain rather than
+		// returning a nil status, but handle it the same way.
+		return nil, notFoundEnvelope(domainName), nil
 	}
 	return out.DomainStatus, nil, nil
+}
+
+// notFoundEnvelope builds the shared OK/not-found envelope for a missing domain.
+func notFoundEnvelope(domainName string) *tools.Envelope {
+	return &tools.Envelope{
+		Outcome: tools.OutcomeOK,
+		Summary: fmt.Sprintf("No OpenSearch domain found with name %q", tools.ScrubRedact(domainName)),
+	}
 }
 
 // accountIDFromARN extracts the account-id segment from an AWS ARN of the form

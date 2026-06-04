@@ -136,6 +136,19 @@ func TestDescribeDomain_Success(t *testing.T) {
 }
 
 func TestDescribeDomain_NotFound(t *testing.T) {
+	// The real DescribeDomain API returns ResourceNotFoundException for a
+	// non-existent domain; the tool must map that to a clean OK/not-found.
+	os := &fakeOS{err: &ostypes.ResourceNotFoundException{Message: aws.String("domain not found")}}
+	tool := DescribeDomainTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"domain_name":"missing"}`))
+	res, err := tool.Execute(context.Background(), args, osDeps(os, nil))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, res.Outcome)
+	assert.Contains(t, res.Summary, "No OpenSearch domain found")
+}
+
+func TestDescribeDomain_NilStatusDefensive(t *testing.T) {
+	// Defensive: a nil DomainStatus without an error is treated as not-found.
 	os := &fakeOS{out: &opensearch.DescribeDomainOutput{DomainStatus: nil}}
 	tool := DescribeDomainTool{}
 	args, _ := tool.Validate(json.RawMessage(`{"domain_name":"missing"}`))
@@ -296,7 +309,7 @@ func TestGetClusterHealth_BadJSON(t *testing.T) {
 }
 
 func TestGetClusterHealth_NotFound(t *testing.T) {
-	osc := &fakeOS{out: &opensearch.DescribeDomainOutput{DomainStatus: nil}}
+	osc := &fakeOS{err: &ostypes.ResourceNotFoundException{Message: aws.String("domain not found")}}
 	tool := GetClusterHealthTool{}
 	args, _ := tool.Validate(json.RawMessage(`{"domain_name":"missing"}`))
 	res, err := tool.Execute(context.Background(), args, osDeps(osc, nil))
@@ -405,7 +418,7 @@ func TestGetClusterHealth_FetcherError(t *testing.T) {
 }
 
 func TestGetCapacityMetrics_NotFound(t *testing.T) {
-	osc := &fakeOS{out: &opensearch.DescribeDomainOutput{DomainStatus: nil}}
+	osc := &fakeOS{err: &ostypes.ResourceNotFoundException{Message: aws.String("domain not found")}}
 	cw := &fakeCW{getOut: &cloudwatch.GetMetricDataOutput{}}
 	tool := GetCapacityMetricsTool{}
 	args, _ := tool.Validate(json.RawMessage(`{"domain_name":"missing"}`))
