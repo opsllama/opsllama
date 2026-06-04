@@ -113,7 +113,7 @@ func (RolloutUndoTool) Execute(ctx context.Context, args any, deps tools.Deps) (
 
 	if undoErr != nil {
 		if errors.Is(undoErr, context.Canceled) || errors.Is(undoErr, context.DeadlineExceeded) {
-			// [19] Ensure env.Outcome is set before returning on cancellation.
+			// Ensure env.Outcome is set before returning on cancellation.
 			env.Outcome = tools.OutcomeError
 			return tools.Envelope{}, undoErr
 		}
@@ -169,7 +169,7 @@ func stripControllerLabels(labels map[string]string) map[string]string {
 	}
 	cleaned := make(map[string]string, len(labels))
 	for k, v := range labels {
-		// [32, 33] Remove controller-managed labels to better match kubectl behavior.
+		// Remove controller-managed labels to better match kubectl behavior.
 		if k != "pod-template-hash" && k != "controller-revision-hash" && k != "controller.kubernetes.io/hash" {
 			cleaned[k] = v
 		}
@@ -199,7 +199,7 @@ func undoDeployment(ctx context.Context, deps tools.Deps, ns, name string, revis
 	templateCopy := target.Spec.Template.DeepCopy()
 	templateCopy.Labels = stripControllerLabels(templateCopy.Labels)
 
-	// [25] Use JSON Patch (replace) to ensure the workload template exactly matches the revision.
+	// Use JSON Patch (replace) to ensure the workload template exactly matches the revision.
 	patchBytes, marshalErr := json.Marshal([]map[string]any{
 		{"op": "replace", "path": "/spec/template", "value": templateCopy},
 	})
@@ -222,7 +222,7 @@ func getDeploymentAndSelector(ctx context.Context, deps tools.Deps, ns, name str
 	}
 	dep := result.(*appsv1.Deployment)
 
-	// [11, 29] Explicitly guard against nil or empty selectors.
+	// Explicitly guard against nil or empty selectors.
 	if dep.Spec.Selector == nil {
 		return nil, "", fmt.Errorf("deployment %s/%s has no selector", ns, name)
 	}
@@ -252,7 +252,7 @@ func getSortedOwnedReplicaSets(ctx context.Context, deps tools.Deps, ns, selStr 
 			if ref.UID != depUID {
 				continue
 			}
-			// [2] Explicitly handle ParseInt errors for revision history.
+			// Explicitly handle ParseInt errors for revision history.
 			rev, parseErr := strconv.ParseInt(rs.Annotations[deploymentRevisionAnnotation], 10, 64)
 			if parseErr != nil || rev <= 0 {
 				break
@@ -268,7 +268,7 @@ func getSortedOwnedReplicaSets(ctx context.Context, deps tools.Deps, ns, selStr 
 func findTargetReplicaSet(owned []revRS, revision int64, ns, name string) (*appsv1.ReplicaSet, int64, error) {
 	if revision == 0 {
 		if len(owned) < 2 {
-			// [5] Include identity in "no previous revision" error.
+			// Include identity in "no previous revision" error.
 			return nil, 0, fmt.Errorf("no previous revision available for Deployment %s/%s", ns, name)
 		}
 		return &owned[len(owned)-2].rs, owned[len(owned)-2].rev, nil
@@ -278,7 +278,7 @@ func findTargetReplicaSet(owned []revRS, revision int64, ns, name string) (*apps
 			return &owned[i].rs, owned[i].rev, nil
 		}
 	}
-	// [6] Include identity in "revision not found" error.
+	// Include identity in "revision not found" error.
 	return nil, 0, fmt.Errorf("revision %d not found for Deployment %s/%s", revision, ns, name)
 }
 
@@ -336,7 +336,7 @@ func undoStatefulSet(ctx context.Context, deps tools.Deps, ns, name string, revi
 // locates the target ControllerRevision via undoViaControllerRevision, and applies the
 // resulting patch via applyPatch.
 func undoWithControllerRevision(ctx context.Context, deps tools.Deps, q rolloutUndoQuery, selector *metav1.LabelSelector, applyPatch func([]byte) error) (int64, error) {
-	// [15] Explicitly guard against nil or empty selectors.
+	// Explicitly guard against nil or empty selectors.
 	if selector == nil {
 		return 0, fmt.Errorf("%s %s/%s has no selector", q.kind, q.namespace, q.name)
 	}
@@ -393,7 +393,7 @@ func undoViaControllerRevision(ctx context.Context, deps tools.Deps, q rolloutUn
 		return 0, nil, fmt.Errorf("failed to marshal cleaned template: %w", marshalErr)
 	}
 
-	// [25] Use JSON Patch (replace) to ensure the workload template exactly matches the revision.
+	// Use JSON Patch (replace) to ensure the workload template exactly matches the revision.
 	patch := []byte(fmt.Sprintf(`[{"op":"replace","path":"/spec/template","value":%s}]`, string(templateBytes)))
 	return targetRev, patch, nil
 }
@@ -425,7 +425,7 @@ func getSortedOwnedControllerRevisions(ctx context.Context, deps tools.Deps, q r
 func findTargetControllerRevision(owned []appsv1.ControllerRevision, q rolloutUndoQuery) (*appsv1.ControllerRevision, int64, error) {
 	if q.revision == 0 {
 		if len(owned) < 2 {
-			// [5] Include identity in "no previous revision" error.
+			// Include identity in "no previous revision" error.
 			return nil, 0, fmt.Errorf("no previous revision available for %s %s/%s", q.kind, q.namespace, q.name)
 		}
 		target := &owned[len(owned)-2]
@@ -436,6 +436,6 @@ func findTargetControllerRevision(owned []appsv1.ControllerRevision, q rolloutUn
 			return &owned[i], owned[i].Revision, nil
 		}
 	}
-	// [6] Include identity in "revision not found" error.
+	// Include identity in "revision not found" error.
 	return nil, 0, fmt.Errorf("revision %d not found for %s %s/%s", q.revision, q.kind, q.namespace, q.name)
 }

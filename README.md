@@ -17,10 +17,13 @@ Unlike simple LLM wrappers, opsllama:
 ## Quick start
 
 ```bash
-# 1. Install Ollama (https://ollama.com) and pull a supported model
+# 1. Install the CLI binary
+go install github.com/devops-thiago/opsllama/cmd/opsllama@latest
+
+# 2. Install Ollama (https://ollama.com) and pull a supported model
 ollama pull qwen3.6:35b
 
-# 2. Run a diagnostic task
+# 3. Run a diagnostic task
 opsllama "Why are pods in the 'payments' namespace failing?" --cluster prod-east
 ```
 
@@ -51,8 +54,8 @@ Required when using `--cluster` or enabling AWS-specific tools (CloudWatch, RDS,
 
 | Flag | Env | Default |
 |------|-----|---------|
-| `--region` | `AWS_REGION` | — |
-| `--profile` | `AWS_PROFILE` | `default` |
+| `--region` | `OPSLLAMA_REGION` | — |
+| `--profile` | `OPSLLAMA_PROFILE` | `default` |
 
 ### 4. IAM Permissions (EKS)
 The identity running opsllama must have:
@@ -172,6 +175,9 @@ rules:
     verbs: ["get", "list"]
   - apiGroups: ["discovery.k8s.io"]
     resources: ["endpointslices"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["events.k8s.io"]
+    resources: ["events"]
     verbs: ["get", "list", "watch"]
   - apiGroups: ["apiextensions.k8s.io"]
     resources: ["customresourcedefinitions"]
