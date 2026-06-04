@@ -15,16 +15,24 @@
 package msk
 
 import (
-	"time"
+	"context"
 
 	"github.com/devops-thiago/opsllama/internal/clients"
 	"github.com/devops-thiago/opsllama/internal/guard"
 	"github.com/devops-thiago/opsllama/internal/tools"
+	cwtools "github.com/devops-thiago/opsllama/internal/tools/cloudwatch"
 )
 
 const (
-	defaultWindow = time.Hour
-	maxWindow     = 7 * 24 * time.Hour
+	// namespace is the CloudWatch namespace for all Amazon MSK metrics.
+	namespace = "AWS/Kafka"
+	// defaultPeriod is the CloudWatch aggregation period (seconds) used when a
+	// metric tool call omits one.
+	defaultPeriod int32 = 300
+	// minPeriod / maxPeriod bound the CloudWatch aggregation period; CloudWatch
+	// requires a multiple of 60 between these values.
+	minPeriod int32 = 60
+	maxPeriod int32 = 86400
 )
 
 // requireKafka returns the KafkaAPI client if configured, otherwise an error envelope.
@@ -39,6 +47,20 @@ func requireKafka(deps tools.Deps, tool string) (clients.KafkaAPI, *tools.Envelo
 	return deps.AWS.Kafka, nil
 }
 
+// requireCloudWatchForMSK guards the MSK metric tools, which read from
+// CloudWatch but are gated behind --enable-msk. It surfaces that flag (not
+// --enable-cloudwatch) when the AWS/CloudWatch client is missing.
+func requireCloudWatchForMSK(deps tools.Deps, tool string) *tools.Envelope {
+	if deps.AWS == nil || deps.AWS.CloudWatch == nil {
+		return &tools.Envelope{
+			Outcome:   tools.OutcomeError,
+			Summary:   tool + " requires AWS access; start opsllama with --enable-msk and --region (plus AWS credentials)",
+			Retryable: false,
+		}
+	}
+	return nil
+}
+
 // withMSKBreaker executes fn through the MSK circuit breaker when configured.
 func withMSKBreaker(deps tools.Deps, fn func() (any, error)) (any, error) {
 	if deps.Breakers != nil && deps.Breakers.MSK != nil {
@@ -47,63 +69,69 @@ func withMSKBreaker(deps tools.Deps, fn func() (any, error)) (any, error) {
 	return fn()
 }
 
-// requireCloudWatch returns the CloudWatchAPI client if configured, otherwise an error envelope.
-func requireCloudWatch(deps tools.Deps, tool string) (clients.CloudWatchAPI, *tools.Envelope) {
-	if deps.AWS == nil || deps.AWS.CloudWatch == nil {
-		return nil, &tools.Envelope{
-			Outcome:   tools.OutcomeError,
-			Summary:   tool + " requires AWS access; start opsllama with --enable-cloudwatch and --region (plus AWS credentials)",
-			Retryable: false,
-		}
+// runMSKMetricRead is the shared execution path for the MSK CloudWatch metric
+// tools (consumer lag, broker metrics). It guards the CloudWatch client, resolves
+// the bounded window, runs the batched GetMetricData read through the shared
+// CloudWatch breaker and datapoint cap, and builds the OK envelope. summarize
+// receives the total datapoint count and returns the tool-specific summary line.
+//
+// It returns an error envelope (nil error) for a missing client, window/datapoint
+// validation failures, or breaker-open, and a non-nil error only for context
+// cancellation/deadline so the agent loop stops promptly.
+func runMSKMetricRead(
+	ctx context.Context,
+	deps tools.Deps,
+	tool, startStr, endStr string,
+	specs []cwtools.MetricSpec,
+	summarize func(total int) string,
+) (tools.Envelope, error) {
+	if env := requireCloudWatchForMSK(deps, tool); env != nil {
+		return *env, nil
 	}
-	return deps.AWS.CloudWatch, nil
+
+	start, end, wenv := cwtools.ResolveWindow(deps, startStr, endStr)
+	if wenv != nil {
+		return *wenv, nil
+	}
+
+	series, total, env, err := cwtools.FetchMetrics(ctx, deps, namespace, specs, start, end)
+	if env != nil {
+		return *env, nil
+	}
+	if err != nil {
+		// MapExecutionError returns a non-nil error for context
+		// cancellation/deadline (stopping the agent loop promptly), maps
+		// breaker-open consistently, and scrubs the error string.
+		return tools.MapExecutionError(err, tool+" failed")
+	}
+
+	data, truncated := tools.TruncateForModel(series, deps.Limits.MaxToolBytes)
+	summary := summarize(total)
+	if truncated {
+		summary += " (output truncated to byte limit)"
+	}
+	return tools.Envelope{
+		Outcome:   tools.OutcomeOK,
+		Summary:   summary,
+		Data:      data,
+		Truncated: truncated,
+	}, nil
 }
 
-// withCloudWatchBreaker executes fn through the CloudWatch circuit breaker when configured.
-func withCloudWatchBreaker(deps tools.Deps, fn func() (any, error)) (any, error) {
-	if deps.Breakers != nil && deps.Breakers.CloudWatch != nil {
-		return guard.Execute(deps.Breakers.CloudWatch, fn)
-	}
-	return fn()
-}
-
-// resolveWindow derives the [start, end] bounds for a tool call.
-func resolveWindow(deps tools.Deps, startStr, endStr string) (start, end time.Time, env *tools.Envelope) {
-	now := time.Now().UTC()
-	if deps.Clock != nil {
-		now = deps.Clock.Now().UTC()
-	}
-
-	if endStr == "" {
-		end = now
-	} else {
-		t, err := time.Parse(time.RFC3339, endStr)
-		if err != nil {
-			return start, end, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "end_time must be RFC3339 format", Error: err.Error()}
-		}
-		end = t.UTC()
-	}
-
-	if startStr == "" {
-		start = end.Add(-defaultWindow)
-	} else {
-		t, err := time.Parse(time.RFC3339, startStr)
-		if err != nil {
-			return start, end, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "start_time must be RFC3339 format", Error: err.Error()}
-		}
-		start = t.UTC()
-	}
-
-	if !end.After(start) {
-		return start, end, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "end_time must be after start_time"}
-	}
-	if end.Sub(start) > maxWindow {
-		return start, end, &tools.Envelope{
+// validatePeriod enforces the shared CloudWatch period bounds (a multiple of 60
+// between 60 and 86400 seconds) and applies the default when omitted. It returns
+// the resolved period and an invalid_args envelope on violation.
+func validatePeriod(period int32) (int32, *tools.Envelope) {
+	if period != 0 && (period < minPeriod || period > maxPeriod || period%60 != 0) {
+		return 0, &tools.Envelope{
 			Outcome: tools.OutcomeInvalidArgs,
-			Summary: "time range exceeds the maximum of " + maxWindow.String() + "; narrow start_time/end_time",
+			Summary: "period must be a multiple of 60 between 60 and 86400 seconds (0 uses the default of 300)",
 		}
 	}
-	return start, end, nil
+	if period == 0 {
+		period = defaultPeriod
+	}
+	return period, nil
 }
 
 func safeStr(s *string) string {

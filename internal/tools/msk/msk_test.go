@@ -282,3 +282,163 @@ func TestGetBrokerMetrics_Execute_OK(t *testing.T) {
 	assert.Equal(t, tools.OutcomeOK, env.Outcome)
 	assert.Contains(t, env.Summary, "broker metrics retrieved")
 }
+
+// ─── shared metric-tool error/branch paths ────────────────────────────────────
+
+func TestMetricTools_Validate_PeriodOutOfRange(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+	}{
+		{"lag period too large", `{"cluster_name":"demo","consumer_group":"cg1","period":90000}`},
+		{"broker period too large", `{"cluster_name":"demo","period":90000}`},
+	}
+	lag := msk.GetPartitionLagMetricTool{}
+	broker := msk.GetBrokerMetricsTool{}
+	_, e1 := lag.Validate(json.RawMessage(cases[0].raw))
+	require.NotNil(t, e1)
+	assert.Equal(t, tools.OutcomeInvalidArgs, e1.Outcome)
+	_, e2 := broker.Validate(json.RawMessage(cases[1].raw))
+	require.NotNil(t, e2)
+	assert.Equal(t, tools.OutcomeInvalidArgs, e2.Outcome)
+}
+
+func TestGetPartitionLagMetric_Execute_NoCloudWatch(t *testing.T) {
+	tool := msk.GetPartitionLagMetricTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"cluster_name":"demo","consumer_group":"cg1"}`))
+	env, err := tool.Execute(context.Background(), args, tools.Deps{})
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	assert.Contains(t, env.Summary, "requires AWS access")
+	assert.Contains(t, env.Summary, "--enable-msk")
+}
+
+func TestGetBrokerMetrics_Execute_NoCloudWatch(t *testing.T) {
+	tool := msk.GetBrokerMetricsTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"cluster_name":"demo"}`))
+	env, err := tool.Execute(context.Background(), args, tools.Deps{})
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	assert.Contains(t, env.Summary, "requires AWS access")
+}
+
+func TestGetPartitionLagMetric_Execute_FetchError(t *testing.T) {
+	cw := &fakeCW{getErr: errors.New("throttled by cloudwatch")}
+	tool := msk.GetPartitionLagMetricTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"cluster_name":"demo","consumer_group":"cg1"}`))
+	env, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	assert.True(t, env.Retryable)
+}
+
+func TestGetBrokerMetrics_Execute_ContextCanceled(t *testing.T) {
+	cw := &fakeCW{getErr: context.Canceled}
+	tool := msk.GetBrokerMetricsTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"cluster_name":"demo"}`))
+	_, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
+	require.Error(t, err)
+	assert.ErrorIs(t, err, context.Canceled)
+}
+
+// ─── msk_describe_cluster error/branch paths ──────────────────────────────────
+
+func TestDescribeCluster_Execute_BootstrapError(t *testing.T) {
+	k := &fakeKafka{
+		describeOut: &kafka.DescribeClusterOutput{
+			ClusterInfo: &types.ClusterInfo{
+				ClusterName:         aws.String("demo-cluster"),
+				State:               types.ClusterStateActive,
+				CurrentVersion:      aws.String("2.8.1"),
+				NumberOfBrokerNodes: aws.Int32(3),
+			},
+		},
+		bootErr: errors.New("AccessDenied: kafka:GetBootstrapBrokers"),
+	}
+	tool := msk.DescribeClusterTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"cluster_arn":"arn:123"}`))
+	env, err := tool.Execute(context.Background(), args, depsWithClients(k, nil))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.Contains(t, env.Summary, "bootstrap brokers unavailable")
+	assert.Contains(t, string(env.Data), "bootstrap_brokers_error")
+}
+
+func TestDescribeCluster_Execute_ContextCanceled(t *testing.T) {
+	k := &fakeKafka{describeErr: context.DeadlineExceeded}
+	tool := msk.DescribeClusterTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"cluster_arn":"arn:123"}`))
+	_, err := tool.Execute(context.Background(), args, depsWithClients(k, nil))
+	require.Error(t, err)
+	assert.ErrorIs(t, err, context.DeadlineExceeded)
+}
+
+// depsNoBreakers exercises the nil-breaker fallthrough in withMSKBreaker.
+func depsNoBreakers(k clients.KafkaAPI) tools.Deps {
+	return tools.Deps{
+		AWS:    &clients.AWSClients{Kafka: k},
+		Limits: tools.Limits{MaxToolBytes: 64 * 1024},
+	}
+}
+
+func TestDescribeCluster_Execute_NoBreaker(t *testing.T) {
+	k := &fakeKafka{
+		describeOut: &kafka.DescribeClusterOutput{
+			ClusterInfo: &types.ClusterInfo{
+				ClusterName:         aws.String("demo"),
+				State:               types.ClusterStateActive,
+				CurrentVersion:      aws.String("3.6.0"),
+				NumberOfBrokerNodes: aws.Int32(2),
+			},
+		},
+		bootOut: &kafka.GetBootstrapBrokersOutput{BootstrapBrokerStringTls: aws.String("b-1:9094")},
+	}
+	tool := msk.DescribeClusterTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"cluster_arn":"arn:123"}`))
+	env, err := tool.Execute(context.Background(), args, depsNoBreakers(k))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.Contains(t, env.Summary, "brokers=2")
+}
+
+func TestGetPartitionLagMetric_Execute_TopicAndTruncate(t *testing.T) {
+	ts := time.Date(2026, 5, 31, 12, 0, 0, 0, time.UTC)
+	cw := &fakeCW{
+		getOut: &cloudwatch.GetMetricDataOutput{
+			MetricDataResults: []cwtypes.MetricDataResult{
+				{Id: aws.String("sum_lag"), Timestamps: []time.Time{ts, ts, ts}, Values: []float64{1, 2, 3}},
+			},
+		},
+	}
+	tool := msk.GetPartitionLagMetricTool{}
+	args, failEnv := tool.Validate(json.RawMessage(`{"cluster_name":"demo","consumer_group":"cg1","topic":"orders"}`))
+	require.Nil(t, failEnv)
+	// Tiny byte limit forces the truncation branch.
+	deps := tools.Deps{
+		AWS:      &clients.AWSClients{CloudWatch: cw},
+		Breakers: guard.NewBreakers(),
+		Limits:   tools.Limits{MaxToolBytes: 16},
+	}
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.True(t, env.Truncated)
+	assert.Contains(t, env.Summary, "output truncated")
+}
+
+func TestGetBrokerMetrics_Execute_BrokerIDAndBadWindow(t *testing.T) {
+	cw := &fakeCW{getOut: &cloudwatch.GetMetricDataOutput{}}
+	tool := msk.GetBrokerMetricsTool{}
+
+	// broker_id dimension branch on the happy path.
+	args, _ := tool.Validate(json.RawMessage(`{"cluster_name":"demo","broker_id":"1"}`))
+	env, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+
+	// Invalid start_time exercises the ResolveWindow error branch.
+	bad, _ := tool.Validate(json.RawMessage(`{"cluster_name":"demo","start_time":"not-a-time"}`))
+	env2, err := tool.Execute(context.Background(), bad, depsWithClients(nil, cw))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeInvalidArgs, env2.Outcome)
+}

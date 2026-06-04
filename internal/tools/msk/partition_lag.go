@@ -18,15 +18,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"math"
-	"strconv"
 
-	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/service/cloudwatch"
-	cwtypes "github.com/aws/aws-sdk-go-v2/service/cloudwatch/types"
-
-	"github.com/devops-thiago/opsllama/internal/guard"
 	"github.com/devops-thiago/opsllama/internal/tools"
+	cwtools "github.com/devops-thiago/opsllama/internal/tools/cloudwatch"
 )
 
 // PartitionLagArgs holds the arguments for msk_get_partition_lag_metric.
@@ -61,7 +55,7 @@ func (GetPartitionLagMetricTool) Schema() json.RawMessage {
 			"topic":{"type":"string","description":"Optional Kafka topic name"},
 			"start_time":{"type":"string","description":"RFC3339 start time; defaults to 1h before end_time"},
 			"end_time":{"type":"string","description":"RFC3339 end time; defaults to now"},
-			"period":{"type":"integer","description":"Aggregation period in seconds (multiple of 60, default 300)"}
+			"period":{"type":"integer","description":"Aggregation period in seconds; a multiple of 60 between 60 and 86400 (0 or omitted uses the default of 300)","minimum":0,"maximum":86400}
 		},
 		"required":["cluster_name","consumer_group"]
 	}`)
@@ -79,143 +73,35 @@ func (GetPartitionLagMetricTool) Validate(raw json.RawMessage) (any, *tools.Enve
 	if a.ConsumerGroup == "" {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "consumer_group is required"}
 	}
-	if a.Period == 0 {
-		a.Period = 300
+	period, penv := validatePeriod(a.Period)
+	if penv != nil {
+		return nil, penv
 	}
-	if a.Period < 60 || a.Period%60 != 0 {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "period must be a multiple of 60 seconds"}
-	}
+	a.Period = period
 	return a, nil
 }
 
 // Execute runs the tool and returns an envelope.
 func (GetPartitionLagMetricTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
-	cw, env := requireCloudWatch(deps, "msk_get_partition_lag_metric")
-	if env != nil {
-		return *env, nil
-	}
 	a := args.(PartitionLagArgs)
 
-	start, end, wenv := resolveWindow(deps, a.StartTime, a.EndTime)
-	if wenv != nil {
-		return *wenv, nil
-	}
-
-	// Range validations
-	want := int(math.Ceil(end.Sub(start).Seconds() / float64(a.Period)))
-	if want > 1440 {
-		return tools.Envelope{
-			Outcome: tools.OutcomeInvalidArgs,
-			Summary: fmt.Sprintf("requested %d datapoints exceeds the cap of 1440; widen period or narrow the time range", want),
-		}, nil
-	}
-
-	dims := []cwtypes.Dimension{
-		{Name: aws.String("Cluster Name"), Value: aws.String(a.ClusterName)},
-		{Name: aws.String("Consumer Group"), Value: aws.String(a.ConsumerGroup)},
+	dims := []cwtools.Dimension{
+		{Name: "Cluster Name", Value: a.ClusterName},
+		{Name: "Consumer Group", Value: a.ConsumerGroup},
 	}
 	if a.Topic != "" {
-		dims = append(dims, cwtypes.Dimension{Name: aws.String("Topic"), Value: aws.String(a.Topic)})
+		dims = append(dims, cwtools.Dimension{Name: "Topic", Value: a.Topic})
 	}
 
-	input := &cloudwatch.GetMetricDataInput{
-		StartTime:     aws.Time(start),
-		EndTime:       aws.Time(end),
-		MaxDatapoints: aws.Int32(1440),
-		MetricDataQueries: []cwtypes.MetricDataQuery{
-			{
-				Id: aws.String("sum_lag"),
-				MetricStat: &cwtypes.MetricStat{
-					Metric: &cwtypes.Metric{
-						Namespace:  aws.String("AWS/Kafka"),
-						MetricName: aws.String("SumOffsetLag"),
-						Dimensions: dims,
-					},
-					Period: aws.Int32(a.Period),
-					Stat:   aws.String("Sum"),
-				},
-				ReturnData: aws.Bool(true),
-			},
-			{
-				Id: aws.String("max_lag"),
-				MetricStat: &cwtypes.MetricStat{
-					Metric: &cwtypes.Metric{
-						Namespace:  aws.String("AWS/Kafka"),
-						MetricName: aws.String("MaxOffsetLag"),
-						Dimensions: dims,
-					},
-					Period: aws.Int32(a.Period),
-					Stat:   aws.String("Maximum"),
-				},
-				ReturnData: aws.Bool(true),
-			},
-			{
-				Id: aws.String("time_lag"),
-				MetricStat: &cwtypes.MetricStat{
-					Metric: &cwtypes.Metric{
-						Namespace:  aws.String("AWS/Kafka"),
-						MetricName: aws.String("EstimatedMaxTimeLag"),
-						Dimensions: dims,
-					},
-					Period: aws.Int32(a.Period),
-					Stat:   aws.String("Maximum"),
-				},
-				ReturnData: aws.Bool(true),
-			},
-		},
+	specs := []cwtools.MetricSpec{
+		{ID: "sum_lag", MetricName: "SumOffsetLag", Dimensions: dims, Stat: "Sum", Period: a.Period},
+		{ID: "max_lag", MetricName: "MaxOffsetLag", Dimensions: dims, Stat: "Maximum", Period: a.Period},
+		{ID: "time_lag", MetricName: "EstimatedMaxTimeLag", Dimensions: dims, Stat: "Maximum", Period: a.Period},
 	}
 
-	res, err := withCloudWatchBreaker(deps, func() (any, error) {
-		return cw.GetMetricData(ctx, input)
-	})
-	if err != nil {
-		if guard.IsOpenCircuit(err) {
-			return tools.Envelope{Outcome: tools.OutcomeBreakerOpen, Summary: err.Error(), Retryable: false}, nil
-		}
-		return tools.Envelope{Outcome: tools.OutcomeError, Summary: err.Error(), Error: err.Error(), Retryable: true}, nil
-	}
-	out := res.(*cloudwatch.GetMetricDataOutput)
-
-	type metricPoint struct {
-		Time  string `json:"time"`
-		Value string `json:"value"`
-	}
-	type metricResult struct {
-		ID     string        `json:"id"`
-		Points []metricPoint `json:"points"`
-	}
-
-	results := make([]metricResult, 0, len(out.MetricDataResults))
-	total := 0
-	for _, r := range out.MetricDataResults {
-		pts := make([]metricPoint, 0, len(r.Timestamps))
-		for i := range r.Timestamps {
-			if i >= len(r.Values) {
-				break
-			}
-			pts = append(pts, metricPoint{
-				Time:  r.Timestamps[i].UTC().Format("2006-01-02T15:04:05Z07:00"),
-				Value: strconv.FormatFloat(r.Values[i], 'f', -1, 64),
-			})
-		}
-		total += len(pts)
-		results = append(results, metricResult{
-			ID:     aws.ToString(r.Id),
-			Points: pts,
+	return runMSKMetricRead(ctx, deps, "msk_get_partition_lag_metric", a.StartTime, a.EndTime, specs,
+		func(total int) string {
+			return fmt.Sprintf("Cluster %s: consumer group %s lag metrics retrieved (%d datapoints)",
+				tools.ScrubRedact(a.ClusterName), tools.ScrubRedact(a.ConsumerGroup), total)
 		})
-	}
-
-	data, truncated := tools.TruncateForModel(results, deps.Limits.MaxToolBytes)
-	summary := fmt.Sprintf("Cluster %s: consumer group %s lag metrics retrieved (%d datapoints)",
-		a.ClusterName, a.ConsumerGroup, total)
-	if truncated {
-		summary += " (output truncated to byte limit)"
-	}
-
-	return tools.Envelope{
-		Outcome:   tools.OutcomeOK,
-		Summary:   summary,
-		Data:      data,
-		Truncated: truncated,
-	}, nil
 }

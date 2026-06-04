@@ -17,12 +17,12 @@ package msk
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/kafka"
 
-	"github.com/devops-thiago/opsllama/internal/guard"
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
@@ -74,29 +74,40 @@ func (DescribeClusterTool) Execute(ctx context.Context, args any, deps tools.Dep
 	}
 	a := args.(DescribeClusterArgs)
 
-	// Fetch cluster details
+	// Fetch cluster details.
 	res, err := withMSKBreaker(deps, func() (any, error) {
 		return k.DescribeCluster(ctx, &kafka.DescribeClusterInput{ClusterArn: aws.String(a.ClusterArn)})
 	})
 	if err != nil {
-		if guard.IsOpenCircuit(err) {
-			return tools.Envelope{Outcome: tools.OutcomeBreakerOpen, Summary: err.Error(), Retryable: false}, nil
-		}
-		return tools.Envelope{Outcome: tools.OutcomeError, Summary: err.Error(), Error: err.Error(), Retryable: true}, nil
+		// MapExecutionError returns a non-nil error for context
+		// cancellation/deadline, maps breaker-open consistently, and scrubs the
+		// error string.
+		return tools.MapExecutionError(err, "msk_describe_cluster failed")
 	}
 	out := res.(*kafka.DescribeClusterOutput)
 	info := out.ClusterInfo
 
-	// Fetch bootstrap brokers
-	bootRes, err := withMSKBreaker(deps, func() (any, error) {
+	// Fetch bootstrap brokers (best-effort): a missing IAM permission or a
+	// transient cluster state should not fail the whole describe, but the
+	// incompleteness is reported in the output and summary. Context
+	// cancellation/deadline still propagates so the agent loop stops promptly.
+	bootRes, bootErr := withMSKBreaker(deps, func() (any, error) {
 		return k.GetBootstrapBrokers(ctx, &kafka.GetBootstrapBrokersInput{ClusterArn: aws.String(a.ClusterArn)})
 	})
-	var bootPlain, bootTLS, bootSASL string
-	if err == nil {
+	var boot bootstrapSummary
+	var bootErrMsg string
+	switch {
+	case bootErr == nil:
 		bootOut := bootRes.(*kafka.GetBootstrapBrokersOutput)
-		bootPlain = safeStr(bootOut.BootstrapBrokerString)
-		bootTLS = safeStr(bootOut.BootstrapBrokerStringTls)
-		bootSASL = safeStr(bootOut.BootstrapBrokerStringSaslIam)
+		boot = bootstrapSummary{
+			Plaintext: safeStr(bootOut.BootstrapBrokerString),
+			TLS:       safeStr(bootOut.BootstrapBrokerStringTls),
+			SASLIAM:   safeStr(bootOut.BootstrapBrokerStringSaslIam),
+		}
+	case errors.Is(bootErr, context.Canceled) || errors.Is(bootErr, context.DeadlineExceeded):
+		return tools.Envelope{}, bootErr
+	default:
+		bootErrMsg = tools.ScrubRedact(bootErr.Error())
 	}
 
 	var instanceType string
@@ -110,49 +121,61 @@ func (DescribeClusterTool) Execute(ctx context.Context, args any, deps tools.Dep
 		}
 	}
 
-	type bootstrapSummary struct {
-		Plaintext string `json:"plaintext,omitempty"`
-		TLS       string `json:"tls,omitempty"`
-		SASLIAM   string `json:"sasl_iam,omitempty"`
-	}
-
-	type clusterSummary struct {
-		ClusterName        string           `json:"cluster_name"`
-		ClusterArn         string           `json:"cluster_arn"`
-		State              string           `json:"state"`
-		KafkaVersion       string           `json:"kafka_version"`
-		EnhancedMonitoring string           `json:"enhanced_monitoring"`
-		BrokerNodes        int32            `json:"broker_nodes"`
-		InstanceType       string           `json:"instance_type,omitempty"`
-		ClientSubnets      []string         `json:"client_subnets,omitempty"`
-		StorageGB          int32            `json:"storage_gb,omitempty"`
-		BootstrapBrokers   bootstrapSummary `json:"bootstrap_brokers"`
-	}
-
 	s := clusterSummary{
-		ClusterName:        safeStr(info.ClusterName),
-		ClusterArn:         safeStr(info.ClusterArn),
-		State:              string(info.State),
-		KafkaVersion:       safeStr(info.CurrentVersion),
-		EnhancedMonitoring: string(info.EnhancedMonitoring),
-		BrokerNodes:        aws.ToInt32(info.NumberOfBrokerNodes),
-		InstanceType:       instanceType,
-		ClientSubnets:      subnets,
-		StorageGB:          storageGB,
-		BootstrapBrokers: bootstrapSummary{
-			Plaintext: bootPlain,
-			TLS:       bootTLS,
-			SASLIAM:   bootSASL,
-		},
+		ClusterName:           safeStr(info.ClusterName),
+		ClusterArn:            safeStr(info.ClusterArn),
+		State:                 string(info.State),
+		KafkaVersion:          safeStr(info.CurrentVersion),
+		EnhancedMonitoring:    string(info.EnhancedMonitoring),
+		BrokerNodes:           aws.ToInt32(info.NumberOfBrokerNodes),
+		InstanceType:          instanceType,
+		ClientSubnets:         subnets,
+		StorageGB:             storageGB,
+		BootstrapBrokers:      boot,
+		BootstrapBrokersError: bootErrMsg,
 	}
 
-	data, _ := json.Marshal(s)
-	sumText := fmt.Sprintf("Cluster %s: state=%s version=%s brokers=%d", s.ClusterName, s.State, s.KafkaVersion, s.BrokerNodes)
+	data, truncated := tools.TruncateForModel(s, deps.Limits.MaxToolBytes)
+	sumText := fmt.Sprintf("Cluster %s: state=%s version=%s brokers=%d",
+		tools.ScrubRedact(s.ClusterName), s.State, s.KafkaVersion, s.BrokerNodes)
+	if bootErrMsg != "" {
+		sumText += " (bootstrap brokers unavailable)"
+	}
+	if truncated {
+		sumText += " (output truncated to byte limit)"
+	}
 
 	return tools.Envelope{
 		Outcome:   tools.OutcomeOK,
 		Summary:   sumText,
-		Data:      json.RawMessage(data),
+		Data:      data,
+		Truncated: truncated,
 		NextTools: []string{"msk_get_partition_lag_metric", "msk_get_broker_metrics"},
 	}, nil
+}
+
+// bootstrapSummary holds the cluster's bootstrap broker connection strings by
+// security protocol. Fields are omitted when empty.
+type bootstrapSummary struct {
+	Plaintext string `json:"plaintext,omitempty"`
+	TLS       string `json:"tls,omitempty"`
+	SASLIAM   string `json:"sasl_iam,omitempty"`
+}
+
+// clusterSummary is the model-facing JSON shape for msk_describe_cluster.
+type clusterSummary struct {
+	ClusterName        string           `json:"cluster_name"`
+	ClusterArn         string           `json:"cluster_arn"`
+	State              string           `json:"state"`
+	KafkaVersion       string           `json:"kafka_version"`
+	EnhancedMonitoring string           `json:"enhanced_monitoring"`
+	BrokerNodes        int32            `json:"broker_nodes"`
+	InstanceType       string           `json:"instance_type,omitempty"`
+	ClientSubnets      []string         `json:"client_subnets,omitempty"`
+	StorageGB          int32            `json:"storage_gb,omitempty"`
+	BootstrapBrokers   bootstrapSummary `json:"bootstrap_brokers"`
+	// BootstrapBrokersError is set when GetBootstrapBrokers failed (e.g. missing
+	// IAM permission); the rest of the cluster data is still returned. Omitted on
+	// success.
+	BootstrapBrokersError string `json:"bootstrap_brokers_error,omitempty"`
 }
