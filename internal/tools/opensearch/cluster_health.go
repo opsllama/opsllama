@@ -180,9 +180,13 @@ func withHealthBreaker(deps tools.Deps, fn func() ([]byte, int, error)) ([]byte,
 }
 
 // resolveEndpoint picks the domain HTTP endpoint, preferring the public/standard
-// endpoint and falling back to any VPC endpoint published in the Endpoints map.
+// endpoint, then preferring the "vpc" endpoint if present, and finally falling
+// back to any other VPC endpoint published in the Endpoints map.
 func resolveEndpoint(s *ostypes.DomainStatus) string {
 	if ep := aws.ToString(s.Endpoint); ep != "" {
+		return ep
+	}
+	if ep := s.Endpoints["vpc"]; ep != "" {
 		return ep
 	}
 	for _, ep := range s.Endpoints {
@@ -211,6 +215,12 @@ func buildSignedHealthRequest(ctx context.Context, cfg aws.Config, endpoint stri
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+endpoint+clusterHealthPath, nil)
 	if err != nil {
 		return nil, err
+	}
+	if cfg.Credentials == nil {
+		return nil, fmt.Errorf("aws credentials provider is nil")
+	}
+	if cfg.Region == "" {
+		return nil, fmt.Errorf("aws region is not set")
 	}
 	creds, err := cfg.Credentials.Retrieve(ctx)
 	if err != nil {
