@@ -4,7 +4,7 @@
 [![Go Report Card](https://goreportcard.com/badge/github.com/devops-thiago/opsllama)](https://goreportcard.com/report/github.com/devops-thiago/opsllama)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
 
-**opsllama** is a fully autonomous SRE CLI agent powered by Ollama. It correlates Kubernetes cluster state, AWS infrastructure metrics, and logs to diagnose production issues and optionally perform recovery actions.
+**opsllama** is an autonomous SRE CLI agent powered by Ollama. It correlates Kubernetes cluster state, AWS infrastructure metrics, and logs to diagnose production issues. By design, opsllama has **no generic shell or execution capabilities**; it operates exclusively via a typed set of allow-listed tool schemas. Any recovery actions (like restarts or rollbacks) are strictly opt-in and disabled by default, requiring explicit authorization via capability gate flags.
 
 Unlike simple LLM wrappers, opsllama:
 1.  **Observes:** Scans workloads, nodes, events, metrics, and logs across EKS and standard K8s.
@@ -122,6 +122,7 @@ When `--enable-ecs` is set, the identity additionally needs minimal read-only EC
       "Effect": "Allow",
       "Action": [
         "ecs:DescribeServices",
+        "ecs:ListServices",
         "ecs:ListTasks",
         "ecs:DescribeTasks",
         "ecs:DescribeTaskDefinition"

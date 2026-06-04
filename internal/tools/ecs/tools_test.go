@@ -1081,7 +1081,12 @@ func TestListStoppedTasks_Execute_NoServiceFilterAndErrorsAndTruncation(t *testi
 	envNT, err := tool.Execute(context.Background(), ecstools.ListStoppedTasksArgs{Cluster: "c"}, depsNoTasks)
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeOK, envNT.Outcome)
-	assert.Contains(t, envNT.Summary, "No stopped tasks found")
+	assert.Equal(t, "No stopped tasks found in cluster \"c\"", envNT.Summary)
+
+	envNTWithSvc, err := tool.Execute(context.Background(), ecstools.ListStoppedTasksArgs{Cluster: "c", Service: "s"}, depsNoTasks)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, envNTWithSvc.Outcome)
+	assert.Equal(t, "No stopped tasks found in cluster \"c\" (filter service=\"s\")", envNTWithSvc.Summary)
 
 	// 4. DescribeTasks API Failure
 	mockDescFail := &mockECSClient{

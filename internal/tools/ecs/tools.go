@@ -385,9 +385,13 @@ func (ListStoppedTasksTool) Execute(ctx context.Context, args any, deps tools.De
 
 	listOut := listResult.(*ecs.ListTasksOutput)
 	if len(listOut.TaskArns) == 0 {
+		summary := fmt.Sprintf("No stopped tasks found in cluster %q", a.Cluster)
+		if a.Service != "" {
+			summary = fmt.Sprintf("No stopped tasks found in cluster %q (filter service=%q)", a.Cluster, a.Service)
+		}
 		return tools.Envelope{
 			Outcome: tools.OutcomeOK,
-			Summary: fmt.Sprintf("No stopped tasks found in cluster %q (filter service=%q)", a.Cluster, a.Service),
+			Summary: summary,
 			Data:    json.RawMessage(`[]`),
 		}, nil
 	}
