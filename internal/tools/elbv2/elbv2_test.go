@@ -492,7 +492,7 @@ func TestGet5xxMetric_EdgeCases(t *testing.T) {
 			},
 		},
 	}
-	args := elbv2.Get5xxMetricArgs{LoadBalancer: "app/lb", TargetGroup: "tg", Period: 60}
+	args := elbv2.Get5xxMetricArgs{LoadBalancer: "app/lb", TargetGroup: "targetgroup/tg", Period: 60}
 	env, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeOK, env.Outcome)

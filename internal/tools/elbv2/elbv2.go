@@ -75,6 +75,9 @@ func validateMetricParams(loadBalancer, targetGroup string, period int32) (strin
 	if len(targetGroup) > 255 {
 		return "", "", 0, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "target_group must be ≤255 characters"}
 	}
+	if targetGroup != "" && !strings.HasPrefix(targetGroup, "targetgroup/") {
+		return "", "", 0, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "target_group must start with targetgroup/"}
+	}
 	if period != 0 && (period < 60 || period > 86400 || period%60 != 0) {
 		return "", "", 0, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "period must be a multiple of 60 between 60 and 86400 seconds"}
 	}
