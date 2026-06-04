@@ -99,8 +99,6 @@ CloudWatch and DynamoDB permissions. If utilizing the ELBv2 diagnostic tools, re
         "logs:GetQueryResults",
         "logs:StopQuery",
         "elasticloadbalancing:DescribeTargetHealth",
-        "elasticloadbalancing:DescribeTargetGroups",
-        "elasticloadbalancing:DescribeLoadBalancers"
       ],
       "Resource": "*"
     },
