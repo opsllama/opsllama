@@ -48,10 +48,6 @@ func (f *fakeKafka) DescribeCluster(_ context.Context, _ *kafka.DescribeClusterI
 	return f.describeOut, f.describeErr
 }
 
-func (f *fakeKafka) ListClusters(_ context.Context, _ *kafka.ListClustersInput, _ ...func(*kafka.Options)) (*kafka.ListClustersOutput, error) {
-	return nil, nil
-}
-
 func (f *fakeKafka) GetBootstrapBrokers(_ context.Context, _ *kafka.GetBootstrapBrokersInput, _ ...func(*kafka.Options)) (*kafka.GetBootstrapBrokersOutput, error) {
 	return f.bootOut, f.bootErr
 }

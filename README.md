@@ -179,7 +179,6 @@ well (already granted by the CloudWatch policy above when both are enabled):
       "Effect": "Allow",
       "Action": [
         "kafka:DescribeCluster",
-        "kafka:ListClusters",
         "kafka:GetBootstrapBrokers"
       ],
       "Resource": "*"

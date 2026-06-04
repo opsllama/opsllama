@@ -147,14 +147,13 @@ type ECSAPI interface {
 }
 
 // KafkaAPI is the read-only subset of the AWS MSK (kafka) client used by the AWS
-// provider MSK diagnostics tools. Only Describe*/List*/Get* control-plane
-// operations are included; the interface deliberately omits any cluster
-// create/update/delete or topic/record operations so the tools cannot mutate
-// clusters or produce/consume records. Declaring it as an interface lets tests
-// inject a fake without reaching the AWS SDK or the network.
+// provider MSK diagnostics tools. Only the Describe*/Get* control-plane
+// operations the tools actually call are included; the interface deliberately
+// omits any cluster create/update/delete or topic/record operations so the tools
+// cannot mutate clusters or produce/consume records. Declaring it as an interface
+// lets tests inject a fake without reaching the AWS SDK or the network.
 type KafkaAPI interface {
 	DescribeCluster(ctx context.Context, in *kafka.DescribeClusterInput, optFns ...func(*kafka.Options)) (*kafka.DescribeClusterOutput, error)
-	ListClusters(ctx context.Context, in *kafka.ListClustersInput, optFns ...func(*kafka.Options)) (*kafka.ListClustersOutput, error)
 	GetBootstrapBrokers(ctx context.Context, in *kafka.GetBootstrapBrokersInput, optFns ...func(*kafka.Options)) (*kafka.GetBootstrapBrokersOutput, error)
 }
 
