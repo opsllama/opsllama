@@ -54,6 +54,12 @@ func TestECS_Integration_DescribeService_DescribeTask_RealSDK(t *testing.T) {
 						"runningCount": 3,
 						"pendingCount": 0,
 						"launchType":   "FARGATE",
+						"deploymentConfiguration": map[string]any{
+							"deploymentCircuitBreaker": map[string]any{
+								"enable":   true,
+								"rollback": true,
+							},
+						},
 						"deployments": []map[string]any{
 							{
 								"id":           "ecs-svc/123",
@@ -62,10 +68,6 @@ func TestECS_Integration_DescribeService_DescribeTask_RealSDK(t *testing.T) {
 								"runningCount": 3,
 								"pendingCount": 0,
 								"rolloutState": "COMPLETED",
-								"deploymentCircuitBreaker": map[string]any{
-									"enable":   true,
-									"rollback": true,
-								},
 							},
 						},
 						"events": []map[string]any{

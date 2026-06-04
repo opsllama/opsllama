@@ -121,7 +121,7 @@ func TestDescribeService_Execute_NoAWSClient(t *testing.T) {
 	env, err := tool.Execute(context.Background(), ecstools.DescribeServiceArgs{Cluster: "c", Service: "s"}, deps)
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "requires AWS client")
+	assert.Contains(t, env.Summary, "requires AWS access; start opsllama with --enable-ecs and --region (plus AWS credentials)")
 }
 
 func TestDescribeService_Execute_Success(t *testing.T) {
@@ -750,7 +750,7 @@ func TestDescribeTaskDef_Execute_NoAWSClient(t *testing.T) {
 	env, err := tool.Execute(context.Background(), ecstools.DescribeTaskDefArgs{TaskDefinition: "td"}, deps)
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "requires AWS client")
+	assert.Contains(t, env.Summary, "requires AWS access; start opsllama with --enable-ecs and --region (plus AWS credentials)")
 }
 
 func TestGetServiceMetrics_Validate_EdgeCases(t *testing.T) {
@@ -781,7 +781,7 @@ func TestGetServiceMetrics_Execute_NoAWSClient(t *testing.T) {
 	env, err := tool.Execute(context.Background(), ecstools.GetServiceMetricsArgs{Cluster: "c", Service: "s"}, deps)
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "requires AWS CloudWatch client")
+	assert.Contains(t, env.Summary, "requires AWS access; start opsllama with --enable-ecs and --region (plus AWS credentials)")
 }
 
 func TestListStoppedTasks_Execute_NoAWSClient(t *testing.T) {
@@ -790,7 +790,7 @@ func TestListStoppedTasks_Execute_NoAWSClient(t *testing.T) {
 	env, err := tool.Execute(context.Background(), ecstools.ListStoppedTasksArgs{Cluster: "c", Limit: 20}, deps)
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "requires AWS client")
+	assert.Contains(t, env.Summary, "requires AWS access; start opsllama with --enable-ecs and --region (plus AWS credentials)")
 }
 
 func TestDescribeTask_Execute_NoAWSClient(t *testing.T) {
@@ -799,7 +799,7 @@ func TestDescribeTask_Execute_NoAWSClient(t *testing.T) {
 	env, err := tool.Execute(context.Background(), ecstools.DescribeTaskArgs{Cluster: "c", Tasks: []string{"t"}}, deps)
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "requires AWS client")
+	assert.Contains(t, env.Summary, "requires AWS access; start opsllama with --enable-ecs and --region (plus AWS credentials)")
 }
 
 func TestDescribeService_Execute_APIFailure(t *testing.T) {

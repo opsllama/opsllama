@@ -242,7 +242,7 @@ func TestRolloutUndo_Deployment_SpecificRevisionNotFound(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeError, env.Outcome)
 	assert.Contains(t, env.Error, "revision 5 not found")
-	assert.Equal(t, "kubernetes error", env.Summary)
+	assert.Contains(t, env.Summary, "revision 5 not found")
 }
 
 func TestRolloutUndo_Deployment_NotFound(t *testing.T) {
@@ -267,7 +267,7 @@ func TestRolloutUndo_Deployment_NoHistory(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeError, env.Outcome)
 	assert.Contains(t, env.Error, "no previous revision")
-	assert.Equal(t, "kubernetes error", env.Summary)
+	assert.Contains(t, env.Summary, "no previous revision")
 }
 
 func TestRolloutUndo_Deployment_RBACDenied(t *testing.T) {

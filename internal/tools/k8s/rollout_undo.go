@@ -24,6 +24,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
@@ -118,6 +119,21 @@ func (RolloutUndoTool) Execute(ctx context.Context, args any, deps tools.Deps) (
 		}
 		if guard.IsOpenCircuit(undoErr) {
 			env = tools.Envelope{Outcome: tools.OutcomeBreakerOpen, Summary: undoErr.Error(), Retryable: false}
+			return env, nil
+		}
+
+		// Only real Kubernetes API StatusErrors are classified via TryMapKubeError.
+		// Domain-logic failures (no previous revision, revision not found, decode
+		// errors, etc.) carry their own descriptive message and would otherwise be
+		// flattened to a generic "kubernetes error" summary.
+		var statusErr *k8serrors.StatusError
+		if !errors.As(undoErr, &statusErr) {
+			env = tools.Envelope{
+				Outcome:   tools.OutcomeError,
+				Summary:   undoErr.Error(),
+				Error:     undoErr.Error(),
+				Retryable: false,
+			}
 			return env, nil
 		}
 

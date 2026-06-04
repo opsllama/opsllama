@@ -639,15 +639,15 @@ func TestValidate_BadShape_AllTools(t *testing.T) {
 
 // ─── schema shape validation ────────────────────────────────────────────────
 
-// SchemaTool is the minimal interface satisfied by every EC2 tool whose JSON
+// Schemer is the minimal interface satisfied by every EC2 tool whose JSON
 // Schema the shape tests inspect.
-type SchemaTool interface {
+type Schemer interface {
 	Schema() json.RawMessage
 }
 
 func TestSchemas_IncludeInstanceIDPattern(t *testing.T) {
 	const wantPattern = `^i-[0-9a-f]{8}([0-9a-f]{9})?$`
-	cases := map[string]SchemaTool{
+	cases := map[string]Schemer{
 		"ec2_describe_instance":           ec2tools.DescribeInstanceTool{},
 		"ec2_get_instance_status":         ec2tools.GetInstanceStatusTool{},
 		"ec2_get_console_output":          ec2tools.GetConsoleOutputTool{},

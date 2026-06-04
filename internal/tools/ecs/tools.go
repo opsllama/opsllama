@@ -147,6 +147,12 @@ func (DescribeServiceTool) Validate(raw json.RawMessage) (any, *tools.Envelope) 
 	if env := validateClusterAndService(a.Cluster, a.Service); env != nil {
 		return nil, env
 	}
+	if strings.HasPrefix(a.Cluster, "arn:aws:ecs:") {
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "cluster must be a name, not an ARN"}
+	}
+	if strings.HasPrefix(a.Service, "arn:aws:ecs:") {
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "service must be a name, not an ARN"}
+	}
 	return a, nil
 }
 
@@ -155,7 +161,7 @@ func (DescribeServiceTool) Execute(ctx context.Context, args any, deps tools.Dep
 	if deps.AWS == nil || deps.AWS.ECS == nil {
 		return tools.Envelope{
 			Outcome:   tools.OutcomeError,
-			Summary:   "ecs_describe_service requires AWS client; region and credentials must be configured",
+			Summary:   "ecs_describe_service requires AWS access; start opsllama with --enable-ecs and --region (plus AWS credentials)",
 			Retryable: false,
 		}, nil
 	}
@@ -341,7 +347,7 @@ func (ListStoppedTasksTool) Execute(ctx context.Context, args any, deps tools.De
 	if deps.AWS == nil || deps.AWS.ECS == nil {
 		return tools.Envelope{
 			Outcome:   tools.OutcomeError,
-			Summary:   "ecs_list_stopped_tasks requires AWS client; region and credentials must be configured",
+			Summary:   "ecs_list_stopped_tasks requires AWS access; start opsllama with --enable-ecs and --region (plus AWS credentials)",
 			Retryable: false,
 		}, nil
 	}
@@ -493,7 +499,7 @@ func (DescribeTaskTool) Execute(ctx context.Context, args any, deps tools.Deps) 
 	if deps.AWS == nil || deps.AWS.ECS == nil {
 		return tools.Envelope{
 			Outcome:   tools.OutcomeError,
-			Summary:   "ecs_describe_task requires AWS client; region and credentials must be configured",
+			Summary:   "ecs_describe_task requires AWS access; start opsllama with --enable-ecs and --region (plus AWS credentials)",
 			Retryable: false,
 		}, nil
 	}
@@ -654,7 +660,7 @@ func (DescribeTaskDefTool) Execute(ctx context.Context, args any, deps tools.Dep
 	if deps.AWS == nil || deps.AWS.ECS == nil {
 		return tools.Envelope{
 			Outcome:   tools.OutcomeError,
-			Summary:   "ecs_describe_task_definition requires AWS client; region and credentials must be configured",
+			Summary:   "ecs_describe_task_definition requires AWS access; start opsllama with --enable-ecs and --region (plus AWS credentials)",
 			Retryable: false,
 		}, nil
 	}
@@ -807,6 +813,12 @@ func (GetServiceMetricsTool) Validate(raw json.RawMessage) (any, *tools.Envelope
 	if env := validateClusterAndService(a.Cluster, a.Service); env != nil {
 		return nil, env
 	}
+	if strings.HasPrefix(a.Cluster, "arn:aws:ecs:") {
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "cluster must be a name, not an ARN"}
+	}
+	if strings.HasPrefix(a.Service, "arn:aws:ecs:") {
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "service must be a name, not an ARN"}
+	}
 	return a, nil
 }
 
@@ -815,7 +827,7 @@ func (GetServiceMetricsTool) Execute(ctx context.Context, args any, deps tools.D
 	if deps.AWS == nil || deps.AWS.CloudWatch == nil {
 		return tools.Envelope{
 			Outcome:   tools.OutcomeError,
-			Summary:   "ecs_get_service_metrics requires AWS CloudWatch client; region and credentials must be configured",
+			Summary:   "ecs_get_service_metrics requires AWS access; start opsllama with --enable-ecs and --region (plus AWS credentials)",
 			Retryable: false,
 		}, nil
 	}

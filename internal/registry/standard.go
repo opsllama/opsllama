@@ -125,6 +125,10 @@ func registerGatedTools(reg *tools.Registry, opts StandardOptions) {
 	if opts.EnableNewRelic {
 		reg.Register(newrelictools.NRQLQueryTool{})
 	}
+	registerAWSGatedTools(reg, opts)
+}
+
+func registerAWSGatedTools(reg *tools.Registry, opts StandardOptions) {
 	if opts.EnableCloudWatch {
 		reg.Register(cloudwatchtools.GetMetricTool{})
 		reg.Register(cloudwatchtools.DescribeAlarmsTool{})

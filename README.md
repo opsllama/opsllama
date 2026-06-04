@@ -18,7 +18,7 @@ Unlike simple LLM wrappers, opsllama:
 
 ```bash
 # 1. Install Ollama (https://ollama.com) and pull a supported model
-ollama pull qwen2.5-coder:7b-instruct-q4_K_M
+ollama pull qwen3.6:35b
 
 # 2. Run a diagnostic task
 opsllama "Why are pods in the 'payments' namespace failing?" --cluster prod-east
@@ -29,11 +29,11 @@ opsllama "Why are pods in the 'payments' namespace failing?" --cluster prod-east
 ## Configuration
 
 ### 1. Model & Ollama
-By default, opsllama connects to `http://localhost:11434` and uses `qwen2.5-coder:7b-instruct-q4_K_M`.
+By default, opsllama connects to `http://localhost:11434` and uses `qwen3.6:35b`.
 
 | Flag | Env | Default |
 |------|-----|---------|
-| `--model` | `OPSLLAMA_MODEL` | `qwen2.5-coder:7b-instruct-q4_K_M` |
+| `--model` | `OPSLLAMA_MODEL` | `qwen3.6:35b` |
 | `--ollama-host` | `OPSLLAMA_OLLAMA_HOST` | `http://localhost:11434` |
 
 ### 2. Kubernetes access
@@ -63,7 +63,7 @@ The identity running opsllama must have:
 - `AmazonEKSClusterPolicy` (for discovery)
 - `CloudWatchReadOnlyAccess`
 - `AmazonEC2ReadOnlyAccess`
-- `AmazonECS_FullAccess` (Read-only subset used: `Describe*`, `List*`)
+- `AmazonECSReadOnlyAccess` (Read-only subset used: `Describe*`, `List*`)
 
 **EKS Access Entry Example:**
 ```bash
