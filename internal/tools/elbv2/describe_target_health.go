@@ -127,7 +127,7 @@ func (DescribeTargetGroupHealthTool) Execute(ctx context.Context, args any, deps
 		Summary:   summary,
 		Data:      data,
 		Truncated: truncated,
-		NextTools: []string{"elbv2_get_5xx_metric", "elbv2_get_latency_metric", "elbv2_get_connection_metrics"},
+		NextTools: []string{"elbv2_get_5xx_metric", "elbv2_get_latency_metric", "elbv2_get_connection_metrics", "ec2_get_instance_status"},
 	}, nil
 }
 

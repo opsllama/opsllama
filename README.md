@@ -105,9 +105,7 @@ CloudWatch and DynamoDB permissions. If utilizing ELBv2 diagnostic tools that qu
       "Sid": "ELBv2Read",
       "Effect": "Allow",
       "Action": [
-        "elasticloadbalancing:DescribeTargetHealth",
-        "elasticloadbalancing:DescribeTargetGroups",
-        "elasticloadbalancing:DescribeLoadBalancers"
+        "elasticloadbalancing:DescribeTargetHealth"
       ],
       "Resource": "*"
     },
