@@ -50,6 +50,7 @@ type Breakers struct {
 	// Insights outage does not short-circuit the log-backed tools
 	// (rds_query_slow_log / rds_enhanced_os_metrics), which need only RDS + Logs.
 	RDS *gobreaker.CircuitBreaker[any]
+	// SQS bounds AWS SQS API usage across SQS queue and message diagnostic tools.
 	SQS *gobreaker.CircuitBreaker[any]
 	// ElastiCache is the circuit breaker for AWS ElastiCache control-plane calls
 	// (DescribeCacheClusters, DescribeEvents). Metric reads route through the
@@ -64,6 +65,7 @@ type Breakers struct {
 	// DescribeSpotInstanceRequests). EC2 metric reads route through the shared
 	// CloudWatch breaker instead.
 	EC2   *gobreaker.CircuitBreaker[any]
+	// ELBv2 bounds AWS ELBv2 API usage (e.g., DescribeTargetHealth). ELBv2 metric reads route through the shared CloudWatch breaker instead.
 	ELBv2 *gobreaker.CircuitBreaker[any]
 }
 

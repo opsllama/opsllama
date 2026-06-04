@@ -90,14 +90,21 @@ CloudWatch and DynamoDB permissions. If utilizing ELBv2 diagnostic tools that qu
   "Version": "2012-10-17",
   "Statement": [
     {
-      "Sid": "CloudWatchAndELBv2Read",
+      "Sid": "CloudWatchRead",
       "Effect": "Allow",
       "Action": [
         "cloudwatch:GetMetricData",
         "cloudwatch:DescribeAlarms",
         "logs:StartQuery",
         "logs:GetQueryResults",
-        "logs:StopQuery",
+        "logs:StopQuery"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "ELBv2Read",
+      "Effect": "Allow",
+      "Action": [
         "elasticloadbalancing:DescribeTargetHealth"
       ],
       "Resource": "*"
