@@ -124,7 +124,9 @@ func runMetrics(ctx context.Context, deps tools.Deps, toolName string, req metri
 		return *env, nil
 	}
 	if err != nil {
-		summaryCtx := fmt.Sprintf("Failed to retrieve metrics for table %s", tools.ScrubRedact(req.args.TableName))
+		shortName := strings.TrimPrefix(toolName, "dynamodb_get_")
+		shortName = strings.TrimSuffix(shortName, "_metrics")
+		summaryCtx := fmt.Sprintf("Failed to retrieve %s metrics for table %s", shortName, tools.ScrubRedact(req.args.TableName))
 		mapped, mErr := tools.MapExecutionError(err, summaryCtx)
 		if mErr != nil {
 			return tools.Envelope{}, mErr
@@ -167,6 +169,9 @@ type simpleMetricReq struct {
 
 // executeSimpleMetricTool deduplicates the boilerplate of building CloudWatch specs.
 func executeSimpleMetricTool(ctx context.Context, deps tools.Deps, req simpleMetricReq) (tools.Envelope, error) {
+	if len(req.metricNames) != len(req.stats) {
+		return tools.Envelope{Outcome: tools.OutcomeError, Summary: "internal tool bug: metricNames and stats slices must have the same length"}, nil
+	}
 	dims := []cloudwatch.Dimension{{Name: "TableName", Value: req.args.TableName}}
 	specs := make([]cloudwatch.MetricSpec, len(req.metricNames))
 	for i, name := range req.metricNames {

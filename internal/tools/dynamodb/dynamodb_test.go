@@ -243,6 +243,14 @@ func TestGetThrottleMetrics_Execute_OK(t *testing.T) {
 	readField := got["read_throttle_events"].([]any)
 	require.Len(t, readField, 1)
 	assert.Equal(t, "m1", readField[0].(map[string]any)["id"])
+
+	writeField := got["write_throttle_events"].([]any)
+	require.Len(t, writeField, 1)
+	assert.Equal(t, "m1", writeField[0].(map[string]any)["id"])
+
+	throttledField := got["throttled_requests"].([]any)
+	require.Len(t, throttledField, 1)
+	assert.Equal(t, "m1", throttledField[0].(map[string]any)["id"])
 }
 
 // ─── GetCapacityMetricsTool Tests ─────────────────────────────────────────────
