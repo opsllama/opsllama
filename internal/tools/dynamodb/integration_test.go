@@ -91,46 +91,21 @@ func newTestDDBClient(t *testing.T, srv *httptest.Server) *dynamodb.Client {
 	})
 }
 
-// validateCase is one Validate() table row: raw args and whether they're valid.
-type validateCase struct {
-	name string
-	raw  string
-	ok   bool
-}
-
-// assertValidateCases runs a tool's Validate over the cases, asserting the
-// invalid-args envelope is present (with OutcomeInvalidArgs) only for the cases
-// marked invalid.
-func assertValidateCases(t *testing.T, tool tools.Tool, cases []validateCase) {
-	t.Helper()
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			_, failEnv := tool.Validate(json.RawMessage(tc.raw))
-			if tc.ok {
-				assert.Nil(t, failEnv)
-			} else {
-				require.NotNil(t, failEnv)
-				assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
-			}
-		})
-	}
-}
-
 func TestGetCapacityMetrics_Validate(t *testing.T) {
-	assertValidateCases(t, ddbtools.GetCapacityMetricsTool{}, []validateCase{
-		{"valid minimal", `{"table_name":"my-table"}`, true},
-		{"valid full", `{"table_name":"my-table","period":60}`, true},
-		{"bad table_name", `{"table_name":""}`, false},
-		{"bad JSON", `invalid`, false},
+	testutil.AssertValidateCases(t, ddbtools.GetCapacityMetricsTool{}, []testutil.ValidateCase{
+		{Name: "valid minimal", Raw: `{"table_name":"my-table"}`, OK: true},
+		{Name: "valid full", Raw: `{"table_name":"my-table","period":60}`, OK: true},
+		{Name: "bad table_name", Raw: `{"table_name":""}`, OK: false},
+		{Name: "bad JSON", Raw: `invalid`, OK: false},
 	})
 }
 
 func TestGetLatencyMetrics_Validate(t *testing.T) {
-	assertValidateCases(t, ddbtools.GetLatencyMetricsTool{}, []validateCase{
-		{"valid minimal", `{"table_name":"my-table"}`, true},
-		{"valid operation", `{"table_name":"my-table","operation":"GetItem"}`, true},
-		{"invalid operation type", `{"table_name":"my-table","operation":123}`, false},
-		{"bad JSON", `invalid`, false},
+	testutil.AssertValidateCases(t, ddbtools.GetLatencyMetricsTool{}, []testutil.ValidateCase{
+		{Name: "valid minimal", Raw: `{"table_name":"my-table"}`, OK: true},
+		{Name: "valid operation", Raw: `{"table_name":"my-table","operation":"GetItem"}`, OK: true},
+		{Name: "invalid operation type", Raw: `{"table_name":"my-table","operation":123}`, OK: false},
+		{Name: "bad JSON", Raw: `invalid`, OK: false},
 	})
 }
 
@@ -168,6 +143,22 @@ func TestGetCapacityMetrics_Execute_Errors(t *testing.T) {
 
 func TestGetLatencyMetrics_Execute_Errors(t *testing.T) {
 	assertMetricExecuteErrors(t, ddbtools.GetLatencyMetricsTool{}, `{"table_name":"my-table","operation":"GetItem"}`)
+}
+
+// TestGetThrottleMetrics_Execute_BreakerOpen verifies an open CloudWatch breaker
+// short-circuits to OutcomeBreakerOpen with the table context preserved in the
+// summary (runMetrics prepends it to the raw breaker message).
+func TestGetThrottleMetrics_Execute_BreakerOpen(t *testing.T) {
+	breakers := guard.NewBreakers()
+	testutil.TripBreaker(breakers.CloudWatch)
+	deps := tools.Deps{
+		AWS:      &clients.AWSClients{CloudWatch: &fakeCW{}},
+		Breakers: breakers,
+		Limits:   tools.Limits{MaxToolBytes: 1024},
+	}
+	env := testutil.ExecuteTool(t, ddbtools.GetThrottleMetricsTool{}, `{"table_name":"my-table"}`, deps)
+	assert.Equal(t, tools.OutcomeBreakerOpen, env.Outcome)
+	assert.Contains(t, env.Summary, "table my-table")
 }
 
 // TestGetLatencyMetrics_Execute_Truncated drives the truncation paths: a tiny

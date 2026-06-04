@@ -91,3 +91,29 @@ func AssertToolBreakerOpen(t *testing.T, tool tools.Tool, raw string, deps tools
 	env := ExecuteTool(t, tool, raw, deps)
 	assert.Equal(t, tools.OutcomeBreakerOpen, env.Outcome)
 }
+
+// ValidateCase is one Tool.Validate table row: a name, raw JSON args, and whether
+// those args are expected to validate.
+type ValidateCase struct {
+	Name string
+	Raw  string
+	OK   bool
+}
+
+// AssertValidateCases runs tool.Validate over each case as a subtest, asserting
+// no envelope for the valid cases and an OutcomeInvalidArgs envelope for the
+// invalid ones. Shared by the tool Validate tests.
+func AssertValidateCases(t *testing.T, tool tools.Tool, cases []ValidateCase) {
+	t.Helper()
+	for _, tc := range cases {
+		t.Run(tc.Name, func(t *testing.T) {
+			_, failEnv := tool.Validate(json.RawMessage(tc.Raw))
+			if tc.OK {
+				assert.Nil(t, failEnv)
+			} else {
+				require.NotNil(t, failEnv)
+				assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+			}
+		})
+	}
+}
