@@ -345,22 +345,22 @@ func TestGetConnectionMetrics_Execute_OK(t *testing.T) {
 		getOut: &cloudwatch.GetMetricDataOutput{
 			MetricDataResults: []cwtypes.MetricDataResult{
 				{
-					Id:         aws.String("ActiveConnectionCount"),
-					Label:      aws.String("ActiveConnectionCount"),
+					Id:         aws.String("activeConnectionCount"),
+					Label:      aws.String("activeConnectionCount"),
 					StatusCode: cwtypes.StatusCodeComplete,
 					Timestamps: []time.Time{ts},
 					Values:     []float64{100},
 				},
 				{
-					Id:         aws.String("RejectedConnectionCount"),
-					Label:      aws.String("RejectedConnectionCount"),
+					Id:         aws.String("rejectedConnectionCount"),
+					Label:      aws.String("rejectedConnectionCount"),
 					StatusCode: cwtypes.StatusCodeComplete,
 					Timestamps: []time.Time{ts},
 					Values:     []float64{2},
 				},
 				{
-					Id:         aws.String("TargetConnectionErrorCount"),
-					Label:      aws.String("TargetConnectionErrorCount"),
+					Id:         aws.String("targetConnectionErrorCount"),
+					Label:      aws.String("targetConnectionErrorCount"),
 					StatusCode: cwtypes.StatusCodeComplete,
 					Timestamps: []time.Time{ts},
 					Values:     []float64{1},
@@ -381,9 +381,9 @@ func TestGetConnectionMetrics_Execute_OK(t *testing.T) {
 	var res []cloudwatchtools.MetricSeries
 	require.NoError(t, json.Unmarshal(env.Data, &res))
 	require.Len(t, res, 3)
-	assert.Equal(t, "ActiveConnectionCount", res[0].ID)
-	assert.Equal(t, "RejectedConnectionCount", res[1].ID)
-	assert.Equal(t, "TargetConnectionErrorCount", res[2].ID)
+	assert.Equal(t, "activeConnectionCount", res[0].ID)
+	assert.Equal(t, "rejectedConnectionCount", res[1].ID)
+	assert.Equal(t, "targetConnectionErrorCount", res[2].ID)
 
 	require.Len(t, cw.allIns, 1)
 	assert.Equal(t, "ActiveConnectionCount", *cw.allIns[0].MetricDataQueries[0].MetricStat.Metric.MetricName)
@@ -552,7 +552,7 @@ func TestGetConnectionMetrics_EdgeCases(t *testing.T) {
 		getOut: &cloudwatch.GetMetricDataOutput{
 			MetricDataResults: []cwtypes.MetricDataResult{
 				{
-					Id:         aws.String("ActiveConnectionCount"),
+					Id:         aws.String("activeConnectionCount"),
 					Timestamps: []time.Time{ts},
 					Values:     []float64{10},
 				},
@@ -655,20 +655,29 @@ func TestGetLatencyMetric_ResolveWindowError(t *testing.T) {
 }
 
 func TestGet5xxMetric_FetchMetricsEnvelope(t *testing.T) {
+	// Instead of triggering invalid args, trigger truncation to hit an envelope path
+	// actually produced by the fetch.
 	cw := &fakeCW{
 		getOut: &cloudwatch.GetMetricDataOutput{
-			Messages: []cwtypes.MessageData{
+			MetricDataResults: []cwtypes.MetricDataResult{
 				{
-					Code:  aws.String("MaxMetricsExceeded"),
-					Value: aws.String("Too many metrics"),
+					Id:         aws.String("elb_5xx"),
+					Label:      aws.String("elb_5xx"),
+					StatusCode: cwtypes.StatusCodeComplete,
+					Values:     []float64{1.0, 2.0, 3.0, 4.0},
+					Timestamps: []time.Time{time.Now(), time.Now(), time.Now(), time.Now()},
 				},
 			},
 		},
 	}
 	tool := elbv2.Get5xxMetricTool{}
-	args := elbv2.Get5xxMetricArgs{LoadBalancer: "lb"}
-	env, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
+	args := elbv2.Get5xxMetricArgs{LoadBalancer: "lb", Period: 60}
+	deps := depsWithClients(nil, cw)
+	deps.Limits.MaxToolBytes = 10 // force truncation
+
+	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	// FetchMetrics should return OutcomeInvalidArgs for MaxMetricsExceeded or similar messages
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.True(t, env.Truncated)
+	assert.Contains(t, env.Summary, "(output truncated to byte limit)")
 }

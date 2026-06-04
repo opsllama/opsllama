@@ -17,6 +17,7 @@ package elbv2
 import (
 	"context"
 	"encoding/json"
+	"strings"
 
 	"github.com/devops-thiago/opsllama/internal/tools"
 	cloudwatchtools "github.com/devops-thiago/opsllama/internal/tools/cloudwatch"
@@ -96,7 +97,7 @@ func (GetConnectionMetricsTool) Execute(ctx context.Context, args any, deps tool
 			stat = "Average"
 		}
 		cwSpecs = append(cwSpecs, cloudwatchtools.MetricSpec{
-			ID:         m,
+			ID:         strings.ToLower(m[:1]) + m[1:],
 			MetricName: m,
 			Dimensions: dims,
 			Stat:       stat,
