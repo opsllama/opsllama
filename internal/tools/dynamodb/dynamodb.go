@@ -15,12 +15,15 @@
 package dynamodb
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	"github.com/devops-thiago/opsllama/internal/clients"
 	"github.com/devops-thiago/opsllama/internal/guard"
 	"github.com/devops-thiago/opsllama/internal/tools"
+	"github.com/devops-thiago/opsllama/internal/tools/cloudwatch"
 )
 
 // DynamoDBNamespace is the shared namespace used for DynamoDB CloudWatch metrics.
@@ -80,6 +83,44 @@ func requireCloudWatch(deps tools.Deps, tool string) (clients.CloudWatchAPI, *to
 		}
 	}
 	return deps.AWS.CloudWatch, nil
+}
+
+// fetchSeries resolves the window and runs a single batched GetMetricData for
+// specs through the shared CloudWatch path, so every DynamoDB metric tool issues
+// exactly one GetMetricData call and trips the shared CloudWatch breaker at most
+// once. On success it returns the per-spec series in spec order. It returns a
+// populated envelope (and nil error) for window/spec validation, breaker-open,
+// and general AWS failures, and a non-nil error only for context
+// cancellation/deadline so the agent loop can stop promptly. nextTools is applied
+// to any returned envelope.
+func fetchSeries(ctx context.Context, deps tools.Deps, tableName, startStr, endStr string, specs []cloudwatch.MetricSpec, nextTools []string) ([]cloudwatch.MetricSeries, *tools.Envelope, error) {
+	start, end, wenv := cloudwatch.ResolveWindow(deps, startStr, endStr)
+	if wenv != nil {
+		wenv.NextTools = nextTools
+		return nil, wenv, nil
+	}
+
+	series, _, env, err := cloudwatch.FetchMetrics(ctx, deps, DynamoDBNamespace, specs, start, end)
+	if env != nil {
+		env.NextTools = nextTools
+		return nil, env, nil
+	}
+	if err != nil {
+		mapped, mErr := tools.MapExecutionError(err, fmt.Sprintf("Failed to retrieve metrics for table %s", tools.ScrubRedact(tableName)))
+		if mErr != nil {
+			return nil, nil, mErr
+		}
+		mapped.NextTools = nextTools
+		return nil, &mapped, nil
+	}
+	return series, nil, nil
+}
+
+// seriesField marshals a single metric series into the per-stat response field
+// shape (a one-element array, matching the legacy per-stat cloudwatch_get_metric
+// output) and reports whether the byte cap truncated it.
+func seriesField(s cloudwatch.MetricSeries, maxBytes int) (json.RawMessage, bool) {
+	return tools.TruncateForModel([]cloudwatch.MetricSeries{s}, maxBytes)
 }
 
 // ValidateTableName checks if the table name is valid and returns a trimmed version.

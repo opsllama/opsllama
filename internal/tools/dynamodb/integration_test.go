@@ -18,7 +18,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -264,170 +263,59 @@ func (s *sequenceCW) DescribeAlarms(_ context.Context, _ *cloudwatch.DescribeAla
 	return nil, nil
 }
 
-func TestGetThrottleMetrics_Execute_SequentialFailures(t *testing.T) {
-	tool := ddbtools.GetThrottleMetricsTool{}
-	args, _ := tool.Validate(json.RawMessage(`{"table_name":"my-table"}`))
+// oneResponse builds a sequenceCW that serves a single GetMetricData response.
+// Any second call returns an "unexpected call" error, so these tests fail loudly
+// if a tool ever issues more than the one batched call it now promises.
+func oneResponse(out *cloudwatch.GetMetricDataOutput, err error) *sequenceCW {
+	return &sequenceCW{responses: []struct {
+		out *cloudwatch.GetMetricDataOutput
+		err error
+	}{{out: out, err: err}}}
+}
 
-	t.Run("Call2_ContextCanceled", func(t *testing.T) {
-		cw := &sequenceCW{
-			responses: []struct {
-				out *cloudwatch.GetMetricDataOutput
-				err error
-			}{
-				{out: &cloudwatch.GetMetricDataOutput{}},
-				{err: context.Canceled},
-			},
-		}
+// assertSingleBatchedCall verifies a DynamoDB metric tool collapses all its
+// metric reads into exactly one GetMetricData call and surfaces that single
+// call's outcome: a context cancellation as a non-nil error, an API error as an
+// OutcomeError envelope, and success as OutcomeOK.
+func assertSingleBatchedCall(t *testing.T, tool tools.Tool, raw string) {
+	t.Helper()
+	args, failEnv := tool.Validate(json.RawMessage(raw))
+	require.Nil(t, failEnv)
+
+	t.Run("ContextCanceled", func(t *testing.T) {
+		cw := oneResponse(nil, context.Canceled)
 		_, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
 		require.ErrorIs(t, err, context.Canceled)
+		assert.Equal(t, 1, cw.callCount)
 	})
 
-	t.Run("Call2_APIError", func(t *testing.T) {
-		cw := &sequenceCW{
-			responses: []struct {
-				out *cloudwatch.GetMetricDataOutput
-				err error
-			}{
-				{out: &cloudwatch.GetMetricDataOutput{}},
-				{err: errors.New("api error")},
-			},
-		}
+	t.Run("APIError", func(t *testing.T) {
+		cw := oneResponse(nil, errors.New("api error"))
 		env, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
 		require.NoError(t, err)
 		assert.Equal(t, tools.OutcomeError, env.Outcome)
+		assert.Equal(t, 1, cw.callCount)
 	})
 
-	t.Run("Call3_ContextCanceled", func(t *testing.T) {
-		cw := &sequenceCW{
-			responses: []struct {
-				out *cloudwatch.GetMetricDataOutput
-				err error
-			}{
-				{out: &cloudwatch.GetMetricDataOutput{}},
-				{out: &cloudwatch.GetMetricDataOutput{}},
-				{err: context.Canceled},
-			},
-		}
-		_, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
-		require.ErrorIs(t, err, context.Canceled)
-	})
-
-	t.Run("Call3_APIError", func(t *testing.T) {
-		cw := &sequenceCW{
-			responses: []struct {
-				out *cloudwatch.GetMetricDataOutput
-				err error
-			}{
-				{out: &cloudwatch.GetMetricDataOutput{}},
-				{out: &cloudwatch.GetMetricDataOutput{}},
-				{err: errors.New("api error")},
-			},
-		}
+	t.Run("Success", func(t *testing.T) {
+		cw := oneResponse(&cloudwatch.GetMetricDataOutput{}, nil)
 		env, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
 		require.NoError(t, err)
-		assert.Equal(t, tools.OutcomeError, env.Outcome)
+		assert.Equal(t, tools.OutcomeOK, env.Outcome)
+		assert.Equal(t, 1, cw.callCount)
 	})
 }
 
-func TestGetCapacityMetrics_Execute_SequentialFailures(t *testing.T) {
-	tool := ddbtools.GetCapacityMetricsTool{}
-	args, _ := tool.Validate(json.RawMessage(`{"table_name":"my-table"}`))
-
-	for callIdx := 1; callIdx <= 4; callIdx++ {
-		t.Run(fmt.Sprintf("Call%d_ContextCanceled", callIdx+1), func(t *testing.T) {
-			responses := make([]struct {
-				out *cloudwatch.GetMetricDataOutput
-				err error
-			}, callIdx+1)
-			for i := 0; i < callIdx; i++ {
-				responses[i].out = &cloudwatch.GetMetricDataOutput{}
-			}
-			responses[callIdx].err = context.Canceled
-
-			cw := &sequenceCW{responses: responses}
-			_, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
-			require.ErrorIs(t, err, context.Canceled)
-		})
-
-		t.Run(fmt.Sprintf("Call%d_APIError", callIdx+1), func(t *testing.T) {
-			responses := make([]struct {
-				out *cloudwatch.GetMetricDataOutput
-				err error
-			}, callIdx+1)
-			for i := 0; i < callIdx; i++ {
-				responses[i].out = &cloudwatch.GetMetricDataOutput{}
-			}
-			responses[callIdx].err = errors.New("api error")
-
-			cw := &sequenceCW{responses: responses}
-			env, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
-			require.NoError(t, err)
-			assert.Equal(t, tools.OutcomeError, env.Outcome)
-		})
-	}
+func TestGetThrottleMetrics_Execute_SingleBatchedCall(t *testing.T) {
+	assertSingleBatchedCall(t, ddbtools.GetThrottleMetricsTool{}, `{"table_name":"my-table"}`)
 }
 
-func TestGetLatencyMetrics_Execute_SequentialFailures(t *testing.T) {
-	tool := ddbtools.GetLatencyMetricsTool{}
-	args, _ := tool.Validate(json.RawMessage(`{"table_name":"my-table","operation":"GetItem"}`))
+func TestGetCapacityMetrics_Execute_SingleBatchedCall(t *testing.T) {
+	assertSingleBatchedCall(t, ddbtools.GetCapacityMetricsTool{}, `{"table_name":"my-table"}`)
+}
 
-	t.Run("Call2_ContextCanceled", func(t *testing.T) {
-		cw := &sequenceCW{
-			responses: []struct {
-				out *cloudwatch.GetMetricDataOutput
-				err error
-			}{
-				{out: &cloudwatch.GetMetricDataOutput{}},
-				{err: context.Canceled},
-			},
-		}
-		_, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
-		require.ErrorIs(t, err, context.Canceled)
-	})
-
-	t.Run("Call2_APIError", func(t *testing.T) {
-		cw := &sequenceCW{
-			responses: []struct {
-				out *cloudwatch.GetMetricDataOutput
-				err error
-			}{
-				{out: &cloudwatch.GetMetricDataOutput{}},
-				{err: errors.New("api error")},
-			},
-		}
-		env, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
-		require.NoError(t, err)
-		assert.Equal(t, tools.OutcomeError, env.Outcome)
-	})
-
-	t.Run("Call3_ContextCanceled", func(t *testing.T) {
-		cw := &sequenceCW{
-			responses: []struct {
-				out *cloudwatch.GetMetricDataOutput
-				err error
-			}{
-				{out: &cloudwatch.GetMetricDataOutput{}},
-				{out: &cloudwatch.GetMetricDataOutput{}},
-				{err: context.Canceled},
-			},
-		}
-		_, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
-		require.ErrorIs(t, err, context.Canceled)
-	})
-
-	t.Run("Call3_APIError", func(t *testing.T) {
-		cw := &sequenceCW{
-			responses: []struct {
-				out *cloudwatch.GetMetricDataOutput
-				err error
-			}{
-				{out: &cloudwatch.GetMetricDataOutput{}},
-				{out: &cloudwatch.GetMetricDataOutput{}},
-				{err: errors.New("api error")},
-			},
-		}
-		env, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
-		require.NoError(t, err)
-		assert.Equal(t, tools.OutcomeError, env.Outcome)
-	})
+func TestGetLatencyMetrics_Execute_SingleBatchedCall(t *testing.T) {
+	// Without an operation the tool batches all 6 operations × 3 percentiles
+	// (18 metrics) into the same single GetMetricData call.
+	assertSingleBatchedCall(t, ddbtools.GetLatencyMetricsTool{}, `{"table_name":"my-table"}`)
 }

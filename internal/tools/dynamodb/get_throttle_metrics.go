@@ -72,84 +72,35 @@ func (GetThrottleMetricsTool) Execute(ctx context.Context, args any, deps tools.
 	}
 	a := args.(MetricArgs)
 
-	cwTool := cloudwatch.GetMetricTool{}
-
-	// Query ReadThrottleEvents
-	readArgs := cloudwatch.GetMetricArgs{
-		Namespace:  DynamoDBNamespace,
-		MetricName: "ReadThrottleEvents",
-		Dimensions: []cloudwatch.DimensionArg{
-			{Name: "TableName", Value: a.TableName},
-		},
-		Statistic: "Sum",
-		Period:    a.Period,
-		StartTime: a.StartTime,
-		EndTime:   a.EndTime,
+	next := []string{"dynamodb_describe_table", "dynamodb_get_capacity_metrics", "dynamodb_get_latency_metrics"}
+	dims := []cloudwatch.Dimension{{Name: "TableName", Value: a.TableName}}
+	specs := []cloudwatch.MetricSpec{
+		{ID: "m0", MetricName: "ReadThrottleEvents", Dimensions: dims, Stat: "Sum", Period: a.Period},
+		{ID: "m1", MetricName: "WriteThrottleEvents", Dimensions: dims, Stat: "Sum", Period: a.Period},
+		{ID: "m2", MetricName: "ThrottledRequests", Dimensions: dims, Stat: "Sum", Period: a.Period},
 	}
-	readEnv, err := cwTool.Execute(ctx, readArgs, deps)
+
+	series, env, err := fetchSeries(ctx, deps, a.TableName, a.StartTime, a.EndTime, specs, next)
 	if err != nil {
 		return tools.Envelope{}, err
 	}
-	if readEnv.Outcome != tools.OutcomeOK {
-		readEnv.Summary = fmt.Sprintf("Failed to retrieve ReadThrottleEvents metrics for table %s: %s", tools.ScrubRedact(a.TableName), readEnv.Summary)
-		readEnv.NextTools = []string{"dynamodb_describe_table", "dynamodb_get_capacity_metrics", "dynamodb_get_latency_metrics"}
-		return readEnv, nil
+	if env != nil {
+		return *env, nil
 	}
 
-	// Query WriteThrottleEvents
-	writeArgs := cloudwatch.GetMetricArgs{
-		Namespace:  DynamoDBNamespace,
-		MetricName: "WriteThrottleEvents",
-		Dimensions: []cloudwatch.DimensionArg{
-			{Name: "TableName", Value: a.TableName},
-		},
-		Statistic: "Sum",
-		Period:    a.Period,
-		StartTime: a.StartTime,
-		EndTime:   a.EndTime,
-	}
-	writeEnv, err := cwTool.Execute(ctx, writeArgs, deps)
-	if err != nil {
-		return tools.Envelope{}, err
-	}
-	if writeEnv.Outcome != tools.OutcomeOK {
-		writeEnv.Summary = fmt.Sprintf("Failed to retrieve WriteThrottleEvents metrics for table %s: %s", tools.ScrubRedact(a.TableName), writeEnv.Summary)
-		writeEnv.NextTools = []string{"dynamodb_describe_table", "dynamodb_get_capacity_metrics", "dynamodb_get_latency_metrics"}
-		return writeEnv, nil
-	}
-
-	// Query ThrottledRequests
-	reqArgs := cloudwatch.GetMetricArgs{
-		Namespace:  DynamoDBNamespace,
-		MetricName: "ThrottledRequests",
-		Dimensions: []cloudwatch.DimensionArg{
-			{Name: "TableName", Value: a.TableName},
-		},
-		Statistic: "Sum",
-		Period:    a.Period,
-		StartTime: a.StartTime,
-		EndTime:   a.EndTime,
-	}
-	reqEnv, err := cwTool.Execute(ctx, reqArgs, deps)
-	if err != nil {
-		return tools.Envelope{}, err
-	}
-	if reqEnv.Outcome != tools.OutcomeOK {
-		reqEnv.Summary = fmt.Sprintf("Failed to retrieve ThrottledRequests metrics for table %s: %s", tools.ScrubRedact(a.TableName), reqEnv.Summary)
-		reqEnv.NextTools = []string{"dynamodb_describe_table", "dynamodb_get_capacity_metrics", "dynamodb_get_latency_metrics"}
-		return reqEnv, nil
-	}
+	readData, t0 := seriesField(series[0], deps.Limits.MaxToolBytes)
+	writeData, t1 := seriesField(series[1], deps.Limits.MaxToolBytes)
+	reqData, t2 := seriesField(series[2], deps.Limits.MaxToolBytes)
 
 	metrics := throttleMetrics{
 		TableName:           a.TableName,
-		ReadThrottleEvents:  readEnv.Data,
-		WriteThrottleEvents: writeEnv.Data,
-		ThrottledRequests:   reqEnv.Data,
+		ReadThrottleEvents:  readData,
+		WriteThrottleEvents: writeData,
+		ThrottledRequests:   reqData,
 	}
 
 	data, truncated := tools.TruncateForModel(metrics, deps.Limits.MaxToolBytes)
-	anySubTruncated := readEnv.Truncated || writeEnv.Truncated || reqEnv.Truncated
-	truncated = truncated || anySubTruncated
+	truncated = truncated || t0 || t1 || t2
 	summary := fmt.Sprintf("Throttle metrics retrieved for table %s (ReadThrottleEvents, WriteThrottleEvents, ThrottledRequests)", tools.ScrubRedact(a.TableName))
 	if truncated {
 		summary += " (output truncated to byte limit)"
@@ -160,6 +111,6 @@ func (GetThrottleMetricsTool) Execute(ctx context.Context, args any, deps tools.
 		Summary:   summary,
 		Data:      data,
 		Truncated: truncated,
-		NextTools: []string{"dynamodb_describe_table", "dynamodb_get_capacity_metrics", "dynamodb_get_latency_metrics"},
+		NextTools: next,
 	}, nil
 }

@@ -74,120 +74,41 @@ func (GetCapacityMetricsTool) Execute(ctx context.Context, args any, deps tools.
 	}
 	a := args.(MetricArgs)
 
-	cwTool := cloudwatch.GetMetricTool{}
-
-	// ConsumedReadCapacityUnits
-	consumedReadArgs := cloudwatch.GetMetricArgs{
-		Namespace:  DynamoDBNamespace,
-		MetricName: "ConsumedReadCapacityUnits",
-		Dimensions: []cloudwatch.DimensionArg{{Name: "TableName", Value: a.TableName}},
-		Statistic:  "Sum",
-		Period:     a.Period,
-		StartTime:  a.StartTime,
-		EndTime:    a.EndTime,
+	next := []string{"dynamodb_describe_table", "dynamodb_get_throttle_metrics", "dynamodb_get_latency_metrics"}
+	dims := []cloudwatch.Dimension{{Name: "TableName", Value: a.TableName}}
+	specs := []cloudwatch.MetricSpec{
+		{ID: "m0", MetricName: "ConsumedReadCapacityUnits", Dimensions: dims, Stat: "Sum", Period: a.Period},
+		{ID: "m1", MetricName: "ConsumedWriteCapacityUnits", Dimensions: dims, Stat: "Sum", Period: a.Period},
+		{ID: "m2", MetricName: "ProvisionedReadCapacityUnits", Dimensions: dims, Stat: "Average", Period: a.Period},
+		{ID: "m3", MetricName: "ProvisionedWriteCapacityUnits", Dimensions: dims, Stat: "Average", Period: a.Period},
+		{ID: "m4", MetricName: "SystemErrors", Dimensions: dims, Stat: "Sum", Period: a.Period},
 	}
-	consumedReadEnv, err := cwTool.Execute(ctx, consumedReadArgs, deps)
+
+	series, env, err := fetchSeries(ctx, deps, a.TableName, a.StartTime, a.EndTime, specs, next)
 	if err != nil {
 		return tools.Envelope{}, err
 	}
-	if consumedReadEnv.Outcome != tools.OutcomeOK {
-		consumedReadEnv.Summary = fmt.Sprintf("Failed to retrieve ConsumedReadCapacityUnits metrics for table %s: %s", tools.ScrubRedact(a.TableName), consumedReadEnv.Summary)
-		consumedReadEnv.NextTools = []string{"dynamodb_describe_table", "dynamodb_get_throttle_metrics", "dynamodb_get_latency_metrics"}
-		return consumedReadEnv, nil
+	if env != nil {
+		return *env, nil
 	}
 
-	// ConsumedWriteCapacityUnits
-	consumedWriteArgs := cloudwatch.GetMetricArgs{
-		Namespace:  DynamoDBNamespace,
-		MetricName: "ConsumedWriteCapacityUnits",
-		Dimensions: []cloudwatch.DimensionArg{{Name: "TableName", Value: a.TableName}},
-		Statistic:  "Sum",
-		Period:     a.Period,
-		StartTime:  a.StartTime,
-		EndTime:    a.EndTime,
-	}
-	consumedWriteEnv, err := cwTool.Execute(ctx, consumedWriteArgs, deps)
-	if err != nil {
-		return tools.Envelope{}, err
-	}
-	if consumedWriteEnv.Outcome != tools.OutcomeOK {
-		consumedWriteEnv.Summary = fmt.Sprintf("Failed to retrieve ConsumedWriteCapacityUnits metrics for table %s: %s", tools.ScrubRedact(a.TableName), consumedWriteEnv.Summary)
-		consumedWriteEnv.NextTools = []string{"dynamodb_describe_table", "dynamodb_get_throttle_metrics", "dynamodb_get_latency_metrics"}
-		return consumedWriteEnv, nil
-	}
-
-	// ProvisionedReadCapacityUnits
-	provisionedReadArgs := cloudwatch.GetMetricArgs{
-		Namespace:  DynamoDBNamespace,
-		MetricName: "ProvisionedReadCapacityUnits",
-		Dimensions: []cloudwatch.DimensionArg{{Name: "TableName", Value: a.TableName}},
-		Statistic:  "Average",
-		Period:     a.Period,
-		StartTime:  a.StartTime,
-		EndTime:    a.EndTime,
-	}
-	provisionedReadEnv, err := cwTool.Execute(ctx, provisionedReadArgs, deps)
-	if err != nil {
-		return tools.Envelope{}, err
-	}
-	if provisionedReadEnv.Outcome != tools.OutcomeOK {
-		provisionedReadEnv.Summary = fmt.Sprintf("Failed to retrieve ProvisionedReadCapacityUnits metrics for table %s: %s", tools.ScrubRedact(a.TableName), provisionedReadEnv.Summary)
-		provisionedReadEnv.NextTools = []string{"dynamodb_describe_table", "dynamodb_get_throttle_metrics", "dynamodb_get_latency_metrics"}
-		return provisionedReadEnv, nil
-	}
-
-	// ProvisionedWriteCapacityUnits
-	provisionedWriteArgs := cloudwatch.GetMetricArgs{
-		Namespace:  DynamoDBNamespace,
-		MetricName: "ProvisionedWriteCapacityUnits",
-		Dimensions: []cloudwatch.DimensionArg{{Name: "TableName", Value: a.TableName}},
-		Statistic:  "Average",
-		Period:     a.Period,
-		StartTime:  a.StartTime,
-		EndTime:    a.EndTime,
-	}
-	provisionedWriteEnv, err := cwTool.Execute(ctx, provisionedWriteArgs, deps)
-	if err != nil {
-		return tools.Envelope{}, err
-	}
-	if provisionedWriteEnv.Outcome != tools.OutcomeOK {
-		provisionedWriteEnv.Summary = fmt.Sprintf("Failed to retrieve ProvisionedWriteCapacityUnits metrics for table %s: %s", tools.ScrubRedact(a.TableName), provisionedWriteEnv.Summary)
-		provisionedWriteEnv.NextTools = []string{"dynamodb_describe_table", "dynamodb_get_throttle_metrics", "dynamodb_get_latency_metrics"}
-		return provisionedWriteEnv, nil
-	}
-
-	// SystemErrors
-	sysErrorsArgs := cloudwatch.GetMetricArgs{
-		Namespace:  DynamoDBNamespace,
-		MetricName: "SystemErrors",
-		Dimensions: []cloudwatch.DimensionArg{{Name: "TableName", Value: a.TableName}},
-		Statistic:  "Sum",
-		Period:     a.Period,
-		StartTime:  a.StartTime,
-		EndTime:    a.EndTime,
-	}
-	sysErrorsEnv, err := cwTool.Execute(ctx, sysErrorsArgs, deps)
-	if err != nil {
-		return tools.Envelope{}, err
-	}
-	if sysErrorsEnv.Outcome != tools.OutcomeOK {
-		sysErrorsEnv.Summary = fmt.Sprintf("Failed to retrieve SystemErrors metrics for table %s: %s", tools.ScrubRedact(a.TableName), sysErrorsEnv.Summary)
-		sysErrorsEnv.NextTools = []string{"dynamodb_describe_table", "dynamodb_get_throttle_metrics", "dynamodb_get_latency_metrics"}
-		return sysErrorsEnv, nil
-	}
+	consumedReadData, t0 := seriesField(series[0], deps.Limits.MaxToolBytes)
+	consumedWriteData, t1 := seriesField(series[1], deps.Limits.MaxToolBytes)
+	provisionedReadData, t2 := seriesField(series[2], deps.Limits.MaxToolBytes)
+	provisionedWriteData, t3 := seriesField(series[3], deps.Limits.MaxToolBytes)
+	sysErrorsData, t4 := seriesField(series[4], deps.Limits.MaxToolBytes)
 
 	metrics := capacityMetrics{
 		TableName:                     a.TableName,
-		ConsumedReadCapacityUnits:     consumedReadEnv.Data,
-		ConsumedWriteCapacityUnits:    consumedWriteEnv.Data,
-		ProvisionedReadCapacityUnits:  provisionedReadEnv.Data,
-		ProvisionedWriteCapacityUnits: provisionedWriteEnv.Data,
-		SystemErrors:                  sysErrorsEnv.Data,
+		ConsumedReadCapacityUnits:     consumedReadData,
+		ConsumedWriteCapacityUnits:    consumedWriteData,
+		ProvisionedReadCapacityUnits:  provisionedReadData,
+		ProvisionedWriteCapacityUnits: provisionedWriteData,
+		SystemErrors:                  sysErrorsData,
 	}
 
 	data, truncated := tools.TruncateForModel(metrics, deps.Limits.MaxToolBytes)
-	anySubTruncated := consumedReadEnv.Truncated || consumedWriteEnv.Truncated || provisionedReadEnv.Truncated || provisionedWriteEnv.Truncated || sysErrorsEnv.Truncated
-	truncated = truncated || anySubTruncated
+	truncated = truncated || t0 || t1 || t2 || t3 || t4
 	summary := fmt.Sprintf("Capacity metrics retrieved for table %s (Consumed/Provisioned capacity units, SystemErrors)", tools.ScrubRedact(a.TableName))
 	if truncated {
 		summary += " (output truncated to byte limit)"
@@ -198,6 +119,6 @@ func (GetCapacityMetricsTool) Execute(ctx context.Context, args any, deps tools.
 		Summary:   summary,
 		Data:      data,
 		Truncated: truncated,
-		NextTools: []string{"dynamodb_describe_table", "dynamodb_get_throttle_metrics", "dynamodb_get_latency_metrics"},
+		NextTools: next,
 	}, nil
 }
