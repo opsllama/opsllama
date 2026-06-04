@@ -126,7 +126,14 @@ func (GetClusterHealthTool) Execute(ctx context.Context, args any, deps tools.De
 		return tools.MapExecutionError(err, "OpenSearch _cluster/health request failed")
 	}
 	if httpStatus < 200 || httpStatus >= 300 {
-		return tools.MapAPIResponseError("OpenSearch", httpStatus, body)
+		env, mapErr := tools.MapAPIResponseError("OpenSearch", httpStatus, body)
+		if mapErr != nil {
+			// MapAPIResponseError returns a non-nil error for 5xx; wrap it into a
+			// proper (retryable) tool envelope instead of letting it bubble out of
+			// Execute as an unhandled tool error.
+			return tools.MapExecutionError(mapErr, "OpenSearch _cluster/health returned a server error")
+		}
+		return env, nil
 	}
 
 	var health clusterHealth

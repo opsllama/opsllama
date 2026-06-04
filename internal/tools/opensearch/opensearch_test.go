@@ -264,6 +264,22 @@ func TestGetClusterHealth_HTTPError(t *testing.T) {
 	assert.Equal(t, tools.OutcomeBlocked, res.Outcome)
 }
 
+func TestGetClusterHealth_ServerError(t *testing.T) {
+	restore := stubHealthFetcher(func(_ context.Context, _ aws.Config, _ string, _ int) ([]byte, int, error) {
+		return []byte(`{"message":"internal error"}`), 503, nil
+	})
+	defer restore()
+
+	osc := &fakeOS{out: &opensearch.DescribeDomainOutput{DomainStatus: domainStatus()}}
+	tool := GetClusterHealthTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"domain_name":"prod-logs"}`))
+	res, err := tool.Execute(context.Background(), args, osDeps(osc, nil))
+	// A 5xx must be wrapped into a retryable envelope, not bubble out as an error.
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, res.Outcome)
+	assert.True(t, res.Retryable)
+}
+
 func TestGetClusterHealth_BadJSON(t *testing.T) {
 	restore := stubHealthFetcher(func(_ context.Context, _ aws.Config, _ string, _ int) ([]byte, int, error) {
 		return []byte(`not json`), 200, nil
@@ -537,6 +553,11 @@ func TestAccountIDFromARN(t *testing.T) {
 	assert.Equal(t, "123456789012", accountIDFromARN("arn:aws:es:us-east-1:123456789012:domain/prod-logs"))
 	assert.Equal(t, "", accountIDFromARN("not-an-arn"))
 	assert.Equal(t, "", accountIDFromARN(""))
+	// Partial ARN missing the resource component must not yield a ClientId.
+	assert.Equal(t, "", accountIDFromARN("arn:aws:es:us-east-1:123456789012"))
+	// Full segment count but empty resource / account id.
+	assert.Equal(t, "", accountIDFromARN("arn:aws:es:us-east-1:123456789012:"))
+	assert.Equal(t, "", accountIDFromARN("arn:aws:es:us-east-1::domain/prod-logs"))
 }
 
 func TestBuildSignedHealthRequest_SignsWithES(t *testing.T) {

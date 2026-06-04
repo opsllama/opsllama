@@ -145,11 +145,15 @@ func describeDomainStatus(ctx context.Context, deps tools.Deps, client clients.O
 
 // accountIDFromARN extracts the account-id segment from an AWS ARN of the form
 // arn:partition:service:region:account-id:resource. It returns "" when the ARN
-// is malformed. The account id is the CloudWatch "ClientId" dimension for
-// AWS/ES metrics, derived from the domain ARN rather than supplied by the model.
+// is malformed — including partial ARNs missing the resource component or with
+// an empty account-id — so a wrong ClientId dimension is never silently used.
+// The account id is the CloudWatch "ClientId" dimension for AWS/ES metrics,
+// derived from the domain ARN rather than supplied by the model.
 func accountIDFromARN(arn string) string {
 	parts := strings.Split(arn, ":")
-	if len(parts) < 5 {
+	// A complete ARN has 6 colon-separated segments; require the account-id
+	// (index 4) and a non-empty resource (index 5) to be present.
+	if len(parts) < 6 || parts[0] != "arn" || parts[4] == "" || parts[5] == "" {
 		return ""
 	}
 	return parts[4]

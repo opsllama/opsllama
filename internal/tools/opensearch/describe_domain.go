@@ -135,11 +135,13 @@ func (d domainInfo) instanceType() string {
 }
 
 // buildDomainInfo flattens an opensearch DomainStatus into the closed shape
-// returned to the model. The ARN is scrubbed because it embeds the account id.
+// returned to the model. The ARN and domain id are passed through ScrubRedact
+// for consistency with the other AWS tools, which defensively scrub identifiers
+// before returning them to the model.
 func buildDomainInfo(s *ostypes.DomainStatus) domainInfo {
 	info := domainInfo{
 		Name:              aws.ToString(s.DomainName),
-		ID:                aws.ToString(s.DomainId),
+		ID:                tools.ScrubRedact(aws.ToString(s.DomainId)),
 		ARN:               tools.ScrubRedact(aws.ToString(s.ARN)),
 		EngineVersion:     aws.ToString(s.EngineVersion),
 		Endpoint:          aws.ToString(s.Endpoint),
