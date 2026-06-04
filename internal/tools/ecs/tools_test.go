@@ -95,6 +95,14 @@ func TestDescribeService_Validate(t *testing.T) {
 		assert.Equal(t, "prod-cluster", a.Cluster)
 		assert.Equal(t, "api-service", a.Service)
 	})
+	t.Run("valid with ARN", func(t *testing.T) {
+		args, failEnv := tool.Validate(json.RawMessage(`{"cluster":"arn:aws:ecs:us-east-1:123456789012:cluster/prod-cluster","service":"arn:aws:ecs:us-east-1:123456789012:service/prod-cluster/api-service"}`))
+		assert.Nil(t, failEnv)
+		a, ok := args.(ecstools.DescribeServiceArgs)
+		assert.True(t, ok)
+		assert.Equal(t, "arn:aws:ecs:us-east-1:123456789012:cluster/prod-cluster", a.Cluster)
+		assert.Equal(t, "arn:aws:ecs:us-east-1:123456789012:service/prod-cluster/api-service", a.Service)
+	})
 
 	t.Run("missing cluster", func(t *testing.T) {
 		_, failEnv := tool.Validate(json.RawMessage(`{"service":"api-service"}`))
@@ -463,6 +471,13 @@ func TestDescribeTaskDef_Execute_Success(t *testing.T) {
 									ValueFrom: aws.String("arn:aws:ssm:us-west-2:1234:parameter/db_url"),
 								},
 							},
+							HealthCheck: &ecstypes.HealthCheck{
+								Command:     []string{"CMD-SHELL", "curl -f http://localhost/ || exit 1"},
+								Interval:    aws.Int32(30),
+								Timeout:     aws.Int32(5),
+								Retries:     aws.Int32(3),
+								StartPeriod: aws.Int32(10),
+							},
 						},
 					},
 				},
@@ -484,6 +499,12 @@ func TestDescribeTaskDef_Execute_Success(t *testing.T) {
 	assert.Contains(t, string(env.Data), "api-container")
 	assert.Contains(t, string(env.Data), "DATABASE_URL")
 	assert.Contains(t, string(env.Data), "secret_references")
+	assert.Contains(t, string(env.Data), "health_check")
+	assert.Contains(t, string(env.Data), "CMD-SHELL")
+	assert.Contains(t, string(env.Data), `"interval":30`)
+	assert.Contains(t, string(env.Data), `"timeout":5`)
+	assert.Contains(t, string(env.Data), `"retries":3`)
+	assert.Contains(t, string(env.Data), `"start_period":10`)
 }
 
 // ─── ecs_get_service_metrics ──────────────────────────────────────────────────

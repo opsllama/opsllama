@@ -30,7 +30,7 @@ const (
 	OutcomeError       Outcome = "error"
 )
 
-// OutputTruncatedSuffix is the standard suffix appended to tool summaries when Data is truncated.
+// OutputTruncatedSuffix is a common suffix appended to tool summaries when Data is truncated.
 const OutputTruncatedSuffix = " (output truncated)"
 
 // Envelope is the shared result type returned by every tool.

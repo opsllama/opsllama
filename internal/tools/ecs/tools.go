@@ -34,6 +34,7 @@ import (
 const (
 	errInvalidJSON     = "invalid JSON"
 	errClusterRequired = "cluster is required"
+	ecsARNPrefix       = "arn:aws:ecs:"
 )
 
 func validateClusterAndService(cluster, service string) *tools.Envelope {
@@ -112,6 +113,81 @@ type DescribeServiceArgs struct {
 	Service string `json:"service"`
 }
 
+type breakerState struct {
+	Enabled  bool `json:"enabled"`
+	Rollback bool `json:"rollback"`
+}
+
+type deploymentSummary struct {
+	ID             *string       `json:"id"`
+	Status         *string       `json:"status"`
+	DesiredCount   int32         `json:"desired_count"`
+	RunningCount   int32         `json:"running_count"`
+	PendingCount   int32         `json:"pending_count"`
+	RolloutState   string        `json:"rollout_state,omitempty"`
+	RolloutReason  *string       `json:"rollout_state_reason,omitempty"`
+	CircuitBreaker *breakerState `json:"circuit_breaker,omitempty"`
+}
+
+type eventSummary struct {
+	CreatedAt string `json:"created_at"`
+	Message   string `json:"message"`
+}
+
+type serviceSummary struct {
+	Name         *string             `json:"name"`
+	Status       *string             `json:"status"`
+	DesiredCount int32               `json:"desired_count"`
+	RunningCount int32               `json:"running_count"`
+	PendingCount int32               `json:"pending_count"`
+	LaunchType   string              `json:"launch_type,omitempty"`
+	Deployments  []deploymentSummary `json:"deployments"`
+	RecentEvents []eventSummary      `json:"recent_events"`
+}
+
+func mapDeployments(svc *ecstypes.Service) []deploymentSummary {
+	var dsummaries []deploymentSummary
+	for _, d := range svc.Deployments {
+		var cb *breakerState
+		if svc.DeploymentConfiguration != nil && svc.DeploymentConfiguration.DeploymentCircuitBreaker != nil {
+			cb = &breakerState{
+				Enabled:  svc.DeploymentConfiguration.DeploymentCircuitBreaker.Enable,
+				Rollback: svc.DeploymentConfiguration.DeploymentCircuitBreaker.Rollback,
+			}
+		}
+		dsummaries = append(dsummaries, deploymentSummary{
+			ID:             d.Id,
+			Status:         d.Status,
+			DesiredCount:   d.DesiredCount,
+			RunningCount:   d.RunningCount,
+			PendingCount:   d.PendingCount,
+			RolloutState:   string(d.RolloutState),
+			RolloutReason:  d.RolloutStateReason,
+			CircuitBreaker: cb,
+		})
+	}
+	return dsummaries
+}
+
+func mapEvents(events []ecstypes.ServiceEvent) []eventSummary {
+	var esummaries []eventSummary
+	limitEvents := 15
+	for i, e := range events {
+		if i >= limitEvents {
+			break
+		}
+		var timeStr string
+		if e.CreatedAt != nil {
+			timeStr = e.CreatedAt.UTC().Format(time.RFC3339)
+		}
+		esummaries = append(esummaries, eventSummary{
+			CreatedAt: timeStr,
+			Message:   tools.ScrubRedact(aws.ToString(e.Message)),
+		})
+	}
+	return esummaries
+}
+
 // DescribeServiceTool implements tools.Tool for ecs_describe_service.
 type DescribeServiceTool struct{}
 
@@ -146,12 +222,6 @@ func (DescribeServiceTool) Validate(raw json.RawMessage) (any, *tools.Envelope) 
 	a.Service = strings.TrimSpace(a.Service)
 	if env := validateClusterAndService(a.Cluster, a.Service); env != nil {
 		return nil, env
-	}
-	if strings.HasPrefix(a.Cluster, "arn:aws:ecs:") {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "cluster must be a name, not an ARN"}
-	}
-	if strings.HasPrefix(a.Service, "arn:aws:ecs:") {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "service must be a name, not an ARN"}
 	}
 	return a, nil
 }
@@ -193,72 +263,6 @@ func (DescribeServiceTool) Execute(ctx context.Context, args any, deps tools.Dep
 
 	svc := out.Services[0]
 
-	type breakerState struct {
-		Enabled  bool `json:"enabled"`
-		Rollback bool `json:"rollback"`
-	}
-	type deploymentSummary struct {
-		ID             *string       `json:"id"`
-		Status         *string       `json:"status"`
-		DesiredCount   int32         `json:"desired_count"`
-		RunningCount   int32         `json:"running_count"`
-		PendingCount   int32         `json:"pending_count"`
-		RolloutState   string        `json:"rollout_state,omitempty"`
-		RolloutReason  *string       `json:"rollout_state_reason,omitempty"`
-		CircuitBreaker *breakerState `json:"circuit_breaker,omitempty"`
-	}
-	type eventSummary struct {
-		CreatedAt string `json:"created_at"`
-		Message   string `json:"message"`
-	}
-	type serviceSummary struct {
-		Name         *string             `json:"name"`
-		Status       *string             `json:"status"`
-		DesiredCount int32               `json:"desired_count"`
-		RunningCount int32               `json:"running_count"`
-		PendingCount int32               `json:"pending_count"`
-		LaunchType   string              `json:"launch_type,omitempty"`
-		Deployments  []deploymentSummary `json:"deployments"`
-		RecentEvents []eventSummary      `json:"recent_events"`
-	}
-
-	var dsummaries []deploymentSummary
-	for _, d := range svc.Deployments {
-		var cb *breakerState
-		if svc.DeploymentConfiguration != nil && svc.DeploymentConfiguration.DeploymentCircuitBreaker != nil {
-			cb = &breakerState{
-				Enabled:  svc.DeploymentConfiguration.DeploymentCircuitBreaker.Enable,
-				Rollback: svc.DeploymentConfiguration.DeploymentCircuitBreaker.Rollback,
-			}
-		}
-		dsummaries = append(dsummaries, deploymentSummary{
-			ID:             d.Id,
-			Status:         d.Status,
-			DesiredCount:   d.DesiredCount,
-			RunningCount:   d.RunningCount,
-			PendingCount:   d.PendingCount,
-			RolloutState:   string(d.RolloutState),
-			RolloutReason:  d.RolloutStateReason,
-			CircuitBreaker: cb,
-		})
-	}
-
-	var esummaries []eventSummary
-	limitEvents := 15
-	for i, e := range svc.Events {
-		if i >= limitEvents {
-			break
-		}
-		var timeStr string
-		if e.CreatedAt != nil {
-			timeStr = e.CreatedAt.UTC().Format(time.RFC3339)
-		}
-		esummaries = append(esummaries, eventSummary{
-			CreatedAt: timeStr,
-			Message:   tools.ScrubRedact(aws.ToString(e.Message)),
-		})
-	}
-
 	s := serviceSummary{
 		Name:         svc.ServiceName,
 		Status:       svc.Status,
@@ -266,8 +270,8 @@ func (DescribeServiceTool) Execute(ctx context.Context, args any, deps tools.Dep
 		RunningCount: svc.RunningCount,
 		PendingCount: svc.PendingCount,
 		LaunchType:   string(svc.LaunchType),
-		Deployments:  dsummaries,
-		RecentEvents: esummaries,
+		Deployments:  mapDeployments(&svc),
+		RecentEvents: mapEvents(svc.Events),
 	}
 
 	data, _ := json.Marshal(s)
@@ -439,6 +443,78 @@ type DescribeTaskArgs struct {
 	Tasks   []string `json:"tasks"`
 }
 
+type containerSummary struct {
+	Name         string `json:"name"`
+	LastStatus   string `json:"last_status"`
+	ExitCode     *int32 `json:"exit_code,omitempty"`
+	Reason       string `json:"reason,omitempty"`
+	HealthStatus string `json:"health_status,omitempty"`
+}
+
+type taskDetail struct {
+	TaskArn           string             `json:"task_arn"`
+	TaskDefinitionArn string             `json:"task_definition_arn"`
+	LastStatus        string             `json:"last_status"`
+	DesiredStatus     string             `json:"desired_status"`
+	Containers        []containerSummary `json:"containers"`
+	StoppedReason     string             `json:"stopped_reason,omitempty"`
+	StopCode          string             `json:"stop_code,omitempty"`
+	FailedCategory    string             `json:"failed_category,omitempty"`
+}
+
+func mapTasks(tasks []ecstypes.Task) ([]taskDetail, []string) {
+	var taskSummaries []taskDetail
+	var categoriesFound []string
+	for _, t := range tasks {
+		var containers []containerSummary
+		for _, c := range t.Containers {
+			containers = append(containers, containerSummary{
+				Name:         aws.ToString(c.Name),
+				LastStatus:   aws.ToString(c.LastStatus),
+				ExitCode:     c.ExitCode,
+				Reason:       tools.ScrubRedact(aws.ToString(c.Reason)),
+				HealthStatus: string(c.HealthStatus),
+			})
+		}
+
+		reason := aws.ToString(t.StoppedReason)
+		cat := ""
+		if t.LastStatus != nil && strings.ToLower(*t.LastStatus) == "stopped" {
+			cat = stoppedReasonCategory(reason)
+			categoriesFound = append(categoriesFound, cat)
+		}
+
+		taskSummaries = append(taskSummaries, taskDetail{
+			TaskArn:           aws.ToString(t.TaskArn),
+			TaskDefinitionArn: aws.ToString(t.TaskDefinitionArn),
+			LastStatus:        aws.ToString(t.LastStatus),
+			DesiredStatus:     aws.ToString(t.DesiredStatus),
+			Containers:        containers,
+			StoppedReason:     tools.ScrubRedact(reason),
+			StopCode:          string(t.StopCode),
+			FailedCategory:    cat,
+		})
+	}
+	return taskSummaries, categoriesFound
+}
+
+func buildNextTools(categoriesFound []string) []string {
+	var nextTools []string
+	nextToolsMap := make(map[string]bool)
+	nextToolsMap["ecs_describe_task_definition"] = true // default helpful tool
+
+	for _, cat := range categoriesFound {
+		for _, tName := range nextToolsForCategory(cat) {
+			nextToolsMap[tName] = true
+		}
+	}
+	for tName := range nextToolsMap {
+		nextTools = append(nextTools, tName)
+	}
+	sort.Strings(nextTools)
+	return nextTools
+}
+
 // DescribeTaskTool implements tools.Tool for ecs_describe_task.
 type DescribeTaskTool struct{}
 
@@ -529,71 +605,8 @@ func (DescribeTaskTool) Execute(ctx context.Context, args any, deps tools.Deps) 
 		}, nil
 	}
 
-	type containerSummary struct {
-		Name         string `json:"name"`
-		LastStatus   string `json:"last_status"`
-		ExitCode     *int32 `json:"exit_code,omitempty"`
-		Reason       string `json:"reason,omitempty"`
-		HealthStatus string `json:"health_status,omitempty"`
-	}
-	type taskDetail struct {
-		TaskArn           string             `json:"task_arn"`
-		TaskDefinitionArn string             `json:"task_definition_arn"`
-		LastStatus        string             `json:"last_status"`
-		DesiredStatus     string             `json:"desired_status"`
-		Containers        []containerSummary `json:"containers"`
-		StoppedReason     string             `json:"stopped_reason,omitempty"`
-		StopCode          string             `json:"stop_code,omitempty"`
-		FailedCategory    string             `json:"failed_category,omitempty"`
-	}
-
-	var taskSummaries []taskDetail
-	var categoriesFound []string
-
-	for _, t := range out.Tasks {
-		var containers []containerSummary
-		for _, c := range t.Containers {
-			containers = append(containers, containerSummary{
-				Name:         aws.ToString(c.Name),
-				LastStatus:   aws.ToString(c.LastStatus),
-				ExitCode:     c.ExitCode,
-				Reason:       tools.ScrubRedact(aws.ToString(c.Reason)),
-				HealthStatus: string(c.HealthStatus),
-			})
-		}
-
-		reason := aws.ToString(t.StoppedReason)
-		cat := ""
-		if t.LastStatus != nil && strings.ToLower(*t.LastStatus) == "stopped" {
-			cat = stoppedReasonCategory(reason)
-			categoriesFound = append(categoriesFound, cat)
-		}
-
-		taskSummaries = append(taskSummaries, taskDetail{
-			TaskArn:           aws.ToString(t.TaskArn),
-			TaskDefinitionArn: aws.ToString(t.TaskDefinitionArn),
-			LastStatus:        aws.ToString(t.LastStatus),
-			DesiredStatus:     aws.ToString(t.DesiredStatus),
-			Containers:        containers,
-			StoppedReason:     tools.ScrubRedact(reason),
-			StopCode:          string(t.StopCode),
-			FailedCategory:    cat,
-		})
-	}
-
-	var nextTools []string
-	nextToolsMap := make(map[string]bool)
-	nextToolsMap["ecs_describe_task_definition"] = true // default helpful tool
-
-	for _, cat := range categoriesFound {
-		for _, tName := range nextToolsForCategory(cat) {
-			nextToolsMap[tName] = true
-		}
-	}
-	for tName := range nextToolsMap {
-		nextTools = append(nextTools, tName)
-	}
-	sort.Strings(nextTools)
+	taskSummaries, categoriesFound := mapTasks(out.Tasks)
+	nextTools := buildNextTools(categoriesFound)
 
 	data, _ := json.Marshal(taskSummaries)
 	data, truncated := tools.TruncateForModel(json.RawMessage(data), deps.Limits.MaxToolBytes)
@@ -617,6 +630,100 @@ func (DescribeTaskTool) Execute(ctx context.Context, args any, deps tools.Deps) 
 // DescribeTaskDefArgs holds the arguments for ecs_describe_task_definition.
 type DescribeTaskDefArgs struct {
 	TaskDefinition string `json:"task_definition"`
+}
+
+type secretSummary struct {
+	Name      string `json:"name"`
+	ValueFrom string `json:"value_from"`
+}
+
+type logSummary struct {
+	LogDriver string            `json:"log_driver"`
+	Options   map[string]string `json:"options,omitempty"`
+}
+
+type healthCheckSummary struct {
+	Command     []string `json:"command,omitempty"`
+	Interval    *int32   `json:"interval,omitempty"`
+	Timeout     *int32   `json:"timeout,omitempty"`
+	Retries     *int32   `json:"retries,omitempty"`
+	StartPeriod *int32   `json:"start_period,omitempty"`
+}
+
+type containerDefSummary struct {
+	Name              string              `json:"name"`
+	Image             string              `json:"image"`
+	CPU               int32               `json:"cpu"`
+	Memory            *int32              `json:"memory,omitempty"`
+	MemoryReservation *int32              `json:"memory_reservation,omitempty"`
+	Essential         bool                `json:"essential"`
+	EnvNames          []string            `json:"environment_variables,omitempty"`
+	SecretNames       []secretSummary     `json:"secret_references,omitempty"`
+	LogConfig         *logSummary         `json:"log_configuration,omitempty"`
+	HealthCheck       *healthCheckSummary `json:"health_check,omitempty"`
+}
+
+type taskDefDetail struct {
+	TaskDefinitionArn string                `json:"task_definition_arn"`
+	CPU               string                `json:"cpu,omitempty"`
+	Memory            string                `json:"memory,omitempty"`
+	NetworkMode       string                `json:"network_mode,omitempty"`
+	Containers        []containerDefSummary `json:"containers"`
+}
+
+func mapContainerDefinitions(containerDefs []ecstypes.ContainerDefinition) []containerDefSummary {
+	var containers []containerDefSummary
+	for _, c := range containerDefs {
+		var envNames []string
+		for _, env := range c.Environment {
+			envNames = append(envNames, aws.ToString(env.Name))
+		}
+
+		var secretRefs []secretSummary
+		for _, s := range c.Secrets {
+			secretRefs = append(secretRefs, secretSummary{
+				Name:      aws.ToString(s.Name),
+				ValueFrom: tools.ScrubRedact(aws.ToString(s.ValueFrom)),
+			})
+		}
+
+		var logConf *logSummary
+		if c.LogConfiguration != nil {
+			opts := make(map[string]string)
+			for k, v := range c.LogConfiguration.Options {
+				opts[k] = tools.ScrubRedact(v)
+			}
+			logConf = &logSummary{
+				LogDriver: string(c.LogConfiguration.LogDriver),
+				Options:   opts,
+			}
+		}
+
+		var hc *healthCheckSummary
+		if c.HealthCheck != nil {
+			hc = &healthCheckSummary{
+				Command:     c.HealthCheck.Command,
+				Interval:    c.HealthCheck.Interval,
+				Timeout:     c.HealthCheck.Timeout,
+				Retries:     c.HealthCheck.Retries,
+				StartPeriod: c.HealthCheck.StartPeriod,
+			}
+		}
+
+		containers = append(containers, containerDefSummary{
+			Name:              aws.ToString(c.Name),
+			Image:             aws.ToString(c.Image),
+			CPU:               c.Cpu,
+			Memory:            c.Memory,
+			MemoryReservation: c.MemoryReservation,
+			Essential:         aws.ToBool(c.Essential),
+			EnvNames:          envNames,
+			SecretNames:       secretRefs,
+			LogConfig:         logConf,
+			HealthCheck:       hc,
+		})
+	}
+	return containers
 }
 
 // DescribeTaskDefTool implements tools.Tool for ecs_describe_task_definition.
@@ -678,79 +785,12 @@ func (DescribeTaskDefTool) Execute(ctx context.Context, args any, deps tools.Dep
 	out := result.(*ecs.DescribeTaskDefinitionOutput)
 	td := out.TaskDefinition
 
-	type secretSummary struct {
-		Name      string `json:"name"`
-		ValueFrom string `json:"value_from"`
-	}
-	type logSummary struct {
-		LogDriver string            `json:"log_driver"`
-		Options   map[string]string `json:"options,omitempty"`
-	}
-	type containerDefSummary struct {
-		Name              string          `json:"name"`
-		Image             string          `json:"image"`
-		CPU               int32           `json:"cpu"`
-		Memory            *int32          `json:"memory,omitempty"`
-		MemoryReservation *int32          `json:"memory_reservation,omitempty"`
-		Essential         bool            `json:"essential"`
-		EnvNames          []string        `json:"environment_variables,omitempty"`
-		SecretNames       []secretSummary `json:"secret_references,omitempty"`
-		LogConfig         *logSummary     `json:"log_configuration,omitempty"`
-	}
-	type taskDefDetail struct {
-		TaskDefinitionArn string                `json:"task_definition_arn"`
-		CPU               string                `json:"cpu,omitempty"`
-		Memory            string                `json:"memory,omitempty"`
-		NetworkMode       string                `json:"network_mode,omitempty"`
-		Containers        []containerDefSummary `json:"containers"`
-	}
-
-	var containers []containerDefSummary
-	for _, c := range td.ContainerDefinitions {
-		var envNames []string
-		for _, env := range c.Environment {
-			envNames = append(envNames, aws.ToString(env.Name))
-		}
-
-		var secretRefs []secretSummary
-		for _, s := range c.Secrets {
-			secretRefs = append(secretRefs, secretSummary{
-				Name:      aws.ToString(s.Name),
-				ValueFrom: tools.ScrubRedact(aws.ToString(s.ValueFrom)),
-			})
-		}
-
-		var logConf *logSummary
-		if c.LogConfiguration != nil {
-			opts := make(map[string]string)
-			for k, v := range c.LogConfiguration.Options {
-				opts[k] = tools.ScrubRedact(v)
-			}
-			logConf = &logSummary{
-				LogDriver: string(c.LogConfiguration.LogDriver),
-				Options:   opts,
-			}
-		}
-
-		containers = append(containers, containerDefSummary{
-			Name:              aws.ToString(c.Name),
-			Image:             aws.ToString(c.Image),
-			CPU:               c.Cpu,
-			Memory:            c.Memory,
-			MemoryReservation: c.MemoryReservation,
-			Essential:         aws.ToBool(c.Essential),
-			EnvNames:          envNames,
-			SecretNames:       secretRefs,
-			LogConfig:         logConf,
-		})
-	}
-
 	summary := taskDefDetail{
 		TaskDefinitionArn: aws.ToString(td.TaskDefinitionArn),
 		CPU:               aws.ToString(td.Cpu),
 		Memory:            aws.ToString(td.Memory),
 		NetworkMode:       string(td.NetworkMode),
-		Containers:        containers,
+		Containers:        mapContainerDefinitions(td.ContainerDefinitions),
 	}
 
 	data, _ := json.Marshal(summary)
@@ -813,10 +853,10 @@ func (GetServiceMetricsTool) Validate(raw json.RawMessage) (any, *tools.Envelope
 	if env := validateClusterAndService(a.Cluster, a.Service); env != nil {
 		return nil, env
 	}
-	if strings.HasPrefix(a.Cluster, "arn:aws:ecs:") {
+	if strings.HasPrefix(a.Cluster, ecsARNPrefix) {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "cluster must be a name, not an ARN"}
 	}
-	if strings.HasPrefix(a.Service, "arn:aws:ecs:") {
+	if strings.HasPrefix(a.Service, ecsARNPrefix) {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "service must be a name, not an ARN"}
 	}
 	return a, nil

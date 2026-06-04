@@ -542,6 +542,29 @@ func TestRolloutUndo_Deployment_EmptySelector(t *testing.T) {
 	assert.Contains(t, env.Error, "empty selector")
 }
 
+func TestRolloutUndo_Deployment_InvalidSelector(t *testing.T) {
+	dep := &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default", UID: "dep-invalidsel"},
+		Spec: appsv1.DeploymentSpec{
+			Selector: &metav1.LabelSelector{
+				MatchExpressions: []metav1.LabelSelectorRequirement{
+					{
+						Key:      "app",
+						Operator: "invalid-operator",
+					},
+				},
+			},
+		},
+	}
+	kube := k8sfake.NewSimpleClientset(dep)
+	tool := k8stools.RolloutUndoTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"namespace":"default","kind":"Deployment","name":"web"}`))
+	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	assert.Contains(t, env.Error, "invalid selector")
+}
+
 func TestRolloutUndo_Deployment_RSListError(t *testing.T) {
 	dep := makeDeployment("dep-rslist", "web", "web")
 	kube := k8sfake.NewSimpleClientset(dep)
@@ -622,6 +645,29 @@ func TestRolloutUndo_DaemonSet_EmptySelector(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeError, env.Outcome)
 	assert.Contains(t, env.Error, "empty selector")
+}
+
+func TestRolloutUndo_DaemonSet_InvalidSelector(t *testing.T) {
+	ds := &appsv1.DaemonSet{
+		ObjectMeta: metav1.ObjectMeta{Name: "agent", Namespace: "default", UID: "ds-invalidsel"},
+		Spec: appsv1.DaemonSetSpec{
+			Selector: &metav1.LabelSelector{
+				MatchExpressions: []metav1.LabelSelectorRequirement{
+					{
+						Key:      "app",
+						Operator: "invalid-operator",
+					},
+				},
+			},
+		},
+	}
+	kube := k8sfake.NewSimpleClientset(ds)
+	tool := k8stools.RolloutUndoTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"namespace":"default","kind":"DaemonSet","name":"agent"}`))
+	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	assert.Contains(t, env.Error, "invalid selector")
 }
 
 func TestRolloutUndo_DaemonSet_CRListError(t *testing.T) {
