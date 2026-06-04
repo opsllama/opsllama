@@ -17,6 +17,7 @@ package k8s_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"testing"
 
@@ -797,4 +798,45 @@ func TestRolloutUndo_LabelStripping_ControllerRevision(t *testing.T) {
 	assert.NotContains(t, template.Labels, "controller-revision-hash")
 	assert.NotContains(t, template.Labels, "controller.kubernetes.io/hash")
 	assert.NotContains(t, template.Labels, "pod-template-hash")
+}
+
+func TestRolloutUndo_Deployment_PatchTransientError(t *testing.T) {
+	dep := makeDeployment("dep-uid-patch-transient", "web", "web")
+	rs1 := makeRS("dep-uid-patch-transient", "web-rs1", "web", "1")
+	rs2 := makeRS("dep-uid-patch-transient", "web-rs2", "web", "2")
+
+	kube := k8sfake.NewSimpleClientset(dep, rs1, rs2)
+	kube.PrependReactor("patch", "deployments", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, k8serrors.NewServerTimeout(
+			schema.GroupResource{Group: "apps", Resource: "deployments"}, "web", 5)
+	})
+
+	tool := k8stools.RolloutUndoTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"namespace":"default","kind":"Deployment","name":"web"}`))
+
+	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	assert.Equal(t, "transient error", env.Summary)
+	assert.True(t, env.Retryable)
+}
+
+func TestRolloutUndo_Deployment_PatchGenericError(t *testing.T) {
+	dep := makeDeployment("dep-uid-patch-generic", "web", "web")
+	rs1 := makeRS("dep-uid-patch-generic", "web-rs1", "web", "1")
+	rs2 := makeRS("dep-uid-patch-generic", "web-rs2", "web", "2")
+
+	kube := k8sfake.NewSimpleClientset(dep, rs1, rs2)
+	kube.PrependReactor("patch", "deployments", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("custom patch error message")
+	})
+
+	tool := k8stools.RolloutUndoTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"namespace":"default","kind":"Deployment","name":"web"}`))
+
+	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	assert.False(t, env.Retryable)
+	assert.Equal(t, "custom patch error message", env.Summary)
 }

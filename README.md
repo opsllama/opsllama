@@ -399,7 +399,9 @@ valid `KUBECONFIG` context) before executing.
 ---
 
 ## Audit & Compliance
-Every tool call and result is logged to `stderr` and optionally to a file (`--audit-file`). This audit trail allows you to verify exactly what the agent "saw" and what actions it took.
+Every action is captured in audit logs. Audit events are logged as JSON Lines (JSONL) to `stderr` and optionally to a file (`--audit-file`). To prevent compliance leaks, **log payloads and raw tool bodies are never stored in the audit file**; the audit logs record only operational metadata (identity, action/tool called, target resource details, correlation IDs, and outcome status).
+
+For troubleshooting, full tool input/output payloads can be written to standard logs (configurable via `--log-file`, `--log-level=debug`, and `--log-tool-bodies`).
 
 ---
 
