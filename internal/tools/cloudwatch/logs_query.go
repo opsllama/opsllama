@@ -235,6 +235,11 @@ func RunInsightsQuery(ctx context.Context, deps tools.Deps, cwl clients.CloudWat
 // Retryable: true), or an error (transient/breaker/context).
 func pollQueryResults(ctx context.Context, deps tools.Deps, cwl clients.CloudWatchLogsAPI, queryID string) (any, error) {
 	deadline := time.Now().Add(logPollTimeout)
+	// Reuse a single timer across iterations. Calling time.After inside the loop
+	// would allocate a fresh timer each poll that is not garbage collected until
+	// it fires, leaking up to logPollTimeout/logPollInterval timers per query.
+	timer := time.NewTimer(logPollInterval)
+	defer timer.Stop()
 	for {
 		res, err := withCloudWatchBreaker(deps, func() (any, error) {
 			return cwl.GetQueryResults(ctx, &cloudwatchlogs.GetQueryResultsInput{QueryId: aws.String(queryID)})
@@ -272,8 +277,12 @@ func pollQueryResults(ctx context.Context, deps tools.Deps, cwl clients.CloudWat
 		select {
 		case <-ctx.Done():
 			stopQuery(deps, cwl, queryID)
+			// timer is stopped by the deferred Stop on return. Go 1.23+ timer
+			// channels are unbuffered, so the legacy "drain" idiom is both
+			// unnecessary and can block; do not drain here.
 			return nil, ctx.Err()
-		case <-time.After(logPollInterval):
+		case <-timer.C:
+			timer.Reset(logPollInterval)
 		}
 	}
 }
