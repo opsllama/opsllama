@@ -292,6 +292,28 @@ func TestLoop_SchemaRetry_ThenOK(t *testing.T) {
 	assert.Equal(t, agent.StatusNoFindings, report.Status)
 }
 
+// TestLoop_SchemaRetry_StillInvalid_ForceCloses covers the force-close branch of
+// retryFinalSchema: when the model returns an invalid final_report schema a
+// second time (after the retry nudge), the run closes as inconclusive instead of
+// looping forever.
+func TestLoop_SchemaRetry_StillInvalid_ForceCloses(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(agent.FinalReportTool{})
+
+	invalid := testutil.OllamaTurn{ToolCalls: []testutil.OllamaToolCall{
+		{Name: "final_report", Arguments: map[string]any{
+			"status": "no_findings", "summary": "ok",
+			"next_action": "done", "confidence": "ultra",
+		}},
+	}}
+
+	report, err := runLoop(t, []testutil.OllamaTurn{invalid, invalid}, reg, buildDeps(), minBudget())
+
+	require.NoError(t, err)
+	assert.Equal(t, agent.StatusInconclusive, report.Status)
+	assert.Contains(t, report.Summary, "schema invalid after retry")
+}
+
 func TestLoop_SplitRetryBudgets(t *testing.T) {
 	reg := tools.NewRegistry()
 	reg.Register(newEchoTool("echo"))

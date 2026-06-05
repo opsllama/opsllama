@@ -194,11 +194,10 @@ func (s *runState) estimateActiveContextSize(ctx context.Context) {
 		newChars += len(s.msgs[i].Content)
 	}
 	estimatedNewTokens := int(float64(newChars) / 3.0)
-	if estimatedNewTokens <= 0 {
-		return
+	if estimatedNewTokens > 0 {
+		s.budget.SetActiveContextSize(s.budget.ActiveContext() + estimatedNewTokens)
+		s.am.setGauges(ctx, s.budget)
 	}
-	s.budget.SetActiveContextSize(s.budget.ActiveContext() + estimatedNewTokens)
-	s.am.setGauges(ctx, s.budget)
 }
 
 func (s *runState) handleSummarizeError(ctx context.Context, err error) (FinalReport, bool, error) {
@@ -335,7 +334,7 @@ func (s *runState) recoverAndRetryCallModel(
 		return ollama.TurnResult{}, &r, nil
 	}
 
-	s.logger.WarnContext(ctx, "context tokens exceeded; attempting history summarisation and retry", "used", s.budget.ActiveContextSize, "max", s.cfg.Budget.MaxContextTokens)
+	s.logger.WarnContext(ctx, "context tokens exceeded; attempting history summarisation and retry", "used", s.budget.ActiveContext(), "max", s.cfg.Budget.MaxContextTokens)
 
 	if !s.hasHistoryToSummarize() {
 		s.logger.WarnContext(ctx, "no history available to summarize for recovery")
