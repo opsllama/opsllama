@@ -73,7 +73,7 @@ type Breakers struct {
 	// ELBv2 bounds AWS ELBv2 API usage (e.g., DescribeTargetHealth). ELBv2 metric reads route through the shared CloudWatch breaker instead.
 	ELBv2 *gobreaker.CircuitBreaker[any]
 	// MSK is the circuit breaker for AWS MSK (kafka) control-plane calls
-	// (DescribeCluster, ListClusters, GetBootstrapBrokers). MSK metric reads
+	// (DescribeCluster, GetBootstrapBrokers). MSK metric reads
 	// (consumer lag, broker metrics) route through the shared CloudWatch breaker
 	// instead.
 	MSK *gobreaker.CircuitBreaker[any]
