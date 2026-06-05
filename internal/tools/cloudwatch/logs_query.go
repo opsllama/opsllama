@@ -235,6 +235,14 @@ func RunInsightsQuery(ctx context.Context, deps tools.Deps, cwl clients.CloudWat
 // Retryable: true), or an error (transient/breaker/context).
 func pollQueryResults(ctx context.Context, deps tools.Deps, cwl clients.CloudWatchLogsAPI, queryID string) (any, error) {
 	deadline := time.Now().Add(logPollTimeout)
+	// Reuse a single timer across iterations. Calling time.After inside the loop
+	// would allocate a fresh timer each poll that is not garbage collected until
+	// it fires, leaking up to logPollTimeout/logPollInterval timers per query.
+	// The timer is Reset after each poll completes (below) so the full
+	// logPollInterval is spent waiting and never overlaps the GetQueryResults
+	// call, preserving the original time.After cadence.
+	timer := time.NewTimer(logPollInterval)
+	defer timer.Stop()
 	for {
 		res, err := withCloudWatchBreaker(deps, func() (any, error) {
 			return cwl.GetQueryResults(ctx, &cloudwatchlogs.GetQueryResultsInput{QueryId: aws.String(queryID)})
@@ -269,11 +277,17 @@ func pollQueryResults(ctx context.Context, deps tools.Deps, cwl clients.CloudWat
 			}, nil
 		}
 
+		// Wait logPollInterval after this poll before the next one. Resetting
+		// here (rather than after the timer fires) keeps the wait from
+		// overlapping the poll. As of Go 1.23, Reset guarantees no stale tick is
+		// delivered on timer.C afterward, so no manual drain is required; the
+		// deferred Stop handles cleanup on every return path.
+		timer.Reset(logPollInterval)
 		select {
 		case <-ctx.Done():
 			stopQuery(deps, cwl, queryID)
 			return nil, ctx.Err()
-		case <-time.After(logPollInterval):
+		case <-timer.C:
 		}
 	}
 }

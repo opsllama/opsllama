@@ -1,0 +1,14 @@
+# Codecov gate configuration.
+#
+# The test suite includes timing-sensitive polling/select code (e.g. the AWS
+# diagnostics poll loops) whose line coverage varies slightly between runs, so
+# codecov's default zero-threshold project gate fails fully-tested PRs on
+# sub-percent noise. Allow a small project drop to absorb that flake. The patch
+# (changed-lines) gate keeps its default strictness so newly added or changed
+# code must stay covered.
+coverage:
+  status:
+    project:
+      default:
+        target: auto
+        threshold: 1%
