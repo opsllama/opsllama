@@ -106,36 +106,12 @@ func (DescribeClusterTool) Execute(ctx context.Context, args any, deps tools.Dep
 	bootRes, bootErr := withMSKBreaker(deps, func() (any, error) {
 		return k.GetBootstrapBrokers(ctx, &kafka.GetBootstrapBrokersInput{ClusterArn: aws.String(a.ClusterArn)})
 	})
-	var boot bootstrapSummary
-	var bootErrMsg string
-	switch {
-	case bootErr == nil:
-		bootOut, _ := bootRes.(*kafka.GetBootstrapBrokersOutput)
-		if bootOut != nil {
-			boot = bootstrapSummary{
-				Plaintext: tools.ScrubRedact(safeStr(bootOut.BootstrapBrokerString)),
-				TLS:       tools.ScrubRedact(safeStr(bootOut.BootstrapBrokerStringTls)),
-				SASLIAM:   tools.ScrubRedact(safeStr(bootOut.BootstrapBrokerStringSaslIam)),
-			}
-		}
-	case errors.Is(bootErr, context.Canceled) || errors.Is(bootErr, context.DeadlineExceeded):
-		return tools.Envelope{}, bootErr
-	default:
-		bootErrMsg = tools.ScrubRedact(bootErr.Error())
+	boot, bootErrMsg, err := parseBootstrapBrokers(bootRes, bootErr)
+	if err != nil {
+		return tools.Envelope{}, err
 	}
 
-	var instanceType string
-	var subnets []string
-	var storageGB int32
-	if info.BrokerNodeGroupInfo != nil {
-		instanceType = safeStr(info.BrokerNodeGroupInfo.InstanceType)
-		for _, sn := range info.BrokerNodeGroupInfo.ClientSubnets {
-			subnets = append(subnets, tools.ScrubRedact(sn))
-		}
-		if info.BrokerNodeGroupInfo.StorageInfo != nil && info.BrokerNodeGroupInfo.StorageInfo.EbsStorageInfo != nil {
-			storageGB = aws.ToInt32(info.BrokerNodeGroupInfo.StorageInfo.EbsStorageInfo.VolumeSize)
-		}
-	}
+	instanceType, subnets, storageGB := parseBrokerNodeGroup(out)
 
 	// KafkaVersion is the broker software version (CurrentBrokerSoftwareInfo),
 	// not ClusterInfo.CurrentVersion — the latter is an opaque configuration
@@ -202,4 +178,40 @@ type clusterSummary struct {
 	// IAM permission); the rest of the cluster data is still returned. Omitted on
 	// success.
 	BootstrapBrokersError string `json:"bootstrap_brokers_error,omitempty"`
+}
+
+func parseBrokerNodeGroup(out *kafka.DescribeClusterOutput) (instanceType string, subnets []string, storageGB int32) {
+	if out == nil || out.ClusterInfo == nil || out.ClusterInfo.BrokerNodeGroupInfo == nil {
+		return "", nil, 0
+	}
+	nodeGroup := out.ClusterInfo.BrokerNodeGroupInfo
+	instanceType = safeStr(nodeGroup.InstanceType)
+	for _, sn := range nodeGroup.ClientSubnets {
+		subnets = append(subnets, tools.ScrubRedact(sn))
+	}
+	if nodeGroup.StorageInfo != nil && nodeGroup.StorageInfo.EbsStorageInfo != nil {
+		storageGB = aws.ToInt32(nodeGroup.StorageInfo.EbsStorageInfo.VolumeSize)
+	}
+	return instanceType, subnets, storageGB
+}
+
+func parseBootstrapBrokers(bootRes any, bootErr error) (bootstrapSummary, string, error) {
+	var boot bootstrapSummary
+	var bootErrMsg string
+	switch {
+	case bootErr == nil:
+		bootOut, _ := bootRes.(*kafka.GetBootstrapBrokersOutput)
+		if bootOut != nil {
+			boot = bootstrapSummary{
+				Plaintext: tools.ScrubRedact(safeStr(bootOut.BootstrapBrokerString)),
+				TLS:       tools.ScrubRedact(safeStr(bootOut.BootstrapBrokerStringTls)),
+				SASLIAM:   tools.ScrubRedact(safeStr(bootOut.BootstrapBrokerStringSaslIam)),
+			}
+		}
+	case errors.Is(bootErr, context.Canceled) || errors.Is(bootErr, context.DeadlineExceeded):
+		return bootstrapSummary{}, "", bootErr
+	default:
+		bootErrMsg = tools.ScrubRedact(bootErr.Error())
+	}
+	return boot, bootErrMsg, nil
 }

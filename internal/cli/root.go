@@ -438,6 +438,11 @@ func buildToolRegistry(cfg *config.Config, logger *slog.Logger) *tools.Registry 
 }
 
 func logEnabledCapabilities(cfg *config.Config, logger *slog.Logger) {
+	logK8sCapabilities(cfg, logger)
+	logProviderCapabilities(cfg, logger)
+}
+
+func logK8sCapabilities(cfg *config.Config, logger *slog.Logger) {
 	if cfg.EnableRolloutRestart {
 		logger.Info("rollout-restart capability enabled")
 	}
@@ -457,6 +462,9 @@ func logEnabledCapabilities(cfg *config.Config, logger *slog.Logger) {
 	if cfg.EnableKarpenter {
 		logger.Info("karpenter capability enabled")
 	}
+}
+
+func logProviderCapabilities(cfg *config.Config, logger *slog.Logger) {
 	if cfg.EnablePrometheus {
 		logger.Info("prometheus capability enabled", "url", scrubURL(cfg.PrometheusURL))
 	}

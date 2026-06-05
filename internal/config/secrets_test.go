@@ -128,3 +128,30 @@ OTEL_HEADERS = x-api-key=secret-otel
 	assert.Equal(t, "API-Key=secret-nr", v.GetString("newrelic-headers"))
 	assert.Equal(t, "x-api-key=secret-otel", v.GetString("otel-headers"))
 }
+
+func TestApplySecrets_EmptyFile(t *testing.T) {
+	v := viper.New()
+	v.Set("secrets-file", "")
+	err := config.ApplySecrets(v)
+	require.NoError(t, err)
+}
+
+func TestApplySecrets_KebabCaseOverride(t *testing.T) {
+	config.ExportResetOverriddenSecrets()
+	t.Cleanup(config.ExportResetOverriddenSecrets)
+	tmpDir := t.TempDir()
+	secretsPath := filepath.Join(tmpDir, "secrets.env")
+
+	// Specify kebab-case key
+	content := "datadog-headers = kebab-dd-secret\n"
+	require.NoError(t, os.WriteFile(secretsPath, []byte(content), 0o600))
+
+	v := viper.New()
+	v.Set("secrets-file", secretsPath)
+	v.Set("datadog-headers", "original-dd")
+
+	err := config.ApplySecrets(v)
+	require.NoError(t, err)
+
+	assert.Equal(t, "kebab-dd-secret", v.GetString("datadog-headers"))
+}

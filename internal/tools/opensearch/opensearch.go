@@ -47,11 +47,11 @@ const (
 
 // requireOpenSearch returns an error envelope when no OpenSearch client is
 // configured for the run, and the client otherwise.
-func requireOpenSearch(deps tools.Deps, tool string) (clients.OpenSearchAPI, *tools.Envelope) {
+func requireOpenSearch(deps tools.Deps, tool string) (clients.OpenSearchDescriber, *tools.Envelope) {
 	if deps.AWS == nil || deps.AWS.OpenSearch == nil {
 		return nil, &tools.Envelope{
-			Outcome:   tools.OutcomeError,
 			Summary:   tool + " requires AWS access; start opsllama with --enable-opensearch and --region (plus AWS credentials)",
+			Outcome:   tools.OutcomeError,
 			Retryable: false,
 		}
 	}
@@ -123,7 +123,7 @@ func parseDomainArgs(raw json.RawMessage, dst any, domain *string) *tools.Envelo
 //
 // All three tools start from a DescribeDomain lookup, so centralising it keeps
 // the breaker routing, error mapping, and not-found handling identical.
-func describeDomainStatus(ctx context.Context, deps tools.Deps, client clients.OpenSearchAPI, domainName string) (*ostypes.DomainStatus, *tools.Envelope, error) {
+func describeDomainStatus(ctx context.Context, deps tools.Deps, client clients.OpenSearchDescriber, domainName string) (*ostypes.DomainStatus, *tools.Envelope, error) {
 	res, err := withOpenSearchBreaker(deps, func() (any, error) {
 		return client.DescribeDomain(ctx, &opensearch.DescribeDomainInput{DomainName: aws.String(domainName)})
 	})

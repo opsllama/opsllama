@@ -154,19 +154,7 @@ func (GetFunctionTool) executeGetFunction(ctx context.Context, client clients.La
 	}
 
 	// Fallback to GetFunctionConfiguration if GetFunction fails with AccessDenied
-	isAccessDenied := false
-	var apiErr smithy.APIError
-	if errors.As(err, &apiErr) {
-		code := apiErr.ErrorCode()
-		if code == "AccessDeniedException" || code == "AccessDenied" || code == "Unauthorized" {
-			isAccessDenied = true
-		}
-	}
-	if !isAccessDenied && (strings.Contains(err.Error(), "AccessDenied") || strings.Contains(err.Error(), "Unauthorized")) {
-		isAccessDenied = true
-	}
-
-	if !isAccessDenied {
+	if !isAccessDeniedError(err) {
 		return nil, nil, err
 	}
 
@@ -238,4 +226,18 @@ func mapTypesConfigurationToDetails(conf *types.FunctionConfiguration) FunctionD
 		Layers:       layers,
 		VPCConfig:    vpc,
 	}
+}
+
+func isAccessDeniedError(err error) bool {
+	var apiErr smithy.APIError
+	if errors.As(err, &apiErr) {
+		code := apiErr.ErrorCode()
+		if code == "AccessDeniedException" || code == "AccessDenied" || code == "Unauthorized" {
+			return true
+		}
+	}
+	if strings.Contains(err.Error(), "AccessDenied") || strings.Contains(err.Error(), "Unauthorized") {
+		return true
+	}
+	return false
 }

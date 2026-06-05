@@ -66,7 +66,7 @@ func (f *fakeCW) DescribeAlarms(_ context.Context, _ *cloudwatch.DescribeAlarmsI
 	return &cloudwatch.DescribeAlarmsOutput{}, nil
 }
 
-func osDeps(os clients.OpenSearchAPI, cw clients.CloudWatchAPI) tools.Deps {
+func osDeps(os clients.OpenSearchDescriber, cw clients.CloudWatchAPI) tools.Deps {
 	return tools.Deps{
 		AWS: &clients.AWSClients{
 			OpenSearch: os,
