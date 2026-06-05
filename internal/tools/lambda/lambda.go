@@ -54,15 +54,17 @@ func withLambdaBreaker(deps tools.Deps, fn func() (any, error)) (any, error) {
 // functionNameFromARN extracts the short function name from a Lambda function ARN or version/alias qualifier.
 func functionNameFromARN(arn string) string {
 	arn = strings.TrimSpace(arn)
-	if strings.HasPrefix(arn, "arn:aws:lambda:") {
+	if strings.HasPrefix(arn, "arn:") {
 		parts := strings.Split(arn, ":")
-		if len(parts) >= 7 && parts[5] == "function" {
+		if len(parts) >= 7 && parts[2] == "lambda" && parts[5] == "function" {
 			return parts[6]
 		}
 	}
 	// Handle function-name:version or function-name:alias
-	if idx := strings.Index(arn, ":"); idx != -1 {
-		return arn[:idx]
+	if !strings.HasPrefix(arn, "arn:") {
+		if idx := strings.Index(arn, ":"); idx != -1 {
+			return arn[:idx]
+		}
 	}
 	return arn
 }

@@ -472,5 +472,12 @@ func TestLambdaTools_MetadataAndValidation(t *testing.T) {
 
 		_, env = tool.Validate(json.RawMessage(`{"function_name":"fn","limit":-5}`))
 		assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+		assert.Contains(t, env.Summary, "limit must be between 0 and 1000")
+
+		args, env := tool.Validate(json.RawMessage(`{"function_name":"fn","limit":0}`))
+		assert.Nil(t, env)
+		qArgs, ok := args.(lambdatools.QueryErrorLogsArgs)
+		assert.True(t, ok)
+		assert.Equal(t, int32(100), qArgs.Limit)
 	})
 }

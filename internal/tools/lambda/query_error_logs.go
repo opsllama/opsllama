@@ -59,7 +59,7 @@ func (QueryErrorLogsTool) Schema() json.RawMessage {
 			"query_string":{"type":"string","description":"Optional Logs Insights query override; if omitted, defaults to a pattern searching for error/timeout lines","maxLength":4096},
 			"start_time":{"type":"string","description":"RFC3339 start time; defaults to 1h before end_time"},
 			"end_time":{"type":"string","description":"RFC3339 end time; defaults to now"},
-			"limit":{"type":"integer","description":"Maximum rows to return (default 100, max 1000)","minimum":1,"maximum":1000}
+			"limit":{"type":"integer","description":"Maximum rows to return (default 100, max 1000, 0 uses default)","minimum":0,"maximum":1000}
 		},
 		"required":["function_name"]
 	}`)
@@ -80,7 +80,7 @@ func (QueryErrorLogsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	}
 	a.QueryString = strings.TrimSpace(a.QueryString)
 	if a.Limit < 0 || a.Limit > maxLogLimit {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: fmt.Sprintf("limit must be between 1 and %d", maxLogLimit)}
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: fmt.Sprintf("limit must be between 0 and %d", maxLogLimit)}
 	}
 	if a.Limit == 0 {
 		a.Limit = defaultLogLimit

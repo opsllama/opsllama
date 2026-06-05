@@ -25,6 +25,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/lambda"
 	"github.com/aws/aws-sdk-go-v2/service/lambda/types"
 
+	"github.com/devops-thiago/opsllama/internal/clients"
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
@@ -98,63 +99,22 @@ type VPCConfigInfo struct {
 }
 
 // Execute runs the tool and returns an envelope.
-func (GetFunctionTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
+func (t GetFunctionTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	client, env := requireLambda(deps, "lambda_get_function")
 	if env != nil {
 		return *env, nil
 	}
 	a := args.(GetFunctionArgs)
 
-	// Attempt GetFunction first to get complete metadata (including concurrency and code size)
-	var getFuncOut *lambda.GetFunctionOutput
-	var getFuncErr error
-
-	res, err := withLambdaBreaker(deps, func() (any, error) {
-		return client.GetFunction(ctx, &lambda.GetFunctionInput{FunctionName: aws.String(a.FunctionName)})
-	})
+	details, env, err := t.executeGetFunction(ctx, client, deps, a.FunctionName)
 	if err != nil {
-		var notFound *types.ResourceNotFoundException
-		if errors.As(err, &notFound) {
-			return *notFoundEnvelope(a.FunctionName), nil
-		}
-		getFuncErr = err
-	} else {
-		getFuncOut = res.(*lambda.GetFunctionOutput)
+		return tools.MapExecutionError(err, "Lambda GetFunction failed")
+	}
+	if env != nil {
+		return *env, nil
 	}
 
-	var details FunctionDetails
-
-	// Fallback to GetFunctionConfiguration if GetFunction fails with AccessDenied
-	if getFuncErr != nil && (strings.Contains(getFuncErr.Error(), "AccessDenied") || strings.Contains(getFuncErr.Error(), "Unauthorized")) {
-		resConf, errConf := withLambdaBreaker(deps, func() (any, error) {
-			return client.GetFunctionConfiguration(ctx, &lambda.GetFunctionConfigurationInput{FunctionName: aws.String(a.FunctionName)})
-		})
-		if errConf != nil {
-			var nf *types.ResourceNotFoundException
-			if errors.As(errConf, &nf) {
-				return *notFoundEnvelope(a.FunctionName), nil
-			}
-			return tools.MapExecutionError(errConf, "Lambda GetFunctionConfiguration failed")
-		}
-
-		outConf := resConf.(*lambda.GetFunctionConfigurationOutput)
-		details = mapConfigurationToDetails(outConf)
-		details.CodeSource = "GetFunctionConfiguration"
-	} else if getFuncErr != nil {
-		return tools.MapExecutionError(getFuncErr, "Lambda GetFunction failed")
-	} else {
-		// Populate from GetFunctionOutput
-		details = mapTypesConfigurationToDetails(getFuncOut.Configuration)
-		details.CodeSource = "GetFunction"
-		if getFuncOut.Concurrency != nil {
-			details.Concurrency = getFuncOut.Concurrency.ReservedConcurrentExecutions
-		}
-		if getFuncOut.Configuration != nil {
-			details.CodeSize = getFuncOut.Configuration.CodeSize
-		}
-	}
-
-	data, truncated := tools.TruncateForModel(details, deps.Limits.MaxToolBytes)
+	data, truncated := tools.TruncateForModel(*details, deps.Limits.MaxToolBytes)
 	summary := fmt.Sprintf("Retrieved configuration details for Lambda function %q (source: %s)",
 		tools.ScrubRedact(details.FunctionName), details.CodeSource)
 	if truncated {
@@ -170,38 +130,69 @@ func (GetFunctionTool) Execute(ctx context.Context, args any, deps tools.Deps) (
 	}, nil
 }
 
+// executeGetFunction performs the underlying SDK calls and returns the details struct or an envelope/error.
+func (GetFunctionTool) executeGetFunction(ctx context.Context, client clients.LambdaAPI, deps tools.Deps, functionName string) (*FunctionDetails, *tools.Envelope, error) {
+	// Attempt GetFunction first to get complete metadata (including concurrency and code size)
+	res, err := withLambdaBreaker(deps, func() (any, error) {
+		return client.GetFunction(ctx, &lambda.GetFunctionInput{FunctionName: aws.String(functionName)})
+	})
+	if err == nil {
+		getFuncOut := res.(*lambda.GetFunctionOutput)
+		details := mapTypesConfigurationToDetails(getFuncOut.Configuration)
+		details.CodeSource = "GetFunction"
+		if getFuncOut.Concurrency != nil {
+			details.Concurrency = getFuncOut.Concurrency.ReservedConcurrentExecutions
+		}
+		if getFuncOut.Configuration != nil {
+			details.CodeSize = getFuncOut.Configuration.CodeSize
+		}
+		return &details, nil, nil
+	}
+
+	var notFound *types.ResourceNotFoundException
+	if errors.As(err, &notFound) {
+		return nil, notFoundEnvelope(functionName), nil
+	}
+
+	// Fallback to GetFunctionConfiguration if GetFunction fails with AccessDenied
+	if !strings.Contains(err.Error(), "AccessDenied") && !strings.Contains(err.Error(), "Unauthorized") {
+		return nil, nil, err
+	}
+
+	resConf, errConf := withLambdaBreaker(deps, func() (any, error) {
+		return client.GetFunctionConfiguration(ctx, &lambda.GetFunctionConfigurationInput{FunctionName: aws.String(functionName)})
+	})
+	if errConf != nil {
+		var nf *types.ResourceNotFoundException
+		if errors.As(errConf, &nf) {
+			return nil, notFoundEnvelope(functionName), nil
+		}
+		return nil, nil, fmt.Errorf("Lambda GetFunctionConfiguration failed: %w", errConf)
+	}
+
+	outConf := resConf.(*lambda.GetFunctionConfigurationOutput)
+	details := mapConfigurationToDetails(outConf)
+	details.CodeSource = "GetFunctionConfiguration"
+	return &details, nil, nil
+}
+
 func mapConfigurationToDetails(conf *lambda.GetFunctionConfigurationOutput) FunctionDetails {
 	if conf == nil {
 		return FunctionDetails{}
 	}
-
-	var layers []string
-	for _, lay := range conf.Layers {
-		layers = append(layers, aws.ToString(lay.Arn))
-	}
-
-	var vpc *VPCConfigInfo
-	if conf.VpcConfig != nil {
-		vpc = &VPCConfigInfo{
-			VpcID:            aws.ToString(conf.VpcConfig.VpcId),
-			SubnetIDs:        conf.VpcConfig.SubnetIds,
-			SecurityGroupIDs: conf.VpcConfig.SecurityGroupIds,
-		}
-	}
-
-	return FunctionDetails{
-		FunctionName: aws.ToString(conf.FunctionName),
-		FunctionArn:  aws.ToString(conf.FunctionArn),
-		Runtime:      string(conf.Runtime),
-		MemorySize:   aws.ToInt32(conf.MemorySize),
-		Timeout:      aws.ToInt32(conf.Timeout),
-		Handler:      aws.ToString(conf.Handler),
-		LastModified: aws.ToString(conf.LastModified),
-		State:        string(conf.State),
-		StateReason:  aws.ToString(conf.StateReason),
-		Layers:       layers,
-		VPCConfig:    vpc,
-	}
+	return mapTypesConfigurationToDetails(&types.FunctionConfiguration{
+		FunctionName: conf.FunctionName,
+		FunctionArn:  conf.FunctionArn,
+		Runtime:      conf.Runtime,
+		MemorySize:   conf.MemorySize,
+		Timeout:      conf.Timeout,
+		Handler:      conf.Handler,
+		LastModified: conf.LastModified,
+		State:        conf.State,
+		StateReason:  conf.StateReason,
+		Layers:       conf.Layers,
+		VpcConfig:    conf.VpcConfig,
+	})
 }
 
 func mapTypesConfigurationToDetails(conf *types.FunctionConfiguration) FunctionDetails {
