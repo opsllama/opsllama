@@ -187,11 +187,12 @@ func TestGetPartitionLagMetric_Validate(t *testing.T) {
 		raw  string
 		ok   bool
 	}{
-		{"valid", `{"cluster_name":"demo","consumer_group":"cg1"}`, true},
+		{"valid", `{"cluster_name":"demo","consumer_group":"cg1","topic":"orders"}`, true},
 		{"bad json", `nope`, false},
-		{"missing cluster", `{"consumer_group":"cg1"}`, false},
-		{"missing group", `{"cluster_name":"demo"}`, false},
-		{"bad period", `{"cluster_name":"demo","consumer_group":"cg1","period":45}`, false},
+		{"missing cluster", `{"consumer_group":"cg1","topic":"orders"}`, false},
+		{"missing group", `{"cluster_name":"demo","topic":"orders"}`, false},
+		{"missing topic", `{"cluster_name":"demo","consumer_group":"cg1"}`, false},
+		{"bad period", `{"cluster_name":"demo","consumer_group":"cg1","topic":"orders","period":45}`, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -220,7 +221,7 @@ func TestGetPartitionLagMetric_Execute_OK(t *testing.T) {
 		},
 	}
 	tool := msk.GetPartitionLagMetricTool{}
-	args, failEnv := tool.Validate(json.RawMessage(`{"cluster_name":"demo","consumer_group":"cg1"}`))
+	args, failEnv := tool.Validate(json.RawMessage(`{"cluster_name":"demo","consumer_group":"cg1","topic":"orders"}`))
 	require.Nil(t, failEnv)
 
 	env, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
@@ -236,7 +237,7 @@ func TestGetPartitionLagMetric_Execute_ZeroDatapoints(t *testing.T) {
 		},
 	}
 	tool := msk.GetPartitionLagMetricTool{}
-	args, _ := tool.Validate(json.RawMessage(`{"cluster_name":"demo","consumer_group":"cg1"}`))
+	args, _ := tool.Validate(json.RawMessage(`{"cluster_name":"demo","consumer_group":"cg1","topic":"orders"}`))
 
 	env, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
 	require.NoError(t, err)
@@ -260,10 +261,11 @@ func TestGetBrokerMetrics_Validate(t *testing.T) {
 		raw  string
 		ok   bool
 	}{
-		{"valid", `{"cluster_name":"demo"}`, true},
+		{"valid", `{"cluster_name":"demo","broker_id":"1"}`, true},
 		{"bad json", `nope`, false},
-		{"missing cluster", `{}`, false},
-		{"bad period", `{"cluster_name":"demo","period":45}`, false},
+		{"missing cluster", `{"broker_id":"1"}`, false},
+		{"missing broker_id", `{"cluster_name":"demo"}`, false},
+		{"bad period", `{"cluster_name":"demo","broker_id":"1","period":45}`, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -292,7 +294,7 @@ func TestGetBrokerMetrics_Execute_OK(t *testing.T) {
 		},
 	}
 	tool := msk.GetBrokerMetricsTool{}
-	args, failEnv := tool.Validate(json.RawMessage(`{"cluster_name":"demo"}`))
+	args, failEnv := tool.Validate(json.RawMessage(`{"cluster_name":"demo","broker_id":"1"}`))
 	require.Nil(t, failEnv)
 
 	env, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
@@ -308,8 +310,8 @@ func TestMetricTools_Validate_PeriodOutOfRange(t *testing.T) {
 		name string
 		raw  string
 	}{
-		{"lag period too large", `{"cluster_name":"demo","consumer_group":"cg1","period":90000}`},
-		{"broker period too large", `{"cluster_name":"demo","period":90000}`},
+		{"lag period too large", `{"cluster_name":"demo","consumer_group":"cg1","topic":"orders","period":90000}`},
+		{"broker period too large", `{"cluster_name":"demo","broker_id":"1","period":90000}`},
 	}
 	lag := msk.GetPartitionLagMetricTool{}
 	broker := msk.GetBrokerMetricsTool{}
@@ -323,7 +325,7 @@ func TestMetricTools_Validate_PeriodOutOfRange(t *testing.T) {
 
 func TestGetPartitionLagMetric_Execute_NoCloudWatch(t *testing.T) {
 	tool := msk.GetPartitionLagMetricTool{}
-	args, _ := tool.Validate(json.RawMessage(`{"cluster_name":"demo","consumer_group":"cg1"}`))
+	args, _ := tool.Validate(json.RawMessage(`{"cluster_name":"demo","consumer_group":"cg1","topic":"orders"}`))
 	env, err := tool.Execute(context.Background(), args, tools.Deps{})
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeError, env.Outcome)
@@ -333,7 +335,7 @@ func TestGetPartitionLagMetric_Execute_NoCloudWatch(t *testing.T) {
 
 func TestGetBrokerMetrics_Execute_NoCloudWatch(t *testing.T) {
 	tool := msk.GetBrokerMetricsTool{}
-	args, _ := tool.Validate(json.RawMessage(`{"cluster_name":"demo"}`))
+	args, _ := tool.Validate(json.RawMessage(`{"cluster_name":"demo","broker_id":"1"}`))
 	env, err := tool.Execute(context.Background(), args, tools.Deps{})
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeError, env.Outcome)
@@ -343,7 +345,7 @@ func TestGetBrokerMetrics_Execute_NoCloudWatch(t *testing.T) {
 func TestGetPartitionLagMetric_Execute_FetchError(t *testing.T) {
 	cw := &fakeCW{getErr: errors.New("throttled by cloudwatch")}
 	tool := msk.GetPartitionLagMetricTool{}
-	args, _ := tool.Validate(json.RawMessage(`{"cluster_name":"demo","consumer_group":"cg1"}`))
+	args, _ := tool.Validate(json.RawMessage(`{"cluster_name":"demo","consumer_group":"cg1","topic":"orders"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeError, env.Outcome)
@@ -353,7 +355,7 @@ func TestGetPartitionLagMetric_Execute_FetchError(t *testing.T) {
 func TestGetBrokerMetrics_Execute_ContextCanceled(t *testing.T) {
 	cw := &fakeCW{getErr: context.Canceled}
 	tool := msk.GetBrokerMetricsTool{}
-	args, _ := tool.Validate(json.RawMessage(`{"cluster_name":"demo"}`))
+	args, _ := tool.Validate(json.RawMessage(`{"cluster_name":"demo","broker_id":"1"}`))
 	_, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
 	require.Error(t, err)
 	assert.ErrorIs(t, err, context.Canceled)
@@ -506,7 +508,7 @@ func TestGetBrokerMetrics_Execute_BrokerIDAndBadWindow(t *testing.T) {
 	assert.Equal(t, tools.OutcomeOK, env.Outcome)
 
 	// Invalid start_time exercises the ResolveWindow error branch.
-	bad, _ := tool.Validate(json.RawMessage(`{"cluster_name":"demo","start_time":"not-a-time"}`))
+	bad, _ := tool.Validate(json.RawMessage(`{"cluster_name":"demo","broker_id":"1","start_time":"not-a-time"}`))
 	env2, err := tool.Execute(context.Background(), bad, depsWithClients(nil, cw))
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeInvalidArgs, env2.Outcome)
