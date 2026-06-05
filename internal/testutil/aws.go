@@ -45,6 +45,8 @@ func AWSTestConfig(t *testing.T) aws.Config {
 	require.NoError(t, os.WriteFile(blankCfg, []byte("[default]\n"), 0o600))
 	t.Setenv("AWS_CONFIG_FILE", blankCfg)
 	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(dir, "credentials"))
+	t.Setenv("AWS_PROFILE", "default")
+	t.Setenv("AWS_DEFAULT_PROFILE", "default")
 
 	cfg, err := config.LoadDefaultConfig(context.Background(),
 		config.WithRegion("us-east-1"),

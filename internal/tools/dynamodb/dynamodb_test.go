@@ -71,19 +71,19 @@ func (f *fakeCW) DescribeAlarms(_ context.Context, _ *cloudwatch.DescribeAlarmsI
 	return nil, nil
 }
 
-// singleResultCW builds a fakeCW returning one GetMetricData series (query id
-// "m1", one datapoint) — the shared fixture for the metric tools' OK tests.
+// singleResultCW builds a fakeCW returning GetMetricData series for queries
+// m0 through m4 (one datapoint each) — the shared fixture for the metric tools' OK tests.
 func singleResultCW(label string, value float64) *fakeCW {
+	ts := []time.Time{time.Date(2026, 5, 31, 12, 0, 0, 0, time.UTC)}
+	vs := []float64{value}
 	return &fakeCW{
 		getOut: &cloudwatch.GetMetricDataOutput{
 			MetricDataResults: []cwtypes.MetricDataResult{
-				{
-					Id:         aws.String("m1"),
-					Label:      aws.String(label),
-					StatusCode: cwtypes.StatusCodeComplete,
-					Timestamps: []time.Time{time.Date(2026, 5, 31, 12, 0, 0, 0, time.UTC)},
-					Values:     []float64{value},
-				},
+				{Id: aws.String("m0"), Label: aws.String(label), StatusCode: cwtypes.StatusCodeComplete, Timestamps: ts, Values: vs},
+				{Id: aws.String("m1"), Label: aws.String(label), StatusCode: cwtypes.StatusCodeComplete, Timestamps: ts, Values: vs},
+				{Id: aws.String("m2"), Label: aws.String(label), StatusCode: cwtypes.StatusCodeComplete, Timestamps: ts, Values: vs},
+				{Id: aws.String("m3"), Label: aws.String(label), StatusCode: cwtypes.StatusCodeComplete, Timestamps: ts, Values: vs},
+				{Id: aws.String("m4"), Label: aws.String(label), StatusCode: cwtypes.StatusCodeComplete, Timestamps: ts, Values: vs},
 			},
 		},
 	}
