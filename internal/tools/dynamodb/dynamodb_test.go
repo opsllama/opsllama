@@ -32,6 +32,7 @@ import (
 
 	"github.com/devops-thiago/opsllama/internal/clients"
 	"github.com/devops-thiago/opsllama/internal/guard"
+	"github.com/devops-thiago/opsllama/internal/testutil"
 	"github.com/devops-thiago/opsllama/internal/tools"
 	ddbtools "github.com/devops-thiago/opsllama/internal/tools/dynamodb"
 )
@@ -70,6 +71,24 @@ func (f *fakeCW) DescribeAlarms(_ context.Context, _ *cloudwatch.DescribeAlarmsI
 	return nil, nil
 }
 
+// singleResultCW builds a fakeCW returning GetMetricData series for queries
+// m0 through m4 (one datapoint each) — the shared fixture for the metric tools' OK tests.
+func singleResultCW(label string, value float64) *fakeCW {
+	ts := []time.Time{time.Date(2026, 5, 31, 12, 0, 0, 0, time.UTC)}
+	vs := []float64{value}
+	return &fakeCW{
+		getOut: &cloudwatch.GetMetricDataOutput{
+			MetricDataResults: []cwtypes.MetricDataResult{
+				{Id: aws.String("m0"), Label: aws.String(label), StatusCode: cwtypes.StatusCodeComplete, Timestamps: ts, Values: vs},
+				{Id: aws.String("m1"), Label: aws.String(label), StatusCode: cwtypes.StatusCodeComplete, Timestamps: ts, Values: vs},
+				{Id: aws.String("m2"), Label: aws.String(label), StatusCode: cwtypes.StatusCodeComplete, Timestamps: ts, Values: vs},
+				{Id: aws.String("m3"), Label: aws.String(label), StatusCode: cwtypes.StatusCodeComplete, Timestamps: ts, Values: vs},
+				{Id: aws.String("m4"), Label: aws.String(label), StatusCode: cwtypes.StatusCodeComplete, Timestamps: ts, Values: vs},
+			},
+		},
+	}
+}
+
 func depsWithClients(ddb clients.DynamoDBAPI, cw clients.CloudWatchAPI) tools.Deps {
 	return tools.Deps{
 		AWS:      &clients.AWSClients{DynamoDB: ddb, CloudWatch: cw},
@@ -88,38 +107,17 @@ func TestDescribeTable_Metadata(t *testing.T) {
 }
 
 func TestDescribeTable_Validate(t *testing.T) {
-	tool := ddbtools.DescribeTableTool{}
-	cases := []struct {
-		name string
-		raw  string
-		ok   bool
-	}{
-		{"valid", `{"table_name":"my-table"}`, true},
-		{"bad json", `nope`, false},
-		{"missing table_name", `{}`, false},
-		{"empty table_name", `{"table_name":"  "}`, false},
-		{"too long name", `{"table_name":"` + strings.Repeat("a", 300) + `"}`, false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			_, failEnv := tool.Validate(json.RawMessage(tc.raw))
-			if tc.ok {
-				assert.Nil(t, failEnv)
-			} else {
-				require.NotNil(t, failEnv)
-				assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
-			}
-		})
-	}
+	testutil.AssertValidateCases(t, ddbtools.DescribeTableTool{}, []testutil.ValidateCase{
+		{Name: "valid", Raw: `{"table_name":"my-table"}`, OK: true},
+		{Name: "bad json", Raw: `nope`, OK: false},
+		{Name: "missing table_name", Raw: `{}`, OK: false},
+		{Name: "empty table_name", Raw: `{"table_name":"  "}`, OK: false},
+		{Name: "too long name", Raw: `{"table_name":"` + strings.Repeat("a", 300) + `"}`, OK: false},
+	})
 }
 
 func TestDescribeTable_Execute_NoClient(t *testing.T) {
-	tool := ddbtools.DescribeTableTool{}
-	args, _ := tool.Validate(json.RawMessage(`{"table_name":"my-table"}`))
-	env, err := tool.Execute(context.Background(), args, tools.Deps{})
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "requires AWS access")
+	testutil.AssertToolNoClient(t, ddbtools.DescribeTableTool{}, `{"table_name":"my-table"}`, "requires AWS access")
 }
 
 func TestDescribeTable_Execute_OK(t *testing.T) {
@@ -191,29 +189,18 @@ func TestDescribeTable_Execute_OK(t *testing.T) {
 
 func TestDescribeTable_Execute_BreakerOpen(t *testing.T) {
 	breakers := guard.NewBreakers()
-	for i := 0; i < 5; i++ {
-		_, _ = breakers.DynamoDB.Execute(func() (any, error) { return nil, errors.New("boom") })
-	}
-
+	testutil.TripBreaker(breakers.DynamoDB)
 	deps := tools.Deps{
 		AWS:      &clients.AWSClients{DynamoDB: &fakeDDB{}},
 		Breakers: breakers,
 		Limits:   tools.Limits{MaxToolBytes: 1024},
 	}
-
-	tool := ddbtools.DescribeTableTool{}
-	args, _ := tool.Validate(json.RawMessage(`{"table_name":"my-table"}`))
-	env, err := tool.Execute(context.Background(), args, deps)
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeBreakerOpen, env.Outcome)
+	testutil.AssertToolBreakerOpen(t, ddbtools.DescribeTableTool{}, `{"table_name":"my-table"}`, deps)
 }
 
 func TestDescribeTable_Execute_APIError(t *testing.T) {
 	ddb := &fakeDDB{descErr: errors.New("access denied")}
-	tool := ddbtools.DescribeTableTool{}
-	args, _ := tool.Validate(json.RawMessage(`{"table_name":"my-table"}`))
-	env, err := tool.Execute(context.Background(), args, depsWithClients(ddb, nil))
-	require.NoError(t, err)
+	env := testutil.ExecuteTool(t, ddbtools.DescribeTableTool{}, `{"table_name":"my-table"}`, depsWithClients(ddb, nil))
 	assert.Equal(t, tools.OutcomeError, env.Outcome)
 	assert.True(t, env.Retryable)
 }
@@ -228,43 +215,15 @@ func TestGetThrottleMetrics_Metadata(t *testing.T) {
 }
 
 func TestGetThrottleMetrics_Validate(t *testing.T) {
-	tool := ddbtools.GetThrottleMetricsTool{}
-	cases := []struct {
-		name string
-		raw  string
-		ok   bool
-	}{
-		{"valid minimal", `{"table_name":"my-table"}`, true},
-		{"valid full", `{"table_name":"my-table","period":60,"start_time":"2026-05-31T12:00:00Z","end_time":"2026-05-31T13:00:00Z"}`, true},
-		{"bad period", `{"table_name":"my-table","period":30}`, false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			_, failEnv := tool.Validate(json.RawMessage(tc.raw))
-			if tc.ok {
-				assert.Nil(t, failEnv)
-			} else {
-				require.NotNil(t, failEnv)
-			}
-		})
-	}
+	testutil.AssertValidateCases(t, ddbtools.GetThrottleMetricsTool{}, []testutil.ValidateCase{
+		{Name: "valid minimal", Raw: `{"table_name":"my-table"}`, OK: true},
+		{Name: "valid full", Raw: `{"table_name":"my-table","period":60,"start_time":"2026-05-31T12:00:00Z","end_time":"2026-05-31T13:00:00Z"}`, OK: true},
+		{Name: "bad period", Raw: `{"table_name":"my-table","period":30}`, OK: false},
+	})
 }
 
 func TestGetThrottleMetrics_Execute_OK(t *testing.T) {
-	ts := time.Date(2026, 5, 31, 12, 0, 0, 0, time.UTC)
-	cw := &fakeCW{
-		getOut: &cloudwatch.GetMetricDataOutput{
-			MetricDataResults: []cwtypes.MetricDataResult{
-				{
-					Id:         aws.String("m1"),
-					Label:      aws.String("ReadThrottleEvents"),
-					StatusCode: cwtypes.StatusCodeComplete,
-					Timestamps: []time.Time{ts},
-					Values:     []float64{5.0},
-				},
-			},
-		},
-	}
+	cw := singleResultCW("ReadThrottleEvents", 5.0)
 
 	tool := ddbtools.GetThrottleMetricsTool{}
 	args, _ := tool.Validate(json.RawMessage(`{"table_name":"my-table","period":60}`))
@@ -278,6 +237,20 @@ func TestGetThrottleMetrics_Execute_OK(t *testing.T) {
 	assert.NotEmpty(t, got["read_throttle_events"])
 	assert.NotEmpty(t, got["write_throttle_events"])
 	assert.NotEmpty(t, got["throttled_requests"])
+
+	// Each per-stat field keeps the legacy one-element-array shape with the
+	// series ID normalized to "m1", so batching does not alter the payload.
+	readField := got["read_throttle_events"].([]any)
+	require.Len(t, readField, 1)
+	assert.Equal(t, "m1", readField[0].(map[string]any)["id"])
+
+	writeField := got["write_throttle_events"].([]any)
+	require.Len(t, writeField, 1)
+	assert.Equal(t, "m1", writeField[0].(map[string]any)["id"])
+
+	throttledField := got["throttled_requests"].([]any)
+	require.Len(t, throttledField, 1)
+	assert.Equal(t, "m1", throttledField[0].(map[string]any)["id"])
 }
 
 // ─── GetCapacityMetricsTool Tests ─────────────────────────────────────────────
@@ -290,20 +263,7 @@ func TestGetCapacityMetrics_Metadata(t *testing.T) {
 }
 
 func TestGetCapacityMetrics_Execute_OK(t *testing.T) {
-	ts := time.Date(2026, 5, 31, 12, 0, 0, 0, time.UTC)
-	cw := &fakeCW{
-		getOut: &cloudwatch.GetMetricDataOutput{
-			MetricDataResults: []cwtypes.MetricDataResult{
-				{
-					Id:         aws.String("m1"),
-					Label:      aws.String("CapacityUnits"),
-					StatusCode: cwtypes.StatusCodeComplete,
-					Timestamps: []time.Time{ts},
-					Values:     []float64{10.0},
-				},
-			},
-		},
-	}
+	cw := singleResultCW("CapacityUnits", 10.0)
 
 	tool := ddbtools.GetCapacityMetricsTool{}
 	args, _ := tool.Validate(json.RawMessage(`{"table_name":"my-table","period":60}`))
@@ -331,20 +291,7 @@ func TestGetLatencyMetrics_Metadata(t *testing.T) {
 }
 
 func TestGetLatencyMetrics_Execute_OK(t *testing.T) {
-	ts := time.Date(2026, 5, 31, 12, 0, 0, 0, time.UTC)
-	cw := &fakeCW{
-		getOut: &cloudwatch.GetMetricDataOutput{
-			MetricDataResults: []cwtypes.MetricDataResult{
-				{
-					Id:         aws.String("m1"),
-					Label:      aws.String("SuccessfulRequestLatency"),
-					StatusCode: cwtypes.StatusCodeComplete,
-					Timestamps: []time.Time{ts},
-					Values:     []float64{2.5},
-				},
-			},
-		},
-	}
+	cw := singleResultCW("SuccessfulRequestLatency", 2.5)
 
 	// 1. With specific operation
 	tool := ddbtools.GetLatencyMetricsTool{}

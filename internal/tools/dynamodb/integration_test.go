@@ -18,17 +18,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/config"
-	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/cloudwatch"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	ddbtypes "github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
@@ -37,6 +32,7 @@ import (
 
 	"github.com/devops-thiago/opsllama/internal/clients"
 	"github.com/devops-thiago/opsllama/internal/guard"
+	"github.com/devops-thiago/opsllama/internal/testutil"
 	"github.com/devops-thiago/opsllama/internal/tools"
 	ddbtools "github.com/devops-thiago/opsllama/internal/tools/dynamodb"
 )
@@ -90,131 +86,119 @@ func TestDescribeTable_RealSDK_OK(t *testing.T) {
 
 func newTestDDBClient(t *testing.T, srv *httptest.Server) *dynamodb.Client {
 	t.Helper()
-	dir := t.TempDir()
-	blankCfg := filepath.Join(dir, "config")
-	require.NoError(t, os.WriteFile(blankCfg, []byte("[default]\n"), 0o600))
-	t.Setenv("AWS_CONFIG_FILE", blankCfg)
-	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(dir, "credentials"))
-
-	cfg, err := config.LoadDefaultConfig(context.Background(),
-		config.WithRegion("us-east-1"),
-		config.WithCredentialsProvider(credentials.NewStaticCredentialsProvider("TEST", "TEST", "")),
-	)
-	require.NoError(t, err)
-	return dynamodb.NewFromConfig(cfg, func(o *dynamodb.Options) {
+	return dynamodb.NewFromConfig(testutil.AWSTestConfig(t), func(o *dynamodb.Options) {
 		o.BaseEndpoint = aws.String(srv.URL)
 	})
 }
 
 func TestGetCapacityMetrics_Validate(t *testing.T) {
-	tool := ddbtools.GetCapacityMetricsTool{}
-	cases := []struct {
-		name string
-		raw  string
-		ok   bool
-	}{
-		{"valid minimal", `{"table_name":"my-table"}`, true},
-		{"valid full", `{"table_name":"my-table","period":60}`, true},
-		{"bad table_name", `{"table_name":""}`, false},
-		{"bad JSON", `invalid`, false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			_, failEnv := tool.Validate(json.RawMessage(tc.raw))
-			if tc.ok {
-				assert.Nil(t, failEnv)
-			} else {
-				require.NotNil(t, failEnv)
-			}
-		})
-	}
+	testutil.AssertValidateCases(t, ddbtools.GetCapacityMetricsTool{}, []testutil.ValidateCase{
+		{Name: "valid minimal", Raw: `{"table_name":"my-table"}`, OK: true},
+		{Name: "valid full", Raw: `{"table_name":"my-table","period":60}`, OK: true},
+		{Name: "bad table_name", Raw: `{"table_name":""}`, OK: false},
+		{Name: "bad JSON", Raw: `invalid`, OK: false},
+	})
 }
 
 func TestGetLatencyMetrics_Validate(t *testing.T) {
-	tool := ddbtools.GetLatencyMetricsTool{}
-	cases := []struct {
-		name string
-		raw  string
-		ok   bool
-	}{
-		{"valid minimal", `{"table_name":"my-table"}`, true},
-		{"valid operation", `{"table_name":"my-table","operation":"GetItem"}`, true},
-		{"invalid operation type", `{"table_name":"my-table","operation":123}`, false},
-		{"bad JSON", `invalid`, false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			_, failEnv := tool.Validate(json.RawMessage(tc.raw))
-			if tc.ok {
-				assert.Nil(t, failEnv)
-			} else {
-				require.NotNil(t, failEnv)
-			}
-		})
-	}
+	testutil.AssertValidateCases(t, ddbtools.GetLatencyMetricsTool{}, []testutil.ValidateCase{
+		{Name: "valid minimal", Raw: `{"table_name":"my-table"}`, OK: true},
+		{Name: "valid operation", Raw: `{"table_name":"my-table","operation":"GetItem"}`, OK: true},
+		{Name: "invalid operation type", Raw: `{"table_name":"my-table","operation":123}`, OK: false},
+		{Name: "bad JSON", Raw: `invalid`, OK: false},
+	})
+}
+
+// assertMetricExecuteErrors covers the three standard failure modes shared by
+// the DynamoDB metric tools: no AWS client and a CloudWatch error both map to an
+// OutcomeError envelope (nil Go error), while context cancellation propagates as
+// a non-nil error so the agent loop stops promptly.
+func assertMetricExecuteErrors(t *testing.T, tool tools.Tool, raw string) {
+	t.Helper()
+	args, failEnv := tool.Validate(json.RawMessage(raw))
+	require.Nil(t, failEnv)
+
+	// 1. No AWS client.
+	env, err := tool.Execute(context.Background(), args, tools.Deps{})
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+
+	// 2. CloudWatch error (mapped to OutcomeError, err == nil).
+	env, err = tool.Execute(context.Background(), args, depsWithClients(nil, &fakeCW{getErr: errors.New("cloudwatch failure")}))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+
+	// 3. Context canceled (propagated as a non-nil error).
+	_, err = tool.Execute(context.Background(), args, depsWithClients(nil, &fakeCW{getErr: context.Canceled}))
+	require.ErrorIs(t, err, context.Canceled)
 }
 
 func TestGetThrottleMetrics_Execute_Errors(t *testing.T) {
-	tool := ddbtools.GetThrottleMetricsTool{}
-	args, _ := tool.Validate(json.RawMessage(`{"table_name":"my-table"}`))
-
-	// 1. No AWS Client
-	env, err := tool.Execute(context.Background(), args, tools.Deps{})
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-
-	// 2. CloudWatch Error (mapped to OutcomeError, err == nil)
-	cwErr := errors.New("cloudwatch failure")
-	cw := &fakeCW{getErr: cwErr}
-	env, err = tool.Execute(context.Background(), args, depsWithClients(nil, cw))
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-
-	// 3. Context Canceled (propagated as non-nil error)
-	_, err = tool.Execute(context.Background(), args, depsWithClients(nil, &fakeCW{getErr: context.Canceled}))
-	require.ErrorIs(t, err, context.Canceled)
+	assertMetricExecuteErrors(t, ddbtools.GetThrottleMetricsTool{}, `{"table_name":"my-table"}`)
 }
 
 func TestGetCapacityMetrics_Execute_Errors(t *testing.T) {
-	tool := ddbtools.GetCapacityMetricsTool{}
-	args, _ := tool.Validate(json.RawMessage(`{"table_name":"my-table"}`))
-
-	// 1. No AWS Client
-	env, err := tool.Execute(context.Background(), args, tools.Deps{})
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-
-	// 2. CloudWatch Error (mapped to OutcomeError, err == nil)
-	cwErr := errors.New("cloudwatch failure")
-	cw := &fakeCW{getErr: cwErr}
-	env, err = tool.Execute(context.Background(), args, depsWithClients(nil, cw))
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-
-	// 3. Context Canceled (propagated as non-nil error)
-	_, err = tool.Execute(context.Background(), args, depsWithClients(nil, &fakeCW{getErr: context.Canceled}))
-	require.ErrorIs(t, err, context.Canceled)
+	assertMetricExecuteErrors(t, ddbtools.GetCapacityMetricsTool{}, `{"table_name":"my-table"}`)
 }
 
 func TestGetLatencyMetrics_Execute_Errors(t *testing.T) {
+	assertMetricExecuteErrors(t, ddbtools.GetLatencyMetricsTool{}, `{"table_name":"my-table","operation":"GetItem"}`)
+}
+
+// TestGetThrottleMetrics_Execute_BreakerOpen verifies an open CloudWatch breaker
+// short-circuits to OutcomeBreakerOpen with the table context preserved in the
+// summary (runMetrics prepends it to the raw breaker message).
+func TestGetThrottleMetrics_Execute_BreakerOpen(t *testing.T) {
+	breakers := guard.NewBreakers()
+	testutil.TripBreaker(breakers.CloudWatch)
+	deps := tools.Deps{
+		AWS:      &clients.AWSClients{CloudWatch: &fakeCW{}},
+		Breakers: breakers,
+		Limits:   tools.Limits{MaxToolBytes: 1024},
+	}
+	env := testutil.ExecuteTool(t, ddbtools.GetThrottleMetricsTool{}, `{"table_name":"my-table"}`, deps)
+	assert.Equal(t, tools.OutcomeBreakerOpen, env.Outcome)
+	assert.Contains(t, env.Summary, "table my-table")
+}
+
+// TestGetLatencyMetrics_Execute_Truncated drives the truncation paths: a tiny
+// MaxToolBytes forces both the per-series field truncation (anySubTruncated) and
+// the whole-payload truncation, so the envelope is marked truncated and the
+// summary gains the byte-limit note.
+func TestGetLatencyMetrics_Execute_Truncated(t *testing.T) {
+	cw := singleResultCW("SuccessfulRequestLatency", 2.5)
 	tool := ddbtools.GetLatencyMetricsTool{}
-	args, _ := tool.Validate(json.RawMessage(`{"table_name":"my-table","operation":"GetItem"}`))
+	args, failEnv := tool.Validate(json.RawMessage(`{"table_name":"my-table","operation":"GetItem","period":60}`))
+	require.Nil(t, failEnv)
 
-	// 1. No AWS Client
-	env, err := tool.Execute(context.Background(), args, tools.Deps{})
+	deps := tools.Deps{
+		AWS:      &clients.AWSClients{CloudWatch: cw},
+		Breakers: guard.NewBreakers(),
+		Limits:   tools.Limits{MaxToolBytes: 8},
+	}
+	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.True(t, env.Truncated)
+	assert.Contains(t, env.Summary, "truncated")
+}
 
-	// 2. CloudWatch Error (mapped to OutcomeError, err == nil)
-	cwErr := errors.New("cloudwatch failure")
-	cw := &fakeCW{getErr: cwErr}
-	env, err = tool.Execute(context.Background(), args, depsWithClients(nil, cw))
+// TestGetThrottleMetrics_Execute_DatapointCap exercises the shared spec
+// validation: batching caps the combined datapoint count across all specs, so a
+// wide window with a small period is rejected as invalid_args before any AWS
+// call (the fake would error if GetMetricData were reached).
+func TestGetThrottleMetrics_Execute_DatapointCap(t *testing.T) {
+	tool := ddbtools.GetThrottleMetricsTool{}
+	// 2-day window at 60s = 2880 datapoints per spec × 3 specs, far above the cap.
+	args, failEnv := tool.Validate(json.RawMessage(`{"table_name":"my-table","period":60,"start_time":"2026-05-01T00:00:00Z","end_time":"2026-05-03T00:00:00Z"}`))
+	require.Nil(t, failEnv)
+
+	cw := &sequenceCW{} // no responses: any GetMetricData call would fail the test
+	env, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-
-	// 3. Context Canceled (propagated as non-nil error)
-	_, err = tool.Execute(context.Background(), args, depsWithClients(nil, &fakeCW{getErr: context.Canceled}))
-	require.ErrorIs(t, err, context.Canceled)
+	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	assert.Equal(t, 0, cw.callCount)
+	assert.NotEmpty(t, env.NextTools)
 }
 
 func TestGetLatencyMetrics_Execute_InvalidTimes(t *testing.T) {
@@ -264,170 +248,59 @@ func (s *sequenceCW) DescribeAlarms(_ context.Context, _ *cloudwatch.DescribeAla
 	return nil, nil
 }
 
-func TestGetThrottleMetrics_Execute_SequentialFailures(t *testing.T) {
-	tool := ddbtools.GetThrottleMetricsTool{}
-	args, _ := tool.Validate(json.RawMessage(`{"table_name":"my-table"}`))
+// oneResponse builds a sequenceCW that serves a single GetMetricData response.
+// Any second call returns an "unexpected call" error, so these tests fail loudly
+// if a tool ever issues more than the one batched call it now promises.
+func oneResponse(out *cloudwatch.GetMetricDataOutput, err error) *sequenceCW {
+	return &sequenceCW{responses: []struct {
+		out *cloudwatch.GetMetricDataOutput
+		err error
+	}{{out: out, err: err}}}
+}
 
-	t.Run("Call2_ContextCanceled", func(t *testing.T) {
-		cw := &sequenceCW{
-			responses: []struct {
-				out *cloudwatch.GetMetricDataOutput
-				err error
-			}{
-				{out: &cloudwatch.GetMetricDataOutput{}},
-				{err: context.Canceled},
-			},
-		}
+// assertSingleBatchedCall verifies a DynamoDB metric tool collapses all its
+// metric reads into exactly one GetMetricData call and surfaces that single
+// call's outcome: a context cancellation as a non-nil error, an API error as an
+// OutcomeError envelope, and success as OutcomeOK.
+func assertSingleBatchedCall(t *testing.T, tool tools.Tool, raw string) {
+	t.Helper()
+	args, failEnv := tool.Validate(json.RawMessage(raw))
+	require.Nil(t, failEnv)
+
+	t.Run("ContextCanceled", func(t *testing.T) {
+		cw := oneResponse(nil, context.Canceled)
 		_, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
 		require.ErrorIs(t, err, context.Canceled)
+		assert.Equal(t, 1, cw.callCount)
 	})
 
-	t.Run("Call2_APIError", func(t *testing.T) {
-		cw := &sequenceCW{
-			responses: []struct {
-				out *cloudwatch.GetMetricDataOutput
-				err error
-			}{
-				{out: &cloudwatch.GetMetricDataOutput{}},
-				{err: errors.New("api error")},
-			},
-		}
+	t.Run("APIError", func(t *testing.T) {
+		cw := oneResponse(nil, errors.New("api error"))
 		env, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
 		require.NoError(t, err)
 		assert.Equal(t, tools.OutcomeError, env.Outcome)
+		assert.Equal(t, 1, cw.callCount)
 	})
 
-	t.Run("Call3_ContextCanceled", func(t *testing.T) {
-		cw := &sequenceCW{
-			responses: []struct {
-				out *cloudwatch.GetMetricDataOutput
-				err error
-			}{
-				{out: &cloudwatch.GetMetricDataOutput{}},
-				{out: &cloudwatch.GetMetricDataOutput{}},
-				{err: context.Canceled},
-			},
-		}
-		_, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
-		require.ErrorIs(t, err, context.Canceled)
-	})
-
-	t.Run("Call3_APIError", func(t *testing.T) {
-		cw := &sequenceCW{
-			responses: []struct {
-				out *cloudwatch.GetMetricDataOutput
-				err error
-			}{
-				{out: &cloudwatch.GetMetricDataOutput{}},
-				{out: &cloudwatch.GetMetricDataOutput{}},
-				{err: errors.New("api error")},
-			},
-		}
+	t.Run("Success", func(t *testing.T) {
+		cw := oneResponse(&cloudwatch.GetMetricDataOutput{}, nil)
 		env, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
 		require.NoError(t, err)
-		assert.Equal(t, tools.OutcomeError, env.Outcome)
+		assert.Equal(t, tools.OutcomeOK, env.Outcome)
+		assert.Equal(t, 1, cw.callCount)
 	})
 }
 
-func TestGetCapacityMetrics_Execute_SequentialFailures(t *testing.T) {
-	tool := ddbtools.GetCapacityMetricsTool{}
-	args, _ := tool.Validate(json.RawMessage(`{"table_name":"my-table"}`))
-
-	for callIdx := 1; callIdx <= 4; callIdx++ {
-		t.Run(fmt.Sprintf("Call%d_ContextCanceled", callIdx+1), func(t *testing.T) {
-			responses := make([]struct {
-				out *cloudwatch.GetMetricDataOutput
-				err error
-			}, callIdx+1)
-			for i := 0; i < callIdx; i++ {
-				responses[i].out = &cloudwatch.GetMetricDataOutput{}
-			}
-			responses[callIdx].err = context.Canceled
-
-			cw := &sequenceCW{responses: responses}
-			_, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
-			require.ErrorIs(t, err, context.Canceled)
-		})
-
-		t.Run(fmt.Sprintf("Call%d_APIError", callIdx+1), func(t *testing.T) {
-			responses := make([]struct {
-				out *cloudwatch.GetMetricDataOutput
-				err error
-			}, callIdx+1)
-			for i := 0; i < callIdx; i++ {
-				responses[i].out = &cloudwatch.GetMetricDataOutput{}
-			}
-			responses[callIdx].err = errors.New("api error")
-
-			cw := &sequenceCW{responses: responses}
-			env, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
-			require.NoError(t, err)
-			assert.Equal(t, tools.OutcomeError, env.Outcome)
-		})
-	}
+func TestGetThrottleMetrics_Execute_SingleBatchedCall(t *testing.T) {
+	assertSingleBatchedCall(t, ddbtools.GetThrottleMetricsTool{}, `{"table_name":"my-table"}`)
 }
 
-func TestGetLatencyMetrics_Execute_SequentialFailures(t *testing.T) {
-	tool := ddbtools.GetLatencyMetricsTool{}
-	args, _ := tool.Validate(json.RawMessage(`{"table_name":"my-table","operation":"GetItem"}`))
+func TestGetCapacityMetrics_Execute_SingleBatchedCall(t *testing.T) {
+	assertSingleBatchedCall(t, ddbtools.GetCapacityMetricsTool{}, `{"table_name":"my-table"}`)
+}
 
-	t.Run("Call2_ContextCanceled", func(t *testing.T) {
-		cw := &sequenceCW{
-			responses: []struct {
-				out *cloudwatch.GetMetricDataOutput
-				err error
-			}{
-				{out: &cloudwatch.GetMetricDataOutput{}},
-				{err: context.Canceled},
-			},
-		}
-		_, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
-		require.ErrorIs(t, err, context.Canceled)
-	})
-
-	t.Run("Call2_APIError", func(t *testing.T) {
-		cw := &sequenceCW{
-			responses: []struct {
-				out *cloudwatch.GetMetricDataOutput
-				err error
-			}{
-				{out: &cloudwatch.GetMetricDataOutput{}},
-				{err: errors.New("api error")},
-			},
-		}
-		env, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
-		require.NoError(t, err)
-		assert.Equal(t, tools.OutcomeError, env.Outcome)
-	})
-
-	t.Run("Call3_ContextCanceled", func(t *testing.T) {
-		cw := &sequenceCW{
-			responses: []struct {
-				out *cloudwatch.GetMetricDataOutput
-				err error
-			}{
-				{out: &cloudwatch.GetMetricDataOutput{}},
-				{out: &cloudwatch.GetMetricDataOutput{}},
-				{err: context.Canceled},
-			},
-		}
-		_, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
-		require.ErrorIs(t, err, context.Canceled)
-	})
-
-	t.Run("Call3_APIError", func(t *testing.T) {
-		cw := &sequenceCW{
-			responses: []struct {
-				out *cloudwatch.GetMetricDataOutput
-				err error
-			}{
-				{out: &cloudwatch.GetMetricDataOutput{}},
-				{out: &cloudwatch.GetMetricDataOutput{}},
-				{err: errors.New("api error")},
-			},
-		}
-		env, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
-		require.NoError(t, err)
-		assert.Equal(t, tools.OutcomeError, env.Outcome)
-	})
+func TestGetLatencyMetrics_Execute_SingleBatchedCall(t *testing.T) {
+	// Without an operation the tool batches all 6 operations × 3 percentiles
+	// (18 metrics) into the same single GetMetricData call.
+	assertSingleBatchedCall(t, ddbtools.GetLatencyMetricsTool{}, `{"table_name":"my-table"}`)
 }
