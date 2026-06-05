@@ -24,7 +24,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Package-level hooks for testing defensive error paths
+// Package-level hooks for testing defensive error paths.
 var (
 	osNewFile = os.NewFile
 	fileStat  = func(f *os.File) (os.FileInfo, error) {
