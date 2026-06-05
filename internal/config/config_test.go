@@ -18,6 +18,9 @@ import (
 	"bytes"
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -838,4 +841,48 @@ func TestLoad_ClampMaxContextTokensDefaults(t *testing.T) {
 
 	defaultMaxTokens := guard.DefaultBudget().MaxContextTokens
 	assert.Contains(t, buf.String(), fmt.Sprintf("WARNING: --max-context-tokens (%d) exceeds --num-ctx (%d)", defaultMaxTokens, config.DefaultNumCtx))
+}
+
+func TestLoad_SecretsFile_InvalidPermissions(t *testing.T) {
+	config.ExportResetOverriddenSecrets()
+	t.Cleanup(config.ExportResetOverriddenSecrets)
+	if runtime.GOOS == "windows" {
+		t.Skip("skipping unix permissions test on Windows")
+	}
+
+	tmpDir := t.TempDir()
+	secretsPath := filepath.Join(tmpDir, "secrets.env")
+	err := os.WriteFile(secretsPath, []byte("DATADOG_HEADERS=xxx"), 0o644) //nolint:gosec
+	require.NoError(t, err)
+
+	v := newViper()
+	v.Set("secrets-file", secretsPath)
+
+	_, err = config.Load(v)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "must have 0600 permissions")
+}
+
+func TestLoad_SecretsFile_Valid(t *testing.T) {
+	config.ExportResetOverriddenSecrets()
+	t.Cleanup(config.ExportResetOverriddenSecrets)
+	tmpDir := t.TempDir()
+	secretsPath := filepath.Join(tmpDir, "secrets.env")
+	err := os.WriteFile(secretsPath, []byte("DATADOG_HEADERS=xxx"), 0o600)
+	require.NoError(t, err)
+
+	v := newViper()
+	v.Set("secrets-file", secretsPath)
+
+	cfg, err := config.Load(v)
+	require.NoError(t, err)
+	assert.Equal(t, "xxx", cfg.DatadogHeaders)
+}
+
+func TestLoad_SecretsFile_NotExist(t *testing.T) {
+	v := newViper()
+	v.Set("secrets-file", "/nonexistent/secrets.env")
+
+	_, err := config.Load(v)
+	require.Error(t, err)
 }

@@ -137,6 +137,9 @@ type Config struct {
 
 	EnableLambda bool
 
+	SecretsFile    string
+	SecretsFileErr error
+
 	JSONOutput    bool
 	AuditFile     string
 	LogFormat     string
@@ -164,6 +167,13 @@ func Load(v *viper.Viper) (*Config, error) {
 // overrides are checked consistently and a valid override can supersede an
 // invalid lower-precedence env/config value.
 func Parse(v *viper.Viper) *Config {
+	var secretsErr error
+	if v.GetString("secrets-file") != "" {
+		if err := ApplySecrets(v); err != nil {
+			secretsErr = err
+		}
+	}
+
 	rawCluster := v.GetString("cluster")
 	cfg := &Config{
 		Model:          v.GetString("model"),
@@ -226,6 +236,9 @@ func Parse(v *viper.Viper) *Config {
 		EnableOpenSearch: v.GetBool("enable-opensearch"),
 
 		EnableLambda: v.GetBool("enable-lambda"),
+
+		SecretsFile:    v.GetString("secrets-file"),
+		SecretsFileErr: secretsErr,
 
 		JSONOutput:    v.GetBool("json"),
 		AuditFile:     v.GetString("audit-file"),
@@ -293,6 +306,10 @@ func (c *Config) ApplyBudgetDefaults() {
 // It is exported so callers that mutate the config after Load (e.g. applying
 // instruction-file front-matter overrides) can re-check it consistently.
 func (c *Config) Validate() error {
+	if c.SecretsFileErr != nil {
+		return c.SecretsFileErr
+	}
+
 	if c.NumCtx >= 1024 && c.Budget.MaxContextTokens > c.NumCtx {
 		LogWarning("WARNING: --max-context-tokens (%d) exceeds --num-ctx (%d). Clamping --max-context-tokens down to %d to avoid silent context truncation.\n", c.Budget.MaxContextTokens, c.NumCtx, c.NumCtx)
 		c.Budget.MaxContextTokens = c.NumCtx

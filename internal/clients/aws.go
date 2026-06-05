@@ -107,12 +107,12 @@ type ElastiCacheAPI interface {
 	DescribeEvents(ctx context.Context, in *elasticache.DescribeEventsInput, optFns ...func(*elasticache.Options)) (*elasticache.DescribeEventsOutput, error)
 }
 
-// OpenSearchAPI is the read-only subset of the OpenSearch Service client used by
+// OpenSearchDescriber is the read-only subset of the OpenSearch Service client used by
 // the AWS provider OpenSearch diagnostics tools. Only DescribeDomain is
 // included; the interface deliberately omits any create/update/delete/upgrade
 // operations so the tools cannot mutate domains. Declaring it as an interface
 // lets tests inject a fake without reaching the AWS SDK or the network.
-type OpenSearchAPI interface {
+type OpenSearchDescriber interface {
 	DescribeDomain(ctx context.Context, in *opensearch.DescribeDomainInput, optFns ...func(*opensearch.Options)) (*opensearch.DescribeDomainOutput, error)
 }
 
@@ -177,7 +177,7 @@ type AWSClients struct {
 	RDS            RDSAPI
 	SQS            SQSAPI
 	ElastiCache    ElastiCacheAPI
-	OpenSearch     OpenSearchAPI
+	OpenSearch     OpenSearchDescriber
 	PI             PIAPI
 	EC2            EC2API
 	ECS            ECSAPI

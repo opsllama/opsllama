@@ -531,3 +531,51 @@ func TestInitRunContext_AuditWriterError(t *testing.T) {
 	_, err := initRunContext(context.Background(), cfg, "test-run", nil, tel, slog.Default())
 	require.Error(t, err)
 }
+
+func TestRunAsk_SecretsFile(t *testing.T) {
+	turns := []testutil.OllamaTurn{
+		{
+			ToolCalls: []testutil.OllamaToolCall{
+				{
+					Name: "final_report",
+					Arguments: map[string]any{
+						"status":      "no_findings",
+						"summary":     "All checks passed.",
+						"next_action": "none",
+						"confidence":  "high",
+					},
+				},
+			},
+		},
+	}
+	fakeSrv := testutil.NewFakeOllamaServer(t, turns)
+
+	dir := t.TempDir()
+	kf := filepath.Join(dir, "kubeconfig")
+	require.NoError(t, os.WriteFile(kf, []byte(validKubeconfigYAML), 0o600))
+
+	secretsFile := filepath.Join(dir, "secrets.env")
+	require.NoError(t, os.WriteFile(secretsFile, []byte("DATADOG_HEADERS=123"), 0o600))
+
+	logFile := filepath.Join(dir, "run.log")
+
+	v := viper.New()
+	config.SetDefaults(v)
+	v.Set("ollama-host", fakeSrv.URL)
+	v.Set("kubeconfig", kf)
+	v.Set("model", "test-model")
+	v.Set("max-iterations", 1)
+	v.Set("secrets-file", secretsFile)
+	v.Set("log-file", logFile)
+
+	cmd := NewRootCmd()
+	cmd.SetOut(io.Discard)
+
+	err := runAsk(cmd, v, "Check cluster health")
+	require.NoError(t, err)
+
+	logData, err := os.ReadFile(filepath.Clean(logFile)) //nolint:gosec
+	require.NoError(t, err)
+	assert.Contains(t, string(logData), "loaded secrets file")
+	assert.Contains(t, string(logData), secretsFile)
+}

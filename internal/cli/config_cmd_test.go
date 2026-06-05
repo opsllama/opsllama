@@ -21,6 +21,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -321,4 +322,25 @@ func TestConfigPath_JSON(t *testing.T) {
 		}
 	}
 	assert.True(t, found, "user config path present in output")
+}
+
+func TestConfigShow_SecretsFileError(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	path := config.UserConfigPath(home)
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+
+	// Create config specifying secrets-file with invalid permissions
+	secretsFile := filepath.Join(home, "secrets.env")
+	require.NoError(t, os.WriteFile(secretsFile, []byte("DATADOG_HEADERS=123"), 0o644)) //nolint:gosec // invalid permission
+
+	// For Windows, standard POSIX chmod won't fail permissions checks, so we only run if not Windows.
+	if runtime.GOOS != "windows" {
+		configJSON := `{"secrets-file": "` + filepath.ToSlash(secretsFile) + `"}`
+		require.NoError(t, os.WriteFile(path, []byte(configJSON), 0o600))
+
+		_, err := runCmd(t, "config", "show")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "must have 0600 permissions")
+	}
 }
