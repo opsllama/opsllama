@@ -15,6 +15,8 @@
 package config_test
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/spf13/pflag"
@@ -130,4 +132,25 @@ func TestResolveAll_FlagBeatsEnvBeatsFile(t *testing.T) {
 	v := newViper()
 	rs := config.ResolveAll(v, flags, fv)
 	assert.Equal(t, config.SourceFlag, resolvedByKey(rs, "model").Source)
+}
+
+func TestResolveAll_SecretsFile(t *testing.T) {
+	config.ExportResetOverriddenSecrets()
+	t.Cleanup(config.ExportResetOverriddenSecrets)
+
+	tmpDir := t.TempDir()
+	secretsPath := filepath.Join(tmpDir, "secrets.env")
+	err := os.WriteFile(secretsPath, []byte("DATADOG_HEADERS=xxx"), 0o600)
+	require.NoError(t, err)
+
+	v := newViper()
+	v.Set("secrets-file", secretsPath)
+
+	err = config.ApplySecrets(v)
+	require.NoError(t, err)
+
+	rs := config.ResolveAll(v, nil, nil)
+	dd := resolvedByKey(rs, "datadog-headers")
+	assert.Equal(t, "[REDACTED]", dd.Value)
+	assert.Equal(t, "secrets-file", dd.Source)
 }

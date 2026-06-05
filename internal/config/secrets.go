@@ -29,18 +29,24 @@ var (
 	OverriddenSecrets = make(map[string]bool)
 )
 
-var secretsMapping = map[string]string{
-	"DATADOG_HEADERS":  "datadog-headers",
-	"datadog-headers":  "datadog-headers",
-	"NEWRELIC_HEADERS": "newrelic-headers",
-	"newrelic-headers": "newrelic-headers",
-	"OTEL_HEADERS":     "otel-headers",
-	"otel-headers":     "otel-headers",
+var canonicalKeys = []struct {
+	envKey   string
+	kebabKey string
+}{
+	{"DATADOG_HEADERS", "datadog-headers"},
+	{"NEWRELIC_HEADERS", "newrelic-headers"},
+	{"OTEL_HEADERS", "otel-headers"},
 }
 
 // ApplySecrets loads the secrets from the configured secrets-file (if set) and applies
 // them as overrides to the Viper instance.
 func ApplySecrets(v *viper.Viper) error {
+	secretsMu.Lock()
+	// Always reset the overridden keys at the start of ApplySecrets to prevent stale state
+	// when called multiple times or with different configurations.
+	OverriddenSecrets = make(map[string]bool)
+	secretsMu.Unlock()
+
 	secretsFile := v.GetString("secrets-file")
 	if secretsFile == "" {
 		return nil
@@ -54,10 +60,14 @@ func ApplySecrets(v *viper.Viper) error {
 	secretsMu.Lock()
 	defer secretsMu.Unlock()
 
-	for k, vKey := range secretsMapping {
-		if val, ok := secrets[k]; ok {
-			v.Set(vKey, val)
-			OverriddenSecrets[vKey] = true
+	for _, mapping := range canonicalKeys {
+		// Prefer the uppercase envKey format, fall back to lowercase/kebab format
+		if val, ok := secrets[mapping.envKey]; ok {
+			v.Set(mapping.kebabKey, val)
+			OverriddenSecrets[mapping.kebabKey] = true
+		} else if val, ok := secrets[mapping.kebabKey]; ok {
+			v.Set(mapping.kebabKey, val)
+			OverriddenSecrets[mapping.kebabKey] = true
 		}
 	}
 	return nil

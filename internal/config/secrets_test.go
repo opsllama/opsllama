@@ -96,12 +96,8 @@ func TestLoadSecretsFile_Symlink(t *testing.T) {
 
 func TestLoadSecretsFile_NotRegular(t *testing.T) {
 	tmpDir := t.TempDir()
-	// Set permissions of a directory to 0600
-	err := os.Chmod(tmpDir, 0o600) //nolint:gosec
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.Chmod(tmpDir, 0o700) }) //nolint:gosec
 
-	_, err = config.ExportLoadSecretsFile(tmpDir)
+	_, err := config.ExportLoadSecretsFile(tmpDir)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not a regular file")
 }

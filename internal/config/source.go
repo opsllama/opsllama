@@ -60,7 +60,6 @@ func EnvVar(key string) string {
 //
 // Any of flags or fileViper may be nil.
 func ResolveAll(v *viper.Viper, flags *pflag.FlagSet, fileViper *viper.Viper) []Resolved {
-	_ = ApplySecrets(v)
 	out := make([]Resolved, 0, len(Fields()))
 	for _, f := range Fields() {
 		value := fmt.Sprintf("%v", v.Get(f.Key))

@@ -141,6 +141,9 @@ takes highest precedence over env, file, and default.`,
 			if err != nil {
 				return err
 			}
+			if err := config.ApplySecrets(v); err != nil {
+				return err
+			}
 			// Pass nil for flags: agent flags are local to the root command and
 			// are not parsed for this subcommand, so flag-source detection would
 			// always be false here. Sources reported: env / file / default.
