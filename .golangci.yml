@@ -51,6 +51,8 @@ linters:
           msg: "syscall.ForkExec is forbidden; use a mapped Go SDK instead"
       exclude-godoc-examples: true
 
+  # depguard is skipped due to a bug in golangci-lint v1.64 handling of blocklists for internal packages.
+
 formatters:
   enable:
     - gofmt
