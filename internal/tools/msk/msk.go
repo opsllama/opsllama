@@ -107,6 +107,9 @@ func runMSKMetricRead(
 
 	data, truncated := tools.TruncateForModel(series, deps.Limits.MaxToolBytes)
 	summary := summarize(total)
+	if total == 0 {
+		summary += "; no metrics found (verify that the cluster exists, dimensions are correct, and enhanced monitoring is enabled)"
+	}
 	if truncated {
 		summary += " (output truncated to byte limit)"
 	}

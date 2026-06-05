@@ -227,6 +227,21 @@ func TestGetPartitionLagMetric_Execute_OK(t *testing.T) {
 	assert.Contains(t, env.Summary, "lag metrics retrieved")
 }
 
+func TestGetPartitionLagMetric_Execute_ZeroDatapoints(t *testing.T) {
+	cw := &fakeCW{
+		getOut: &cloudwatch.GetMetricDataOutput{
+			MetricDataResults: []cwtypes.MetricDataResult{},
+		},
+	}
+	tool := msk.GetPartitionLagMetricTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"cluster_name":"demo","consumer_group":"cg1"}`))
+
+	env, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.Contains(t, env.Summary, "no metrics found (verify that the cluster exists, dimensions are correct, and enhanced monitoring is enabled)")
+}
+
 // ─── msk_get_broker_metrics ───────────────────────────────────────────────────
 
 func TestGetBrokerMetrics_Metadata(t *testing.T) {
