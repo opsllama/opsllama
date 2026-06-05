@@ -22,6 +22,10 @@ permissions:
   # Re-add it when SARIF uploads are re-enabled (see the NOTE above).
   # security-events: write
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   analyze:
     name: codeql
