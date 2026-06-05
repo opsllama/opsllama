@@ -85,8 +85,8 @@ func (DescribeClusterTool) Execute(ctx context.Context, args any, deps tools.Dep
 	})
 	if err != nil {
 		// MapExecutionError returns a non-nil error for context
-		// cancellation/deadline, maps breaker-open consistently, and scrubs the
-		// error string.
+		// cancellation/deadline, maps breaker-open consistently, and scrubs
+		// general error messages.
 		return tools.MapExecutionError(err, "msk_describe_cluster failed")
 	}
 	out, ok := res.(*kafka.DescribeClusterOutput)

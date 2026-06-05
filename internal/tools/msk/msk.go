@@ -101,7 +101,7 @@ func runMSKMetricRead(
 	if err != nil {
 		// MapExecutionError returns a non-nil error for context
 		// cancellation/deadline (stopping the agent loop promptly), maps
-		// breaker-open consistently, and scrubs the error string.
+		// breaker-open consistently, and scrubs general error messages.
 		return tools.MapExecutionError(err, tool+" failed")
 	}
 
