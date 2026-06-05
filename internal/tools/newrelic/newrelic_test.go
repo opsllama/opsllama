@@ -122,16 +122,16 @@ func TestNRQLQueryTool_Execute_Success(t *testing.T) {
 		assert.Equal(t, "my-user-key", r.Header.Get("API-Key"))
 
 		body, err := io.ReadAll(r.Body)
-		require.NoError(t, err)
+		assert.NoError(t, err)
 
 		var payload map[string]any
 		err = json.Unmarshal(body, &payload)
-		require.NoError(t, err)
+		assert.NoError(t, err)
 
 		assert.Contains(t, payload["query"], "nrql(query: $nrql)")
 
 		vars := payload["variables"].(map[string]any)
-		assert.Equal(t, float64(12345), vars["accountId"])
+		assert.InDelta(t, float64(12345), vars["accountId"], 0.0001)
 		assert.Equal(t, "SELECT * FROM SystemSample", vars["nrql"])
 
 		response := map[string]any{
@@ -169,7 +169,7 @@ func TestNRQLQueryTool_Execute_Success(t *testing.T) {
 	err = json.Unmarshal(resEnv.Data, &data)
 	require.NoError(t, err)
 	require.Len(t, data, 1)
-	assert.Equal(t, 18.3, data[0]["average.cpuPercent"])
+	assert.InDelta(t, 18.3, data[0]["average.cpuPercent"], 0.0001)
 }
 
 func TestNRQLQueryTool_Execute_GraphQLErrors(t *testing.T) {
@@ -221,7 +221,7 @@ func TestNRQLQueryTool_Execute_ContextCanceled(t *testing.T) {
 	require.Nil(t, env)
 
 	_, err := tool.Execute(ctx, args, deps)
-	assert.Error(t, err)
+	require.Error(t, err)
 	assert.ErrorIs(t, err, context.Canceled)
 }
 

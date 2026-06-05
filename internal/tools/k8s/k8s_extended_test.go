@@ -973,7 +973,7 @@ func TestGetPodLogs_Execute_ContextCancelledMidStream(t *testing.T) {
 
 	select {
 	case r := <-resultCh:
-		assert.ErrorIs(t, r.err, context.Canceled)
+		require.ErrorIs(t, r.err, context.Canceled)
 		assert.Equal(t, tools.Envelope{}, r.env)
 	case <-time.After(timeout):
 		t.Fatal("timed out waiting for Execute to return after cancellation")

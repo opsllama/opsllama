@@ -251,8 +251,8 @@ func TestDescribeCluster_Execute_OK(t *testing.T) {
 	assert.Equal(t, "writer", members[0].(map[string]any)["role"])
 	assert.Equal(t, "reader", members[1].(map[string]any)["role"])
 	// Promotion tier 0 (highest-priority failover) must be emitted, not dropped.
-	assert.Equal(t, float64(0), members[0].(map[string]any)["promotion_tier"])
-	assert.Equal(t, float64(1), members[1].(map[string]any)["promotion_tier"])
+	assert.InDelta(t, float64(0), members[0].(map[string]any)["promotion_tier"], 0.0001)
+	assert.InDelta(t, float64(1), members[1].(map[string]any)["promotion_tier"], 0.0001)
 }
 
 func TestDescribeCluster_Execute_NotFound(t *testing.T) {

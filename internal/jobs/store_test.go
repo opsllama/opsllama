@@ -504,7 +504,7 @@ func TestStore_Poll_SnapshotDataIsDeepCopied(t *testing.T) {
 	second, ok := s.Poll(id)
 	require.True(t, ok)
 	require.NotNil(t, second.Result)
-	assert.Equal(t, `{"k":"v"}`, string(second.Result.Data), "store Data must be immutable to callers")
+	assert.JSONEq(t, `{"k":"v"}`, string(second.Result.Data), "store Data must be immutable to callers")
 	require.NotNil(t, second.Result.OperationID)
 	assert.Equal(t, "op-123", *second.Result.OperationID, "store OperationID must be immutable to callers")
 	require.NotNil(t, second.Result.NextPollAfter)

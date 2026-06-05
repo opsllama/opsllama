@@ -86,7 +86,7 @@ func TestRootCmd_DefaultFlags(t *testing.T) {
 
 	logFile, err := f.GetString("log-file")
 	require.NoError(t, err)
-	assert.Equal(t, "", logFile, "--log-file must default to empty")
+	assert.Empty(t, logFile, "--log-file must default to empty")
 
 	logBodies, err := f.GetBool("log-tool-bodies")
 	require.NoError(t, err)

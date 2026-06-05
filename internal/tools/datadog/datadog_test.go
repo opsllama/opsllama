@@ -259,11 +259,11 @@ func TestListMonitorsTool_Execute_Success(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, monitors, 2) // Alert and Warn are kept; OK is ignored.
 
-	assert.Equal(t, float64(111), monitors[0]["id"])
+	assert.InDelta(t, float64(111), monitors[0]["id"], 0.0001)
 	assert.Equal(t, "High Memory Usage", monitors[0]["name"])
 	assert.Equal(t, "Alert", monitors[0]["overall_state"])
 
-	assert.Equal(t, float64(222), monitors[1]["id"])
+	assert.InDelta(t, float64(222), monitors[1]["id"], 0.0001)
 	assert.Equal(t, "Low Disk Space", monitors[1]["name"])
 	assert.Equal(t, "Warn", monitors[1]["overall_state"])
 
@@ -281,7 +281,7 @@ func TestListMonitorsTool_Execute_Success(t *testing.T) {
 	err = json.Unmarshal(resEnvFilter.Data, &monitorsFilter)
 	require.NoError(t, err)
 	require.Len(t, monitorsFilter, 1)
-	assert.Equal(t, float64(111), monitorsFilter[0]["id"])
+	assert.InDelta(t, float64(111), monitorsFilter[0]["id"], 0.0001)
 }
 
 func TestListMonitorsTool_CircuitBreaker(t *testing.T) {
@@ -337,7 +337,7 @@ func TestQueryMetricsTool_Execute_ContextCanceled(t *testing.T) {
 	require.Nil(t, env)
 
 	_, err := tool.Execute(ctx, args, deps)
-	assert.Error(t, err)
+	require.Error(t, err)
 	assert.ErrorIs(t, err, context.Canceled)
 }
 
@@ -359,7 +359,7 @@ func TestListMonitorsTool_Execute_ContextCanceled(t *testing.T) {
 	require.Nil(t, env)
 
 	_, err := tool.Execute(ctx, args, deps)
-	assert.Error(t, err)
+	require.Error(t, err)
 	assert.ErrorIs(t, err, context.Canceled)
 }
 

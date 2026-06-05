@@ -163,8 +163,8 @@ func TestListScaledObjects_HappyPath(t *testing.T) {
 	require.NoError(t, json.Unmarshal(result.Data, &items))
 	require.Len(t, items, 1)
 	assert.Equal(t, "app-so", items[0]["name"])
-	assert.Equal(t, float64(10), items[0]["max_replicas"])
-	assert.Equal(t, float64(3), items[0]["current_replicas"])
+	assert.InDelta(t, float64(10), items[0]["max_replicas"], 0.0001)
+	assert.InDelta(t, float64(3), items[0]["current_replicas"], 0.0001)
 }
 
 func TestListScaledObjects_AllNamespaces(t *testing.T) {
@@ -281,8 +281,8 @@ func TestGetScaledObject_HappyPath(t *testing.T) {
 	require.NoError(t, json.Unmarshal(result.Data, &detail))
 	assert.Equal(t, "api-so", detail["name"])
 	assert.Equal(t, "prod", detail["namespace"])
-	assert.Equal(t, float64(1), detail["min_replicas"])
-	assert.Equal(t, float64(20), detail["max_replicas"])
+	assert.InDelta(t, float64(1), detail["min_replicas"], 0.0001)
+	assert.InDelta(t, float64(20), detail["max_replicas"], 0.0001)
 
 	gotConds, ok := detail["conditions"].([]any)
 	require.True(t, ok)

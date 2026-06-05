@@ -302,7 +302,7 @@ func TestKubeTracingTransport_ScrubsSecretsFromErrors(t *testing.T) {
 		require.NoError(t, err)
 
 		err = resp.Body.Close()
-		assert.ErrorIs(t, err, closeErr)
+		require.ErrorIs(t, err, closeErr)
 
 		spans := exp.GetSpans()
 		require.Len(t, spans, 1)
@@ -322,7 +322,7 @@ func TestKubeTracingTransport_ScrubsSecretsFromErrors(t *testing.T) {
 	})
 
 	t.Run("scrubErr returns nil for nil error", func(t *testing.T) {
-		assert.Nil(t, scrubErr(nil))
+		assert.NoError(t, scrubErr(nil))
 	})
 }
 
@@ -466,7 +466,7 @@ func executeBodyReadError(t *testing.T, readErr error, requestURL string) (*trac
 
 	buf := make([]byte, 4)
 	_, err = resp.Body.Read(buf)
-	assert.ErrorIs(t, err, readErr)
+	require.ErrorIs(t, err, readErr)
 	require.NoError(t, resp.Body.Close())
 
 	spans := exp.GetSpans()

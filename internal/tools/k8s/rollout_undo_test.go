@@ -508,7 +508,7 @@ func TestRolloutUndo_AuditOutcomeOnContextCanceled(t *testing.T) {
 	require.Nil(t, failEnv)
 
 	_, err := tool.Execute(context.Background(), args, deps)
-	assert.ErrorIs(t, err, context.Canceled)
+	require.ErrorIs(t, err, context.Canceled)
 
 	// The deferred audit must have fired and must carry a non-empty Outcome.
 	require.Len(t, auditSink.Events, 1)

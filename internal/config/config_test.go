@@ -137,7 +137,7 @@ func TestLoad_LoggingFlags(t *testing.T) {
 	cfg, err := config.Load(newViper())
 	require.NoError(t, err)
 	assert.Equal(t, "info", cfg.LogLevel, "LogLevel must default to info")
-	assert.Equal(t, "", cfg.LogFile, "LogFile must default to empty")
+	assert.Empty(t, cfg.LogFile, "LogFile must default to empty")
 	assert.False(t, cfg.LogToolBodies, "LogToolBodies must default to false")
 
 	v := newViper()
@@ -573,10 +573,10 @@ func TestLoad_DefaultInferenceParams(t *testing.T) {
 	cfg, err := config.Load(newViper())
 	require.NoError(t, err)
 	assert.Equal(t, config.DefaultNumCtx, cfg.NumCtx)
-	assert.Equal(t, config.DefaultTemperature, cfg.Temperature)
+	assert.InDelta(t, config.DefaultTemperature, cfg.Temperature, 0.0001)
 	assert.Equal(t, config.DefaultTopK, cfg.TopK)
-	assert.Equal(t, config.DefaultTopP, cfg.TopP)
-	assert.Equal(t, config.DefaultRepeatPenalty, cfg.RepeatPenalty)
+	assert.InDelta(t, config.DefaultTopP, cfg.TopP, 0.0001)
+	assert.InDelta(t, config.DefaultRepeatPenalty, cfg.RepeatPenalty, 0.0001)
 	assert.Equal(t, 0, cfg.Seed)
 }
 
@@ -591,10 +591,10 @@ func TestLoad_CustomInferenceParams(t *testing.T) {
 	cfg, err := config.Load(v)
 	require.NoError(t, err)
 	assert.Equal(t, 8192, cfg.NumCtx)
-	assert.Equal(t, 0.2, cfg.Temperature)
+	assert.InDelta(t, 0.2, cfg.Temperature, 0.0001)
 	assert.Equal(t, 20, cfg.TopK)
-	assert.Equal(t, 0.8, cfg.TopP)
-	assert.Equal(t, 1.3, cfg.RepeatPenalty)
+	assert.InDelta(t, 0.8, cfg.TopP, 0.0001)
+	assert.InDelta(t, 1.3, cfg.RepeatPenalty, 0.0001)
 	assert.Equal(t, 42, cfg.Seed)
 }
 
@@ -720,10 +720,10 @@ func TestSetDefaults_RegistersInferenceFields(t *testing.T) {
 	v := viper.New()
 	config.SetDefaults(v)
 	assert.Equal(t, config.DefaultNumCtx, v.GetInt("num-ctx"))
-	assert.Equal(t, config.DefaultTemperature, v.GetFloat64("temperature"))
+	assert.InDelta(t, config.DefaultTemperature, v.GetFloat64("temperature"), 0.0001)
 	assert.Equal(t, config.DefaultTopK, v.GetInt("top-k"))
-	assert.Equal(t, config.DefaultTopP, v.GetFloat64("top-p"))
-	assert.Equal(t, config.DefaultRepeatPenalty, v.GetFloat64("repeat-penalty"))
+	assert.InDelta(t, config.DefaultTopP, v.GetFloat64("top-p"), 0.0001)
+	assert.InDelta(t, config.DefaultRepeatPenalty, v.GetFloat64("repeat-penalty"), 0.0001)
 	assert.Equal(t, 0, v.GetInt("seed"))
 }
 
@@ -747,7 +747,7 @@ func TestLoad_ContextSummarizationThreshold_Default(t *testing.T) {
 	v := newViper()
 	cfg, err := config.Load(v)
 	require.NoError(t, err)
-	assert.Equal(t, 0.8, cfg.ContextSummarizationThreshold)
+	assert.InDelta(t, 0.8, cfg.ContextSummarizationThreshold, 0.0001)
 }
 
 func TestLoad_ContextSummarizationThreshold_Valid(t *testing.T) {
@@ -755,12 +755,12 @@ func TestLoad_ContextSummarizationThreshold_Valid(t *testing.T) {
 	v.Set("context-summarization-threshold", 0.5)
 	cfg, err := config.Load(v)
 	require.NoError(t, err)
-	assert.Equal(t, 0.5, cfg.ContextSummarizationThreshold)
+	assert.InDelta(t, 0.5, cfg.ContextSummarizationThreshold, 0.0001)
 
 	v.Set("context-summarization-threshold", 1.0)
 	cfg, err = config.Load(v)
 	require.NoError(t, err)
-	assert.Equal(t, 1.0, cfg.ContextSummarizationThreshold)
+	assert.InDelta(t, 1.0, cfg.ContextSummarizationThreshold, 0.0001)
 }
 
 func TestLoad_NaNContextSummarizationThresholdRejected(t *testing.T) {

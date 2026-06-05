@@ -44,7 +44,7 @@ func TestFields_DefaultsMatchSetDefaults(t *testing.T) {
 		case config.KindInt:
 			assert.Equal(t, f.Default, v.GetInt(f.Key), "int default mismatch for %q", f.Key)
 		case config.KindFloat:
-			assert.Equal(t, f.Default, v.GetFloat64(f.Key), "float default mismatch for %q", f.Key)
+			assert.InDelta(t, f.Default, v.GetFloat64(f.Key), 0.0001, "float default mismatch for %q", f.Key)
 		case config.KindDuration:
 			assert.Equal(t, f.Default, v.GetDuration(f.Key), "duration default mismatch for %q", f.Key)
 		}
@@ -57,7 +57,7 @@ func TestFields_IncludesOTelKeys(t *testing.T) {
 		byKey[f.Key] = f
 	}
 	assert.Equal(t, "grpc", byKey["otel-protocol"].Default)
-	assert.Equal(t, 1.0, byKey["otel-sample-ratio"].Default)
+	assert.InDelta(t, 1.0, byKey["otel-sample-ratio"].Default, 0.0001)
 	assert.Contains(t, byKey, "otel-endpoint")
 	assert.Contains(t, byKey, "otel-insecure")
 	assert.Contains(t, byKey, "otel-headers")

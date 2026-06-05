@@ -329,12 +329,12 @@ func TestChat_InferenceOptionsSetInRequest(t *testing.T) {
 	require.NoError(t, json.Unmarshal(getBody(), &body))
 	opts, ok := body["options"].(map[string]any)
 	require.True(t, ok, "expected options in request body")
-	assert.Equal(t, float64(8192), opts["num_ctx"])
-	assert.Equal(t, 0.2, opts["temperature"])
-	assert.Equal(t, float64(20), opts["top_k"])
-	assert.Equal(t, 0.8, opts["top_p"])
-	assert.Equal(t, 1.3, opts["repeat_penalty"])
-	assert.Equal(t, float64(42), opts["seed"])
+	assert.InDelta(t, float64(8192), opts["num_ctx"], 0.0001)
+	assert.InDelta(t, 0.2, opts["temperature"], 0.0001)
+	assert.InDelta(t, float64(20), opts["top_k"], 0.0001)
+	assert.InDelta(t, 0.8, opts["top_p"], 0.0001)
+	assert.InDelta(t, 1.3, opts["repeat_penalty"], 0.0001)
+	assert.InDelta(t, float64(42), opts["seed"], 0.0001)
 }
 
 func TestChat_ZeroTemperatureIsIncluded(t *testing.T) {
@@ -354,7 +354,7 @@ func TestChat_ZeroTemperatureIsIncluded(t *testing.T) {
 	require.NoError(t, json.Unmarshal(getBody(), &body))
 	opts, ok := body["options"].(map[string]any)
 	require.True(t, ok, "expected options in request body")
-	assert.Equal(t, float64(0), opts["temperature"], "temperature=0 must be sent for greedy decoding")
+	assert.InDelta(t, float64(0), opts["temperature"], 0.0001, "temperature=0 must be sent for greedy decoding")
 }
 
 func TestChat_NilInferenceOptionsOmitted(t *testing.T) {

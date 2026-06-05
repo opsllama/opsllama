@@ -236,8 +236,8 @@ func TestStrFieldEdgeCases(t *testing.T) {
 	var apps []map[string]any
 	require.NoError(t, json.Unmarshal(result.Data, &apps))
 	require.Len(t, apps, 1)
-	assert.Equal(t, "", apps[0]["project"])
-	assert.Equal(t, "", apps[0]["sync_status"])
+	assert.Empty(t, apps[0]["project"])
+	assert.Empty(t, apps[0]["sync_status"])
 
 	obj2 := makeUnstructured(map[string]any{
 		"apiVersion": "argoproj.io/v1alpha1",
@@ -254,7 +254,7 @@ func TestStrFieldEdgeCases(t *testing.T) {
 	var apps2 []map[string]any
 	require.NoError(t, json.Unmarshal(result2.Data, &apps2))
 	require.Len(t, apps2, 1)
-	assert.Equal(t, "", apps2[0]["project"])
+	assert.Empty(t, apps2[0]["project"])
 }
 
 func TestWithKubeBreakerPath(t *testing.T) {

@@ -17,6 +17,7 @@ linters:
     - perfsprint
     - unconvert
     - usestdlibvars
+    - testifylint
   exclusions:
     rules:
       # The forbidigo exec-ban (os/exec, syscall.Exec, syscall.ForkExec) is only
