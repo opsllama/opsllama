@@ -256,8 +256,8 @@ func (am *agentMetrics) setGauges(_ context.Context, budget *guard.Budget) {
 	} else {
 		am.contextTokensRemaining.Store(math.MaxInt64)
 	}
-	am.contextTokensUsed.Store(int64(budget.ActiveContextSize))
-	am.toolBytesAccumulated.Store(int64(budget.ToolBytes))
+	am.contextTokensUsed.Store(int64(budget.ActiveContext()))
+	am.toolBytesAccumulated.Store(int64(budget.ToolBytesUsed()))
 	if ir := budget.IterationsRemaining(); ir != math.MaxInt {
 		am.iterationsRemaining.Store(int64(ir))
 	} else {
