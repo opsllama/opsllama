@@ -18,6 +18,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -92,6 +93,7 @@ func TestDescribeCluster_Validate(t *testing.T) {
 		{"valid", `{"cluster_arn":"arn:aws:kafka:us-east-1:123456789012:cluster/demo"}`, true},
 		{"bad json", `nope`, false},
 		{"missing arn", `{}`, false},
+		{"arn too long", `{"cluster_arn":"` + strings.Repeat("x", 2049) + `"}`, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

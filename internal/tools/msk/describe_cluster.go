@@ -49,7 +49,7 @@ func (DescribeClusterTool) Schema() json.RawMessage {
 		"type":"object",
 		"additionalProperties":false,
 		"properties":{
-			"cluster_arn":{"type":"string","description":"ARN of the MSK cluster to describe"}
+			"cluster_arn":{"type":"string","description":"ARN of the MSK cluster to describe","minLength":1,"maxLength":2048}
 		},
 		"required":["cluster_arn"]
 	}`)
@@ -64,6 +64,9 @@ func (DescribeClusterTool) Validate(raw json.RawMessage) (any, *tools.Envelope) 
 	a.ClusterArn = strings.TrimSpace(a.ClusterArn)
 	if a.ClusterArn == "" {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "cluster_arn is required"}
+	}
+	if len(a.ClusterArn) > 2048 {
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "cluster_arn exceeds 2048 characters"}
 	}
 	return a, nil
 }
