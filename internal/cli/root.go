@@ -174,6 +174,7 @@ func registerFlags(root *cobra.Command) {
 	f.String("otel-protocol", "grpc", `OTLP export protocol: "grpc" (default) or "http/protobuf"`)
 	f.String("otel-headers", "", `Comma-separated key=value headers sent with every OTLP request (e.g. "x-api-key=abc,x-dataset=prod")`)
 	f.Float64("otel-sample-ratio", 1.0, "Fraction of traces to sample (0.0 = never, 1.0 = always; default 1.0)")
+	f.String("secrets-file", "", "Path to a 0600-restricted file containing KEY=VALUE secrets")
 
 	f.Int("max-iterations", 0, "Max agent loop iterations (0 = default)")
 	f.Int("max-tool-calls", 0, "Max total tool calls (0 = default)")
@@ -329,6 +330,10 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 	if instr != nil {
 		logger.Info("loaded instruction file", "path", instr.Path)
 	}
+	if cfg.SecretsFile != "" {
+		logger.Info("loaded secrets file", "path", cfg.SecretsFile)
+	}
+	warnSensitiveFlags(cmd, logger)
 
 	rc, err := initRunContext(ctx, cfg, runID, instr, tel, logger)
 	if err != nil {
@@ -769,4 +774,14 @@ func runPoll(cmd *cobra.Command, id string) error {
 	enc := json.NewEncoder(cmd.OutOrStdout())
 	enc.SetIndent("", "  ")
 	return enc.Encode(jf)
+}
+
+func warnSensitiveFlags(cmd *cobra.Command, logger *slog.Logger) {
+	for _, flagName := range []string{"datadog-headers", "newrelic-headers", "otel-headers"} {
+		if cmd.Flags().Changed(flagName) {
+			if val, err := cmd.Flags().GetString(flagName); err == nil && val != "" {
+				logger.Warn("sensitive flag passed directly on CLI (risk of process-table exposure); use --secrets-file instead", "flag", flagName)
+			}
+		}
+	}
 }

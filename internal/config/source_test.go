@@ -81,6 +81,7 @@ func TestResolveAll_EmptyEnvIsNotASource(t *testing.T) {
 }
 
 func TestResolveAll_RedactsSecretHeaders(t *testing.T) {
+	config.ExportResetOverriddenSecrets()
 	// hermetic: ignore any ambient header env vars so source stays "file".
 	t.Setenv("OPSLLAMA_DATADOG_HEADERS", "")
 	t.Setenv("OPSLLAMA_NEWRELIC_HEADERS", "")

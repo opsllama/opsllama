@@ -127,6 +127,7 @@ var baseFields = []Field{
 	{"enable-opensearch", KindBool, false, groupObservability, "Enable AWS OpenSearch Service diagnostics tools: opensearch_describe_domain, opensearch_get_cluster_health, opensearch_get_capacity_metrics; requires --region and AWS credentials (off by default)"},
 	{"enable-msk", KindBool, false, groupObservability, "Enable AWS MSK diagnostics tools: msk_describe_cluster, msk_get_partition_lag_metric, msk_get_broker_metrics; requires --region and AWS credentials (off by default)"},
 	{"enable-lambda", KindBool, false, groupObservability, "Enable AWS Lambda diagnostics tools: lambda_get_function, lambda_get_invocation_metrics, lambda_describe_event_source_mappings, lambda_query_error_logs; requires --region and AWS credentials (off by default)"},
+	{"secrets-file", KindString, "", groupObservability, "Path to a 0600-restricted file containing KEY=VALUE secrets"},
 
 	// Logging
 	{"json", KindBool, false, groupLogging, "Output final report as JSON"},

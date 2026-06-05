@@ -28,10 +28,11 @@ const EnvPrefix = "OPSLLAMA"
 
 // Source values for a resolved config key.
 const (
-	SourceFlag    = "flag"
-	SourceEnv     = "env"
-	SourceFile    = "file"
-	SourceDefault = "default"
+	SourceFlag        = "flag"
+	SourceEnv         = "env"
+	SourceFile        = "file"
+	SourceDefault     = "default"
+	SourceSecretsFile = "secrets-file"
 )
 
 // Resolved is one config key with its effective value and the source that
@@ -59,6 +60,7 @@ func EnvVar(key string) string {
 //
 // Any of flags or fileViper may be nil.
 func ResolveAll(v *viper.Viper, flags *pflag.FlagSet, fileViper *viper.Viper) []Resolved {
+	_ = ApplySecrets(v)
 	out := make([]Resolved, 0, len(Fields()))
 	for _, f := range Fields() {
 		value := fmt.Sprintf("%v", v.Get(f.Key))
@@ -76,6 +78,13 @@ func ResolveAll(v *viper.Viper, flags *pflag.FlagSet, fileViper *viper.Viper) []
 }
 
 func source(key string, flags *pflag.FlagSet, fileViper *viper.Viper) string {
+	secretsMu.Lock()
+	overridden := OverriddenSecrets[key]
+	secretsMu.Unlock()
+	if overridden {
+		return SourceSecretsFile
+	}
+
 	if flags != nil {
 		if fl := flags.Lookup(key); fl != nil && fl.Changed {
 			return SourceFlag

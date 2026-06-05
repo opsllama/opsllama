@@ -342,6 +342,29 @@ subjects:
 > When using recovery tools (`--enable-rollout-restart`, `--enable-rollout-undo`), the identity must
 > belong to **both** `opsllama-readonly` and `opsllama-recovery` groups.
 
+### 6. Secrets file (Secure Authentication)
+To prevent exposing credentials like `--datadog-headers`, `--newrelic-headers`, or `--otel-headers` in the process list (visible via `ps` on macOS/Linux or `/proc/<pid>/cmdline` on Linux), you can load them from a secure file.
+
+| Flag | Env | Default |
+|------|-----|---------|
+| `--secrets-file` | `OPSLLAMA_SECRETS_FILE` | — |
+
+The secrets file must have **exactly `0600` permissions** (owner read/write only), or `opsllama` will refuse to start.
+
+Example file (`/path/to/secrets.env`):
+```env
+# Datadog API authentication headers
+DATADOG_HEADERS=DD-API-KEY=xxx,DD-APPLICATION-KEY=yyy
+
+# NewRelic GraphQL API authentication
+NEWRELIC_HEADERS=API-Key=zzz
+
+# OpenTelemetry OTLP request headers
+OTEL_HEADERS=x-api-key=abc
+```
+
+When keys are defined in the secrets file, they automatically override the corresponding CLI flags or environment variables, allowing you to run `opsllama` safely without passing secrets as flags.
+
 ---
 
 ## Available tools
