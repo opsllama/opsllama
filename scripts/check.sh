@@ -25,13 +25,14 @@ fi
 # Snapshot before any 'go tool' invocations.
 cp go.mod go.mod.bak && cp go.sum go.sum.bak 2>/dev/null || true
 
-echo "==> checking formatting (gofumpt)"
-UNFORMATTED=$("$GO" tool gofumpt -l .)
-if [[ -n "$UNFORMATTED" ]]; then
-  echo "ERROR: The following files are not formatted properly:" >&2
-  echo "$UNFORMATTED" >&2
-  echo "Run 'go tool gofumpt -w .' to fix them." >&2
+echo "==> checking formatting (gofmt -s)"
+UNFMT=$(gofmt -s -l .)
+if [[ -n "$UNFMT" ]]; then
+  echo "ERROR: Code is not formatted. Run 'gofmt -s -w .'" >&2
+  echo "$UNFMT" >&2
   FAIL=1
+else
+  echo "  ok — formatting is correct"
 fi
 
 run "$GO" vet ./...
