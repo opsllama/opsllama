@@ -22,10 +22,14 @@ run() { echo "==> $*"; "$@" || FAIL=1; return 0; }
 
 cd "$ROOT"
 
+if ! command -v nproc >/dev/null 2>&1; then
+  nproc() { sysctl -n hw.ncpu; }
+fi
+
 run "$GO" fmt ./...
 run "$GO" vet ./...
-run "$GO" test ./...
-run "$GO" test -race \
+run "$GO" test -count=1 -shuffle=on -p=$(nproc) ./...
+run "$GO" test -count=1 -shuffle=on -race \
   github.com/devops-thiago/opsllama/internal/agent \
   github.com/devops-thiago/opsllama/internal/guard \
   github.com/devops-thiago/opsllama/internal/audit
