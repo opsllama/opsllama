@@ -123,6 +123,7 @@ type Config struct {
 
 	EnableCloudWatch bool
 	EnableECS        bool
+	EnableMSK        bool
 
 	EnableRDS bool
 
@@ -210,6 +211,7 @@ func Parse(v *viper.Viper) *Config {
 
 		EnableCloudWatch: v.GetBool("enable-cloudwatch"),
 		EnableECS:        v.GetBool("enable-ecs"),
+		EnableMSK:        v.GetBool("enable-msk"),
 
 		EnableRDS: v.GetBool("enable-rds"),
 
@@ -308,6 +310,7 @@ func (c *Config) Validate() error {
 	c.validateEC2(&errs)
 	c.validateECS(&errs)
 	c.validateOpenSearch(&errs)
+	c.validateMSK(&errs)
 
 	if math.IsNaN(c.ContextSummarizationThreshold) || math.IsInf(c.ContextSummarizationThreshold, 0) || c.ContextSummarizationThreshold <= 0 || c.ContextSummarizationThreshold > 1 {
 		errs = append(errs, "context-summarization-threshold must be greater than 0.0 and less than or equal to 1.0")
@@ -431,6 +434,12 @@ func (c *Config) validateECS(errs *[]string) {
 func (c *Config) validateOpenSearch(errs *[]string) {
 	if c.EnableOpenSearch && strings.TrimSpace(c.Region) == "" {
 		*errs = append(*errs, "--region is required when --enable-opensearch is set")
+	}
+}
+
+func (c *Config) validateMSK(errs *[]string) {
+	if c.EnableMSK && strings.TrimSpace(c.Region) == "" {
+		*errs = append(*errs, "--region is required when --enable-msk is set")
 	}
 }
 

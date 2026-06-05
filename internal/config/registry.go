@@ -125,6 +125,7 @@ var baseFields = []Field{
 	{"enable-elasticache", KindBool, false, groupObservability, "Enable AWS ElastiCache diagnostics tools: elasticache_describe_cluster, elasticache_get_evictions_metric, elasticache_get_replication_lag_metric, elasticache_get_capacity_metrics, elasticache_describe_events; requires --region and AWS credentials (off by default)"},
 	{"enable-ecs", KindBool, false, groupObservability, "Enable AWS ECS tools: ecs_describe_service, ecs_list_stopped_tasks, ecs_describe_task, ecs_describe_task_definition, ecs_get_service_metrics; requires --region and AWS credentials (off by default)"},
 	{"enable-opensearch", KindBool, false, groupObservability, "Enable AWS OpenSearch Service diagnostics tools: opensearch_describe_domain, opensearch_get_cluster_health, opensearch_get_capacity_metrics; requires --region and AWS credentials (off by default)"},
+	{"enable-msk", KindBool, false, groupObservability, "Enable AWS MSK diagnostics tools: msk_describe_cluster, msk_get_partition_lag_metric, msk_get_broker_metrics; requires --region and AWS credentials (off by default)"},
 
 	// Logging
 	{"json", KindBool, false, groupLogging, "Output final report as JSON"},

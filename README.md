@@ -183,6 +183,42 @@ When `--enable-opensearch` is set, the identity additionally needs minimal read-
 
 The OpenSearch tools are strictly read-only: the only HTTP endpoint they touch is `_cluster/health`, reached through a domain endpoint resolved from `DescribeDomain` (never model-supplied). They never read or write index or document data, and never call any `_cat`/admin endpoint.
 
+When `--enable-msk` is set, the identity additionally needs read-only MSK
+(Amazon Managed Streaming for Apache Kafka) permissions. The lag and broker
+metric tools read from CloudWatch, so `cloudwatch:GetMetricData` is required as
+well (already granted by the CloudWatch policy above if both are enabled):
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "MSKDiagnostics",
+      "Effect": "Allow",
+      "Action": [
+        "kafka:DescribeCluster",
+        "kafka:GetBootstrapBrokers"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "MSKMetricsRead",
+      "Effect": "Allow",
+      "Action": [
+        "cloudwatch:GetMetricData"
+      ],
+      "Resource": "*"
+    }
+  ]
+}
+```
+
+The MSK tools are strictly read-only: they describe cluster topology and read
+metrics only. They never create, update, or delete clusters, manage topics, or
+produce/consume records. Broker- and consumer-lag metrics require the cluster's
+enhanced monitoring (Open Monitoring / CloudWatch) to be enabled; the tools
+report clearly when a metric is unavailable.
+
 **Legacy aws-auth ConfigMap:**
 ```yaml
 mapUsers:
@@ -331,6 +367,7 @@ All gates are **off by default**.
 | `--enable-ec2` | `OPSLLAMA_ENABLE_EC2` | `false` | AWS EC2 diagnostics tools: `ec2_describe_instance`, `ec2_get_instance_status`, `ec2_get_console_output`, `ec2_get_metrics`, `ec2_describe_spot_interruptions` (requires `--region` + AWS credentials) |
 | `--enable-ecs` | `OPSLLAMA_ENABLE_ECS` | `false` | AWS ECS diagnostic tools: `ecs_describe_service`, `ecs_list_stopped_tasks`, `ecs_describe_task`, `ecs_describe_task_definition`, `ecs_get_service_metrics` (requires `--region` + AWS credentials) |
 | `--enable-opensearch` | `OPSLLAMA_ENABLE_OPENSEARCH` | `false` | AWS OpenSearch Service diagnostics tools: `opensearch_describe_domain`, `opensearch_get_cluster_health`, `opensearch_get_capacity_metrics` (requires `--region` + AWS credentials) |
+| `--enable-msk` | `OPSLLAMA_ENABLE_MSK` | `false` | AWS MSK diagnostics tools: `msk_describe_cluster`, `msk_get_partition_lag_metric`, `msk_get_broker_metrics` (requires `--region` + AWS credentials) |
 
 
 `--enable-cloudwatch` — opt in to register the read-only AWS CloudWatch and DynamoDB diagnostic tools.
@@ -407,6 +444,8 @@ and EC2 read policies).
 `--enable-ecs` — opt in to register the read-only AWS ECS diagnostic tools: `ecs_describe_service` (desired/running/pending counts, deployments, events), `ecs_list_stopped_tasks` (recently stopped task ARNs/reasons), `ecs_describe_task` (container exit codes, health, category mapping), `ecs_describe_task_definition` (cpu/memory, log configuration), and `ecs_get_service_metrics` (CPU/memory utilization and running/pending task count metrics via CloudWatch). Requires `--region` and AWS credentials; works on both the EKS (`--cluster`) and kubeconfig paths. See the AWS credentials / IAM permissions section above for the recommended managed policies.
 
 `--enable-opensearch` — opt in to register the read-only Amazon OpenSearch Service diagnostics tools: `opensearch_describe_domain` (processing/upgrade state, engine version, instance count/type, dedicated-master and zone-awareness config, EBS settings), `opensearch_get_cluster_health` (green/yellow/red, node counts, active/relocating/initializing/unassigned shards, pending tasks via a SigV4-signed `GET` to the domain's `_cluster/health` endpoint), and `opensearch_get_capacity_metrics` (`ClusterIndexWritesBlocked`, `FreeStorageSpace`, `JVMMemoryPressure`, `CPUUtilization` via CloudWatch). The domain endpoint used for the signed call is always resolved from `DescribeDomain` and never supplied by the model, and the signed request uses the run's AWS credential chain. Metric reads default to the last hour (hard-capped at 7 days) and route through the shared CloudWatch circuit breaker; the `DescribeDomain` control-plane call and the `_cluster/health` GET use a dedicated OpenSearch breaker. The tools never read or write index/document data and never touch any `_cat`/admin endpoint beyond `_cluster/health`. Requires `--region` and AWS credentials; works on both the EKS (`--cluster`) and kubeconfig paths. See the AWS credentials / IAM permissions section above (OpenSearch needs both the CloudWatch and OpenSearch read policies).
+
+`--enable-msk` — opt in to register the read-only AWS MSK (Amazon Managed Streaming for Apache Kafka) diagnostic tools: `msk_describe_cluster` (broker count/state, Kafka version, instance type, storage, enhanced-monitoring level, bootstrap brokers), `msk_get_partition_lag_metric` (consumer-group lag `SumOffsetLag`/`MaxOffsetLag`/`EstimatedMaxTimeLag` via CloudWatch, optionally per topic), and `msk_get_broker_metrics` (`CpuUser`/`KafkaDataLogsDiskUsed`/`UnderReplicatedPartitions`/`ActiveControllerCount` via CloudWatch, optionally per broker). Control-plane calls route through a dedicated MSK circuit breaker; metric reads reuse the shared CloudWatch breaker. Requires `--region` and AWS credentials. See the AWS credentials / IAM permissions section above for the required `kafka:*` permissions.
 
 `--enable-rollout-restart` — opt in to register the `k8s_rollout_restart`,
 `k8s_watch_rollout_status`, and `k8s_poll_operation` tools and allow the

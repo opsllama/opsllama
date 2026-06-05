@@ -72,6 +72,11 @@ type Breakers struct {
 	EC2 *gobreaker.CircuitBreaker[any]
 	// ELBv2 bounds AWS ELBv2 API usage (e.g., DescribeTargetHealth). ELBv2 metric reads route through the shared CloudWatch breaker instead.
 	ELBv2 *gobreaker.CircuitBreaker[any]
+	// MSK is the circuit breaker for AWS MSK (kafka) control-plane calls
+	// (DescribeCluster, GetBootstrapBrokers). MSK metric reads
+	// (consumer lag, broker metrics) route through the shared CloudWatch breaker
+	// instead.
+	MSK *gobreaker.CircuitBreaker[any]
 }
 
 // NewBreakers creates a default set of dependency circuit breakers.
@@ -94,6 +99,7 @@ func NewBreakers() *Breakers {
 		PI:          newBreaker("pi", 3, 20*time.Second),
 		EC2:         newBreaker("ec2", 5, 30*time.Second),
 		ELBv2:       newBreaker("elbv2", 5, 30*time.Second),
+		MSK:         newBreaker("msk", 5, 30*time.Second),
 	}
 }
 

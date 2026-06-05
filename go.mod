@@ -14,6 +14,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/eks v1.84.0
 	github.com/aws/aws-sdk-go-v2/service/elasticache v1.52.4
 	github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2 v1.54.14
+	github.com/aws/aws-sdk-go-v2/service/kafka v1.52.4
 	github.com/aws/aws-sdk-go-v2/service/opensearch v1.70.4
 	github.com/aws/aws-sdk-go-v2/service/pi v1.37.1
 	github.com/aws/aws-sdk-go-v2/service/rds v1.118.4
