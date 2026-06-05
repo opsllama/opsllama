@@ -62,12 +62,10 @@ func (DescribeEventSourceMappingsTool) Validate(raw json.RawMessage) (any, *tool
 	if err := json.Unmarshal(raw, &a); err != nil {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "invalid JSON arguments", Error: err.Error()}
 	}
-	a.FunctionName = strings.TrimSpace(a.FunctionName)
-	if a.FunctionName == "" {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "function_name is required"}
-	}
-	if len(a.FunctionName) > maxFunctionNameLen {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: fmt.Sprintf("function_name must be ≤%d characters", maxFunctionNameLen)}
+	var env *tools.Envelope
+	a.FunctionName, env = validateFunctionName(a.FunctionName)
+	if env != nil {
+		return nil, env
 	}
 	return a, nil
 }

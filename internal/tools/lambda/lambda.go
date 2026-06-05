@@ -76,3 +76,15 @@ func notFoundEnvelope(functionName string) *tools.Envelope {
 		Summary: fmt.Sprintf("No Lambda function found with name %q", tools.ScrubRedact(functionName)),
 	}
 }
+
+// validateFunctionName validates and trims the function name, returning an invalid args envelope if it is empty or too long.
+func validateFunctionName(name string) (string, *tools.Envelope) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "", &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "function_name is required"}
+	}
+	if len(name) > maxFunctionNameLen {
+		return "", &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: fmt.Sprintf("function_name must be ≤%d characters", maxFunctionNameLen)}
+	}
+	return name, nil
+}

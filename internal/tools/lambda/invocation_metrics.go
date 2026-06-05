@@ -18,7 +18,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
 
 	"github.com/devops-thiago/opsllama/internal/tools"
 	cwtools "github.com/devops-thiago/opsllama/internal/tools/cloudwatch"
@@ -64,12 +63,10 @@ func (GetInvocationMetricsTool) Validate(raw json.RawMessage) (any, *tools.Envel
 	if err := json.Unmarshal(raw, &a); err != nil {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "invalid JSON arguments", Error: err.Error()}
 	}
-	a.FunctionName = strings.TrimSpace(a.FunctionName)
-	if a.FunctionName == "" {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "function_name is required"}
-	}
-	if len(a.FunctionName) > maxFunctionNameLen {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: fmt.Sprintf("function_name must be ≤%d characters", maxFunctionNameLen)}
+	var env *tools.Envelope
+	a.FunctionName, env = validateFunctionName(a.FunctionName)
+	if env != nil {
+		return nil, env
 	}
 	if a.Period != 0 && (a.Period < 60 || a.Period > 86400 || a.Period%60 != 0) {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "period must be a multiple of 60 between 60 and 86400 seconds (0 uses the default of 60)"}
