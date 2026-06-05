@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/lambda"
@@ -118,7 +119,7 @@ func (DescribeEventSourceMappingsTool) Execute(ctx context.Context, args any, de
 			FunctionArn:          aws.ToString(m.FunctionArn),
 		}
 		if m.LastModified != nil {
-			details.LastModified = m.LastModified.String()
+			details.LastModified = m.LastModified.Format(time.RFC3339)
 		}
 		mappings = append(mappings, details)
 
