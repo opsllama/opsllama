@@ -506,6 +506,25 @@ func TestLoad_ECSWithRegion(t *testing.T) {
 	assert.Equal(t, "us-east-1", cfg.Region)
 }
 
+func TestLoad_OpenSearchMissingRegion(t *testing.T) {
+	v := newViper()
+	v.Set("enable-opensearch", true)
+	v.Set("region", "")
+	_, err := config.Load(v)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "--region is required when --enable-opensearch is set")
+}
+
+func TestLoad_OpenSearchWithRegion(t *testing.T) {
+	v := newViper()
+	v.Set("enable-opensearch", true)
+	v.Set("region", "us-east-1")
+	cfg, err := config.Load(v)
+	require.NoError(t, err)
+	assert.True(t, cfg.EnableOpenSearch)
+	assert.Equal(t, "us-east-1", cfg.Region)
+}
+
 func TestLoad_DatadogMalformedHeaders(t *testing.T) {
 	v := newViper()
 	v.Set("enable-datadog", true)

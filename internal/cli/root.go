@@ -153,6 +153,7 @@ func registerFlags(root *cobra.Command) {
 		{"enable-elasticache", "Enable AWS ElastiCache diagnostics tools: elasticache_describe_cluster, elasticache_get_evictions_metric, elasticache_get_replication_lag_metric, elasticache_get_capacity_metrics, elasticache_describe_events; requires --region and AWS credentials (off by default)"},
 		{"enable-ec2", "Enable AWS EC2 diagnostics tools: ec2_describe_instance, ec2_get_instance_status, ec2_get_console_output, ec2_get_metrics, ec2_describe_spot_interruptions; requires --region and AWS credentials (off by default)"},
 		{"enable-ecs", "Enable AWS ECS tools: ecs_describe_service, ecs_list_stopped_tasks, ecs_describe_task, ecs_describe_task_definition, ecs_get_service_metrics; requires --region and AWS credentials (off by default)"},
+		{"enable-opensearch", "Enable AWS OpenSearch Service diagnostics tools: opensearch_describe_domain, opensearch_get_cluster_health, opensearch_get_capacity_metrics; requires --region and AWS credentials (off by default)"},
 	} {
 		f.Bool(bf.name, false, bf.usage)
 	}
@@ -243,12 +244,13 @@ func initRunContext(
 		return nil, err
 	}
 
-	// The AWS provider tools (CloudWatch, RDS, SQS, ElastiCache, EC2, ECS) need AWS
-	// clients even on the kubeconfig path (which does not build them). Construct a
-	// standalone AWS client from the resolved region/profile when any of them is
-	// enabled and the EKS path didn't already provide one. newAWSClients builds
-	// the full client set, so all AWS provider tools get the clients they share.
-	if (cfg.EnableCloudWatch || cfg.EnableRDS || cfg.EnableSQS || cfg.EnableElastiCache || cfg.EnableEC2 || cfg.EnableECS) && awsClients == nil {
+	// The AWS provider tools (CloudWatch, RDS, SQS, ElastiCache, EC2, ECS,
+	// OpenSearch) need AWS clients even on the kubeconfig path (which does not
+	// build them). Construct a standalone AWS client from the resolved
+	// region/profile when any of them is enabled and the EKS path didn't already
+	// provide one. newAWSClients builds the full client set, so all AWS provider
+	// tools get the clients they share.
+	if (cfg.EnableCloudWatch || cfg.EnableRDS || cfg.EnableSQS || cfg.EnableElastiCache || cfg.EnableEC2 || cfg.EnableECS || cfg.EnableOpenSearch) && awsClients == nil {
 		awsClients, err = newAWSClients(ctx, cfg.Profile, cfg.Region)
 		if err != nil {
 			return nil, fmt.Errorf("aws: %w", err)
@@ -420,6 +422,7 @@ func buildToolRegistry(cfg *config.Config, logger *slog.Logger) *tools.Registry 
 		EnableElastiCache:             cfg.EnableElastiCache,
 		EnableEC2:                     cfg.EnableEC2,
 		EnableECS:                     cfg.EnableECS,
+		EnableOpenSearch:              cfg.EnableOpenSearch,
 	})
 	logEnabledCapabilities(cfg, logger)
 	return reg
@@ -471,6 +474,9 @@ func logEnabledCapabilities(cfg *config.Config, logger *slog.Logger) {
 	}
 	if cfg.EnableEC2 {
 		logger.Info("ec2 capability enabled", "region", cfg.Region)
+	}
+	if cfg.EnableOpenSearch {
+		logger.Info("opensearch capability enabled", "region", cfg.Region)
 	}
 }
 

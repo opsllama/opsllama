@@ -18,6 +18,7 @@ import (
 	karpentertools "github.com/devops-thiago/opsllama/internal/tools/karpenter"
 	kedatools "github.com/devops-thiago/opsllama/internal/tools/keda"
 	newrelictools "github.com/devops-thiago/opsllama/internal/tools/newrelic"
+	opensearchtools "github.com/devops-thiago/opsllama/internal/tools/opensearch"
 	"github.com/devops-thiago/opsllama/internal/tools/preflight"
 	prometheustools "github.com/devops-thiago/opsllama/internal/tools/prometheus"
 	rdstools "github.com/devops-thiago/opsllama/internal/tools/rds"
@@ -46,6 +47,7 @@ type StandardOptions struct {
 	EnableElastiCache             bool
 	EnableEC2                     bool
 	EnableECS                     bool
+	EnableOpenSearch              bool
 }
 
 // RegisterStandard registers the baseline opsllama tool set on reg.
@@ -184,5 +186,10 @@ func registerAWSGatedTools(reg *tools.Registry, opts StandardOptions) {
 		reg.Register(ecstools.DescribeTaskTool{})
 		reg.Register(ecstools.DescribeTaskDefTool{})
 		reg.Register(ecstools.GetServiceMetricsTool{})
+	}
+	if opts.EnableOpenSearch {
+		reg.Register(opensearchtools.DescribeDomainTool{})
+		reg.Register(opensearchtools.GetClusterHealthTool{})
+		reg.Register(opensearchtools.GetCapacityMetricsTool{})
 	}
 }

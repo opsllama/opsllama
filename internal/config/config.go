@@ -132,6 +132,8 @@ type Config struct {
 
 	EnableEC2 bool
 
+	EnableOpenSearch bool
+
 	JSONOutput    bool
 	AuditFile     string
 	LogFormat     string
@@ -216,6 +218,8 @@ func Parse(v *viper.Viper) *Config {
 		EnableElastiCache: v.GetBool("enable-elasticache"),
 
 		EnableEC2: v.GetBool("enable-ec2"),
+
+		EnableOpenSearch: v.GetBool("enable-opensearch"),
 
 		JSONOutput:    v.GetBool("json"),
 		AuditFile:     v.GetString("audit-file"),
@@ -303,6 +307,7 @@ func (c *Config) Validate() error {
 	c.validateElastiCache(&errs)
 	c.validateEC2(&errs)
 	c.validateECS(&errs)
+	c.validateOpenSearch(&errs)
 
 	if math.IsNaN(c.ContextSummarizationThreshold) || math.IsInf(c.ContextSummarizationThreshold, 0) || c.ContextSummarizationThreshold <= 0 || c.ContextSummarizationThreshold > 1 {
 		errs = append(errs, "context-summarization-threshold must be greater than 0.0 and less than or equal to 1.0")
@@ -420,6 +425,12 @@ func (c *Config) validateEC2(errs *[]string) {
 func (c *Config) validateECS(errs *[]string) {
 	if c.EnableECS && strings.TrimSpace(c.Region) == "" {
 		*errs = append(*errs, "--region is required when --enable-ecs is set")
+	}
+}
+
+func (c *Config) validateOpenSearch(errs *[]string) {
+	if c.EnableOpenSearch && strings.TrimSpace(c.Region) == "" {
+		*errs = append(*errs, "--region is required when --enable-opensearch is set")
 	}
 }
 

@@ -420,8 +420,37 @@ func TestRegisterStandard_AllGatesEnabled(t *testing.T) {
 		EnableElastiCache:    true,
 		EnableEC2:            true,
 		EnableECS:            true,
+		EnableOpenSearch:     true,
 	})
 	assert.Greater(t, reg.Len(), 14)
+}
+
+func TestRegisterStandard_OpenSearchToolsGated(t *testing.T) {
+	reg := tools.NewRegistry()
+	registry.RegisterStandard(reg, registry.StandardOptions{EnableOpenSearch: false})
+
+	for _, name := range []string{
+		"opensearch_describe_domain",
+		"opensearch_get_cluster_health",
+		"opensearch_get_capacity_metrics",
+	} {
+		_, ok := reg.Lookup(name)
+		assert.False(t, ok, name+" must be absent without EnableOpenSearch")
+	}
+}
+
+func TestRegisterStandard_OpenSearchToolsEnabled(t *testing.T) {
+	reg := tools.NewRegistry()
+	registry.RegisterStandard(reg, registry.StandardOptions{EnableOpenSearch: true})
+
+	for _, name := range []string{
+		"opensearch_describe_domain",
+		"opensearch_get_cluster_health",
+		"opensearch_get_capacity_metrics",
+	} {
+		_, ok := reg.Lookup(name)
+		assert.True(t, ok)
+	}
 }
 
 func TestRegisterStandard_EC2ToolsGated(t *testing.T) {
