@@ -15,7 +15,9 @@
 package guard_test
 
 import (
+	"fmt"
 	"math"
+	"sync"
 	"testing"
 	"time"
 
@@ -134,4 +136,63 @@ func TestBudget_ContextTokensRemaining(t *testing.T) {
 		b := guard.NewBudget(guard.BudgetConfig{}) // MaxContextTokens = 0 → no cap
 		assert.Equal(t, math.MaxInt, b.ContextTokensRemaining())
 	})
+}
+
+// TestBudget_ConcurrentAccess hammers every mutable field from many goroutines
+// at once. Run under `go test -race` it fails loudly if any budget method drops
+// its lock, and the final ToolCalls assertion catches lost updates from a torn
+// read-modify-write. This mirrors the concurrent access pattern that parallel
+// tool execution (#279) introduces.
+func TestBudget_ConcurrentAccess(t *testing.T) {
+	b := guard.NewBudget(guard.BudgetConfig{
+		MaxIterations:    1_000_000,
+		MaxToolCalls:     1_000_000,
+		MaxToolBytes:     1 << 30,
+		MaxContextTokens: 1 << 30,
+		MaxRepeatedKey:   1_000_000,
+	})
+
+	const goroutines = 16
+	const perGoroutine = 500
+
+	var wg sync.WaitGroup
+	for g := 0; g < goroutines; g++ {
+		wg.Add(1)
+		go func(g int) {
+			defer wg.Done()
+			for i := 0; i < perGoroutine; i++ {
+				_ = b.CheckToolCall()
+				_ = b.AddToolBytes(8)
+				_ = b.CheckIteration()
+				_ = b.AddTokens(3, 4)
+				b.AddTokensUnbounded(1, 1)
+				b.RecordCallKey(fmt.Sprintf("key-%d", g%4))
+				_ = b.CheckWallClock()
+				_ = b.IncrementIteration()
+				_ = b.IterationCount()
+				_ = b.ActiveContext()
+				_ = b.ToolBytesUsed()
+				_ = b.IterationsRemaining()
+				_ = b.ContextTokensRemaining()
+				b.SetActiveContextSize(i)
+			}
+		}(g)
+	}
+	wg.Wait()
+
+	// Every CheckToolCall increment must be reflected — a racy increment would
+	// drop some and leave ToolCalls below the expected total.
+	assert.Equal(t, goroutines*perGoroutine, b.ToolCalls)
+}
+
+// BenchmarkBudget_CheckToolCall measures the uncontended cost of a mutating
+// budget method. The mutex on the uncontended path should keep this well under
+// the 50ns/op overhead budget called out in #294.
+func BenchmarkBudget_CheckToolCall(b *testing.B) {
+	bud := guard.NewBudget(guard.BudgetConfig{}) // MaxToolCalls = 0 → never errors
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_ = bud.CheckToolCall()
+	}
 }

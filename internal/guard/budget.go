@@ -17,6 +17,7 @@ package guard
 import (
 	"fmt"
 	"math"
+	"sync"
 	"time"
 )
 
@@ -48,10 +49,20 @@ func DefaultBudget() BudgetConfig {
 }
 
 // Budget tracks consumption against limits for one agent run.
+//
+// A Budget is shared between the agent's orchestration goroutine and, once
+// parallel tool execution lands (#279), the concurrent tool goroutines. Every
+// access to the mutable counters below must hold mu; cfg and startTime are
+// write-once in NewBudget and so need no locking. Callers that need to read or
+// mutate a counter outside a Budget method must use the accessor methods
+// (IterationCount, ActiveContext, ToolBytesUsed, IncrementIteration,
+// SetActiveContextSize) rather than touching the fields directly. The exported
+// fields remain for read-only inspection in single-threaded tests.
 type Budget struct {
 	cfg       BudgetConfig
 	startTime time.Time
 
+	mu                sync.Mutex
 	Iterations        int
 	ToolCalls         int
 	ToolBytes         int
@@ -78,6 +89,8 @@ func (e *BudgetError) Error() string { return "budget: " + e.Reason }
 
 // CheckIteration returns an error if incrementing would exceed the limit.
 func (b *Budget) CheckIteration() error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	if b.cfg.MaxIterations > 0 && b.Iterations >= b.cfg.MaxIterations {
 		return &BudgetError{Reason: fmt.Sprintf("max iterations (%d) reached", b.cfg.MaxIterations)}
 	}
@@ -85,8 +98,28 @@ func (b *Budget) CheckIteration() error {
 	return nil
 }
 
+// IncrementIteration advances the iteration counter and returns the new count.
+// Unlike CheckIteration it does not enforce MaxIterations; it is used by the
+// orchestration loop, which checks the limit separately before recording the
+// iteration.
+func (b *Budget) IncrementIteration() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.Iterations++
+	return b.Iterations
+}
+
+// IterationCount returns the number of iterations consumed so far.
+func (b *Budget) IterationCount() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.Iterations
+}
+
 // CheckToolCall returns an error if the tool-call count would be exceeded.
 func (b *Budget) CheckToolCall() error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	if b.cfg.MaxToolCalls > 0 && b.ToolCalls >= b.cfg.MaxToolCalls {
 		return &BudgetError{Reason: fmt.Sprintf("max tool calls (%d) reached", b.cfg.MaxToolCalls)}
 	}
@@ -96,6 +129,8 @@ func (b *Budget) CheckToolCall() error {
 
 // AddToolBytes accumulates output size and returns an error if capped.
 func (b *Budget) AddToolBytes(n int) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	b.ToolBytes += n
 	if b.cfg.MaxToolBytes > 0 && b.ToolBytes > b.cfg.MaxToolBytes {
 		return &BudgetError{Reason: fmt.Sprintf("max tool output bytes (%d) exceeded", b.cfg.MaxToolBytes)}
@@ -103,8 +138,17 @@ func (b *Budget) AddToolBytes(n int) error {
 	return nil
 }
 
+// ToolBytesUsed returns the cumulative tool-output bytes accumulated so far.
+func (b *Budget) ToolBytesUsed() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.ToolBytes
+}
+
 // AddTokens accumulates context token estimates.
 func (b *Budget) AddTokens(prompt, eval int) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	b.ContextToks += prompt + eval
 	b.ActiveContextSize = prompt + eval
 	if b.cfg.MaxContextTokens > 0 && b.ActiveContextSize > b.cfg.MaxContextTokens {
@@ -121,10 +165,31 @@ func (b *Budget) AddTokens(prompt, eval int) error {
 // left untouched because the caller recomputes it from the compressed
 // history after summarisation completes.
 func (b *Budget) AddTokensUnbounded(prompt, eval int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	b.ContextToks += prompt + eval
 }
 
+// ActiveContext returns the estimated active context size of the latest turn.
+func (b *Budget) ActiveContext() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.ActiveContextSize
+}
+
+// SetActiveContextSize overrides the active context size. The orchestration
+// loop uses it to record estimates computed outside any budget method: the
+// incremental estimate for newly appended tool output and the post-summary
+// estimate of the compressed history.
+func (b *Budget) SetActiveContextSize(n int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.ActiveContextSize = n
+}
+
 // CheckWallClock returns an error if the run has exceeded the wall-clock limit.
+// It reads only cfg and startTime, both write-once in NewBudget, so it needs no
+// lock.
 func (b *Budget) CheckWallClock() error {
 	if b.cfg.MaxWallClock > 0 && time.Since(b.startTime) > b.cfg.MaxWallClock {
 		return &BudgetError{Reason: fmt.Sprintf("max wall-clock duration (%s) exceeded", b.cfg.MaxWallClock)}
@@ -133,13 +198,16 @@ func (b *Budget) CheckWallClock() error {
 }
 
 // IterationsRemaining returns MaxIterations minus the number of iterations
-// already consumed by CheckIteration calls. A return value of 0 means all
-// budget has been spent and no further iterations can be started. Returns
-// math.MaxInt when no limit is configured.
+// already consumed, i.e. the count advanced by CheckIteration and
+// IncrementIteration. A return value of 0 means all budget has been spent and
+// no further iterations can be started. Returns math.MaxInt when no limit is
+// configured.
 func (b *Budget) IterationsRemaining() int {
 	if b.cfg.MaxIterations <= 0 {
 		return math.MaxInt // effectively unlimited
 	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	if b.cfg.MaxIterations <= b.Iterations {
 		return 0
 	}
@@ -149,6 +217,8 @@ func (b *Budget) IterationsRemaining() int {
 // RecordCallKey tracks equivalent call counts and returns true when the
 // repeated-action breaker threshold is reached.
 func (b *Budget) RecordCallKey(key string) (open bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	b.keyCounts[key]++
 	if b.cfg.MaxRepeatedKey > 0 && b.keyCounts[key] > b.cfg.MaxRepeatedKey {
 		return true
@@ -162,6 +232,8 @@ func (b *Budget) ContextTokensRemaining() int {
 	if b.cfg.MaxContextTokens <= 0 {
 		return math.MaxInt
 	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	remaining := b.cfg.MaxContextTokens - b.ActiveContextSize
 	if remaining < 0 {
 		return 0

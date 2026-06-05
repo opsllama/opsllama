@@ -147,9 +147,9 @@ func (s *runState) iterate(ctx context.Context) (FinalReport, bool, error) {
 
 	if !s.cfg.JSONOutput {
 		_, _ = fmt.Fprintf(s.cfg.Out, "[turn %d/%d | %s / %s tokens]\n",
-			s.budget.Iterations+1,
+			s.budget.IterationCount()+1,
 			s.cfg.Budget.MaxIterations,
-			formatCommas(s.budget.ActiveContextSize),
+			formatCommas(s.budget.ActiveContext()),
 			formatCommas(s.cfg.Budget.MaxContextTokens),
 		)
 	}
@@ -164,11 +164,10 @@ func (s *runState) iterate(ctx context.Context) (FinalReport, bool, error) {
 		return FinalReport{}, false, nil
 	}
 
-	s.budget.Iterations++
+	iterNum := s.budget.IncrementIteration() - 1
 	s.am.addIteration(ctx)
 	s.am.setGauges(ctx, s.budget)
 
-	iterNum := s.budget.Iterations - 1
 	var iterSpan trace.Span
 	if s.deps.Tracer != nil {
 		ctx, iterSpan = s.deps.Tracer.Start(ctx, fmt.Sprintf("iteration.%d", iterNum))
@@ -195,9 +194,8 @@ func (s *runState) estimateActiveContextSize(ctx context.Context) {
 		newChars += len(s.msgs[i].Content)
 	}
 	estimatedNewTokens := int(float64(newChars) / 3.0)
-	estimatedSize := s.budget.ActiveContextSize + estimatedNewTokens
-	if estimatedSize > s.budget.ActiveContextSize {
-		s.budget.ActiveContextSize = estimatedSize
+	if estimatedNewTokens > 0 {
+		s.budget.SetActiveContextSize(s.budget.ActiveContext() + estimatedNewTokens)
 		s.am.setGauges(ctx, s.budget)
 	}
 }
@@ -250,7 +248,7 @@ func (s *runState) maybeSummarize(ctx context.Context) (bool, error) {
 		thresholdRatio = 0.8
 	}
 	threshold := float64(s.cfg.Budget.MaxContextTokens) * thresholdRatio
-	if float64(s.budget.ActiveContextSize) < threshold {
+	if float64(s.budget.ActiveContext()) < threshold {
 		return false, nil
 	}
 
@@ -266,13 +264,13 @@ func (s *runState) checkPreCallBudget(ctx context.Context) (FinalReport, bool) {
 		s.am.addBudgetExhausted(ctx, "wall_clock")
 		return forceReport(StatusBudgetExhausted, err.Error(), s.scope), true
 	}
-	if s.cfg.Budget.MaxIterations > 0 && s.budget.Iterations >= s.cfg.Budget.MaxIterations {
+	if s.cfg.Budget.MaxIterations > 0 && s.budget.IterationCount() >= s.cfg.Budget.MaxIterations {
 		s.am.addBudgetExhausted(ctx, "iterations")
 		return forceReport(StatusBudgetExhausted, fmt.Sprintf("budget: max iterations (%d) reached", s.cfg.Budget.MaxIterations), s.scope), true
 	}
-	if s.cfg.NoContextSummarization && s.cfg.Budget.MaxContextTokens > 0 && s.budget.ActiveContextSize > s.cfg.Budget.MaxContextTokens {
+	if active := s.budget.ActiveContext(); s.cfg.NoContextSummarization && s.cfg.Budget.MaxContextTokens > 0 && active > s.cfg.Budget.MaxContextTokens {
 		s.am.addBudgetExhausted(ctx, "context_tokens")
-		return forceReport(StatusBudgetExhausted, fmt.Sprintf("budget: max context tokens (%d) exceeded (active: %d)", s.cfg.Budget.MaxContextTokens, s.budget.ActiveContextSize), s.scope), true
+		return forceReport(StatusBudgetExhausted, fmt.Sprintf("budget: max context tokens (%d) exceeded (active: %d)", s.cfg.Budget.MaxContextTokens, active), s.scope), true
 	}
 	return FinalReport{}, false
 }
@@ -296,7 +294,7 @@ func (s *runState) callModel(ctx context.Context) (ollama.TurnResult, *FinalRepo
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return ollama.TurnResult{}, nil, err
 		}
-		s.logger.ErrorContext(ctx, "ollama chat error", "error", err, "iteration", s.budget.Iterations)
+		s.logger.ErrorContext(ctx, "ollama chat error", "error", err, "iteration", s.budget.IterationCount())
 		r := forceReport(StatusBlocked,
 			fmt.Sprintf("Ollama returned an error: %v", err), s.scope)
 		return ollama.TurnResult{}, &r, nil
@@ -316,7 +314,7 @@ func (s *runState) callModel(ctx context.Context) (ollama.TurnResult, *FinalRepo
 	}
 
 	s.logger.InfoContext(ctx, "agent turn",
-		"iteration", s.budget.Iterations,
+		"iteration", s.budget.IterationCount(),
 		"tool_calls", len(turn.Message.ToolCalls),
 		"prompt_tokens", turn.Usage.PromptEvalCount,
 		"eval_tokens", turn.Usage.EvalCount,
@@ -336,7 +334,7 @@ func (s *runState) recoverAndRetryCallModel(
 		return ollama.TurnResult{}, &r, nil
 	}
 
-	s.logger.WarnContext(ctx, "context tokens exceeded; attempting history summarisation and retry", "used", s.budget.ActiveContextSize, "max", s.cfg.Budget.MaxContextTokens)
+	s.logger.WarnContext(ctx, "context tokens exceeded; attempting history summarisation and retry", "used", s.budget.ActiveContext(), "max", s.cfg.Budget.MaxContextTokens)
 
 	if !s.hasHistoryToSummarize() {
 		s.logger.WarnContext(ctx, "no history available to summarize for recovery")
@@ -363,7 +361,7 @@ func (s *runState) recoverAndRetryCallModel(
 		return ollama.TurnResult{}, &r, nil
 	}
 
-	s.logger.InfoContext(ctx, "history summarised successfully; retrying agent turn", "iteration", s.budget.Iterations)
+	s.logger.InfoContext(ctx, "history summarised successfully; retrying agent turn", "iteration", s.budget.IterationCount())
 	return s.retryCallModel(ctx, isFinalTurn)
 }
 
@@ -382,7 +380,7 @@ func (s *runState) retryCallModel(ctx context.Context, isFinalTurn bool) (ollama
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return ollama.TurnResult{}, nil, err
 		}
-		s.logger.ErrorContext(ctx, "ollama chat error on retry", "error", err, "iteration", s.budget.Iterations)
+		s.logger.ErrorContext(ctx, "ollama chat error on retry", "error", err, "iteration", s.budget.IterationCount())
 		r := forceReport(StatusBlocked, fmt.Sprintf("Ollama returned an error on retry: %v", err), s.scope)
 		return ollama.TurnResult{}, &r, nil
 	}
@@ -396,7 +394,7 @@ func (s *runState) retryCallModel(ctx context.Context, isFinalTurn bool) (ollama
 	}
 
 	s.logger.InfoContext(ctx, "agent turn retry succeeded",
-		"iteration", s.budget.Iterations,
+		"iteration", s.budget.IterationCount(),
 		"tool_calls", len(turn.Message.ToolCalls),
 		"prompt_tokens", turn.Usage.PromptEvalCount,
 		"eval_tokens", turn.Usage.EvalCount,
@@ -410,7 +408,7 @@ func (s *runState) appendNudgeForFinalReport(
 ) (FinalReport, bool) {
 	if s.budget.IterationsRemaining() <= 0 {
 		s.logger.WarnContext(ctx, "budget exhausted with no tool calls; synthesising forced report",
-			"iteration", s.budget.Iterations)
+			"iteration", s.budget.IterationCount())
 		summary := runeHead(tools.ScrubRedact(turn.Message.Content), 512)
 		if summary == "" {
 			summary = "Budget exhausted before final_report was called."
@@ -418,7 +416,7 @@ func (s *runState) appendNudgeForFinalReport(
 		return forceReport(StatusBudgetExhausted, summary, s.scope), true
 	}
 	s.logger.WarnContext(ctx, "model produced no tool calls; nudging to use final_report",
-		"iteration", s.budget.Iterations)
+		"iteration", s.budget.IterationCount())
 	s.msgs = append(s.msgs, turn.Message, ollamaapi.Message{
 		Role:    "user",
 		Content: "Please call the final_report tool to complete the session.",
@@ -465,12 +463,12 @@ func (s *runState) retryFinalNotAlone(
 ) (FinalReport, bool) {
 	if s.finalNotAloneRetried {
 		s.logger.WarnContext(ctx, "model repeatedly sent final_report with other tool calls; force-closing",
-			"iteration", s.budget.Iterations)
+			"iteration", s.budget.IterationCount())
 		return forceReport(StatusInconclusive,
 			"Model repeatedly sent final_report with other tool calls.", s.scope), true
 	}
 	s.finalNotAloneRetried = true
-	s.logger.WarnContext(ctx, "final_report must be alone; retrying", "iteration", s.budget.Iterations)
+	s.logger.WarnContext(ctx, "final_report must be alone; retrying", "iteration", s.budget.IterationCount())
 	s.msgs = append(s.msgs, turn.Message, ollamaapi.Message{
 		Role:    "user",
 		Content: "final_report must be the only tool call in the turn. Please retry with only final_report.",
@@ -484,13 +482,13 @@ func (s *runState) retryFinalSchema(
 ) (FinalReport, bool) {
 	if s.finalSchemaRetried {
 		s.logger.WarnContext(ctx, "final_report schema invalid after retry; force-closing",
-			"error", vErr, "iteration", s.budget.Iterations)
+			"error", vErr, "iteration", s.budget.IterationCount())
 		return forceReport(StatusInconclusive,
 			fmt.Sprintf("final_report schema invalid after retry: %v", vErr), s.scope), true
 	}
 	s.finalSchemaRetried = true
 	s.logger.WarnContext(ctx, "final_report schema validation failed; retrying",
-		"error", vErr, "iteration", s.budget.Iterations)
+		"error", vErr, "iteration", s.budget.IterationCount())
 	s.msgs = append(s.msgs, turn.Message, ollamaapi.Message{
 		Role:    "user",
 		Content: fmt.Sprintf("final_report schema validation failed: %v. Please fix and retry.", vErr),
@@ -669,7 +667,7 @@ func (s *runState) runOneToolCall(
 		"summary", truncateLogSummary(tools.ScrubRedact(env.Summary)),
 		"retryable", env.Retryable,
 		"truncated", env.Truncated,
-		"iteration", s.budget.Iterations,
+		"iteration", s.budget.IterationCount(),
 	)
 	return env, nil, nil
 }
@@ -973,7 +971,7 @@ func (s *runState) summarizeHistory(
 	}
 
 	messagesToSummarize := s.msgs[2:splitIdx]
-	tokensBefore := s.budget.ActiveContextSize
+	tokensBefore := s.budget.ActiveContext()
 	s.logger.DebugContext(ctx, "context summarisation triggered",
 		"tokens_before", tokensBefore,
 		"messages_to_summarize", len(messagesToSummarize),
@@ -989,12 +987,12 @@ func (s *runState) summarizeHistory(
 
 	if !s.cfg.JSONOutput {
 		_, _ = fmt.Fprintf(s.cfg.Out, "[turn %d/%d | summarising history...]\n",
-			s.budget.Iterations,
+			s.budget.IterationCount(),
 			s.cfg.Budget.MaxIterations,
 		)
 	}
 
-	origActiveContextSize := s.budget.ActiveContextSize
+	origActiveContextSize := s.budget.ActiveContext()
 
 	llmStart := time.Now()
 	turn, err := s.client.Chat(ctx, summarizationMsgs, nil, false)
@@ -1081,7 +1079,7 @@ func (s *runState) summarizeHistory(
 }
 
 // estimateSummarizedContextSize replaces the summarized span of the message
-// history with summaryMsg and updates s.budget.ActiveContextSize to an estimate
+// history with summaryMsg and updates the budget's active context size to an estimate
 // of the compressed active context. It returns a separate, conservative
 // whole-prompt estimate intended for budget enforcement.
 //
@@ -1130,7 +1128,7 @@ func (s *runState) estimateSummarizedContextSize(
 	if estimatedActiveContext < evalCount {
 		estimatedActiveContext = evalCount
 	}
-	s.budget.ActiveContextSize = estimatedActiveContext
+	s.budget.SetActiveContextSize(estimatedActiveContext)
 
 	budgetEstimate := origActiveContextSize
 	if allCharsBefore > 0 {

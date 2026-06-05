@@ -187,6 +187,47 @@ func TestLoop_NoContextSummarizationFlag(t *testing.T) {
 	assert.Contains(t, report.Summary, "context tokens")
 }
 
+// TestLoop_NoContextSummarization_PreCallContextExhaustion drives the pre-call
+// context-token guard in checkPreCallBudget. With summarization disabled, turn 1
+// reports tiny token usage (so AddTokens keeps the active context low) but
+// echoes a large blob; the next iteration's estimateActiveContextSize counts the
+// appended tool output and pushes the active context over MaxContextTokens, which
+// must force-close the run before any further model call.
+func TestLoop_NoContextSummarization_PreCallContextExhaustion(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(newEchoTool("echo"))
+	reg.Register(agent.FinalReportTool{})
+
+	turns := []testutil.OllamaTurn{
+		{
+			ToolCalls: []testutil.OllamaToolCall{
+				{Name: "echo", Arguments: map[string]any{"blob": strings.Repeat("x", 30000)}},
+			},
+			PromptTokens: 5,
+			EvalTokens:   5,
+		},
+	}
+
+	client, deps, _ := setupFakeClient(t, turns)
+
+	budget := minBudget()
+	budget.MaxContextTokens = 1000
+
+	cfg := agent.RunConfig{
+		Task:                   "test task",
+		SystemPrompt:           prompt.SystemPrompt,
+		Budget:                 budget,
+		Logger:                 deps.Logger,
+		Out:                    io.Discard,
+		NoContextSummarization: true,
+	}
+
+	report, runErr := agent.Run(context.Background(), cfg, client, reg, deps)
+	require.NoError(t, runErr)
+	assert.Equal(t, agent.StatusBudgetExhausted, report.Status)
+	assert.Contains(t, report.Summary, "context tokens")
+}
+
 func TestLoop_ContextSummarizationJSONOutput(t *testing.T) {
 	client, reg, deps, budget, _ := setupSummarizationTest(t)
 
