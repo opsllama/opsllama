@@ -18,6 +18,7 @@ import (
 	karpentertools "github.com/devops-thiago/opsllama/internal/tools/karpenter"
 	kedatools "github.com/devops-thiago/opsllama/internal/tools/keda"
 	msktools "github.com/devops-thiago/opsllama/internal/tools/msk"
+	lambdatools "github.com/devops-thiago/opsllama/internal/tools/lambda"
 	newrelictools "github.com/devops-thiago/opsllama/internal/tools/newrelic"
 	opensearchtools "github.com/devops-thiago/opsllama/internal/tools/opensearch"
 	"github.com/devops-thiago/opsllama/internal/tools/preflight"
@@ -50,6 +51,7 @@ type StandardOptions struct {
 	EnableECS                     bool
 	EnableOpenSearch              bool
 	EnableMSK                     bool
+	EnableLambda                  bool
 }
 
 // RegisterStandard registers the baseline opsllama tool set on reg.
@@ -198,5 +200,11 @@ func registerAWSGatedTools(reg *tools.Registry, opts StandardOptions) {
 		reg.Register(msktools.DescribeClusterTool{})
 		reg.Register(msktools.GetPartitionLagMetricTool{})
 		reg.Register(msktools.GetBrokerMetricsTool{})
+	}
+	if opts.EnableLambda {
+		reg.Register(lambdatools.GetFunctionTool{})
+		reg.Register(lambdatools.GetInvocationMetricsTool{})
+		reg.Register(lambdatools.DescribeEventSourceMappingsTool{})
+		reg.Register(lambdatools.QueryErrorLogsTool{})
 	}
 }
