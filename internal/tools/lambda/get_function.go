@@ -108,7 +108,7 @@ func (t GetFunctionTool) Execute(ctx context.Context, args any, deps tools.Deps)
 
 	details, env, err := t.executeGetFunction(ctx, client, deps, a.FunctionName)
 	if err != nil {
-		return tools.MapExecutionError(err, "Lambda GetFunction failed")
+		return tools.MapExecutionError(err, "lambda GetFunction failed")
 	}
 	if env != nil {
 		return *env, nil
@@ -167,7 +167,7 @@ func (GetFunctionTool) executeGetFunction(ctx context.Context, client clients.La
 		if errors.As(errConf, &nf) {
 			return nil, notFoundEnvelope(functionName), nil
 		}
-		return nil, nil, fmt.Errorf("Lambda GetFunctionConfiguration failed: %w", errConf)
+		return nil, nil, fmt.Errorf("lambda GetFunctionConfiguration failed: %w", errConf)
 	}
 
 	outConf := resConf.(*lambda.GetFunctionConfigurationOutput)
