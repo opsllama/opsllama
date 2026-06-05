@@ -414,7 +414,7 @@ subjects:
 
 ## Capability gates
 
-All gates are **off by default**. The AWS service gates (`--enable-cloudwatch` through `--enable-msk`) additionally require `--region` and AWS credentials.
+All gates are **off by default**. The AWS service gates (`--enable-cloudwatch` through `--enable-lambda`) additionally require `--region` and AWS credentials.
 
 | Flag | Env | Default | Registers |
 |------|-----|---------|-----------|
