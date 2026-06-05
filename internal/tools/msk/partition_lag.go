@@ -53,12 +53,12 @@ func (GetPartitionLagMetricTool) Schema() json.RawMessage {
 		"properties":{
 			"cluster_name":{"type":"string","description":"Name of the MSK cluster"},
 			"consumer_group":{"type":"string","description":"Kafka consumer group name"},
-			"topic":{"type":"string","description":"Kafka topic name"},
+			"topic":{"type":"string","description":"Optional Kafka topic name"},
 			"start_time":{"type":"string","description":"RFC3339 start time; defaults to 1h before end_time"},
 			"end_time":{"type":"string","description":"RFC3339 end time; defaults to now"},
 			"period":{"type":"integer","description":"Aggregation period in seconds; a multiple of 60 between 60 and 86400 (0 or omitted uses the default of 300)","minimum":0,"maximum":86400}
 		},
-		"required":["cluster_name","consumer_group","topic"]
+		"required":["cluster_name","consumer_group"]
 	}`)
 }
 
@@ -78,9 +78,6 @@ func (GetPartitionLagMetricTool) Validate(raw json.RawMessage) (any, *tools.Enve
 	}
 	if a.ConsumerGroup == "" {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "consumer_group is required"}
-	}
-	if a.Topic == "" {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "topic is required"}
 	}
 	period, penv := validatePeriod(a.Period)
 	if penv != nil {

@@ -187,11 +187,11 @@ func TestGetPartitionLagMetric_Validate(t *testing.T) {
 		raw  string
 		ok   bool
 	}{
-		{"valid", `{"cluster_name":"demo","consumer_group":"cg1","topic":"orders"}`, true},
+		{"valid with topic", `{"cluster_name":"demo","consumer_group":"cg1","topic":"orders"}`, true},
+		{"valid without topic", `{"cluster_name":"demo","consumer_group":"cg1"}`, true},
 		{"bad json", `nope`, false},
 		{"missing cluster", `{"consumer_group":"cg1","topic":"orders"}`, false},
 		{"missing group", `{"cluster_name":"demo","topic":"orders"}`, false},
-		{"missing topic", `{"cluster_name":"demo","consumer_group":"cg1"}`, false},
 		{"bad period", `{"cluster_name":"demo","consumer_group":"cg1","topic":"orders","period":45}`, false},
 	}
 	for _, tc := range cases {
@@ -237,7 +237,7 @@ func TestGetPartitionLagMetric_Execute_ZeroDatapoints(t *testing.T) {
 		},
 	}
 	tool := msk.GetPartitionLagMetricTool{}
-	args, _ := tool.Validate(json.RawMessage(`{"cluster_name":"demo","consumer_group":"cg1","topic":"orders"}`))
+	args, _ := tool.Validate(json.RawMessage(`{"cluster_name":"demo","consumer_group":"cg1"}`))
 
 	env, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
 	require.NoError(t, err)
@@ -261,10 +261,10 @@ func TestGetBrokerMetrics_Validate(t *testing.T) {
 		raw  string
 		ok   bool
 	}{
-		{"valid", `{"cluster_name":"demo","broker_id":"1"}`, true},
+		{"valid with broker_id", `{"cluster_name":"demo","broker_id":"1"}`, true},
+		{"valid without broker_id", `{"cluster_name":"demo"}`, true},
 		{"bad json", `nope`, false},
 		{"missing cluster", `{"broker_id":"1"}`, false},
-		{"missing broker_id", `{"cluster_name":"demo"}`, false},
 		{"bad period", `{"cluster_name":"demo","broker_id":"1","period":45}`, false},
 	}
 	for _, tc := range cases {
@@ -325,7 +325,7 @@ func TestMetricTools_Validate_PeriodOutOfRange(t *testing.T) {
 
 func TestGetPartitionLagMetric_Execute_NoCloudWatch(t *testing.T) {
 	tool := msk.GetPartitionLagMetricTool{}
-	args, _ := tool.Validate(json.RawMessage(`{"cluster_name":"demo","consumer_group":"cg1","topic":"orders"}`))
+	args, _ := tool.Validate(json.RawMessage(`{"cluster_name":"demo","consumer_group":"cg1"}`))
 	env, err := tool.Execute(context.Background(), args, tools.Deps{})
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeError, env.Outcome)
@@ -335,7 +335,7 @@ func TestGetPartitionLagMetric_Execute_NoCloudWatch(t *testing.T) {
 
 func TestGetBrokerMetrics_Execute_NoCloudWatch(t *testing.T) {
 	tool := msk.GetBrokerMetricsTool{}
-	args, _ := tool.Validate(json.RawMessage(`{"cluster_name":"demo","broker_id":"1"}`))
+	args, _ := tool.Validate(json.RawMessage(`{"cluster_name":"demo"}`))
 	env, err := tool.Execute(context.Background(), args, tools.Deps{})
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeError, env.Outcome)
@@ -345,7 +345,7 @@ func TestGetBrokerMetrics_Execute_NoCloudWatch(t *testing.T) {
 func TestGetPartitionLagMetric_Execute_FetchError(t *testing.T) {
 	cw := &fakeCW{getErr: errors.New("throttled by cloudwatch")}
 	tool := msk.GetPartitionLagMetricTool{}
-	args, _ := tool.Validate(json.RawMessage(`{"cluster_name":"demo","consumer_group":"cg1","topic":"orders"}`))
+	args, _ := tool.Validate(json.RawMessage(`{"cluster_name":"demo","consumer_group":"cg1"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeError, env.Outcome)
@@ -355,7 +355,7 @@ func TestGetPartitionLagMetric_Execute_FetchError(t *testing.T) {
 func TestGetBrokerMetrics_Execute_ContextCanceled(t *testing.T) {
 	cw := &fakeCW{getErr: context.Canceled}
 	tool := msk.GetBrokerMetricsTool{}
-	args, _ := tool.Validate(json.RawMessage(`{"cluster_name":"demo","broker_id":"1"}`))
+	args, _ := tool.Validate(json.RawMessage(`{"cluster_name":"demo"}`))
 	_, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
 	require.Error(t, err)
 	assert.ErrorIs(t, err, context.Canceled)
@@ -512,4 +512,27 @@ func TestGetBrokerMetrics_Execute_BrokerIDAndBadWindow(t *testing.T) {
 	env2, err := tool.Execute(context.Background(), bad, depsWithClients(nil, cw))
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeInvalidArgs, env2.Outcome)
+}
+
+func TestGetBrokerMetrics_Execute_ClusterScope(t *testing.T) {
+	ts := time.Date(2026, 5, 31, 12, 0, 0, 0, time.UTC)
+	cw := &fakeCW{
+		getOut: &cloudwatch.GetMetricDataOutput{
+			MetricDataResults: []cwtypes.MetricDataResult{
+				{
+					Id:         aws.String("active_controller"),
+					Timestamps: []time.Time{ts},
+					Values:     []float64{1.0},
+				},
+			},
+		},
+	}
+	tool := msk.GetBrokerMetricsTool{}
+	args, failEnv := tool.Validate(json.RawMessage(`{"cluster_name":"demo"}`))
+	require.Nil(t, failEnv)
+
+	env, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.Contains(t, env.Summary, "broker metrics retrieved")
 }

@@ -41,7 +41,7 @@ func (GetBrokerMetricsTool) Name() string { return "msk_get_broker_metrics" }
 
 // Description returns a short summary for the model.
 func (GetBrokerMetricsTool) Description() string {
-	return "Retrieve MSK broker-level metrics (CpuUser, KafkaDataLogsDiskUsed, UnderReplicatedPartitions) for a specific broker, and ActiveControllerCount for the cluster, from CloudWatch. Read-only. Requires --enable-msk."
+	return "Retrieve MSK broker-level metrics (CpuUser, KafkaDataLogsDiskUsed, UnderReplicatedPartitions) when broker_id is provided, and ActiveControllerCount for the cluster, from CloudWatch. Read-only. Requires --enable-msk."
 }
 
 // Schema returns the JSON Schema for the tool's arguments.
@@ -51,12 +51,12 @@ func (GetBrokerMetricsTool) Schema() json.RawMessage {
 		"additionalProperties":false,
 		"properties":{
 			"cluster_name":{"type":"string","description":"Name of the MSK cluster"},
-			"broker_id":{"type":"string","description":"Broker ID to scope metrics to"},
+			"broker_id":{"type":"string","description":"Optional broker ID to scope metrics to"},
 			"start_time":{"type":"string","description":"RFC3339 start time; defaults to 1h before end_time"},
 			"end_time":{"type":"string","description":"RFC3339 end time; defaults to now"},
 			"period":{"type":"integer","description":"Aggregation period in seconds; a multiple of 60 between 60 and 86400 (0 or omitted uses the default of 300)","minimum":0,"maximum":86400}
 		},
-		"required":["cluster_name","broker_id"]
+		"required":["cluster_name"]
 	}`)
 }
 
@@ -73,9 +73,6 @@ func (GetBrokerMetricsTool) Validate(raw json.RawMessage) (any, *tools.Envelope)
 	if a.ClusterName == "" {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "cluster_name is required"}
 	}
-	if a.BrokerID == "" {
-		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "broker_id is required"}
-	}
 	period, penv := validatePeriod(a.Period)
 	if penv != nil {
 		return nil, penv
@@ -88,19 +85,26 @@ func (GetBrokerMetricsTool) Validate(raw json.RawMessage) (any, *tools.Envelope)
 func (GetBrokerMetricsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(BrokerMetricsArgs)
 
-	brokerDims := []cwtools.Dimension{
-		{Name: "Cluster Name", Value: a.ClusterName},
-		{Name: "Broker ID", Value: a.BrokerID},
-	}
 	clusterDims := []cwtools.Dimension{
 		{Name: "Cluster Name", Value: a.ClusterName},
 	}
 
-	specs := []cwtools.MetricSpec{
-		{ID: "cpu_user", MetricName: "CpuUser", Dimensions: brokerDims, Stat: "Average", Period: a.Period},
-		{ID: "disk_used", MetricName: "KafkaDataLogsDiskUsed", Dimensions: brokerDims, Stat: "Average", Period: a.Period},
-		{ID: "under_replicated", MetricName: "UnderReplicatedPartitions", Dimensions: brokerDims, Stat: "Maximum", Period: a.Period},
-		{ID: "active_controller", MetricName: "ActiveControllerCount", Dimensions: clusterDims, Stat: "Maximum", Period: a.Period},
+	var specs []cwtools.MetricSpec
+	if a.BrokerID != "" {
+		brokerDims := []cwtools.Dimension{
+			{Name: "Cluster Name", Value: a.ClusterName},
+			{Name: "Broker ID", Value: a.BrokerID},
+		}
+		specs = []cwtools.MetricSpec{
+			{ID: "cpu_user", MetricName: "CpuUser", Dimensions: brokerDims, Stat: "Average", Period: a.Period},
+			{ID: "disk_used", MetricName: "KafkaDataLogsDiskUsed", Dimensions: brokerDims, Stat: "Average", Period: a.Period},
+			{ID: "under_replicated", MetricName: "UnderReplicatedPartitions", Dimensions: brokerDims, Stat: "Maximum", Period: a.Period},
+			{ID: "active_controller", MetricName: "ActiveControllerCount", Dimensions: clusterDims, Stat: "Maximum", Period: a.Period},
+		}
+	} else {
+		specs = []cwtools.MetricSpec{
+			{ID: "active_controller", MetricName: "ActiveControllerCount", Dimensions: clusterDims, Stat: "Maximum", Period: a.Period},
+		}
 	}
 
 	return runMSKMetricRead(ctx, deps, "msk_get_broker_metrics", a.StartTime, a.EndTime, specs,
