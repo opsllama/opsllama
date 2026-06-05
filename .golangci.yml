@@ -13,6 +13,10 @@ linters:
     - gosec
     - misspell
     - forbidigo
+    - gocritic
+    - perfsprint
+    - unconvert
+    - usestdlibvars
   exclusions:
     rules:
       # The forbidigo exec-ban (os/exec, syscall.Exec, syscall.ForkExec) is only

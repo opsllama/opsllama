@@ -17,7 +17,7 @@ package tools_test
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"testing"
 	"time"
 
@@ -345,7 +345,7 @@ func TestDeps_ParseAuditParams(t *testing.T) {
 		RunID: "test-run-id",
 	}
 
-	err := fmt.Errorf("some secret password=123")
+	err := errors.New("some secret password=123")
 	errStr, runHash, traceID, spanID := deps.ParseAuditParams(ctx, err)
 	assert.Contains(t, errStr, "password=[REDACTED]")
 	assert.NotEmpty(t, runHash)

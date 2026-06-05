@@ -18,7 +18,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -279,7 +278,7 @@ func TestRolloutUndo_Deployment_RBACDenied(t *testing.T) {
 	kube := k8sfake.NewSimpleClientset(dep, rs1, rs2)
 	kube.PrependReactor("patch", "deployments", func(_ k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, k8serrors.NewForbidden(
-			schema.GroupResource{Group: "apps", Resource: "deployments"}, "web", fmt.Errorf("access denied"))
+			schema.GroupResource{Group: "apps", Resource: "deployments"}, "web", errors.New("access denied"))
 	})
 
 	tool := k8stools.RolloutUndoTool{}
@@ -570,7 +569,7 @@ func TestRolloutUndo_Deployment_RSListError(t *testing.T) {
 	dep := makeDeployment("dep-rslist", "web", "web")
 	kube := k8sfake.NewSimpleClientset(dep)
 	kube.PrependReactor("list", "replicasets", func(_ k8stesting.Action) (bool, runtime.Object, error) {
-		return true, nil, fmt.Errorf("etcd unavailable")
+		return true, nil, errors.New("etcd unavailable")
 	})
 	tool := k8stools.RolloutUndoTool{}
 	args, _ := tool.Validate(json.RawMessage(`{"namespace":"default","kind":"Deployment","name":"web"}`))
@@ -678,7 +677,7 @@ func TestRolloutUndo_DaemonSet_CRListError(t *testing.T) {
 	}
 	kube := k8sfake.NewSimpleClientset(ds)
 	kube.PrependReactor("list", "controllerrevisions", func(_ k8stesting.Action) (bool, runtime.Object, error) {
-		return true, nil, fmt.Errorf("etcd unavailable")
+		return true, nil, errors.New("etcd unavailable")
 	})
 	tool := k8stools.RolloutUndoTool{}
 	args, _ := tool.Validate(json.RawMessage(`{"namespace":"default","kind":"DaemonSet","name":"agent"}`))
@@ -691,7 +690,7 @@ func TestRolloutUndo_BreakerOpen(t *testing.T) {
 	breakers := guard.NewBreakers()
 	for range 5 {
 		_, _ = guard.Execute(breakers.Kubernetes, func() (any, error) {
-			return nil, fmt.Errorf("injected failure")
+			return nil, errors.New("injected failure")
 		})
 	}
 

@@ -17,7 +17,6 @@ package karpenter
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"strings"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -359,7 +358,7 @@ func (GetNodePoolTool) Execute(ctx context.Context, args any, deps tools.Deps) (
 	}
 
 	data, truncated := tools.TruncateForModel(json.RawMessage(raw), deps.Limits.MaxToolBytes)
-	sum := fmt.Sprintf("Karpenter NodePool %s", a.Name)
+	sum := "Karpenter NodePool " + a.Name
 	if truncated {
 		sum += tools.OutputTruncatedSuffix
 	}

@@ -84,11 +84,12 @@ func normalizeScope(v any, cluster, namespace string) any {
 	for k, val := range m {
 		s, isStr := val.(string)
 		if isStr && scopeKeys[k] {
-			if cluster != "" && s == cluster {
+			switch {
+			case cluster != "" && s == cluster:
 				out[k] = "__cluster__"
-			} else if namespace != "" && s == namespace {
+			case namespace != "" && s == namespace:
 				out[k] = "__namespace__"
-			} else {
+			default:
 				out[k] = val
 			}
 		} else {

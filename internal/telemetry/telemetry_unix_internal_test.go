@@ -19,7 +19,6 @@ package telemetry
 import (
 	"bytes"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -103,7 +102,7 @@ func TestOpenLogFileWriter_SetNonblock_Error(t *testing.T) {
 
 	oldSetNonblock := setNonblock
 	setNonblock = func(_ int, _ bool) error {
-		return fmt.Errorf("forced setnonblock error")
+		return errors.New("forced setnonblock error")
 	}
 	defer func() { setNonblock = oldSetNonblock }()
 

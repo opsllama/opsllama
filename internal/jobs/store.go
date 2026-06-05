@@ -17,6 +17,7 @@ package jobs
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -110,7 +111,7 @@ type Store struct {
 // invocation) is treated as failed on reload.
 func NewStore(opts Options) (*Store, error) {
 	if opts.Dir == "" {
-		return nil, fmt.Errorf("jobs: Dir must not be empty")
+		return nil, errors.New("jobs: Dir must not be empty")
 	}
 	ttl := opts.TTL
 	if ttl <= 0 {
@@ -237,7 +238,7 @@ func (s *Store) Submit(
 	if s.closed {
 		s.mu.Unlock()
 		cancel()
-		return "", time.Time{}, fmt.Errorf("job store is closed")
+		return "", time.Time{}, errors.New("job store is closed")
 	}
 	s.entries[id] = e
 	// Add before releasing the lock so Close()/wg.Wait() cannot return between

@@ -588,20 +588,21 @@ func TestGetNodeEvents_Execute_Paginated(t *testing.T) {
 		// Verify Limit is passed as nodeEventFetchCap (500)
 		assert.Equal(t, int64(500), la.ListOptions.Limit)
 
-		if calls == 1 {
+		switch {
+		case calls == 1:
 			assert.Empty(t, la.ListOptions.Continue)
 			return true, &corev1.EventList{
 				ListMeta: metav1.ListMeta{Continue: "token-page-2"},
 				Items:    []corev1.Event{evA, evC},
 			}, nil
-		} else if calls < 10 {
+		case calls < 10:
 			// Intermediate pages return empty to keep test fast but simulate continue loop
 			assert.Equal(t, fmt.Sprintf("token-page-%d", calls), la.ListOptions.Continue)
 			return true, &corev1.EventList{
 				ListMeta: metav1.ListMeta{Continue: fmt.Sprintf("token-page-%d", calls+1)},
 				Items:    []corev1.Event{},
 			}, nil
-		} else if calls == 10 {
+		case calls == 10:
 			// 10th call: return evB and evD, and still return a Continue token to hit pageCapped limit
 			assert.Equal(t, "token-page-10", la.ListOptions.Continue)
 			return true, &corev1.EventList{

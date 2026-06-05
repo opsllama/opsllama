@@ -17,7 +17,6 @@ package clients
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -103,7 +102,7 @@ func TestGetEKSToken_CredentialError_ReturnsError(t *testing.T) {
 	cfg := aws.Config{
 		Region: "us-east-1",
 		Credentials: aws.CredentialsProviderFunc(func(_ context.Context) (aws.Credentials, error) {
-			return aws.Credentials{}, fmt.Errorf("no credentials available")
+			return aws.Credentials{}, errors.New("no credentials available")
 		}),
 	}
 	_, err := getEKSToken(context.Background(), cfg, "test-cluster")

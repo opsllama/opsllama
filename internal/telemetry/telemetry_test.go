@@ -17,7 +17,7 @@ package telemetry_test
 import (
 	"bytes"
 	"context"
-	"fmt"
+	"errors"
 	"io"
 	"log/slog"
 	"math"
@@ -119,7 +119,7 @@ func TestSetup_LogFile_ChmodEnforced(t *testing.T) {
 
 func TestSetup_LogFile_ChmodFailure_FallsBackToStderr(t *testing.T) {
 	restore := telemetry.SetChmodFileForTest(func(*os.File, os.FileMode) error {
-		return fmt.Errorf("forced chmod failure")
+		return errors.New("forced chmod failure")
 	})
 	defer restore()
 
@@ -396,7 +396,7 @@ func TestScrubbingHandler_ScrubsSecrets(t *testing.T) {
 
 	p.Logger.Info("test message with password=123",
 		slog.String("aws_key", "AKIAIOSFODNN7EXAMPLE"),
-		slog.Any("err", fmt.Errorf("secret Bearer 123")),
+		slog.Any("err", errors.New("secret Bearer 123")),
 		slog.Any("custom_str", "secret password=foo"),
 		slog.Int("int_val", 42),
 		slog.Group("my_group",

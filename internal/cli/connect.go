@@ -16,6 +16,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -41,7 +42,7 @@ func connectKubernetes(ctx context.Context, cfg *config.Config, logger *slog.Log
 	hasKubeconfig := cfg.Kubeconfig != "" || cfg.KubeContext != ""
 
 	if hasEKS && hasKubeconfig {
-		return nil, nil, fmt.Errorf("ambiguous target: --cluster and --kubeconfig/--context are mutually exclusive; use one or the other")
+		return nil, nil, errors.New("ambiguous target: --cluster and --kubeconfig/--context are mutually exclusive; use one or the other")
 	}
 	if hasEKS {
 		return connectViaEKS(ctx, cfg, logger)

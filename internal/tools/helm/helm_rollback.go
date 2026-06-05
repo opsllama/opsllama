@@ -139,7 +139,7 @@ func (RollbackTool) applyManifestIfNotEmpty(ctx context.Context, manifest string
 // can return both directly.
 func resolveRESTMapper(deps tools.Deps) (apimeta.RESTMapper, tools.Envelope, error) {
 	if deps.Dynamic == nil {
-		err := fmt.Errorf("kubernetes dynamic client unavailable")
+		err := errors.New("kubernetes dynamic client unavailable")
 		return nil, tools.Envelope{Outcome: tools.OutcomeError, Summary: err.Error(), Error: err.Error()}, err
 	}
 	mapper, mapperErr := buildRESTMapper(deps)
@@ -288,7 +288,7 @@ var helmStoreFn = defaultHelmStore
 
 func defaultHelmStore(deps tools.Deps, namespace string) (*helmstorage.Storage, error) {
 	if deps.Kube == nil {
-		return nil, fmt.Errorf("kubernetes client unavailable")
+		return nil, errors.New("kubernetes client unavailable")
 	}
 	d := helmdriver.NewSecrets(deps.Kube.CoreV1().Secrets(namespace))
 	return helmstorage.Init(d), nil
@@ -310,7 +310,7 @@ func defaultBuildRESTMapper(deps tools.Deps) (apimeta.RESTMapper, error) {
 	case deps.Kube != nil:
 		dc = deps.Kube.Discovery()
 	default:
-		return nil, fmt.Errorf("kubernetes client unavailable; ensure cluster connection is established")
+		return nil, errors.New("kubernetes client unavailable; ensure cluster connection is established")
 	}
 	return restmapper.NewDeferredDiscoveryRESTMapper(memorycache.NewMemCacheClient(dc)), nil
 }

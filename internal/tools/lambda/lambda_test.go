@@ -65,21 +65,21 @@ func (f *fakeLambdaAPI) GetFunction(ctx context.Context, in *awslambda.GetFuncti
 	if f.GetFunctionFunc != nil {
 		return f.GetFunctionFunc(ctx, in, optFns...)
 	}
-	return nil, fmt.Errorf("unexpected GetFunction call")
+	return nil, errors.New("unexpected GetFunction call")
 }
 
 func (f *fakeLambdaAPI) GetFunctionConfiguration(ctx context.Context, in *awslambda.GetFunctionConfigurationInput, optFns ...func(*awslambda.Options)) (*awslambda.GetFunctionConfigurationOutput, error) {
 	if f.GetFunctionConfigurationFunc != nil {
 		return f.GetFunctionConfigurationFunc(ctx, in, optFns...)
 	}
-	return nil, fmt.Errorf("unexpected GetFunctionConfiguration call")
+	return nil, errors.New("unexpected GetFunctionConfiguration call")
 }
 
 func (f *fakeLambdaAPI) ListEventSourceMappings(ctx context.Context, in *awslambda.ListEventSourceMappingsInput, optFns ...func(*awslambda.Options)) (*awslambda.ListEventSourceMappingsOutput, error) {
 	if f.ListEventSourceMappingsFunc != nil {
 		return f.ListEventSourceMappingsFunc(ctx, in, optFns...)
 	}
-	return nil, fmt.Errorf("unexpected ListEventSourceMappings call")
+	return nil, errors.New("unexpected ListEventSourceMappings call")
 }
 
 type fakeCW struct {
@@ -90,11 +90,11 @@ func (f *fakeCW) GetMetricData(ctx context.Context, in *cloudwatch.GetMetricData
 	if f.GetMetricDataFunc != nil {
 		return f.GetMetricDataFunc(ctx, in, optFns...)
 	}
-	return nil, fmt.Errorf("unexpected GetMetricData call")
+	return nil, errors.New("unexpected GetMetricData call")
 }
 
 func (f *fakeCW) DescribeAlarms(_ context.Context, _ *cloudwatch.DescribeAlarmsInput, _ ...func(*cloudwatch.Options)) (*cloudwatch.DescribeAlarmsOutput, error) {
-	return nil, fmt.Errorf("unexpected DescribeAlarms call")
+	return nil, errors.New("unexpected DescribeAlarms call")
 }
 
 type fakeCWL struct {
@@ -106,14 +106,14 @@ func (f *fakeCWL) StartQuery(ctx context.Context, in *cloudwatchlogs.StartQueryI
 	if f.StartQueryFunc != nil {
 		return f.StartQueryFunc(ctx, in, optFns...)
 	}
-	return nil, fmt.Errorf("unexpected StartQuery call")
+	return nil, errors.New("unexpected StartQuery call")
 }
 
 func (f *fakeCWL) GetQueryResults(ctx context.Context, in *cloudwatchlogs.GetQueryResultsInput, optFns ...func(*cloudwatchlogs.Options)) (*cloudwatchlogs.GetQueryResultsOutput, error) {
 	if f.GetQueryResultsFunc != nil {
 		return f.GetQueryResultsFunc(ctx, in, optFns...)
 	}
-	return nil, fmt.Errorf("unexpected GetQueryResults call")
+	return nil, errors.New("unexpected GetQueryResults call")
 }
 
 func (f *fakeCWL) StopQuery(_ context.Context, _ *cloudwatchlogs.StopQueryInput, _ ...func(*cloudwatchlogs.Options)) (*cloudwatchlogs.StopQueryOutput, error) {

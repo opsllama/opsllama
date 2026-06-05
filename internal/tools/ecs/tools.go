@@ -920,10 +920,10 @@ func (GetServiceMetricsTool) Execute(ctx context.Context, args any, deps tools.D
 		return tools.MapExecutionError(err2, "CloudWatch GetMetricData failed for ContainerInsights metrics")
 	}
 
-	series := append(series1, series2...)
+	series1 = append(series1, series2...)
 	total := total1 + total2
 
-	data, truncated := tools.TruncateForModel(series, deps.Limits.MaxToolBytes)
+	data, truncated := tools.TruncateForModel(series1, deps.Limits.MaxToolBytes)
 
 	sum := fmt.Sprintf("Service %s Metrics: returned %d data point(s) over the last 1 hour", serviceName, total)
 	if truncated {

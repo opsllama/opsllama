@@ -16,6 +16,7 @@ package clients
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -207,7 +208,7 @@ func NewAWSClients(ctx context.Context, profile, region string) (*AWSClients, er
 	otelaws.AppendMiddlewares(&cfg.APIOptions)
 
 	if cfg.Region == "" {
-		return nil, fmt.Errorf("aws: region is required; set --region, AWS_REGION, or configure it in your AWS profile")
+		return nil, errors.New("aws: region is required; set --region, AWS_REGION, or configure it in your AWS profile")
 	}
 
 	return &AWSClients{

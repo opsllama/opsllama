@@ -340,7 +340,7 @@ func runURLValidationTests(t *testing.T, enableFlag, urlFlag string) {
 	v3.Set(urlFlag, "::invalid-url::")
 	_, err = config.Load(v3)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), fmt.Sprintf("invalid --%s", urlFlag))
+	assert.Contains(t, err.Error(), "invalid --"+urlFlag)
 
 	// 4. Missing Host in URL
 	v4 := setupViper()

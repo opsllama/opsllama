@@ -477,11 +477,12 @@ func (c *Config) validatePrometheus(errs *[]string) {
 			*errs = append(*errs, "--prometheus-url is required when --enable-prometheus is set")
 		} else {
 			u, err := url.Parse(c.PrometheusURL)
-			if err != nil {
+			switch {
+			case err != nil:
 				*errs = append(*errs, fmt.Sprintf("invalid --prometheus-url: %s", err))
-			} else if u.Scheme != "http" && u.Scheme != "https" {
+			case u.Scheme != "http" && u.Scheme != "https":
 				*errs = append(*errs, fmt.Sprintf("--prometheus-url must use http or https scheme (got %q)", u.Scheme))
-			} else if u.Host == "" {
+			case u.Host == "":
 				*errs = append(*errs, fmt.Sprintf("invalid --prometheus-url: missing host (got %q)", c.PrometheusURL))
 			}
 		}
@@ -535,15 +536,16 @@ func (c *Config) validateNewRelic(errs *[]string) {
 
 func validateTelemetryTarget(name, rawURL string, errs *[]string) {
 	u, err := url.Parse(rawURL)
-	if err != nil {
+	switch {
+	case err != nil:
 		*errs = append(*errs, fmt.Sprintf("invalid --%s-url: %s", name, err))
-	} else if u.Scheme != "http" && u.Scheme != "https" {
+	case u.Scheme != "http" && u.Scheme != "https":
 		*errs = append(*errs, fmt.Sprintf("--%s-url must use http or https scheme (got %q)", name, u.Scheme))
-	} else if u.Host == "" {
+	case u.Host == "":
 		*errs = append(*errs, fmt.Sprintf("invalid --%s-url: missing host (got %q)", name, rawURL))
-	} else if u.User != nil {
+	case u.User != nil:
 		*errs = append(*errs, fmt.Sprintf("invalid --%s-url: url must not contain userinfo/credentials", name))
-	} else if u.RawQuery != "" || u.Fragment != "" {
+	case u.RawQuery != "" || u.Fragment != "":
 		*errs = append(*errs, fmt.Sprintf("invalid --%s-url: url must not contain query parameters or fragments", name))
 	}
 }

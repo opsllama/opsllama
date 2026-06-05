@@ -16,7 +16,7 @@ package telemetry
 
 import (
 	"bytes"
-	"fmt"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -119,7 +119,7 @@ func TestOpenLogFileWriterFallback_ChmodError(t *testing.T) {
 
 	oldChmod := chmodFile
 	chmodFile = func(*os.File, os.FileMode) error {
-		return fmt.Errorf("forced chmod error")
+		return errors.New("forced chmod error")
 	}
 	defer func() { chmodFile = oldChmod }()
 

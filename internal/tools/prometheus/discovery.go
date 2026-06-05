@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	prometheusv1 "github.com/prometheus/client_golang/api/prometheus/v1"
@@ -86,7 +87,7 @@ func listMetrics(ctx context.Context, a ListMetricsArgs, deps tools.Deps) (tools
 	filter := strings.ToLower(a.Filter)
 	serverLimit := ""
 	if filter == "" {
-		serverLimit = fmt.Sprintf("%d", a.Limit)
+		serverLimit = strconv.Itoa(a.Limit)
 	}
 	meta, err := deps.Prometheus.Metadata(tctx, "", serverLimit)
 	if err != nil {

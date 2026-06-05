@@ -64,7 +64,7 @@ type KubeClients struct {
 // No kubeconfig exec plugins are invoked.
 func NewKubeClientsFromEKS(ctx context.Context, cluster *eksTypes.Cluster, awsClients *AWSClients) (*KubeClients, error) {
 	if awsClients == nil {
-		return nil, fmt.Errorf("kube: AWS clients required for EKS authentication")
+		return nil, errors.New("kube: AWS clients required for EKS authentication")
 	}
 	if cluster.Endpoint == nil || cluster.CertificateAuthority == nil {
 		return nil, fmt.Errorf("kube: cluster %q missing endpoint or certificate authority", safeStr(cluster.Name))
