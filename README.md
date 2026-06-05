@@ -67,7 +67,7 @@ The identity running opsllama must have:
 - `CloudWatchReadOnlyAccess`
 - `AmazonEC2ReadOnlyAccess`
 - `AmazonECSReadOnlyAccess` (Read-only subset used: `Describe*`, `List*`)
-- `AWSLambda_ReadOnlyAccess` (Read-only subset used: `Get*`, `List*`)
+- `AWSLambda_ReadOnlyAccess` (if using Lambda tools; read-only subset used: `Get*`, `List*`)
 
 **EKS Access Entry Example:**
 ```bash

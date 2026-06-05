@@ -247,7 +247,7 @@ func initRunContext(
 	}
 
 	// The AWS provider tools (CloudWatch, RDS, SQS, ElastiCache, EC2, ECS,
-	// OpenSearch, MSK) need AWS clients even on the kubeconfig path (which does not
+	// OpenSearch, MSK, Lambda) need AWS clients even on the kubeconfig path (which does not
 	// build them). Construct a standalone AWS client from the resolved
 	// region/profile when any of them is enabled and the EKS path didn't already
 	// provide one. newAWSClients builds the full client set, so all AWS provider
