@@ -156,11 +156,6 @@ When `--enable-ecs` is set, the identity additionally needs minimal read-only EC
 
 When `--enable-opensearch` is set, the identity additionally needs minimal read-only OpenSearch Service and CloudWatch permissions. `opensearch_get_cluster_health` issues a SigV4-signed `GET` to the domain's `_cluster/health` endpoint (`es:ESHttpGet`), and the capacity metric tool reads from CloudWatch:
 
-When `--enable-msk` is set, the identity additionally needs read-only MSK
-(Amazon Managed Streaming for Apache Kafka) permissions. The lag and broker
-metric tools read from CloudWatch, so `cloudwatch:GetMetricData` is required as
-well (already granted by the CloudWatch policy above when both are enabled):
-
 ```json
 {
   "Version": "2012-10-17",
@@ -175,16 +170,7 @@ well (already granted by the CloudWatch policy above when both are enabled):
       "Resource": "*"
     },
     {
-      "Sid": "MSKDiagnostics",
-      "Effect": "Allow",
-      "Action": [
-        "kafka:DescribeCluster",
-        "kafka:GetBootstrapBrokers"
-      ],
-      "Resource": "*"
-    },
-    {
-      "Sid": "MetricsRead",
+      "Sid": "OpenSearchMetricsRead",
       "Effect": "Allow",
       "Action": [
         "cloudwatch:GetMetricData"
@@ -196,6 +182,36 @@ well (already granted by the CloudWatch policy above when both are enabled):
 ```
 
 The OpenSearch tools are strictly read-only: the only HTTP endpoint they touch is `_cluster/health`, reached through a domain endpoint resolved from `DescribeDomain` (never model-supplied). They never read or write index or document data, and never call any `_cat`/admin endpoint.
+
+When `--enable-msk` is set, the identity additionally needs read-only MSK
+(Amazon Managed Streaming for Apache Kafka) permissions. The lag and broker
+metric tools read from CloudWatch, so `cloudwatch:GetMetricData` is required as
+well (already granted by the CloudWatch policy above if both are enabled):
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "MSKDiagnostics",
+      "Effect": "Allow",
+      "Action": [
+        "kafka:DescribeCluster",
+        "kafka:GetBootstrapBrokers"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "MSKMetricsRead",
+      "Effect": "Allow",
+      "Action": [
+        "cloudwatch:GetMetricData"
+      ],
+      "Resource": "*"
+    }
+  ]
+}
+```
 
 The MSK tools are strictly read-only: they describe cluster topology and read
 metrics only. They never create, update, or delete clusters, manage topics, or
