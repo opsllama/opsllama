@@ -77,6 +77,8 @@ type Breakers struct {
 	// (consumer lag, broker metrics) route through the shared CloudWatch breaker
 	// instead.
 	MSK *gobreaker.CircuitBreaker[any]
+	// Lambda bounds AWS Lambda API usage (e.g., GetFunction, ListEventSourceMappings). Lambda metric and log queries route through the shared CloudWatch breaker instead.
+	Lambda *gobreaker.CircuitBreaker[any]
 }
 
 // NewBreakers creates a default set of dependency circuit breakers.
@@ -100,6 +102,7 @@ func NewBreakers() *Breakers {
 		EC2:         newBreaker("ec2", 5, 30*time.Second),
 		ELBv2:       newBreaker("elbv2", 5, 30*time.Second),
 		MSK:         newBreaker("msk", 5, 30*time.Second),
+		Lambda:      newBreaker("lambda", 5, 30*time.Second),
 	}
 }
 

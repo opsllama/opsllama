@@ -30,6 +30,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/elasticache"
 	"github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2"
 	"github.com/aws/aws-sdk-go-v2/service/kafka"
+	"github.com/aws/aws-sdk-go-v2/service/lambda"
 	"github.com/aws/aws-sdk-go-v2/service/opensearch"
 	"github.com/aws/aws-sdk-go-v2/service/pi"
 	"github.com/aws/aws-sdk-go-v2/service/rds"
@@ -157,6 +158,14 @@ type KafkaAPI interface {
 	GetBootstrapBrokers(ctx context.Context, in *kafka.GetBootstrapBrokersInput, optFns ...func(*kafka.Options)) (*kafka.GetBootstrapBrokersOutput, error)
 }
 
+// LambdaAPI is the read-only subset of the Lambda client used by the AWS provider
+// Lambda diagnostic tools. Declaring it as an interface lets tests inject a fake.
+type LambdaAPI interface {
+	GetFunction(ctx context.Context, in *lambda.GetFunctionInput, optFns ...func(*lambda.Options)) (*lambda.GetFunctionOutput, error)
+	GetFunctionConfiguration(ctx context.Context, in *lambda.GetFunctionConfigurationInput, optFns ...func(*lambda.Options)) (*lambda.GetFunctionConfigurationOutput, error)
+	ListEventSourceMappings(ctx context.Context, in *lambda.ListEventSourceMappingsInput, optFns ...func(*lambda.Options)) (*lambda.ListEventSourceMappingsOutput, error)
+}
+
 // AWSClients bundles the AWS SDK clients needed for EKS discovery and the AWS
 // provider observability tools.
 type AWSClients struct {
@@ -173,6 +182,7 @@ type AWSClients struct {
 	EC2            EC2API
 	ECS            ECSAPI
 	Kafka          KafkaAPI
+	Lambda         LambdaAPI
 	Config         aws.Config
 }
 
@@ -214,6 +224,7 @@ func NewAWSClients(ctx context.Context, profile, region string) (*AWSClients, er
 		EC2:            ec2.NewFromConfig(cfg),
 		ECS:            ecs.NewFromConfig(cfg),
 		Kafka:          kafka.NewFromConfig(cfg),
+		Lambda:         lambda.NewFromConfig(cfg),
 		Config:         cfg,
 	}, nil
 }

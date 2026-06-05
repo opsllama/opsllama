@@ -67,6 +67,7 @@ The identity running opsllama must have:
 - `CloudWatchReadOnlyAccess`
 - `AmazonEC2ReadOnlyAccess`
 - `AmazonECSReadOnlyAccess` (Read-only subset used: `Describe*`, `List*`)
+- `AWSLambda_ReadOnlyAccess` (if using Lambda tools; read-only subset used: `Get*`, `List*`)
 
 **EKS Access Entry Example:**
 ```bash
@@ -174,6 +175,37 @@ When `--enable-opensearch` is set, the identity additionally needs minimal read-
       "Effect": "Allow",
       "Action": [
         "cloudwatch:GetMetricData"
+      ],
+      "Resource": "*"
+    }
+  ]
+}
+```
+
+When `--enable-lambda` is set, the identity additionally needs minimal read-only Lambda and CloudWatch/Logs permissions:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "LambdaRead",
+      "Effect": "Allow",
+      "Action": [
+        "lambda:GetFunction",
+        "lambda:GetFunctionConfiguration",
+        "lambda:ListEventSourceMappings"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "LambdaMetricsAndLogs",
+      "Effect": "Allow",
+      "Action": [
+        "cloudwatch:GetMetricData",
+        "logs:StartQuery",
+        "logs:GetQueryResults",
+        "logs:StopQuery"
       ],
       "Resource": "*"
     }
@@ -334,6 +366,7 @@ subjects:
 - `dynamodb_get_metrics`: Query read/write capacity, throttling, and system errors.
 - `elbv2_describe_target_group_health`: Describe target group health and target states.
 - `elbv2_get_5xx_metric` / `elbv2_get_latency_metric` / `elbv2_get_connection_metrics`: Retrieve latency, 5xx, and connection metrics for an ALB.
+- `lambda_get_function` / `lambda_get_invocation_metrics` / `lambda_describe_event_source_mappings` / `lambda_query_error_logs`: Retrieve function configuration, invocation metrics, event source mappings, and query logs for Lambda functions.
 
 ### Recovery (opt-in via `--enable-rollout-restart`, `--enable-rollout-undo`)
 - `k8s_rollout_restart`: Trigger a rolling restart by patching `restartedAt`.
@@ -368,6 +401,7 @@ All gates are **off by default**.
 | `--enable-ecs` | `OPSLLAMA_ENABLE_ECS` | `false` | AWS ECS diagnostic tools: `ecs_describe_service`, `ecs_list_stopped_tasks`, `ecs_describe_task`, `ecs_describe_task_definition`, `ecs_get_service_metrics` (requires `--region` + AWS credentials) |
 | `--enable-opensearch` | `OPSLLAMA_ENABLE_OPENSEARCH` | `false` | AWS OpenSearch Service diagnostics tools: `opensearch_describe_domain`, `opensearch_get_cluster_health`, `opensearch_get_capacity_metrics` (requires `--region` + AWS credentials) |
 | `--enable-msk` | `OPSLLAMA_ENABLE_MSK` | `false` | AWS MSK diagnostics tools: `msk_describe_cluster`, `msk_get_partition_lag_metric`, `msk_get_broker_metrics` (requires `--region` + AWS credentials) |
+| `--enable-lambda` | `OPSLLAMA_ENABLE_LAMBDA` | `false` | AWS Lambda diagnostics tools: `lambda_get_function`, `lambda_get_invocation_metrics`, `lambda_describe_event_source_mappings`, `lambda_query_error_logs` (requires `--region` + AWS credentials) |
 
 
 `--enable-cloudwatch` — opt in to register the read-only AWS CloudWatch and DynamoDB diagnostic tools.
@@ -446,6 +480,7 @@ and EC2 read policies).
 `--enable-opensearch` — opt in to register the read-only Amazon OpenSearch Service diagnostics tools: `opensearch_describe_domain` (processing/upgrade state, engine version, instance count/type, dedicated-master and zone-awareness config, EBS settings), `opensearch_get_cluster_health` (green/yellow/red, node counts, active/relocating/initializing/unassigned shards, pending tasks via a SigV4-signed `GET` to the domain's `_cluster/health` endpoint), and `opensearch_get_capacity_metrics` (`ClusterIndexWritesBlocked`, `FreeStorageSpace`, `JVMMemoryPressure`, `CPUUtilization` via CloudWatch). The domain endpoint used for the signed call is always resolved from `DescribeDomain` and never supplied by the model, and the signed request uses the run's AWS credential chain. Metric reads default to the last hour (hard-capped at 7 days) and route through the shared CloudWatch circuit breaker; the `DescribeDomain` control-plane call and the `_cluster/health` GET use a dedicated OpenSearch breaker. The tools never read or write index/document data and never touch any `_cat`/admin endpoint beyond `_cluster/health`. Requires `--region` and AWS credentials; works on both the EKS (`--cluster`) and kubeconfig paths. See the AWS credentials / IAM permissions section above (OpenSearch needs both the CloudWatch and OpenSearch read policies).
 
 `--enable-msk` — opt in to register the read-only AWS MSK (Amazon Managed Streaming for Apache Kafka) diagnostic tools: `msk_describe_cluster` (broker count/state, Kafka version, instance type, storage, enhanced-monitoring level, bootstrap brokers), `msk_get_partition_lag_metric` (consumer-group lag `SumOffsetLag`/`MaxOffsetLag`/`EstimatedMaxTimeLag` via CloudWatch, optionally per topic), and `msk_get_broker_metrics` (`CpuUser`/`KafkaDataLogsDiskUsed`/`UnderReplicatedPartitions`/`ActiveControllerCount` via CloudWatch, optionally per broker). Control-plane calls route through a dedicated MSK circuit breaker; metric reads reuse the shared CloudWatch breaker. Requires `--region` and AWS credentials. See the AWS credentials / IAM permissions section above for the required `kafka:*` permissions.
+`--enable-lambda` — opt in to register the read-only AWS Lambda diagnostic tools: `lambda_get_function` (runtime, memory, timeout, handler, state/reason, layers, and VPC configuration), `lambda_get_invocation_metrics` (retrieves CloudWatch metrics: invocations, errors, throttles, duration, concurrency), `lambda_describe_event_source_mappings` (lists poll-based event sources like SQS/DynamoDB), and `lambda_query_error_logs` (Queries function CloudWatch log groups for errors/timeouts). Metric and log queries route through the shared CloudWatch circuit breaker; control-plane calls use a dedicated Lambda breaker. Requires `--region` and AWS credentials; works on both the EKS (`--cluster`) and kubeconfig paths. See the AWS credentials / IAM permissions section above.
 
 `--enable-rollout-restart` — opt in to register the `k8s_rollout_restart`,
 `k8s_watch_rollout_status`, and `k8s_poll_operation` tools and allow the

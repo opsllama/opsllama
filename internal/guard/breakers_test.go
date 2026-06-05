@@ -42,6 +42,7 @@ func TestNewBreakers_AllFieldsPopulated(t *testing.T) {
 	assert.NotNil(t, b.ElastiCache, "ElastiCache breaker")
 	assert.NotNil(t, b.EC2, "EC2 breaker")
 	assert.NotNil(t, b.ELBv2, "ELBv2 breaker")
+	assert.NotNil(t, b.Lambda, "Lambda breaker")
 }
 
 func TestExecute_SuccessPassesThrough(t *testing.T) {
