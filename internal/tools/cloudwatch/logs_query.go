@@ -238,6 +238,9 @@ func pollQueryResults(ctx context.Context, deps tools.Deps, cwl clients.CloudWat
 	// Reuse a single timer across iterations. Calling time.After inside the loop
 	// would allocate a fresh timer each poll that is not garbage collected until
 	// it fires, leaking up to logPollTimeout/logPollInterval timers per query.
+	// The timer is Reset after each poll completes (below) so the full
+	// logPollInterval is spent waiting and never overlaps the GetQueryResults
+	// call, preserving the original time.After cadence.
 	timer := time.NewTimer(logPollInterval)
 	defer timer.Stop()
 	for {
@@ -274,15 +277,17 @@ func pollQueryResults(ctx context.Context, deps tools.Deps, cwl clients.CloudWat
 			}, nil
 		}
 
+		// Wait logPollInterval after this poll before the next one. Resetting
+		// here (rather than after the timer fires) keeps the wait from
+		// overlapping the poll. As of Go 1.23, Reset guarantees no stale tick is
+		// delivered on timer.C afterward, so no manual drain is required; the
+		// deferred Stop handles cleanup on every return path.
+		timer.Reset(logPollInterval)
 		select {
 		case <-ctx.Done():
 			stopQuery(deps, cwl, queryID)
-			// timer is stopped by the deferred Stop on return. Go 1.23+ timer
-			// channels are unbuffered, so the legacy "drain" idiom is both
-			// unnecessary and can block; do not drain here.
 			return nil, ctx.Err()
 		case <-timer.C:
-			timer.Reset(logPollInterval)
 		}
 	}
 }
