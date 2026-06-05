@@ -67,6 +67,7 @@ The identity running opsllama must have:
 - `CloudWatchReadOnlyAccess`
 - `AmazonEC2ReadOnlyAccess`
 - `AmazonECSReadOnlyAccess` (Read-only subset used: `Describe*`, `List*`)
+- `AWSLambda_ReadOnlyAccess` (if using Lambda tools; read-only subset used: `Get*`, `List*`)
 
 **EKS Access Entry Example:**
 ```bash
@@ -174,6 +175,37 @@ When `--enable-opensearch` is set, the identity additionally needs minimal read-
       "Effect": "Allow",
       "Action": [
         "cloudwatch:GetMetricData"
+      ],
+      "Resource": "*"
+    }
+  ]
+}
+```
+
+When `--enable-lambda` is set, the identity additionally needs minimal read-only Lambda and CloudWatch/Logs permissions:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "LambdaRead",
+      "Effect": "Allow",
+      "Action": [
+        "lambda:GetFunction",
+        "lambda:GetFunctionConfiguration",
+        "lambda:ListEventSourceMappings"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "LambdaMetricsAndLogs",
+      "Effect": "Allow",
+      "Action": [
+        "cloudwatch:GetMetricData",
+        "logs:StartQuery",
+        "logs:GetQueryResults",
+        "logs:StopQuery"
       ],
       "Resource": "*"
     }
@@ -366,6 +398,12 @@ subjects:
 - `elbv2_describe_target_group_health`: Describe target group health and target states.
 - `elbv2_get_5xx_metric` / `elbv2_get_latency_metric` / `elbv2_get_connection_metrics`: Retrieve 5xx, latency, and connection metrics for an ALB.
 
+**Lambda** (`--enable-lambda`)
+- `lambda_get_function`: Runtime, memory, timeout, handler, state/reason, layers, and VPC config.
+- `lambda_get_invocation_metrics`: Invocations, errors, throttles, duration, and concurrency metrics.
+- `lambda_describe_event_source_mappings`: List poll-based event sources (SQS/DynamoDB/Kinesis).
+- `lambda_query_error_logs`: Query the function's CloudWatch log groups for errors/timeouts.
+
 ### Recovery (opt-in via `--enable-rollout-restart`, `--enable-rollout-undo`)
 - `k8s_rollout_restart`: Trigger a rolling restart by patching `restartedAt`.
 - `k8s_watch_rollout_status`: Poll rollout progress until complete or timed out.
@@ -399,10 +437,11 @@ All gates are **off by default**. The AWS service gates (`--enable-cloudwatch` t
 | `--enable-ecs` | `OPSLLAMA_ENABLE_ECS` | `false` | ECS service/task status, task definitions, and service metrics (`ecs_*`) |
 | `--enable-opensearch` | `OPSLLAMA_ENABLE_OPENSEARCH` | `false` | OpenSearch Service domain, cluster health, and capacity tools (`opensearch_*`) |
 | `--enable-msk` | `OPSLLAMA_ENABLE_MSK` | `false` | MSK (Kafka) cluster topology, consumer-group lag, and broker metrics (`msk_*`) |
+| `--enable-lambda` | `OPSLLAMA_ENABLE_LAMBDA` | `false` | Lambda function config, invocation metrics, event source mappings, and error-log queries (`lambda_*`) |
 
 **Notes (apply uniformly):**
 - All listed tools are **read-only** — they observe and report; none mutate AWS, Kubernetes, or data-plane state. The recovery gates (`--enable-rollout-restart`, `--enable-rollout-undo`, `--enable-helm-rollback`, `--enable-helm-rollback-delete-stale`) are the only exception and require the recovery RBAC role described above.
-- **AWS service gates** (`--enable-cloudwatch` … `--enable-msk`) require `--region` and AWS credentials, work on both the EKS (`--cluster`) and kubeconfig paths, and route calls through per-service circuit breakers. Metric reads default to the last hour and are hard-capped at 7 days (≤1440 datapoints); logs/SQL/console output are result-capped and scrubbed before return. See the AWS credentials / IAM permissions section above for the required policies.
+- **AWS service gates** (`--enable-cloudwatch` … `--enable-lambda`) require `--region` and AWS credentials, work on both the EKS (`--cluster`) and kubeconfig paths, and route calls through per-service circuit breakers. Metric reads default to the last hour and are hard-capped at 7 days (≤1440 datapoints); logs/SQL/console output are result-capped and scrubbed before return. See the AWS credentials / IAM permissions section above for the required policies.
 - **Integration gates** (`--enable-prometheus`, `--enable-datadog`, `--enable-newrelic`) require their endpoint/header flags (shown in the table); each tool family verifies its dependency before executing.
 
 ---

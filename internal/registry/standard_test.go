@@ -422,6 +422,7 @@ func TestRegisterStandard_AllGatesEnabled(t *testing.T) {
 		EnableECS:            true,
 		EnableOpenSearch:     true,
 		EnableMSK:            true,
+		EnableLambda:         true,
 	})
 	assert.Greater(t, reg.Len(), 14)
 }
@@ -511,5 +512,35 @@ func TestRegisterStandard_MSKToolsEnabled(t *testing.T) {
 	} {
 		_, ok := reg.Lookup(name)
 		assert.True(t, ok)
+	}
+}
+
+func TestRegisterStandard_LambdaToolsGated(t *testing.T) {
+	reg := tools.NewRegistry()
+	registry.RegisterStandard(reg, registry.StandardOptions{EnableLambda: false})
+
+	for _, name := range []string{
+		"lambda_get_function",
+		"lambda_get_invocation_metrics",
+		"lambda_describe_event_source_mappings",
+		"lambda_query_error_logs",
+	} {
+		_, ok := reg.Lookup(name)
+		assert.False(t, ok, name+" must be absent without EnableLambda")
+	}
+}
+
+func TestRegisterStandard_LambdaToolsEnabled(t *testing.T) {
+	reg := tools.NewRegistry()
+	registry.RegisterStandard(reg, registry.StandardOptions{EnableLambda: true})
+
+	for _, name := range []string{
+		"lambda_get_function",
+		"lambda_get_invocation_metrics",
+		"lambda_describe_event_source_mappings",
+		"lambda_query_error_logs",
+	} {
+		_, ok := reg.Lookup(name)
+		assert.True(t, ok, name+" must be registered with EnableLambda")
 	}
 }

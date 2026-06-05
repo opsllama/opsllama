@@ -72,6 +72,7 @@ func TestLogEnabledCapabilities(t *testing.T) {
 		EnablePrometheus:              true,
 		PrometheusURL:                 promURL,
 		EnableRDS:                     true,
+		EnableLambda:                  true,
 		Region:                        "us-east-1",
 	}
 
@@ -84,6 +85,7 @@ func TestLogEnabledCapabilities(t *testing.T) {
 	assert.Contains(t, out, "helm-rollback delete-stale enabled")
 	assert.Contains(t, out, "prometheus capability enabled")
 	assert.Contains(t, out, "rds capability enabled")
+	assert.Contains(t, out, "lambda capability enabled")
 	assert.Contains(t, out, "us-east-1")
 	// The Prometheus URL must be scrubbed to scheme://host (no credentials/path).
 	assert.Contains(t, out, "https://prom.example.com")

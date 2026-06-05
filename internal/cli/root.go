@@ -155,6 +155,7 @@ func registerFlags(root *cobra.Command) {
 		{"enable-ecs", "Enable AWS ECS tools: ecs_describe_service, ecs_list_stopped_tasks, ecs_describe_task, ecs_describe_task_definition, ecs_get_service_metrics; requires --region and AWS credentials (off by default)"},
 		{"enable-opensearch", "Enable AWS OpenSearch Service diagnostics tools: opensearch_describe_domain, opensearch_get_cluster_health, opensearch_get_capacity_metrics; requires --region and AWS credentials (off by default)"},
 		{"enable-msk", "Enable AWS MSK diagnostics tools: msk_describe_cluster, msk_get_partition_lag_metric, msk_get_broker_metrics; requires --region and AWS credentials (off by default)"},
+		{"enable-lambda", "Enable AWS Lambda diagnostics tools: lambda_get_function, lambda_get_invocation_metrics, lambda_describe_event_source_mappings, lambda_query_error_logs; requires --region and AWS credentials (off by default)"},
 	} {
 		f.Bool(bf.name, false, bf.usage)
 	}
@@ -246,12 +247,12 @@ func initRunContext(
 	}
 
 	// The AWS provider tools (CloudWatch, RDS, SQS, ElastiCache, EC2, ECS,
-	// OpenSearch, MSK) need AWS clients even on the kubeconfig path (which does not
+	// OpenSearch, MSK, Lambda) need AWS clients even on the kubeconfig path (which does not
 	// build them). Construct a standalone AWS client from the resolved
 	// region/profile when any of them is enabled and the EKS path didn't already
 	// provide one. newAWSClients builds the full client set, so all AWS provider
 	// tools get the clients they share.
-	if (cfg.EnableCloudWatch || cfg.EnableRDS || cfg.EnableSQS || cfg.EnableElastiCache || cfg.EnableEC2 || cfg.EnableECS || cfg.EnableOpenSearch || cfg.EnableMSK) && awsClients == nil {
+	if (cfg.EnableCloudWatch || cfg.EnableRDS || cfg.EnableSQS || cfg.EnableElastiCache || cfg.EnableEC2 || cfg.EnableECS || cfg.EnableOpenSearch || cfg.EnableMSK || cfg.EnableLambda) && awsClients == nil {
 		awsClients, err = newAWSClients(ctx, cfg.Profile, cfg.Region)
 		if err != nil {
 			return nil, fmt.Errorf("aws: %w", err)
@@ -425,6 +426,7 @@ func buildToolRegistry(cfg *config.Config, logger *slog.Logger) *tools.Registry 
 		EnableECS:                     cfg.EnableECS,
 		EnableOpenSearch:              cfg.EnableOpenSearch,
 		EnableMSK:                     cfg.EnableMSK,
+		EnableLambda:                  cfg.EnableLambda,
 	})
 	logEnabledCapabilities(cfg, logger)
 	return reg
@@ -482,6 +484,9 @@ func logEnabledCapabilities(cfg *config.Config, logger *slog.Logger) {
 	}
 	if cfg.EnableOpenSearch {
 		logger.Info("opensearch capability enabled", "region", cfg.Region)
+	}
+	if cfg.EnableLambda {
+		logger.Info("lambda capability enabled", "region", cfg.Region)
 	}
 }
 
