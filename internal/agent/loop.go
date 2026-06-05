@@ -23,6 +23,7 @@ import (
 	"log/slog"
 	"os"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -1008,7 +1009,7 @@ func (s *runState) summarizeHistory(
 
 	summaryText := tools.ScrubRedact(strings.TrimSpace(turn.Message.Content))
 	if summaryText == "" {
-		return false, fmt.Errorf("summarisation returned empty text")
+		return false, errors.New("summarisation returned empty text")
 	}
 
 	// The summarisation call is an implementation detail that reduces future
@@ -1033,7 +1034,7 @@ func (s *runState) summarizeHistory(
 
 	summaryMsg := ollamaapi.Message{
 		Role:    "user",
-		Content: fmt.Sprintf("Here is a summary of the older tool interactions and evidence collected so far:\n\n%s", summaryText),
+		Content: "Here is a summary of the older tool interactions and evidence collected so far:\n\n" + summaryText,
 	}
 
 	estimatedActive := s.estimateSummarizedContextSize(summaryMsg, splitIdx, origActiveContextSize, turn.Usage.EvalCount)
@@ -1141,7 +1142,7 @@ func (s *runState) estimateSummarizedContextSize(
 }
 
 func formatCommas(n int) string {
-	s := fmt.Sprintf("%d", n)
+	s := strconv.Itoa(n)
 	if len(s) <= 3 {
 		return s
 	}

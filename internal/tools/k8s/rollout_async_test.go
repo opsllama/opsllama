@@ -16,7 +16,7 @@ package k8s_test
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"testing"
 	"time"
 
@@ -157,7 +157,7 @@ func (f *failingSubmitStore) Poll(_ string) (tools.AsyncJobSnapshot, bool) {
 }
 func (f *failingSubmitStore) Close() {}
 
-var errSubmitFailed = fmt.Errorf("disk full: cannot submit job")
+var errSubmitFailed = errors.New("disk full: cannot submit job")
 
 // ─── asyncRolloutFn body coverage ────────────────────────────────────────────
 

@@ -17,7 +17,7 @@ package helm_test
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"strings"
 	"testing"
 
@@ -293,7 +293,7 @@ func TestListReleasesTool_Execute(t *testing.T) {
 
 	t.Run("StoreError", func(t *testing.T) {
 		helmtools.SetHelmStoreFn(func(_ tools.Deps, _ string) (*helmstorage.Storage, error) {
-			return nil, fmt.Errorf("injected store initialization error")
+			return nil, errors.New("injected store initialization error")
 		})
 		t.Cleanup(helmtools.ResetHelmStoreFn)
 
@@ -478,7 +478,7 @@ func TestGetValuesTool_Execute(t *testing.T) {
 
 	t.Run("StoreError", func(t *testing.T) {
 		helmtools.SetHelmStoreFn(func(_ tools.Deps, _ string) (*helmstorage.Storage, error) {
-			return nil, fmt.Errorf("failed to initialize store")
+			return nil, errors.New("failed to initialize store")
 		})
 		t.Cleanup(helmtools.ResetHelmStoreFn)
 
@@ -562,7 +562,7 @@ func TestGetManifestTool_Execute(t *testing.T) {
 
 	t.Run("StoreError", func(t *testing.T) {
 		helmtools.SetHelmStoreFn(func(_ tools.Deps, _ string) (*helmstorage.Storage, error) {
-			return nil, fmt.Errorf("failed to initialize store")
+			return nil, errors.New("failed to initialize store")
 		})
 		t.Cleanup(helmtools.ResetHelmStoreFn)
 
@@ -639,7 +639,7 @@ func TestReleaseHistoryTool_Execute(t *testing.T) {
 
 	t.Run("StoreError", func(t *testing.T) {
 		helmtools.SetHelmStoreFn(func(_ tools.Deps, _ string) (*helmstorage.Storage, error) {
-			return nil, fmt.Errorf("failed to initialize store")
+			return nil, errors.New("failed to initialize store")
 		})
 		t.Cleanup(helmtools.ResetHelmStoreFn)
 
@@ -653,7 +653,7 @@ func TestReleaseHistoryTool_Execute(t *testing.T) {
 }
 
 func TestMapHelmError(t *testing.T) {
-	err := fmt.Errorf("injected error")
+	err := errors.New("injected error")
 	env := helmtools.MapHelmError(err, "my-ns", "")
 	assert.Equal(t, tools.OutcomeError, env.Outcome)
 
@@ -682,7 +682,7 @@ func TestMapHelmError(t *testing.T) {
 	assert.Contains(t, env.Summary, "release my-ns/my-rel")
 
 	// test k8serrors.IsForbidden
-	forbidErr := k8serrors.NewForbidden(schema.GroupResource{Resource: "secrets"}, "helm-secrets", fmt.Errorf("forbidden"))
+	forbidErr := k8serrors.NewForbidden(schema.GroupResource{Resource: "secrets"}, "helm-secrets", errors.New("forbidden"))
 	env = helmtools.MapHelmError(forbidErr, "my-ns", "")
 	assert.Equal(t, tools.OutcomeBlocked, env.Outcome)
 

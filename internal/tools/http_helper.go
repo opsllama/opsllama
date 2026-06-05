@@ -105,7 +105,7 @@ func MapAPIResponseError(apiName string, statusCode int, body []byte) (Envelope,
 	if statusCode == http.StatusTooManyRequests {
 		return Envelope{
 			Outcome:   OutcomeError,
-			Summary:   fmt.Sprintf("%s rate limit exceeded (HTTP 429)", apiName),
+			Summary:   apiName + " rate limit exceeded (HTTP 429)",
 			Error:     fmt.Sprintf(httpStatusErrFmt, statusCode, bodyStr),
 			Retryable: true,
 		}, nil

@@ -17,7 +17,7 @@ package telemetry
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"io"
 	"log/slog"
 	"math"
@@ -190,9 +190,9 @@ func openLogFileWriterFallback(cfg Config, base io.Writer, cleanup func()) (io.W
 	var fileOpenErr error
 	if fi, err := os.Lstat(cfg.LogFile); err == nil {
 		if fi.Mode()&os.ModeSymlink != 0 {
-			fileOpenErr = fmt.Errorf("log file path is a symlink; use a regular file path")
+			fileOpenErr = errors.New("log file path is a symlink; use a regular file path")
 		} else if !fi.Mode().IsRegular() {
-			fileOpenErr = fmt.Errorf("log file path is not a regular file")
+			fileOpenErr = errors.New("log file path is not a regular file")
 		}
 	}
 	if fileOpenErr != nil {

@@ -18,7 +18,6 @@ package telemetry
 
 import (
 	"errors"
-	"fmt"
 	"io"
 	"os"
 
@@ -39,7 +38,7 @@ func openLogFileWriter(cfg Config, base io.Writer, cleanup func()) (io.Writer, f
 	fd, err := unix.Open(cfg.LogFile, unix.O_WRONLY|unix.O_CREAT|unix.O_APPEND|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0o600)
 	if err != nil {
 		if errors.Is(err, unix.ELOOP) {
-			return base, cleanup, fmt.Errorf("log file path is a symlink; use a regular file path"), nil
+			return base, cleanup, errors.New("log file path is a symlink; use a regular file path"), nil
 		}
 		return base, cleanup, err, nil
 	}
@@ -47,7 +46,7 @@ func openLogFileWriter(cfg Config, base io.Writer, cleanup func()) (io.Writer, f
 	f := osNewFile(uintptr(fd), cfg.LogFile)
 	if f == nil {
 		_ = unix.Close(fd)
-		return base, cleanup, fmt.Errorf("log file path: invalid file descriptor"), nil
+		return base, cleanup, errors.New("log file path: invalid file descriptor"), nil
 	}
 
 	// Post-open defense-in-depth: assert that the file descriptor is a regular file
@@ -58,7 +57,7 @@ func openLogFileWriter(cfg Config, base io.Writer, cleanup func()) (io.Writer, f
 	}
 	if !fi.Mode().IsRegular() {
 		_ = f.Close()
-		return base, cleanup, fmt.Errorf("log file path is not a regular file"), nil
+		return base, cleanup, errors.New("log file path is not a regular file"), nil
 	}
 
 	// Clear O_NONBLOCK so that subsequent log writes are blocking

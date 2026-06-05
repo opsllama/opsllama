@@ -17,6 +17,7 @@ package tools
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -213,7 +214,7 @@ func (d Deps) ParseAuditParams(ctx context.Context, err error) (errStr, runHash,
 	}
 	if d.RunID != "" {
 		sum := sha256.Sum256([]byte(d.RunID))
-		runHash = fmt.Sprintf("%x", sum[:8])
+		runHash = hex.EncodeToString(sum[:8])
 	}
 	sc := trace.SpanFromContext(ctx).SpanContext()
 	if sc.IsValid() {

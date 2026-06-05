@@ -18,7 +18,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -1011,7 +1010,7 @@ func TestListAlerts_StateFilterAndTruncate(t *testing.T) {
 
 func TestListAlerts_APIError(t *testing.T) {
 	api := &mockPrometheusAPI{
-		alertsErr: fmt.Errorf("alerts call failed"),
+		alertsErr: errors.New("alerts call failed"),
 	}
 	tool := prometheustools.ListAlertsTool{}
 	raw, _ := json.Marshal(map[string]any{})
@@ -1027,7 +1026,7 @@ func TestListAlerts_APIError(t *testing.T) {
 func TestListRules_NameFilterAndAPIError(t *testing.T) {
 	// 1. Test API Error
 	apiErr := &mockPrometheusAPI{
-		rulesErr: fmt.Errorf("rules call failed"),
+		rulesErr: errors.New("rules call failed"),
 	}
 	tool := prometheustools.ListRulesTool{}
 	rawErr, _ := json.Marshal(map[string]any{})

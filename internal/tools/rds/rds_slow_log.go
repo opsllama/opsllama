@@ -173,9 +173,9 @@ func (SlowLogTool) Execute(ctx context.Context, args any, deps tools.Deps) (tool
 // Non-Aurora RDS publishes these under /aws/rds/instance/<id>/<logtype>, while
 // Aurora publishes cluster-level logs under /aws/rds/cluster/<cluster-id>/<type>.
 func slowLogGroups(di *dbInstance) []string {
-	prefix := fmt.Sprintf("/aws/rds/instance/%s", di.Identifier)
+	prefix := "/aws/rds/instance/" + di.Identifier
 	if di.isAurora() && di.DBClusterIdentifier != "" {
-		prefix = fmt.Sprintf("/aws/rds/cluster/%s", di.DBClusterIdentifier)
+		prefix = "/aws/rds/cluster/" + di.DBClusterIdentifier
 	}
 	var groups []string
 	candidates := []string{slowLogTypeMySQL, slowLogTypePostgres, slowLogTypeError}

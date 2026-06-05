@@ -17,6 +17,7 @@ package helm_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -103,7 +104,7 @@ func inMemoryStoreFn(store *helmstorage.Storage) func(tools.Deps, string) (*helm
 
 // errStoreFn is a store factory that always returns an error.
 func errStoreFn(_ tools.Deps, _ string) (*helmstorage.Storage, error) {
-	return nil, fmt.Errorf("store unavailable")
+	return nil, errors.New("store unavailable")
 }
 
 // noopMapperFn returns a RESTMapper factory that returns a no-op mapper.
@@ -114,7 +115,7 @@ func noopMapperFn(_ tools.Deps) (apimeta.RESTMapper, error) {
 
 // errMapperFn is a REST mapper factory that always errors.
 func errMapperFn(_ tools.Deps) (apimeta.RESTMapper, error) {
-	return nil, fmt.Errorf("mapper unavailable")
+	return nil, errors.New("mapper unavailable")
 }
 
 // mapperFnWith returns a factory that always returns a mapper pre-loaded with mapping.
@@ -244,7 +245,7 @@ func newForbiddenDynamic() *dynamicfake.FakeDynamicClient {
 	dc := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
 	dc.PrependReactor("patch", "*", func(_ k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, k8serrors.NewForbidden(
-			schema.GroupResource{Resource: "configmaps"}, "test-config", fmt.Errorf("access denied"))
+			schema.GroupResource{Resource: "configmaps"}, "test-config", errors.New("access denied"))
 	})
 	return dc
 }
@@ -491,7 +492,7 @@ func TestHelmRollbackExecute_RecordRollbackFailure(t *testing.T) {
 	helmtools.SetHelmStoreFn(inMemoryStoreFn(store))
 	helmtools.SetBuildRESTMapperFn(noopMapperFn)
 	helmtools.SetRecordRollbackFn(func(_ *helmstorage.Storage, _ string, _ int) error {
-		return fmt.Errorf("injected store failure")
+		return errors.New("injected store failure")
 	})
 	t.Cleanup(helmtools.ResetHelmStoreFn)
 	t.Cleanup(helmtools.ResetBuildRESTMapperFn)
@@ -673,7 +674,7 @@ func TestHelmRollbackExecute_StoreKubeErrors(t *testing.T) {
 	}{
 		{
 			name:     "forbidden",
-			storeErr: k8serrors.NewForbidden(schema.GroupResource{Resource: "secrets"}, "", fmt.Errorf("denied")),
+			storeErr: k8serrors.NewForbidden(schema.GroupResource{Resource: "secrets"}, "", errors.New("denied")),
 			want:     tools.OutcomeBlocked,
 		},
 		{
@@ -683,7 +684,7 @@ func TestHelmRollbackExecute_StoreKubeErrors(t *testing.T) {
 		},
 		{
 			name:     "generic",
-			storeErr: fmt.Errorf("connection refused"),
+			storeErr: errors.New("connection refused"),
 			want:     tools.OutcomeError,
 		},
 	}
@@ -821,7 +822,7 @@ rules: []
 func TestHelmRollbackExecute_AuditScrubbedError(t *testing.T) {
 	// An audit event error string must be scrubbed using tools.ScrubRedact to
 	// avoid leaking credentials/tokens.
-	secretErr := fmt.Errorf("api failure with password=mySecretPassword")
+	secretErr := errors.New("api failure with password=mySecretPassword")
 	helmtools.SetHelmStoreFn(func(_ tools.Deps, _ string) (*helmstorage.Storage, error) {
 		return nil, secretErr
 	})
@@ -863,7 +864,7 @@ func (m *staticRESTMapper) RESTMapping(_ schema.GroupKind, _ ...string) (*apimet
 	if m.mapping != nil {
 		return m.mapping, nil
 	}
-	return nil, fmt.Errorf("not found")
+	return nil, errors.New("not found")
 }
 func (m *staticRESTMapper) RESTMappings(_ schema.GroupKind, _ ...string) ([]*apimeta.RESTMapping, error) {
 	return nil, nil
@@ -1066,7 +1067,7 @@ func TestHelmRollbackExecute_DeleteStale_DeleteForbidden(t *testing.T) {
 	require.NoError(t, seedReleaseWithManifests(store, "default", "app", keepConfigMapManifest, keepAndStaleConfigMapsManifest))
 	useStoreAndMapper(t, store, mapperFnWith(configMapMapping()))
 
-	forbidden := k8serrors.NewForbidden(schema.GroupResource{Resource: "configmaps"}, "stale", fmt.Errorf("access denied"))
+	forbidden := k8serrors.NewForbidden(schema.GroupResource{Resource: "configmaps"}, "stale", errors.New("access denied"))
 	dc, _ := newDeleteRecordingDynamic(forbidden)
 	deps := makeHelmDeps(nil)
 	deps.Dynamic = dc

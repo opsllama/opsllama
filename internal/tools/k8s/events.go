@@ -102,7 +102,7 @@ func (GetPodEventsTool) Execute(ctx context.Context, args any, deps tools.Deps) 
 // getPodEvents tries events.k8s.io/v1 first, falls back to core v1.
 // Returns the last error when both APIs fail.
 func getPodEvents(ctx context.Context, deps tools.Deps, ns, pod string, limit int) ([]eventEntry, string, error) {
-	fieldSel := fmt.Sprintf("regarding.kind=Pod,regarding.name=%s", pod)
+	fieldSel := "regarding.kind=Pod,regarding.name=" + pod
 	evList, err := deps.Kube.EventsV1().Events(ns).List(ctx, metav1.ListOptions{
 		FieldSelector: fieldSel,
 		Limit:         int64(limit),
@@ -114,7 +114,7 @@ func getPodEvents(ctx context.Context, deps tools.Deps, ns, pod string, limit in
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return nil, "unavailable", err
 	}
-	coreSel := fmt.Sprintf("involvedObject.kind=Pod,involvedObject.name=%s", pod)
+	coreSel := "involvedObject.kind=Pod,involvedObject.name=" + pod
 	coreList, err2 := deps.Kube.CoreV1().Events(ns).List(ctx, metav1.ListOptions{
 		FieldSelector: coreSel,
 		Limit:         int64(limit),

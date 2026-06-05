@@ -67,7 +67,7 @@ func (ClusterOverviewTool) Validate(raw json.RawMessage) (any, *tools.Envelope) 
 	return a, nil
 }
 
-var errLimitReached = fmt.Errorf("limit reached")
+var errLimitReached = errors.New("limit reached")
 
 // ClusterOverview holds high-level aggregated health data for the cluster or namespace.
 type ClusterOverview struct {

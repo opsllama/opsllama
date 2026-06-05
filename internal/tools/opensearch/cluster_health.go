@@ -17,6 +17,7 @@ package opensearch
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -217,10 +218,10 @@ func buildSignedHealthRequest(ctx context.Context, cfg aws.Config, endpoint stri
 		return nil, err
 	}
 	if cfg.Credentials == nil {
-		return nil, fmt.Errorf("aws credentials provider is nil")
+		return nil, errors.New("aws credentials provider is nil")
 	}
 	if cfg.Region == "" {
-		return nil, fmt.Errorf("aws region is not set")
+		return nil, errors.New("aws region is not set")
 	}
 	creds, err := cfg.Credentials.Retrieve(ctx)
 	if err != nil {

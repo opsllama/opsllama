@@ -16,7 +16,7 @@ package tools_test
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -198,7 +198,7 @@ func TestMapExecutionError_BreakerOpen(t *testing.T) {
 	b := guard.NewBreakers()
 	var breakerErr error
 	for i := 0; i < 4; i++ {
-		_, breakerErr = b.Datadog.Execute(func() (any, error) { return nil, fmt.Errorf("fail") })
+		_, breakerErr = b.Datadog.Execute(func() (any, error) { return nil, errors.New("fail") })
 	}
 	require.Error(t, breakerErr)
 	require.True(t, guard.IsOpenCircuit(breakerErr), "expected open-circuit error after repeated failures")
@@ -210,7 +210,7 @@ func TestMapExecutionError_BreakerOpen(t *testing.T) {
 }
 
 func TestMapExecutionError_GenericError(t *testing.T) {
-	env, err := tools.MapExecutionError(fmt.Errorf("something went wrong"), "op failed")
+	env, err := tools.MapExecutionError(errors.New("something went wrong"), "op failed")
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeError, env.Outcome)
 	assert.Equal(t, "op failed", env.Summary)

@@ -39,7 +39,7 @@ func loadSecretsFile(path string) (map[string]string, error) {
 	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err != nil {
 		if errors.Is(err, unix.ELOOP) {
-			return nil, fmt.Errorf("secrets file path is a symlink; use a regular file path")
+			return nil, errors.New("secrets file path is a symlink; use a regular file path")
 		}
 		return nil, err
 	}
@@ -47,7 +47,7 @@ func loadSecretsFile(path string) (map[string]string, error) {
 	f := osNewFile(uintptr(fd), path)
 	if f == nil {
 		_ = unix.Close(fd)
-		return nil, fmt.Errorf("secrets file path: invalid file descriptor")
+		return nil, errors.New("secrets file path: invalid file descriptor")
 	}
 	defer func() { _ = f.Close() }()
 
@@ -57,7 +57,7 @@ func loadSecretsFile(path string) (map[string]string, error) {
 		return nil, err
 	}
 	if !fi.Mode().IsRegular() {
-		return nil, fmt.Errorf("secrets file path is not a regular file")
+		return nil, errors.New("secrets file path is not a regular file")
 	}
 
 	// Validate exact 0600 permissions
