@@ -21,31 +21,39 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/config"
-	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/cloudwatch"
 	cwtypes "github.com/aws/aws-sdk-go-v2/service/cloudwatch/types"
 	"github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs"
 	cwltypes "github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs/types"
 	awslambda "github.com/aws/aws-sdk-go-v2/service/lambda"
 	"github.com/aws/aws-sdk-go-v2/service/lambda/types"
+	"github.com/aws/smithy-go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/clients"
 	"github.com/devops-thiago/opsllama/internal/guard"
+	"github.com/devops-thiago/opsllama/internal/testutil"
 	"github.com/devops-thiago/opsllama/internal/tools"
 	lambdatools "github.com/devops-thiago/opsllama/internal/tools/lambda"
 )
 
 // Fakes
+
+type fakeAPIError struct {
+	code    string
+	message string
+}
+
+func (e fakeAPIError) Error() string                 { return fmt.Sprintf("%s: %s", e.code, e.message) }
+func (e fakeAPIError) ErrorCode() string             { return e.code }
+func (e fakeAPIError) ErrorMessage() string          { return e.message }
+func (e fakeAPIError) ErrorFault() smithy.ErrorFault { return smithy.FaultClient }
 
 type fakeLambdaAPI struct {
 	GetFunctionFunc              func(ctx context.Context, in *awslambda.GetFunctionInput, optFns ...func(*awslambda.Options)) (*awslambda.GetFunctionOutput, error)
@@ -370,18 +378,7 @@ func TestLambda_Integration_RealSDK(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	// Configure AWS client using the mock server BaseEndpoint
-	dir := t.TempDir()
-	blankCfg := filepath.Join(dir, "config")
-	require.NoError(t, os.WriteFile(blankCfg, []byte("[default]\n"), 0o600))
-	t.Setenv("AWS_CONFIG_FILE", blankCfg)
-	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(dir, "credentials"))
-
-	cfg, err := config.LoadDefaultConfig(context.Background(),
-		config.WithRegion("us-west-2"),
-		config.WithCredentialsProvider(credentials.NewStaticCredentialsProvider("TEST", "TEST", "")),
-	)
-	require.NoError(t, err)
+	cfg := testutil.AWSTestConfig(t)
 
 	lambdaClient := awslambda.NewFromConfig(cfg, func(o *awslambda.Options) {
 		o.BaseEndpoint = aws.String(srv.URL)
@@ -469,6 +466,11 @@ func TestLambdaTools_MetadataAndValidation(t *testing.T) {
 		longName := strings.Repeat("a", 150)
 		_, env = tool.Validate(json.RawMessage(fmt.Sprintf(`{"function_name":%q}`, longName)))
 		assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+
+		longQuery := strings.Repeat("q", 4097)
+		_, env = tool.Validate(json.RawMessage(fmt.Sprintf(`{"function_name":"fn","query_string":%q}`, longQuery)))
+		assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+		assert.Contains(t, env.Summary, "query_string must be ≤4096 characters")
 
 		_, env = tool.Validate(json.RawMessage(`{"function_name":"fn","limit":-5}`))
 		assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
@@ -789,4 +791,23 @@ func TestGetInvocationMetrics_InvalidWindow(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 	assert.Contains(t, env.Summary, "must be RFC3339 format")
+}
+
+func TestGetFunction_AccessDenied_APIError(t *testing.T) {
+	tool := lambdatools.GetFunctionTool{}
+	fake := &fakeLambdaAPI{
+		GetFunctionFunc: func(_ context.Context, _ *awslambda.GetFunctionInput, _ ...func(*awslambda.Options)) (*awslambda.GetFunctionOutput, error) {
+			return nil, fakeAPIError{code: "AccessDeniedException", message: "unauthorized"}
+		},
+		GetFunctionConfigurationFunc: func(_ context.Context, _ *awslambda.GetFunctionConfigurationInput, _ ...func(*awslambda.Options)) (*awslambda.GetFunctionConfigurationOutput, error) {
+			return &awslambda.GetFunctionConfigurationOutput{
+				FunctionName: aws.String("test-fn"),
+			}, nil
+		},
+	}
+	args, _ := tool.Validate(json.RawMessage(`{"function_name":"test-fn"}`))
+	env, err := tool.Execute(context.Background(), args, depsWithClients(fake, nil, nil))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.Contains(t, env.Summary, "source: GetFunctionConfiguration")
 }

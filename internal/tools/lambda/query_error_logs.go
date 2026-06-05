@@ -25,8 +25,9 @@ import (
 )
 
 const (
-	defaultLogLimit = 100
-	maxLogLimit     = 1000
+	defaultLogLimit   = 100
+	maxLogLimit       = 1000
+	maxQueryStringLen = 4096
 )
 
 // QueryErrorLogsArgs holds the arguments for lambda_query_error_logs.
@@ -77,6 +78,9 @@ func (QueryErrorLogsTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 		return nil, env
 	}
 	a.QueryString = strings.TrimSpace(a.QueryString)
+	if len(a.QueryString) > maxQueryStringLen {
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: fmt.Sprintf("query_string must be ≤%d characters", maxQueryStringLen)}
+	}
 	if a.Limit < 0 || a.Limit > maxLogLimit {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: fmt.Sprintf("limit must be between 0 and %d", maxLogLimit)}
 	}

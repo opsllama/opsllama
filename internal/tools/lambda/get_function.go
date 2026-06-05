@@ -24,6 +24,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/lambda"
 	"github.com/aws/aws-sdk-go-v2/service/lambda/types"
+	"github.com/aws/smithy-go"
 
 	"github.com/devops-thiago/opsllama/internal/clients"
 	"github.com/devops-thiago/opsllama/internal/tools"
@@ -153,7 +154,19 @@ func (GetFunctionTool) executeGetFunction(ctx context.Context, client clients.La
 	}
 
 	// Fallback to GetFunctionConfiguration if GetFunction fails with AccessDenied
-	if !strings.Contains(err.Error(), "AccessDenied") && !strings.Contains(err.Error(), "Unauthorized") {
+	isAccessDenied := false
+	var apiErr smithy.APIError
+	if errors.As(err, &apiErr) {
+		code := apiErr.ErrorCode()
+		if code == "AccessDeniedException" || code == "AccessDenied" || code == "Unauthorized" {
+			isAccessDenied = true
+		}
+	}
+	if !isAccessDenied && (strings.Contains(err.Error(), "AccessDenied") || strings.Contains(err.Error(), "Unauthorized")) {
+		isAccessDenied = true
+	}
+
+	if !isAccessDenied {
 		return nil, nil, err
 	}
 
