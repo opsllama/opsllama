@@ -394,12 +394,14 @@ func TestScrubbingHandler_ScrubsSecrets(t *testing.T) {
 		Writer:    &buf,
 	})
 
-	p.Logger.Info("test message with password=123",
+	p.Logger.Info(
+		"test message with password=123",
 		slog.String("aws_key", "AKIAIOSFODNN7EXAMPLE"),
 		slog.Any("err", errors.New("secret Bearer 123")),
 		slog.Any("custom_str", "secret password=foo"),
 		slog.Int("int_val", 42),
-		slog.Group("my_group",
+		slog.Group(
+			"my_group",
 			slog.String("inner_key", "password=bar"),
 		),
 		slog.Any("group_valuer", secretGroupValuer{}),

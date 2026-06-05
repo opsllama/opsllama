@@ -518,7 +518,8 @@ func TestListPendingPVCs_Truncated(t *testing.T) {
 }
 
 func TestCheckEndpoints_TruncatedList(t *testing.T) {
-	testToolTruncated(t, k8stools.CheckEndpointsTool{},
+	testToolTruncated(
+		t, k8stools.CheckEndpointsTool{},
 		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "svc-bad", Namespace: "default"}},
 		makeEndpointSlice("svc-bad-slice", "svc-bad", "default", 0, 1),
 	)

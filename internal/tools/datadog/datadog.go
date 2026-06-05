@@ -240,7 +240,6 @@ func (QueryMetricsTool) Execute(ctx context.Context, args any, deps tools.Deps) 
 	params.Set("query", a.Query)
 
 	res, err := executeDatadogQueryRequest(ctx, deps, params)
-
 	if err != nil {
 		return tools.MapExecutionError(err, "Datadog query failed")
 	}
@@ -382,7 +381,6 @@ func (ListMonitorsTool) Execute(ctx context.Context, args any, deps tools.Deps) 
 	}
 
 	res, err := executeDatadogListMonitorsRequest(ctx, deps, params)
-
 	if err != nil {
 		return tools.MapExecutionError(err, "Datadog list monitors failed")
 	}

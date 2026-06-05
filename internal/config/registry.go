@@ -168,7 +168,8 @@ func Fields() []Field {
 	fields = append(fields, baseFields[:splitIdx]...)
 
 	// Append dynamic Budget fields
-	fields = append(fields,
+	fields = append(
+		fields,
 		Field{"max-iterations", KindInt, def.MaxIterations, groupBudget, "Max agent loop iterations"},
 		Field{"max-tool-calls", KindInt, def.MaxToolCalls, groupBudget, "Max total tool calls"},
 		Field{"max-repeated-calls", KindInt, def.MaxRepeatedKey, groupBudget, "Max repeated equivalent calls before breaker opens"},

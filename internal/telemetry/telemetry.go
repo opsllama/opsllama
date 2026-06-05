@@ -249,7 +249,8 @@ func newLogger(cfg Config) (*slog.Logger, slog.Handler, func()) {
 }
 
 func buildResource(ctx context.Context, cfg Config, logger *slog.Logger) *resource.Resource {
-	res, err := resource.New(ctx,
+	res, err := resource.New(
+		ctx,
 		resource.WithAttributes(
 			semconv.ServiceName(cfg.ServiceName),
 			semconv.ServiceVersion(cfg.ServiceVersion),

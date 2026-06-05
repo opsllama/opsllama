@@ -221,6 +221,7 @@ func (s stubtool) Schema() json.RawMessage { return json.RawMessage(`{}`) }
 func (s stubtool) Validate(_ json.RawMessage) (any, *tools.Envelope) {
 	return struct{}{}, nil
 }
+
 func (s stubtool) Execute(_ context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
 	return tools.Envelope{Outcome: tools.OutcomeOK}, nil
 }

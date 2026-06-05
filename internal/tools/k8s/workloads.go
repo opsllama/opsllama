@@ -318,7 +318,8 @@ func toFailingWorkload(kind, ns, name string, desired, ready, updated int32, con
 func collectFailingWorkloads(ctx context.Context, deps tools.Deps, ns string, limit int) ([]failingWorkload, error) {
 	var result []failingWorkload
 
-	if err := paginateAndCollect(ctx, &result, limit,
+	if err := paginateAndCollect(
+		ctx, &result, limit,
 		func(ctx context.Context, opts metav1.ListOptions) ([]appsv1.Deployment, string, error) {
 			page, err := deps.Kube.AppsV1().Deployments(ns).List(ctx, opts)
 			if err != nil {
@@ -336,7 +337,8 @@ func collectFailingWorkloads(ctx context.Context, deps tools.Deps, ns string, li
 		return nil, err
 	}
 
-	if err := paginateAndCollect(ctx, &result, limit,
+	if err := paginateAndCollect(
+		ctx, &result, limit,
 		func(ctx context.Context, opts metav1.ListOptions) ([]appsv1.StatefulSet, string, error) {
 			page, err := deps.Kube.AppsV1().StatefulSets(ns).List(ctx, opts)
 			if err != nil {
@@ -354,7 +356,8 @@ func collectFailingWorkloads(ctx context.Context, deps tools.Deps, ns string, li
 		return nil, err
 	}
 
-	if err := paginateAndCollect(ctx, &result, limit,
+	if err := paginateAndCollect(
+		ctx, &result, limit,
 		func(ctx context.Context, opts metav1.ListOptions) ([]appsv1.DaemonSet, string, error) {
 			page, err := deps.Kube.AppsV1().DaemonSets(ns).List(ctx, opts)
 			if err != nil {

@@ -50,6 +50,7 @@ func newFakeAsyncStore() *fakeAsyncJobStore {
 func (f *fakeAsyncJobStore) Submit(_ context.Context, _ func(context.Context) (tools.Envelope, error), interval time.Duration) (string, time.Time, error) {
 	return "test-op-id", time.Now().Add(interval), nil
 }
+
 func (f *fakeAsyncJobStore) Poll(id string) (tools.AsyncJobSnapshot, bool) {
 	snap, ok := f.snaps[id]
 	return snap, ok

@@ -48,12 +48,15 @@ type mockECSClient struct {
 func (m *mockECSClient) DescribeServices(ctx context.Context, in *ecs.DescribeServicesInput, optFns ...func(*ecs.Options)) (*ecs.DescribeServicesOutput, error) {
 	return m.describeServicesFunc(ctx, in, optFns...)
 }
+
 func (m *mockECSClient) ListTasks(ctx context.Context, in *ecs.ListTasksInput, optFns ...func(*ecs.Options)) (*ecs.ListTasksOutput, error) {
 	return m.listTasksFunc(ctx, in, optFns...)
 }
+
 func (m *mockECSClient) DescribeTasks(ctx context.Context, in *ecs.DescribeTasksInput, optFns ...func(*ecs.Options)) (*ecs.DescribeTasksOutput, error) {
 	return m.describeTasksFunc(ctx, in, optFns...)
 }
+
 func (m *mockECSClient) DescribeTaskDefinition(ctx context.Context, in *ecs.DescribeTaskDefinitionInput, optFns ...func(*ecs.Options)) (*ecs.DescribeTaskDefinitionOutput, error) {
 	return m.describeTaskDefinitionFunc(ctx, in, optFns...)
 }
@@ -65,6 +68,7 @@ type mockCloudWatchClient struct {
 func (m *mockCloudWatchClient) GetMetricData(ctx context.Context, in *cloudwatch.GetMetricDataInput, optFns ...func(*cloudwatch.Options)) (*cloudwatch.GetMetricDataOutput, error) {
 	return m.getMetricDataFunc(ctx, in, optFns...)
 }
+
 func (m *mockCloudWatchClient) DescribeAlarms(_ context.Context, _ *cloudwatch.DescribeAlarmsInput, _ ...func(*cloudwatch.Options)) (*cloudwatch.DescribeAlarmsOutput, error) {
 	return nil, nil
 }

@@ -48,7 +48,8 @@ func AWSTestConfig(t *testing.T) aws.Config {
 	t.Setenv("AWS_PROFILE", "default")
 	t.Setenv("AWS_DEFAULT_PROFILE", "default")
 
-	cfg, err := config.LoadDefaultConfig(context.Background(),
+	cfg, err := config.LoadDefaultConfig(
+		context.Background(),
 		config.WithRegion("us-east-1"),
 		config.WithCredentialsProvider(credentials.NewStaticCredentialsProvider("TEST", "TEST", "")),
 	)

@@ -109,7 +109,8 @@ func newTestAWSClients(t *testing.T, srv *httptest.Server) (*pi.Client, *awsrds.
 	t.Setenv("AWS_CONFIG_FILE", blankCfg)
 	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(dir, "credentials"))
 
-	cfg, err := config.LoadDefaultConfig(context.Background(),
+	cfg, err := config.LoadDefaultConfig(
+		context.Background(),
 		config.WithRegion("us-east-1"),
 		config.WithCredentialsProvider(credentials.NewStaticCredentialsProvider("TEST", "TEST", "")),
 	)

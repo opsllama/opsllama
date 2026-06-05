@@ -71,6 +71,7 @@ func (s stubTool) Validate(raw json.RawMessage) (any, *tools.Envelope) {
 	}
 	return raw, nil
 }
+
 func (s stubTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	if s.execute == nil {
 		return tools.Envelope{Outcome: tools.OutcomeOK, Summary: "done"}, nil

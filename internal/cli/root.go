@@ -398,7 +398,8 @@ func newOllamaClient(ctx context.Context, cfg *config.Config, logger *slog.Logge
 	if err := c.CheckToolCapability(ctx); err != nil {
 		return nil, err
 	}
-	logger.Info("model inference params",
+	logger.Info(
+		"model inference params",
 		"num_ctx", cfg.NumCtx, "num_ctx_overridden", cfg.NumCtx != 0,
 		"temperature", cfg.Temperature,
 		"top_k", cfg.TopK,

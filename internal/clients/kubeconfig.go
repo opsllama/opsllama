@@ -97,10 +97,12 @@ func NewKubeClientsFromEKS(ctx context.Context, cluster *eksTypes.Cluster, awsCl
 // provided aws.Config so the caller's profile and region are honoured.
 func getEKSToken(ctx context.Context, cfg aws.Config, clusterName string) (string, error) {
 	presigner := sts.NewPresignClient(sts.NewFromConfig(cfg))
-	req, err := presigner.PresignGetCallerIdentity(ctx, &sts.GetCallerIdentityInput{},
+	req, err := presigner.PresignGetCallerIdentity(
+		ctx, &sts.GetCallerIdentityInput{},
 		func(opts *sts.PresignOptions) {
 			opts.ClientOptions = append(opts.ClientOptions, func(o *sts.Options) {
-				o.APIOptions = append(o.APIOptions,
+				o.APIOptions = append(
+					o.APIOptions,
 					smithyhttp.SetHeaderValue(eksClusterIDHeader, clusterName),
 				)
 			})
@@ -223,7 +225,8 @@ type kubeTracingTransport struct {
 func (t *kubeTracingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	safePath := normalizeKubePath(req.URL.Path)
 	safeURL := req.URL.Scheme + "://" + req.URL.Host + safePath
-	ctx, span := otel.Tracer("opsllama/clients").Start(req.Context(), req.Method+" "+safePath,
+	ctx, span := otel.Tracer("opsllama/clients").Start(
+		req.Context(), req.Method+" "+safePath,
 		trace.WithSpanKind(trace.SpanKindClient),
 		trace.WithAttributes(
 			attribute.String("http.request.method", req.Method),

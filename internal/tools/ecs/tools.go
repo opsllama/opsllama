@@ -39,6 +39,7 @@ const (
 func isECSArn(val string) bool {
 	return strings.HasPrefix(val, "arn:") && strings.Contains(val, ":ecs:")
 }
+
 func parseECSName(val string) string {
 	if !isECSArn(val) {
 		return val

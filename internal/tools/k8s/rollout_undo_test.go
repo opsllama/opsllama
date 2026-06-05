@@ -278,7 +278,8 @@ func TestRolloutUndo_Deployment_RBACDenied(t *testing.T) {
 	kube := k8sfake.NewSimpleClientset(dep, rs1, rs2)
 	kube.PrependReactor("patch", "deployments", func(_ k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, k8serrors.NewForbidden(
-			schema.GroupResource{Group: "apps", Resource: "deployments"}, "web", errors.New("access denied"))
+			schema.GroupResource{Group: "apps", Resource: "deployments"}, "web", fmt.Errorf("access denied"),
+		)
 	})
 
 	tool := k8stools.RolloutUndoTool{}
@@ -807,7 +808,8 @@ func TestRolloutUndo_Deployment_PatchTransientError(t *testing.T) {
 	kube := k8sfake.NewSimpleClientset(dep, rs1, rs2)
 	kube.PrependReactor("patch", "deployments", func(_ k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, k8serrors.NewServerTimeout(
-			schema.GroupResource{Group: "apps", Resource: "deployments"}, "web", 5)
+			schema.GroupResource{Group: "apps", Resource: "deployments"}, "web", 5,
+		)
 	})
 
 	tool := k8stools.RolloutUndoTool{}

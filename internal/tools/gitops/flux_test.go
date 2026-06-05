@@ -115,7 +115,8 @@ func makeHelmRelease(ns, name string, ready bool, suspended bool, chart string) 
 // --- Kustomization tests ---
 
 func TestFluxListKustomizations_HappyPath(t *testing.T) {
-	deps := makeFluxKsDeps(100,
+	deps := makeFluxKsDeps(
+		100,
 		makeKustomization("flux-system", "infra", true, false, "main/abc123"),
 		makeKustomization("flux-system", "apps", false, true, "main/def456"),
 	)
