@@ -188,7 +188,7 @@ func TestGetPartitionLagMetric_Validate(t *testing.T) {
 		ok   bool
 	}{
 		{"valid with topic", `{"cluster_name":"demo","consumer_group":"cg1","topic":"orders"}`, true},
-		{"valid without topic", `{"cluster_name":"demo","consumer_group":"cg1"}`, true},
+		{"missing topic", `{"cluster_name":"demo","consumer_group":"cg1"}`, false},
 		{"bad json", `nope`, false},
 		{"missing cluster", `{"consumer_group":"cg1","topic":"orders"}`, false},
 		{"missing group", `{"cluster_name":"demo","topic":"orders"}`, false},
@@ -237,7 +237,7 @@ func TestGetPartitionLagMetric_Execute_ZeroDatapoints(t *testing.T) {
 		},
 	}
 	tool := msk.GetPartitionLagMetricTool{}
-	args, _ := tool.Validate(json.RawMessage(`{"cluster_name":"demo","consumer_group":"cg1"}`))
+	args, _ := tool.Validate(json.RawMessage(`{"cluster_name":"demo","consumer_group":"cg1","topic":"orders"}`))
 
 	env, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
 	require.NoError(t, err)
@@ -325,7 +325,7 @@ func TestMetricTools_Validate_PeriodOutOfRange(t *testing.T) {
 
 func TestGetPartitionLagMetric_Execute_NoCloudWatch(t *testing.T) {
 	tool := msk.GetPartitionLagMetricTool{}
-	args, _ := tool.Validate(json.RawMessage(`{"cluster_name":"demo","consumer_group":"cg1"}`))
+	args, _ := tool.Validate(json.RawMessage(`{"cluster_name":"demo","consumer_group":"cg1","topic":"orders"}`))
 	env, err := tool.Execute(context.Background(), args, tools.Deps{})
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeError, env.Outcome)
@@ -345,7 +345,7 @@ func TestGetBrokerMetrics_Execute_NoCloudWatch(t *testing.T) {
 func TestGetPartitionLagMetric_Execute_FetchError(t *testing.T) {
 	cw := &fakeCW{getErr: errors.New("throttled by cloudwatch")}
 	tool := msk.GetPartitionLagMetricTool{}
-	args, _ := tool.Validate(json.RawMessage(`{"cluster_name":"demo","consumer_group":"cg1"}`))
+	args, _ := tool.Validate(json.RawMessage(`{"cluster_name":"demo","consumer_group":"cg1","topic":"orders"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeError, env.Outcome)

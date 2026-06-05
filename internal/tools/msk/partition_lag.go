@@ -53,12 +53,12 @@ func (GetPartitionLagMetricTool) Schema() json.RawMessage {
 		"properties":{
 			"cluster_name":{"type":"string","description":"Name of the MSK cluster"},
 			"consumer_group":{"type":"string","description":"Kafka consumer group name"},
-			"topic":{"type":"string","description":"Optional Kafka topic name"},
+			"topic":{"type":"string","description":"Kafka topic name. Required: MSK publishes SumOffsetLag/MaxOffsetLag/EstimatedMaxTimeLag only with a Topic dimension, so omitting it returns no datapoints"},
 			"start_time":{"type":"string","description":"RFC3339 start time; defaults to 1h before end_time"},
 			"end_time":{"type":"string","description":"RFC3339 end time; defaults to now"},
 			"period":{"type":"integer","description":"Aggregation period in seconds; a multiple of 60 between 60 and 86400 (0 or omitted uses the default of 300)","minimum":0,"maximum":86400}
 		},
-		"required":["cluster_name","consumer_group"]
+		"required":["cluster_name","consumer_group","topic"]
 	}`)
 }
 
@@ -79,6 +79,13 @@ func (GetPartitionLagMetricTool) Validate(raw json.RawMessage) (any, *tools.Enve
 	if a.ConsumerGroup == "" {
 		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "consumer_group is required"}
 	}
+	// MSK publishes the consumer-lag metrics (SumOffsetLag, MaxOffsetLag,
+	// EstimatedMaxTimeLag) only with a Topic dimension, so a query without one
+	// matches no series and returns 0 datapoints. Require topic up front rather
+	// than surfacing a misleading "no metrics found" result.
+	if a.Topic == "" {
+		return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "topic is required"}
+	}
 	period, penv := validatePeriod(a.Period)
 	if penv != nil {
 		return nil, penv
@@ -91,12 +98,12 @@ func (GetPartitionLagMetricTool) Validate(raw json.RawMessage) (any, *tools.Enve
 func (GetPartitionLagMetricTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(PartitionLagArgs)
 
+	// Topic is required (see Validate): MSK emits these consumer-lag metrics only
+	// with all three dimensions.
 	dims := []cwtools.Dimension{
 		{Name: "Cluster Name", Value: a.ClusterName},
 		{Name: "Consumer Group", Value: a.ConsumerGroup},
-	}
-	if a.Topic != "" {
-		dims = append(dims, cwtools.Dimension{Name: "Topic", Value: a.Topic})
+		{Name: "Topic", Value: a.Topic},
 	}
 
 	specs := []cwtools.MetricSpec{
