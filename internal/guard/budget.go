@@ -198,9 +198,10 @@ func (b *Budget) CheckWallClock() error {
 }
 
 // IterationsRemaining returns MaxIterations minus the number of iterations
-// already consumed by CheckIteration calls. A return value of 0 means all
-// budget has been spent and no further iterations can be started. Returns
-// math.MaxInt when no limit is configured.
+// already consumed, i.e. the count advanced by CheckIteration and
+// IncrementIteration. A return value of 0 means all budget has been spent and
+// no further iterations can be started. Returns math.MaxInt when no limit is
+// configured.
 func (b *Budget) IterationsRemaining() int {
 	if b.cfg.MaxIterations <= 0 {
 		return math.MaxInt // effectively unlimited
