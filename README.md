@@ -324,16 +324,47 @@ subjects:
 - `k8s_get_workload_status`: Health and rollout status for Deployments/DaemonSets/StatefulSets.
 - `k8s_check_endpoints`: Verify service backend health.
 
-### AWS — diagnostic (opt-in via `--enable-cloudwatch`, etc.)
+### AWS — diagnostic (opt-in per service; see capability gates below)
+
+**CloudWatch & DynamoDB** (`--enable-cloudwatch`)
 - `cloudwatch_get_metric`: Fetch data points for any AWS service.
+- `cloudwatch_describe_alarms`: Inspect alarm state and configuration.
 - `cloudwatch_logs_query`: Run CloudWatch Logs Insights queries.
-- `rds_describe_instance` / `rds_describe_cluster`: Status, maintenance, and IO metrics.
-- `ecs_describe_service`: Rollout state, event log, and task counts.
-- `ec2_get_console_output`: Fetch instance boot logs for hardware/OS failures.
 - `dynamodb_describe_table`: Fetch table schema, billing mode, and TTL status.
-- `dynamodb_get_metrics`: Query read/write capacity, throttling, and system errors.
+- `dynamodb_get_capacity_metrics` / `dynamodb_get_throttle_metrics` / `dynamodb_get_latency_metrics`: Read/write capacity, throttling/system errors, and latency.
+
+**RDS / Aurora** (`--enable-rds`)
+- `rds_describe_instance` / `rds_describe_cluster` / `rds_describe_events` / `rds_describe_pending_maintenance`: Topology, recent events, and maintenance.
+- `rds_get_connections_metric` / `rds_get_io_metrics` / `rds_get_capacity_metrics`: CloudWatch metrics for the instance.
+- `rds_pi_db_load` / `rds_pi_top_sql` / `rds_pi_sql_text`: Performance Insights load, top SQL/waits, and full statement text.
+- `rds_query_slow_log` / `rds_enhanced_os_metrics`: Exported slow-query log and Enhanced Monitoring OS metrics.
+
+**ECS** (`--enable-ecs`)
+- `ecs_describe_service`: Rollout state, event log, and task counts.
+- `ecs_list_stopped_tasks` / `ecs_describe_task` / `ecs_describe_task_definition`: Stopped-task reasons, container exit codes, and task config.
+- `ecs_get_service_metrics`: CPU/memory utilization and running/pending task counts.
+
+**EC2** (`--enable-ec2`)
+- `ec2_describe_instance` / `ec2_get_instance_status`: Lifecycle state and the three status checks plus scheduled maintenance.
+- `ec2_get_console_output`: Fetch instance boot logs for hardware/OS failures.
+- `ec2_get_metrics` / `ec2_describe_spot_interruptions`: Host metrics and spot interruption/rebalance signals.
+
+**SQS** (`--enable-sqs`)
+- `sqs_get_queue_depth` / `sqs_get_age_of_oldest_message` / `sqs_get_throughput_metrics` / `sqs_describe_dlq`: Queue depth, oldest-message age, throughput, and DLQ status.
+
+**ElastiCache** (`--enable-elasticache`)
+- `elasticache_describe_cluster` / `elasticache_describe_events`: Node status, topology, and recent failover/scaling events.
+- `elasticache_get_evictions_metric` / `elasticache_get_replication_lag_metric` / `elasticache_get_capacity_metrics`: Evictions, replication lag, and CPU/memory/connection capacity.
+
+**OpenSearch Service** (`--enable-opensearch`)
+- `opensearch_describe_domain` / `opensearch_get_cluster_health` / `opensearch_get_capacity_metrics`: Domain config, cluster health (green/yellow/red, shards), and capacity metrics.
+
+**MSK (Kafka)** (`--enable-msk`)
+- `msk_describe_cluster` / `msk_get_partition_lag_metric` / `msk_get_broker_metrics`: Cluster topology, consumer-group lag, and broker metrics.
+
+**ELBv2 (ALB/NLB)** (`--enable-cloudwatch`)
 - `elbv2_describe_target_group_health`: Describe target group health and target states.
-- `elbv2_get_5xx_metric` / `elbv2_get_latency_metric` / `elbv2_get_connection_metrics`: Retrieve latency, 5xx, and connection metrics for an ALB.
+- `elbv2_get_5xx_metric` / `elbv2_get_latency_metric` / `elbv2_get_connection_metrics`: Retrieve 5xx, latency, and connection metrics for an ALB.
 
 ### Recovery (opt-in via `--enable-rollout-restart`, `--enable-rollout-undo`)
 - `k8s_rollout_restart`: Trigger a rolling restart by patching `restartedAt`.
@@ -345,7 +376,7 @@ subjects:
 
 ## Capability gates
 
-All gates are **off by default**.
+All gates are **off by default**. The AWS service gates (`--enable-cloudwatch` through `--enable-msk`) additionally require `--region` and AWS credentials.
 
 | Flag | Env | Default | Registers |
 |------|-----|---------|-----------|
@@ -360,124 +391,19 @@ All gates are **off by default**.
 | `--enable-prometheus` | `OPSLLAMA_ENABLE_PROMETHEUS` | `false` | 7 Prometheus tools (requires `--prometheus-url`) |
 | `--enable-datadog` | `OPSLLAMA_ENABLE_DATADOG` | `false` | Datadog tools (requires `--datadog-url` and `--datadog-headers`) |
 | `--enable-newrelic` | `OPSLLAMA_ENABLE_NEWRELIC` | `false` | NewRelic tools (requires `--newrelic-url` and `--newrelic-headers`) |
-| `--enable-cloudwatch` | `OPSLLAMA_ENABLE_CLOUDWATCH` | `false` | AWS CloudWatch and DynamoDB diagnostic tools: `cloudwatch_*` and `dynamodb_*` (requires `--region` + AWS credentials) |
-| `--enable-rds` | `OPSLLAMA_ENABLE_RDS` | `false` | AWS RDS diagnostic tools: topology/events/maintenance/metrics (`rds_describe_instance`, `rds_describe_cluster`, `rds_describe_events`, `rds_describe_pending_maintenance`, `rds_get_connections_metric`, `rds_get_io_metrics`, `rds_get_capacity_metrics`) plus Performance Insights (`rds_pi_db_load`, `rds_pi_top_sql`, `rds_pi_sql_text`), slow-query log (`rds_query_slow_log`), and enhanced OS metrics (`rds_enhanced_os_metrics`) (requires `--region` + AWS credentials) |
-| `--enable-sqs` | `OPSLLAMA_ENABLE_SQS` | `false` | AWS SQS diagnostic tools: `sqs_get_queue_depth`, `sqs_get_age_of_oldest_message`, `sqs_get_throughput_metrics`, `sqs_describe_dlq` (requires `--region` + AWS credentials) |
-| `--enable-elasticache` | `OPSLLAMA_ENABLE_ELASTICACHE` | `false` | AWS ElastiCache diagnostics tools: `elasticache_describe_cluster`, `elasticache_get_evictions_metric`, `elasticache_get_replication_lag_metric`, `elasticache_get_capacity_metrics`, `elasticache_describe_events` (requires `--region` + AWS credentials) |
-| `--enable-ec2` | `OPSLLAMA_ENABLE_EC2` | `false` | AWS EC2 diagnostics tools: `ec2_describe_instance`, `ec2_get_instance_status`, `ec2_get_console_output`, `ec2_get_metrics`, `ec2_describe_spot_interruptions` (requires `--region` + AWS credentials) |
-| `--enable-ecs` | `OPSLLAMA_ENABLE_ECS` | `false` | AWS ECS diagnostic tools: `ecs_describe_service`, `ecs_list_stopped_tasks`, `ecs_describe_task`, `ecs_describe_task_definition`, `ecs_get_service_metrics` (requires `--region` + AWS credentials) |
-| `--enable-opensearch` | `OPSLLAMA_ENABLE_OPENSEARCH` | `false` | AWS OpenSearch Service diagnostics tools: `opensearch_describe_domain`, `opensearch_get_cluster_health`, `opensearch_get_capacity_metrics` (requires `--region` + AWS credentials) |
-| `--enable-msk` | `OPSLLAMA_ENABLE_MSK` | `false` | AWS MSK diagnostics tools: `msk_describe_cluster`, `msk_get_partition_lag_metric`, `msk_get_broker_metrics` (requires `--region` + AWS credentials) |
+| `--enable-cloudwatch` | `OPSLLAMA_ENABLE_CLOUDWATCH` | `false` | CloudWatch metrics/alarms/logs, DynamoDB, and ELBv2 tools (`cloudwatch_*`, `dynamodb_*`, `elbv2_*`) |
+| `--enable-rds` | `OPSLLAMA_ENABLE_RDS` | `false` | RDS/Aurora topology, metrics, Performance Insights, slow-query log, and OS metrics (`rds_*`) |
+| `--enable-sqs` | `OPSLLAMA_ENABLE_SQS` | `false` | SQS queue depth, message age, throughput, and DLQ tools (`sqs_*`) |
+| `--enable-elasticache` | `OPSLLAMA_ENABLE_ELASTICACHE` | `false` | ElastiCache cluster status, events, evictions, replication lag, and capacity tools (`elasticache_*`) |
+| `--enable-ec2` | `OPSLLAMA_ENABLE_EC2` | `false` | EC2 instance/status, console output, metrics, and spot interruption tools (`ec2_*`) |
+| `--enable-ecs` | `OPSLLAMA_ENABLE_ECS` | `false` | ECS service/task status, task definitions, and service metrics (`ecs_*`) |
+| `--enable-opensearch` | `OPSLLAMA_ENABLE_OPENSEARCH` | `false` | OpenSearch Service domain, cluster health, and capacity tools (`opensearch_*`) |
+| `--enable-msk` | `OPSLLAMA_ENABLE_MSK` | `false` | MSK (Kafka) cluster topology, consumer-group lag, and broker metrics (`msk_*`) |
 
-
-`--enable-cloudwatch` — opt in to register the read-only AWS CloudWatch and DynamoDB diagnostic tools.
-The CloudWatch tools are bounded: metric reads default to the last hour (hard-capped at 7
-days, ≤1440 datapoints), Logs Insights queries are result-capped and scrubbed
-before return, and every call routes through a single shared CloudWatch circuit
-breaker. The DynamoDB tools expose table schema details (via a dedicated breaker) and retrieve metrics via internal CloudWatch queries. Requires `--region` and AWS credentials; works on both the EKS
-(`--cluster`) and kubeconfig paths. See the AWS credentials / IAM permissions section above.
-
-`--enable-rds` — opt in to register the read-only AWS RDS / Aurora diagnostic
-tools. The four `rds_describe_*` tools read the RDS control plane (instance and
-cluster topology, recent events, pending maintenance) through a shared RDS
-circuit breaker. The three metric tools (`rds_get_connections_metric`,
-`rds_get_io_metrics`, `rds_get_capacity_metrics`) read `AWS/RDS` CloudWatch
-metrics through the shared CloudWatch breaker, with the same bounded windows as
-`--enable-cloudwatch` (last hour by default, hard-capped at 7 days, ≤1440
-datapoints). The same flag also enables the Performance Insights root-cause
-tools: `rds_pi_db_load`, `rds_pi_top_sql`, and `rds_pi_sql_text` read the PI API
-(DB load as Average Active Sessions, top SQL / wait events by load, and full SQL
-statement text) through a dedicated PI circuit breaker, while
-`rds_query_slow_log` and `rds_enhanced_os_metrics` query the instance's exported
-slow-query log and Enhanced Monitoring OS metrics via CloudWatch Logs. These are
-bounded the same way (windows default to the last hour, hard-capped at 7 days to
-match PI retention; results capped) and all SQL text / log lines are scrubbed
-before return. Each resolves the DB instance identifier to its PI resource ID —
-using the cluster-scoped log group for Aurora — and reports clearly when
-features (like PI or log exports) are disabled. Requires `--region` and AWS
-credentials; works on both the EKS (`--cluster`) and kubeconfig paths. See the
-AWS credentials / IAM permissions section above (RDS needs both the CloudWatch
-and RDS read policies).
-
-`--enable-sqs` — opt in to register the read-only AWS SQS diagnostic tools:
-`sqs_get_queue_depth` (ApproximateNumberOfMessages metrics),
-`sqs_get_age_of_oldest_message` (ApproximateAgeOfOldestMessage metrics),
-`sqs_get_throughput_metrics` (NumberOfMessagesSent/Received/Deleted), and
-`sqs_describe_dlq` (finds the configured Dead Letter Queue and returns its
-queue depth and oldest message age). Metric reads default to the last hour
-(hard-capped at 7 days) and route through the shared CloudWatch circuit breaker;
-control-plane calls (GetQueueAttributes) use a dedicated SQS breaker. There is
-no message read/receive capability; all tools are purely metric/metadata-driven.
-Requires `--region` and AWS credentials; works on both the EKS (`--cluster`) and
-kubeconfig paths. See the AWS credentials / IAM permissions section above (SQS
-needs both the CloudWatch and SQS read policies).
-
-`--enable-elasticache` — opt in to register the read-only AWS ElastiCache
-(Redis/Memcached) diagnostic tools: `elasticache_describe_cluster` (node status,
-engine/version, cluster topology), `elasticache_get_evictions_metric` (Evictions),
-`elasticache_get_replication_lag_metric` (ReplicationLag),
-`elasticache_get_capacity_metrics` (EngineCPUUtilization, CurrConnections,
-DatabaseMemoryUsagePercentage, SwapUsage), and `elasticache_describe_events`
-(recent failovers, node replacements, scaling events). Metric reads default to
-the last hour (hard-capped at 7 days) and route through the shared CloudWatch
-circuit breaker; control-plane calls use a dedicated ElastiCache breaker. There
-is no data-plane access capability. Requires `--region` and AWS credentials;
-works on both the EKS (`--cluster`) and kubeconfig paths. See the AWS
-credentials / IAM permissions section above (ElastiCache needs both the
-CloudWatch and ElastiCache read policies).
-
-`--enable-ec2` — opt in to register the read-only AWS EC2 diagnostic tools:
-`ec2_describe_instance` (state, lifecycle, AZ, AMI), `ec2_get_instance_status`
-(System/Instance/EBS status checks, scheduled maintenance),
-`ec2_get_console_output` (boot logs, scrubbed and hard-capped), CloudWatch metrics
-(`ec2_get_metrics`), and spot interruption / rebalance signals
-(`ec2_describe_spot_interruptions`). Useful when a Kubernetes node, ECS EC2 host,
-or standalone instance is impaired at the infrastructure layer. Metric reads
-default to the last hour (hard-capped at 7 days) and route through the shared
-CloudWatch circuit breaker; control-plane calls use a dedicated EC2 breaker.
-There is no exec, stop/start/reboot/terminate, volume, or SSM operation; console
-output is scrubbed and hard-capped before return. Requires `--region` and AWS
-credentials; works on both the EKS (`--cluster`) and kubeconfig paths. See the
-AWS credentials / IAM permissions section above (EC2 needs both the CloudWatch
-and EC2 read policies).
-
-`--enable-ecs` — opt in to register the read-only AWS ECS diagnostic tools: `ecs_describe_service` (desired/running/pending counts, deployments, events), `ecs_list_stopped_tasks` (recently stopped task ARNs/reasons), `ecs_describe_task` (container exit codes, health, category mapping), `ecs_describe_task_definition` (cpu/memory, log configuration), and `ecs_get_service_metrics` (CPU/memory utilization and running/pending task count metrics via CloudWatch). Requires `--region` and AWS credentials; works on both the EKS (`--cluster`) and kubeconfig paths. See the AWS credentials / IAM permissions section above for the recommended managed policies.
-
-`--enable-opensearch` — opt in to register the read-only Amazon OpenSearch Service diagnostics tools: `opensearch_describe_domain` (processing/upgrade state, engine version, instance count/type, dedicated-master and zone-awareness config, EBS settings), `opensearch_get_cluster_health` (green/yellow/red, node counts, active/relocating/initializing/unassigned shards, pending tasks via a SigV4-signed `GET` to the domain's `_cluster/health` endpoint), and `opensearch_get_capacity_metrics` (`ClusterIndexWritesBlocked`, `FreeStorageSpace`, `JVMMemoryPressure`, `CPUUtilization` via CloudWatch). The domain endpoint used for the signed call is always resolved from `DescribeDomain` and never supplied by the model, and the signed request uses the run's AWS credential chain. Metric reads default to the last hour (hard-capped at 7 days) and route through the shared CloudWatch circuit breaker; the `DescribeDomain` control-plane call and the `_cluster/health` GET use a dedicated OpenSearch breaker. The tools never read or write index/document data and never touch any `_cat`/admin endpoint beyond `_cluster/health`. Requires `--region` and AWS credentials; works on both the EKS (`--cluster`) and kubeconfig paths. See the AWS credentials / IAM permissions section above (OpenSearch needs both the CloudWatch and OpenSearch read policies).
-
-`--enable-msk` — opt in to register the read-only AWS MSK (Amazon Managed Streaming for Apache Kafka) diagnostic tools: `msk_describe_cluster` (broker count/state, Kafka version, instance type, storage, enhanced-monitoring level, bootstrap brokers), `msk_get_partition_lag_metric` (consumer-group lag `SumOffsetLag`/`MaxOffsetLag`/`EstimatedMaxTimeLag` via CloudWatch, optionally per topic), and `msk_get_broker_metrics` (`CpuUser`/`KafkaDataLogsDiskUsed`/`UnderReplicatedPartitions`/`ActiveControllerCount` via CloudWatch, optionally per broker). Control-plane calls route through a dedicated MSK circuit breaker; metric reads reuse the shared CloudWatch breaker. Requires `--region` and AWS credentials. See the AWS credentials / IAM permissions section above for the required `kafka:*` permissions.
-
-`--enable-rollout-restart` — opt in to register the `k8s_rollout_restart`,
-`k8s_watch_rollout_status`, and `k8s_poll_operation` tools and allow the
-agent to trigger rolling restarts. Requires the recovery RBAC role described
-above and should only be enabled when you have reviewed the RBAC and are
-comfortable with the agent autonomously restarting workloads.
-
-`--enable-rollout-undo` — opt in to register the
-`k8s_rollout_undo` tool and allow the agent to roll back a Deployment,
-DaemonSet, or StatefulSet to a previous revision. Requires the recovery
-RBAC role described above (including `list` on `replicasets` and
-`list` on `controllerrevisions`). Only enable after confirming the current
-rollout is degraded.
-
-`--enable-helm-rollback` — opt in to register the `helm_rollback` tool, which
-rolls a Helm release back to a previous or specific revision. Only enable after
-confirming the current release is degraded.
-
-`--enable-helm-rollback-delete-stale` — extends `helm_rollback` with true Helm
-rollback semantics: in addition to re-applying the target revision's resources,
-it **deletes** resources that exist in the current revision but are absent from
-the target revision (matched by Group+Kind + namespace + name — apiVersion is
-intentionally excluded so a chart upgrading an API version across releases does
-not misclassify the same resource as stale). This is
-destructive and off by default; it requires `--enable-helm-rollback`. Without it,
-rollback only re-applies the target manifest and leaves newer resources in place.
-
-The remaining gates register **read-only** integrations: Argo CD and Flux
-(GitOps reconciliation status), KEDA (autoscaler health), Karpenter (node
-provisioning status), and Prometheus/Datadog/NewRelic (metrics and alerts). Each
-tool family verifies its respective dependency (e.g. `--prometheus-url` or a
-valid `KUBECONFIG` context) before executing.
+**Notes (apply uniformly):**
+- All listed tools are **read-only** — they observe and report; none mutate AWS, Kubernetes, or data-plane state. The recovery gates (`--enable-rollout-restart`, `--enable-rollout-undo`, `--enable-helm-rollback`, `--enable-helm-rollback-delete-stale`) are the only exception and require the recovery RBAC role described above.
+- **AWS service gates** (`--enable-cloudwatch` … `--enable-msk`) require `--region` and AWS credentials, work on both the EKS (`--cluster`) and kubeconfig paths, and route calls through per-service circuit breakers. Metric reads default to the last hour and are hard-capped at 7 days (≤1440 datapoints); logs/SQL/console output are result-capped and scrubbed before return. See the AWS credentials / IAM permissions section above for the required policies.
+- **Integration gates** (`--enable-prometheus`, `--enable-datadog`, `--enable-newrelic`) require their endpoint/header flags (shown in the table); each tool family verifies its dependency before executing.
 
 ---
 
