@@ -16,6 +16,8 @@ package lambda
 
 import (
 	"testing"
+
+	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
 func TestFunctionNameFromARN(t *testing.T) {
@@ -73,5 +75,27 @@ func TestFunctionNameFromARN(t *testing.T) {
 				t.Errorf("functionNameFromARN(%q) = %q; want %q", tt.input, got, tt.expected)
 			}
 		})
+	}
+}
+
+func TestMapConfigurationToDetails_Nil(t *testing.T) {
+	d1 := mapConfigurationToDetails(nil)
+	if d1.FunctionName != "" {
+		t.Errorf("expected empty FunctionDetails on nil input")
+	}
+
+	d2 := mapTypesConfigurationToDetails(nil)
+	if d2.FunctionName != "" {
+		t.Errorf("expected empty FunctionDetails on nil input")
+	}
+}
+
+func TestWithLambdaBreaker_NilBreaker(t *testing.T) {
+	deps := tools.Deps{}
+	res, err := withLambdaBreaker(deps, func() (any, error) {
+		return "ok", nil
+	})
+	if err != nil || res != "ok" {
+		t.Errorf("expected withLambdaBreaker to execute fn directly when breakers are missing")
 	}
 }

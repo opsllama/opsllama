@@ -481,3 +481,312 @@ func TestLambdaTools_MetadataAndValidation(t *testing.T) {
 		assert.Equal(t, int32(100), qArgs.Limit)
 	})
 }
+
+func TestDescribeEventSourceMappings_NoClient(t *testing.T) {
+	tool := lambdatools.DescribeEventSourceMappingsTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"function_name":"test-fn"}`))
+	env, err := tool.Execute(context.Background(), args, tools.Deps{})
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	assert.Contains(t, env.Summary, "requires AWS access")
+}
+
+func TestDescribeEventSourceMappings_Error(t *testing.T) {
+	tool := lambdatools.DescribeEventSourceMappingsTool{}
+	fake := &fakeLambdaAPI{
+		ListEventSourceMappingsFunc: func(_ context.Context, _ *awslambda.ListEventSourceMappingsInput, _ ...func(*awslambda.Options)) (*awslambda.ListEventSourceMappingsOutput, error) {
+			return nil, errors.New("some unexpected AWS error")
+		},
+	}
+	args, _ := tool.Validate(json.RawMessage(`{"function_name":"test-fn"}`))
+	env, err := tool.Execute(context.Background(), args, depsWithClients(fake, nil, nil))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+}
+
+func TestDescribeEventSourceMappings_Success_MorePaths(t *testing.T) {
+	tool := lambdatools.DescribeEventSourceMappingsTool{}
+	fake := &fakeLambdaAPI{
+		ListEventSourceMappingsFunc: func(_ context.Context, _ *awslambda.ListEventSourceMappingsInput, _ ...func(*awslambda.Options)) (*awslambda.ListEventSourceMappingsOutput, error) {
+			now := time.Unix(1717545600, 0) // stable time
+			return &awslambda.ListEventSourceMappingsOutput{
+				EventSourceMappings: []types.EventSourceMappingConfiguration{
+					{
+						UUID:                 aws.String("uuid-1"),
+						State:                aws.String("Enabled"),
+						BatchSize:            aws.Int32(10),
+						LastProcessingResult: aws.String("OK"),
+						EventSourceArn:       aws.String("arn:aws:dynamodb:us-east-1:123:table/my-table/stream/2026-06-05"),
+						LastModified:         &now,
+					},
+				},
+			}, nil
+		},
+	}
+	args, _ := tool.Validate(json.RawMessage(`{"function_name":"test-fn"}`))
+
+	// Path 1: DynamoDB source mapping, LastModified set
+	env, err := tool.Execute(context.Background(), args, depsWithClients(fake, nil, nil))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.Contains(t, env.NextTools, "dynamodb_describe_table")
+
+	// Path 2: Truncated output
+	deps := depsWithClients(fake, nil, nil)
+	deps.Limits.MaxToolBytes = 10 // force truncation
+	env, err = tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.True(t, env.Truncated)
+	assert.Contains(t, env.Summary, "truncated")
+}
+
+func TestGetFunction_GenericError(t *testing.T) {
+	tool := lambdatools.GetFunctionTool{}
+	fake := &fakeLambdaAPI{
+		GetFunctionFunc: func(_ context.Context, _ *awslambda.GetFunctionInput, _ ...func(*awslambda.Options)) (*awslambda.GetFunctionOutput, error) {
+			return nil, errors.New("some generic AWS error")
+		},
+	}
+	args, _ := tool.Validate(json.RawMessage(`{"function_name":"test-fn"}`))
+	env, err := tool.Execute(context.Background(), args, depsWithClients(fake, nil, nil))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+}
+
+func TestGetFunction_AccessDenied_FallbackError(t *testing.T) {
+	tool := lambdatools.GetFunctionTool{}
+	fake := &fakeLambdaAPI{
+		GetFunctionFunc: func(_ context.Context, _ *awslambda.GetFunctionInput, _ ...func(*awslambda.Options)) (*awslambda.GetFunctionOutput, error) {
+			return nil, errors.New("AccessDeniedException: User is not authorized to perform: lambda:GetFunction")
+		},
+		GetFunctionConfigurationFunc: func(_ context.Context, _ *awslambda.GetFunctionConfigurationInput, _ ...func(*awslambda.Options)) (*awslambda.GetFunctionConfigurationOutput, error) {
+			return nil, errors.New("some error calling GetFunctionConfiguration")
+		},
+	}
+	args, _ := tool.Validate(json.RawMessage(`{"function_name":"test-fn"}`))
+	env, err := tool.Execute(context.Background(), args, depsWithClients(fake, nil, nil))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+}
+
+func TestGetFunction_Truncated(t *testing.T) {
+	tool := lambdatools.GetFunctionTool{}
+	fake := &fakeLambdaAPI{
+		GetFunctionFunc: func(_ context.Context, _ *awslambda.GetFunctionInput, _ ...func(*awslambda.Options)) (*awslambda.GetFunctionOutput, error) {
+			return &awslambda.GetFunctionOutput{
+				Configuration: &types.FunctionConfiguration{
+					FunctionName: aws.String("test-fn"),
+				},
+			}, nil
+		},
+	}
+	args, _ := tool.Validate(json.RawMessage(`{"function_name":"test-fn"}`))
+	deps := depsWithClients(fake, nil, nil)
+	deps.Limits.MaxToolBytes = 10 // force truncation
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.True(t, env.Truncated)
+}
+
+func TestGetInvocationMetrics_Truncated(t *testing.T) {
+	tool := lambdatools.GetInvocationMetricsTool{}
+	fakeCWClient := &fakeCW{
+		GetMetricDataFunc: func(_ context.Context, _ *cloudwatch.GetMetricDataInput, _ ...func(*cloudwatch.Options)) (*cloudwatch.GetMetricDataOutput, error) {
+			return &cloudwatch.GetMetricDataOutput{
+				MetricDataResults: []cwtypes.MetricDataResult{
+					{
+						Id:         aws.String("invocations"),
+						Label:      aws.String("Invocations"),
+						Values:     []float64{100.0},
+						Timestamps: []time.Time{time.Now()},
+					},
+				},
+			}, nil
+		},
+	}
+	args, _ := tool.Validate(json.RawMessage(`{"function_name":"test-fn"}`))
+	deps := depsWithClients(nil, fakeCWClient, nil)
+	deps.Limits.MaxToolBytes = 10 // force truncation
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.True(t, env.Truncated)
+}
+
+func TestGetInvocationMetrics_Error(t *testing.T) {
+	tool := lambdatools.GetInvocationMetricsTool{}
+	fakeCWClient := &fakeCW{
+		GetMetricDataFunc: func(_ context.Context, _ *cloudwatch.GetMetricDataInput, _ ...func(*cloudwatch.Options)) (*cloudwatch.GetMetricDataOutput, error) {
+			return nil, errors.New("GetMetricData failed")
+		},
+	}
+	args, _ := tool.Validate(json.RawMessage(`{"function_name":"test-fn"}`))
+	env, err := tool.Execute(context.Background(), args, depsWithClients(nil, fakeCWClient, nil))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+}
+
+func TestQueryErrorLogs_NoClient(t *testing.T) {
+	tool := lambdatools.QueryErrorLogsTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"function_name":"test-fn"}`))
+	env, err := tool.Execute(context.Background(), args, tools.Deps{})
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	assert.Contains(t, env.Summary, "requires AWS access")
+}
+
+func TestQueryErrorLogs_StartQueryError(t *testing.T) {
+	tool := lambdatools.QueryErrorLogsTool{}
+	fakeCWLClient := &fakeCWL{
+		StartQueryFunc: func(_ context.Context, _ *cloudwatchlogs.StartQueryInput, _ ...func(*cloudwatchlogs.Options)) (*cloudwatchlogs.StartQueryOutput, error) {
+			return nil, errors.New("StartQuery failed")
+		},
+	}
+	args, _ := tool.Validate(json.RawMessage(`{"function_name":"test-fn"}`))
+	env, err := tool.Execute(context.Background(), args, depsWithClients(nil, nil, fakeCWLClient))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+}
+
+func TestQueryErrorLogs_GetQueryResultsError(t *testing.T) {
+	tool := lambdatools.QueryErrorLogsTool{}
+	fakeCWLClient := &fakeCWL{
+		StartQueryFunc: func(_ context.Context, _ *cloudwatchlogs.StartQueryInput, _ ...func(*cloudwatchlogs.Options)) (*cloudwatchlogs.StartQueryOutput, error) {
+			return &cloudwatchlogs.StartQueryOutput{QueryId: aws.String("q-123")}, nil
+		},
+		GetQueryResultsFunc: func(_ context.Context, _ *cloudwatchlogs.GetQueryResultsInput, _ ...func(*cloudwatchlogs.Options)) (*cloudwatchlogs.GetQueryResultsOutput, error) {
+			return nil, errors.New("GetQueryResults failed")
+		},
+	}
+	args, _ := tool.Validate(json.RawMessage(`{"function_name":"test-fn"}`))
+	env, err := tool.Execute(context.Background(), args, depsWithClients(nil, nil, fakeCWLClient))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+}
+
+func TestQueryErrorLogs_QueryNotComplete(t *testing.T) {
+	tool := lambdatools.QueryErrorLogsTool{}
+	fakeCWLClient := &fakeCWL{
+		StartQueryFunc: func(_ context.Context, _ *cloudwatchlogs.StartQueryInput, _ ...func(*cloudwatchlogs.Options)) (*cloudwatchlogs.StartQueryOutput, error) {
+			return &cloudwatchlogs.StartQueryOutput{QueryId: aws.String("q-123")}, nil
+		},
+		GetQueryResultsFunc: func(_ context.Context, _ *cloudwatchlogs.GetQueryResultsInput, _ ...func(*cloudwatchlogs.Options)) (*cloudwatchlogs.GetQueryResultsOutput, error) {
+			return &cloudwatchlogs.GetQueryResultsOutput{
+				Status: cwltypes.QueryStatusFailed,
+			}, nil
+		},
+	}
+	args, _ := tool.Validate(json.RawMessage(`{"function_name":"test-fn"}`))
+	env, err := tool.Execute(context.Background(), args, depsWithClients(nil, nil, fakeCWLClient))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	assert.Contains(t, env.Summary, "did not complete")
+}
+
+func TestQueryErrorLogs_Truncated(t *testing.T) {
+	tool := lambdatools.QueryErrorLogsTool{}
+	fakeCWLClient := &fakeCWL{
+		StartQueryFunc: func(_ context.Context, _ *cloudwatchlogs.StartQueryInput, _ ...func(*cloudwatchlogs.Options)) (*cloudwatchlogs.StartQueryOutput, error) {
+			return &cloudwatchlogs.StartQueryOutput{QueryId: aws.String("q-123")}, nil
+		},
+		GetQueryResultsFunc: func(_ context.Context, _ *cloudwatchlogs.GetQueryResultsInput, _ ...func(*cloudwatchlogs.Options)) (*cloudwatchlogs.GetQueryResultsOutput, error) {
+			return &cloudwatchlogs.GetQueryResultsOutput{
+				Status: cwltypes.QueryStatusComplete,
+				Results: [][]cwltypes.ResultField{
+					{
+						{Field: aws.String("@message"), Value: aws.String("something went wrong")},
+					},
+				},
+			}, nil
+		},
+	}
+	args, _ := tool.Validate(json.RawMessage(`{"function_name":"test-fn"}`))
+	deps := depsWithClients(nil, nil, fakeCWLClient)
+	deps.Limits.MaxToolBytes = 10 // force truncation
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.True(t, env.Truncated)
+}
+
+func TestDescribeEventSourceMappings_NotFound(t *testing.T) {
+	tool := lambdatools.DescribeEventSourceMappingsTool{}
+	fake := &fakeLambdaAPI{
+		ListEventSourceMappingsFunc: func(_ context.Context, _ *awslambda.ListEventSourceMappingsInput, _ ...func(*awslambda.Options)) (*awslambda.ListEventSourceMappingsOutput, error) {
+			return nil, &types.ResourceNotFoundException{Message: aws.String("Not Found")}
+		},
+	}
+	args, _ := tool.Validate(json.RawMessage(`{"function_name":"test-fn"}`))
+	env, err := tool.Execute(context.Background(), args, depsWithClients(fake, nil, nil))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.Contains(t, env.Summary, "No Lambda function found")
+}
+
+func TestGetFunction_AccessDenied_FallbackNotFound(t *testing.T) {
+	tool := lambdatools.GetFunctionTool{}
+	fake := &fakeLambdaAPI{
+		GetFunctionFunc: func(_ context.Context, _ *awslambda.GetFunctionInput, _ ...func(*awslambda.Options)) (*awslambda.GetFunctionOutput, error) {
+			return nil, errors.New("AccessDeniedException: User is not authorized to perform: lambda:GetFunction")
+		},
+		GetFunctionConfigurationFunc: func(_ context.Context, _ *awslambda.GetFunctionConfigurationInput, _ ...func(*awslambda.Options)) (*awslambda.GetFunctionConfigurationOutput, error) {
+			return nil, &types.ResourceNotFoundException{Message: aws.String("Not Found")}
+		},
+	}
+	args, _ := tool.Validate(json.RawMessage(`{"function_name":"test-fn"}`))
+	env, err := tool.Execute(context.Background(), args, depsWithClients(fake, nil, nil))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.Contains(t, env.Summary, "No Lambda function found")
+}
+
+func TestGetInvocationMetrics_NoCloudWatchClient(t *testing.T) {
+	tool := lambdatools.GetInvocationMetricsTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"function_name":"test-fn"}`))
+	deps := tools.Deps{
+		AWS: &clients.AWSClients{
+			Lambda: &fakeLambdaAPI{},
+		},
+	}
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	assert.Contains(t, env.Summary, "requires AWS access")
+}
+
+func TestGetInvocationMetrics_TooManyDatapoints(t *testing.T) {
+	tool := lambdatools.GetInvocationMetricsTool{}
+	now := time.Now().UTC()
+	startStr := now.Add(-6 * 24 * time.Hour).Format(time.RFC3339)
+	endStr := now.Format(time.RFC3339)
+	args, _ := tool.Validate(json.RawMessage(fmt.Sprintf(`{"function_name":"test-fn","start_time":%q,"end_time":%q,"period":60}`, startStr, endStr)))
+
+	fakeCWClient := &fakeCW{}
+	deps := depsWithClients(nil, fakeCWClient, nil)
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	assert.Contains(t, env.Summary, "exceeds the cap")
+}
+
+func TestQueryErrorLogs_InvalidWindow(t *testing.T) {
+	tool := lambdatools.QueryErrorLogsTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"function_name":"test-fn","start_time":"invalid-date"}`))
+
+	deps := depsWithClients(nil, nil, &fakeCWL{})
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	assert.Contains(t, env.Summary, "must be RFC3339 format")
+}
+
+func TestGetInvocationMetrics_InvalidWindow(t *testing.T) {
+	tool := lambdatools.GetInvocationMetricsTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"function_name":"test-fn","start_time":"invalid-date"}`))
+
+	fakeCWClient := &fakeCW{}
+	deps := depsWithClients(nil, fakeCWClient, nil)
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	assert.Contains(t, env.Summary, "must be RFC3339 format")
+}
