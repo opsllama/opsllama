@@ -27,8 +27,9 @@ jobs:
         uses: actions/cache@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
         with:
           path: ~/.cache/go-build
-          key: ${{ runner.os }}-gobuild-${{ hashFiles('go.sum') }}
+          key: ${{ runner.os }}-gobuild-lint-${{ hashFiles('go.sum') }}
           restore-keys: |
+            ${{ runner.os }}-gobuild-lint-
             ${{ runner.os }}-gobuild-
 
       - name: golangci-lint
@@ -62,8 +63,9 @@ jobs:
         uses: actions/cache@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
         with:
           path: ~/.cache/go-build
-          key: ${{ runner.os }}-gobuild-${{ hashFiles('go.sum') }}
+          key: ${{ runner.os }}-gobuild-test-${{ hashFiles('go.sum') }}
           restore-keys: |
+            ${{ runner.os }}-gobuild-test-
             ${{ runner.os }}-gobuild-
 
       - name: Format check
@@ -128,8 +130,9 @@ jobs:
         uses: actions/cache@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
         with:
           path: ~/.cache/go-build
-          key: ${{ runner.os }}-gobuild-${{ hashFiles('go.sum') }}
+          key: ${{ runner.os }}-gobuild-security-${{ hashFiles('go.sum') }}
           restore-keys: |
+            ${{ runner.os }}-gobuild-security-
             ${{ runner.os }}-gobuild-
 
       - name: govulncheck
