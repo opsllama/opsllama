@@ -23,6 +23,14 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Cache Go Build Cache
+        uses: actions/cache@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
+        with:
+          path: ~/.cache/go-build
+          key: ${{ runner.os }}-gobuild-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-gobuild-
+
       - name: golangci-lint
         # Version is locked via the `tool` directive in go.mod (and go.sum),
         # so this is a lock-file-enforcing install.
@@ -49,6 +57,14 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+
+      - name: Cache Go Build Cache
+        uses: actions/cache@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
+        with:
+          path: ~/.cache/go-build
+          key: ${{ runner.os }}-gobuild-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-gobuild-
 
       - name: Format check
         run: |
@@ -107,6 +123,14 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+
+      - name: Cache Go Build Cache
+        uses: actions/cache@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
+        with:
+          path: ~/.cache/go-build
+          key: ${{ runner.os }}-gobuild-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-gobuild-
 
       - name: govulncheck
         # Version is locked via the `tool` directive in go.mod (and go.sum),
