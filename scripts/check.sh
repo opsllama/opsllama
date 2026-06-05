@@ -21,7 +21,7 @@ if ! command -v nproc >/dev/null 2>&1; then
   nproc() { sysctl -n hw.ncpu; }
 fi
 
-run "$GO" tool gofumpt -w .
+run gofmt -s -w .
 run "$GO" vet ./...
 run "$GO" test -count=1 -shuffle=on -vet=off -p=$(nproc) ./...
 run "$GO" test -count=1 -shuffle=on -vet=off -p=$(nproc) -race \

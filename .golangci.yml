@@ -50,7 +50,7 @@ linters:
 
 formatters:
   enable:
-    - gofumpt
+    - gofmt
     - goimports
   settings:
     goimports:
