@@ -14,27 +14,7 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# Caching strategy
-# ─────────────────────────────────────────────────────────────────────────────
-# We cache ~/go/pkg/mod (module source tarballs) only — NOT ~/.cache/go-build.
-#
-# Why not the build cache?
-#   setup-go cache: true bundles mod + build cache into one blob. Empirically
-#   the blob takes 3–5 min to upload and 3–5 min to download on every job, while
-#   the actual compilation it saves takes <30 s. Net result: caching the build
-#   cache costs ~10 min per run in I/O overhead.
-#
-# Why module cache only?
-#   Module tarballs are small, stable (key = go.sum hash), and download from
-#   proxy.golang.org on a cold start takes 2–4 min. Caching only this path keeps
-#   the blob small and the transfer fast (<30 s on warm hits).
-#
-# Key format: ${{ runner.os }}-gomod-${{ hashFiles('go.sum') }}
-#   Exact hit → cache saved once (first writer wins), all other jobs skip save.
-#   go.sum change → new key, partial hit via restore-key pulls most packages.
-
 jobs:
-  # ─── Quick ──────────────────────────────────────────────────────────────────
   quick:
     name: Quick
     runs-on: ${{ (vars.RUNNER && startsWith(vars.RUNNER, '[') && fromJSON(vars.RUNNER)) || vars.RUNNER || 'ubuntu-latest' }}
@@ -64,7 +44,6 @@ jobs:
       - name: Build
         run: go build ./...
 
-  # ─── Lint ───────────────────────────────────────────────────────────────────
   lint:
     name: Lint
     runs-on: ${{ (vars.RUNNER && startsWith(vars.RUNNER, '[') && fromJSON(vars.RUNNER)) || vars.RUNNER || 'ubuntu-latest' }}
@@ -85,8 +64,6 @@ jobs:
             ${{ runner.os }}-gomod-
 
       - name: golangci-lint
-        # Version is locked via the `tool` directive in go.mod (and go.sum),
-        # so this is a lock-file-enforcing install.
         run: go tool golangci-lint run ./...
 
       - name: Forbidden exec usage
@@ -97,7 +74,6 @@ jobs:
           fi
           echo "ok — no forbidden exec/syscall usage found"
 
-  # ─── Unit ───────────────────────────────────────────────────────────────────
   unit:
     name: Unit
     runs-on: ${{ (vars.RUNNER && startsWith(vars.RUNNER, '[') && fromJSON(vars.RUNNER)) || vars.RUNNER || 'ubuntu-latest' }}
@@ -141,8 +117,6 @@ jobs:
           slug: devops-thiago/opsllama
           files: coverage.txt
 
-      # Race detection is scoped to critical packages (agent/guard/audit) to keep CI fast;
-      # full-suite race is intentionally omitted — see scripts/check.sh for the same pattern.
       - name: Race detector (critical packages)
         shell: bash
         run: |
@@ -152,7 +126,6 @@ jobs:
             github.com/devops-thiago/opsllama/internal/guard \
             github.com/devops-thiago/opsllama/internal/audit
 
-  # ─── Mod ────────────────────────────────────────────────────────────────────
   mod:
     name: Mod
     runs-on: ${{ (vars.RUNNER && startsWith(vars.RUNNER, '[') && fromJSON(vars.RUNNER)) || vars.RUNNER || 'ubuntu-latest' }}
@@ -177,9 +150,6 @@ jobs:
           git diff --exit-code go.mod go.sum
           go mod verify
 
-  # ─── Security ───────────────────────────────────────────────────────────────
-  # continue-on-error: true — known vulnerability in github.com/ollama/ollama;
-  # remove this flag once an unaffected version is available upstream.
   security:
     name: Security (warning)
     runs-on: ${{ (vars.RUNNER && startsWith(vars.RUNNER, '[') && fromJSON(vars.RUNNER)) || vars.RUNNER || 'ubuntu-latest' }}
@@ -200,12 +170,8 @@ jobs:
             ${{ runner.os }}-gomod-
 
       - name: govulncheck
-        # Version is locked via the `tool` directive in go.mod (and go.sum),
-        # so this is a lock-file-enforcing install.
         run: go tool govulncheck ./... || echo "⚠️  vulnerabilities found (non-blocking — see job output)"
 
-  # ─── SonarQube ──────────────────────────────────────────────────────────────
-  # Runs after `unit` so it can ingest the Go coverage profile produced there.
   sonarqube:
     name: SonarQube
     runs-on: ${{ (vars.RUNNER && startsWith(vars.RUNNER, '[') && fromJSON(vars.RUNNER)) || vars.RUNNER || 'ubuntu-latest' }}
@@ -215,15 +181,13 @@ jobs:
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
-          fetch-depth: 100  # enough for blame and new-code detection on most PRs
+          fetch-depth: 100
 
       - name: Download coverage artifact
         if: env.HAS_SONAR_TOKEN == 'true'
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: coverage
-          # Drop coverage.txt at the repo root so the path in
-          # sonar-project.properties (`sonar.go.coverage.reportPaths`) resolves.
 
       - name: SonarQube Scan
         if: env.HAS_SONAR_TOKEN == 'true'
