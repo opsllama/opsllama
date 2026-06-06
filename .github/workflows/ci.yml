@@ -113,7 +113,10 @@ jobs:
           cache: true
 
       - name: Test
-        run: go test -count=1 -shuffle=on -coverprofile=coverage.txt -covermode=atomic -p=$(nproc) ./...
+        shell: bash
+        run: |
+          command -v nproc >/dev/null 2>&1 || nproc() { sysctl -n hw.ncpu; }
+          go test -count=1 -shuffle=on -coverprofile=coverage.txt -covermode=atomic -p=$(nproc) ./...
 
       - name: Upload coverage artifact (for SonarQube job)
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -131,8 +134,12 @@ jobs:
           slug: devops-thiago/opsllama
           files: coverage.txt
 
+      # Race detection is scoped to critical packages (agent/guard/audit) to keep CI fast;
+      # full-suite race is intentionally omitted — see scripts/check.sh for the same pattern.
       - name: Race detector (critical packages)
+        shell: bash
         run: |
+          command -v nproc >/dev/null 2>&1 || nproc() { sysctl -n hw.ncpu; }
           go test -count=1 -shuffle=on -p=$(nproc) -race \
             github.com/devops-thiago/opsllama/internal/agent \
             github.com/devops-thiago/opsllama/internal/guard \
