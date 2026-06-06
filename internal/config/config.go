@@ -324,15 +324,7 @@ func (c *Config) Validate() error {
 	c.validateNewRelic(&errs)
 	c.validateOTel(&errs)
 	c.validateCapabilities(&errs)
-	c.validateCloudWatch(&errs)
-	c.validateRDS(&errs)
-	c.validateSQS(&errs)
-	c.validateElastiCache(&errs)
-	c.validateEC2(&errs)
-	c.validateECS(&errs)
-	c.validateOpenSearch(&errs)
-	c.validateMSK(&errs)
-	c.validateLambda(&errs)
+	c.validateRegionRequired(&errs)
 
 	if math.IsNaN(c.ContextSummarizationThreshold) || math.IsInf(c.ContextSummarizationThreshold, 0) || c.ContextSummarizationThreshold <= 0 || c.ContextSummarizationThreshold > 1 {
 		errs = append(errs, "context-summarization-threshold must be greater than 0.0 and less than or equal to 1.0")
@@ -417,57 +409,26 @@ func (c *Config) validateCapabilities(errs *[]string) {
 	}
 }
 
-func (c *Config) validateCloudWatch(errs *[]string) {
-	if c.EnableCloudWatch && strings.TrimSpace(c.Region) == "" {
-		*errs = append(*errs, "--region is required when --enable-cloudwatch is set")
-	}
+var regionRequiredFlags = []struct {
+	enabled func(*Config) bool
+	flag    string
+}{
+	{func(c *Config) bool { return c.EnableCloudWatch }, "enable-cloudwatch"},
+	{func(c *Config) bool { return c.EnableRDS }, "enable-rds"},
+	{func(c *Config) bool { return c.EnableSQS }, "enable-sqs"},
+	{func(c *Config) bool { return c.EnableElastiCache }, "enable-elasticache"},
+	{func(c *Config) bool { return c.EnableEC2 }, "enable-ec2"},
+	{func(c *Config) bool { return c.EnableECS }, "enable-ecs"},
+	{func(c *Config) bool { return c.EnableOpenSearch }, "enable-opensearch"},
+	{func(c *Config) bool { return c.EnableMSK }, "enable-msk"},
+	{func(c *Config) bool { return c.EnableLambda }, "enable-lambda"},
 }
 
-func (c *Config) validateRDS(errs *[]string) {
-	if c.EnableRDS && strings.TrimSpace(c.Region) == "" {
-		*errs = append(*errs, "--region is required when --enable-rds is set")
-	}
-}
-
-func (c *Config) validateSQS(errs *[]string) {
-	if c.EnableSQS && strings.TrimSpace(c.Region) == "" {
-		*errs = append(*errs, "--region is required when --enable-sqs is set")
-	}
-}
-
-func (c *Config) validateElastiCache(errs *[]string) {
-	if c.EnableElastiCache && strings.TrimSpace(c.Region) == "" {
-		*errs = append(*errs, "--region is required when --enable-elasticache is set")
-	}
-}
-
-func (c *Config) validateEC2(errs *[]string) {
-	if c.EnableEC2 && strings.TrimSpace(c.Region) == "" {
-		*errs = append(*errs, "--region is required when --enable-ec2 is set")
-	}
-}
-
-func (c *Config) validateECS(errs *[]string) {
-	if c.EnableECS && strings.TrimSpace(c.Region) == "" {
-		*errs = append(*errs, "--region is required when --enable-ecs is set")
-	}
-}
-
-func (c *Config) validateOpenSearch(errs *[]string) {
-	if c.EnableOpenSearch && strings.TrimSpace(c.Region) == "" {
-		*errs = append(*errs, "--region is required when --enable-opensearch is set")
-	}
-}
-
-func (c *Config) validateMSK(errs *[]string) {
-	if c.EnableMSK && strings.TrimSpace(c.Region) == "" {
-		*errs = append(*errs, "--region is required when --enable-msk is set")
-	}
-}
-
-func (c *Config) validateLambda(errs *[]string) {
-	if c.EnableLambda && strings.TrimSpace(c.Region) == "" {
-		*errs = append(*errs, "--region is required when --enable-lambda is set")
+func (c *Config) validateRegionRequired(errs *[]string) {
+	for _, f := range regionRequiredFlags {
+		if f.enabled(c) && strings.TrimSpace(c.Region) == "" {
+			*errs = append(*errs, fmt.Sprintf("--region is required when --%s is set", f.flag))
+		}
 	}
 }
 
