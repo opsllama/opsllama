@@ -28,14 +28,14 @@ import (
 	"github.com/devops-thiago/opsllama/internal/clients"
 	"github.com/devops-thiago/opsllama/internal/config"
 	"github.com/devops-thiago/opsllama/internal/telemetry"
-	"github.com/devops-thiago/opsllama/internal/testutil"
+	"github.com/devops-thiago/opsllama/internal/testfakes"
 )
 
 // TestInitRunContext_CloudWatchStandalone_BuildsClient covers the kubeconfig
 // path where --enable-cloudwatch forces a standalone AWS client to be built
 // (connectKubernetes returns no AWS client on the kubeconfig path).
 func TestInitRunContext_CloudWatchStandalone_BuildsClient(t *testing.T) {
-	fakeSrv := testutil.NewFakeOllamaServer(t, nil)
+	fakeSrv := testfakes.NewFakeOllamaServer(t, nil)
 	t.Setenv("OLLAMA_HOST", fakeSrv.URL)
 
 	dir := t.TempDir()
@@ -73,7 +73,7 @@ func TestInitRunContext_CloudWatchStandalone_BuildsClient(t *testing.T) {
 // --enable-rds (without --enable-cloudwatch) forces a standalone AWS client to be
 // built, since RDS metric tools read through CloudWatch.
 func TestInitRunContext_RDSStandalone_BuildsClient(t *testing.T) {
-	fakeSrv := testutil.NewFakeOllamaServer(t, nil)
+	fakeSrv := testfakes.NewFakeOllamaServer(t, nil)
 	t.Setenv("OLLAMA_HOST", fakeSrv.URL)
 
 	dir := t.TempDir()
@@ -110,7 +110,7 @@ func TestInitRunContext_RDSStandalone_BuildsClient(t *testing.T) {
 // TestInitRunContext_CloudWatchStandalone_Error covers the error branch when
 // building the standalone AWS client fails.
 func TestInitRunContext_CloudWatchStandalone_Error(t *testing.T) {
-	fakeSrv := testutil.NewFakeOllamaServer(t, nil)
+	fakeSrv := testfakes.NewFakeOllamaServer(t, nil)
 	t.Setenv("OLLAMA_HOST", fakeSrv.URL)
 
 	dir := t.TempDir()
@@ -145,7 +145,7 @@ func TestInitRunContext_CloudWatchStandalone_Error(t *testing.T) {
 // --enable-sqs forces a standalone AWS client to be built (which also provides
 // the CloudWatch client the SQS metric tools share).
 func TestInitRunContext_SQSStandalone_BuildsClient(t *testing.T) {
-	fakeSrv := testutil.NewFakeOllamaServer(t, nil)
+	fakeSrv := testfakes.NewFakeOllamaServer(t, nil)
 	t.Setenv("OLLAMA_HOST", fakeSrv.URL)
 
 	dir := t.TempDir()
@@ -183,7 +183,7 @@ func TestInitRunContext_SQSStandalone_BuildsClient(t *testing.T) {
 // path where --enable-elasticache forces a standalone AWS client to be built
 // (which also provides the CloudWatch client the ElastiCache metric tools share).
 func TestInitRunContext_ElastiCacheStandalone_BuildsClient(t *testing.T) {
-	fakeSrv := testutil.NewFakeOllamaServer(t, nil)
+	fakeSrv := testfakes.NewFakeOllamaServer(t, nil)
 	t.Setenv("OLLAMA_HOST", fakeSrv.URL)
 
 	dir := t.TempDir()
@@ -221,7 +221,7 @@ func TestInitRunContext_ElastiCacheStandalone_BuildsClient(t *testing.T) {
 // --enable-ec2 forces a standalone AWS client to be built (which also provides
 // the CloudWatch client the EC2 metric tool shares).
 func TestInitRunContext_EC2Standalone_BuildsClient(t *testing.T) {
-	fakeSrv := testutil.NewFakeOllamaServer(t, nil)
+	fakeSrv := testfakes.NewFakeOllamaServer(t, nil)
 	t.Setenv("OLLAMA_HOST", fakeSrv.URL)
 
 	dir := t.TempDir()
@@ -259,7 +259,7 @@ func TestInitRunContext_EC2Standalone_BuildsClient(t *testing.T) {
 // where --enable-opensearch forces a standalone AWS client to be built (which also
 // provides the CloudWatch client the capacity metric tool shares).
 func TestInitRunContext_OpenSearchStandalone_BuildsClient(t *testing.T) {
-	fakeSrv := testutil.NewFakeOllamaServer(t, nil)
+	fakeSrv := testfakes.NewFakeOllamaServer(t, nil)
 	t.Setenv("OLLAMA_HOST", fakeSrv.URL)
 
 	dir := t.TempDir()

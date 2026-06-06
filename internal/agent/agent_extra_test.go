@@ -32,7 +32,7 @@ import (
 
 	"github.com/devops-thiago/opsllama/internal/agent"
 	"github.com/devops-thiago/opsllama/internal/guard"
-	"github.com/devops-thiago/opsllama/internal/testutil"
+	"github.com/devops-thiago/opsllama/internal/testfakes"
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
@@ -40,19 +40,19 @@ import (
 func runLoopWithCtx(
 	ctx context.Context,
 	t *testing.T,
-	turns []testutil.OllamaTurn,
+	turns []testfakes.OllamaTurn,
 	reg *tools.Registry,
 	deps tools.Deps,
 	budget guard.BudgetConfig,
 ) (agent.FinalReport, error) {
 	t.Helper()
-	srv := testutil.NewFakeOllamaServer(t, turns)
+	srv := testfakes.NewFakeOllamaServer(t, turns)
 	t.Setenv("OLLAMA_HOST", srv.URL)
 
 	client, err := ollamaclient.New("test-model", ollamaclient.Options{})
 	require.NoError(t, err)
 
-	logger, _ := testutil.NewCaptureLogger()
+	logger, _ := testfakes.NewCaptureLogger()
 	cfg := agent.RunConfig{
 		Task:         "test task",
 		SystemPrompt: prompt.SystemPrompt,
@@ -186,9 +186,9 @@ func TestLoop_LogToolSetsLogsAvailable(t *testing.T) {
 	reg.Register(stubTool{name: "k8s_get_pod_logs"})
 	reg.Register(agent.FinalReportTool{})
 
-	report, err := runLoop(t, []testutil.OllamaTurn{
-		{ToolCalls: []testutil.OllamaToolCall{{Name: "k8s_get_pod_logs", Arguments: map[string]any{}}}},
-		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
+	report, err := runLoop(t, []testfakes.OllamaTurn{
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "k8s_get_pod_logs", Arguments: map[string]any{}}}},
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
 	}, reg, buildDeps(), minBudget())
 
 	require.NoError(t, err)
@@ -200,9 +200,9 @@ func TestLoop_RestartEvidenceToolSetsLogsAvailable(t *testing.T) {
 	reg.Register(stubTool{name: "k8s_get_pod_restart_evidence"})
 	reg.Register(agent.FinalReportTool{})
 
-	report, err := runLoop(t, []testutil.OllamaTurn{
-		{ToolCalls: []testutil.OllamaToolCall{{Name: "k8s_get_pod_restart_evidence", Arguments: map[string]any{}}}},
-		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
+	report, err := runLoop(t, []testfakes.OllamaTurn{
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "k8s_get_pod_restart_evidence", Arguments: map[string]any{}}}},
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
 	}, reg, buildDeps(), minBudget())
 
 	require.NoError(t, err)
@@ -243,8 +243,8 @@ func TestLoop_MetricsError_FallsBackToNoop(t *testing.T) {
 	deps := buildDeps()
 	deps.Meter = failingMeter{}
 
-	report, err := runLoopWithCtx(context.Background(), t, []testutil.OllamaTurn{
-		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
+	report, err := runLoopWithCtx(context.Background(), t, []testfakes.OllamaTurn{
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
 	}, reg, deps, minBudget())
 
 	require.NoError(t, err)

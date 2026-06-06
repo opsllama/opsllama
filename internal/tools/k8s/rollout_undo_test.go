@@ -35,13 +35,13 @@ import (
 
 	"github.com/devops-thiago/opsllama/internal/audit"
 	"github.com/devops-thiago/opsllama/internal/guard"
-	"github.com/devops-thiago/opsllama/internal/testutil"
+	"github.com/devops-thiago/opsllama/internal/testfakes"
 	"github.com/devops-thiago/opsllama/internal/tools"
 	k8stools "github.com/devops-thiago/opsllama/internal/tools/k8s"
 )
 
-func makeTestDeps(kube *k8sfake.Clientset, auditSink *testutil.CaptureAudit, runID string) tools.Deps {
-	logger, _ := testutil.NewCaptureLogger()
+func makeTestDeps(kube *k8sfake.Clientset, auditSink *testfakes.CaptureAudit, runID string) tools.Deps {
+	logger, _ := testfakes.NewCaptureLogger()
 	if kube == nil {
 		kube = k8sfake.NewSimpleClientset()
 	}
@@ -62,7 +62,7 @@ func makeTestDeps(kube *k8sfake.Clientset, auditSink *testutil.CaptureAudit, run
 	}
 }
 
-func assertAuditEvent(t *testing.T, auditSink *testutil.CaptureAudit, expected audit.Event) {
+func assertAuditEvent(t *testing.T, auditSink *testfakes.CaptureAudit, expected audit.Event) {
 	t.Helper()
 	require.Len(t, auditSink.Events, 1)
 	ev := auditSink.Events[0]
@@ -86,7 +86,7 @@ func makeUndoDeps(kube *k8sfake.Clientset) tools.Deps {
 	return makeTestDeps(kube, nil, "")
 }
 
-func makeUndoDepsWithAudit(kube *k8sfake.Clientset, auditSink *testutil.CaptureAudit) tools.Deps {
+func makeUndoDepsWithAudit(kube *k8sfake.Clientset, auditSink *testfakes.CaptureAudit) tools.Deps {
 	return makeTestDeps(kube, auditSink, "run-undo-xyz")
 }
 
@@ -460,7 +460,7 @@ func TestRolloutUndo_StatefulSet_NotFound(t *testing.T) {
 }
 
 func TestRolloutUndo_AuditEmitted(t *testing.T) {
-	auditSink := &testutil.CaptureAudit{}
+	auditSink := &testfakes.CaptureAudit{}
 	kube := k8sfake.NewSimpleClientset()
 	deps := makeUndoDepsWithAudit(kube, auditSink)
 
@@ -496,7 +496,7 @@ func TestRolloutUndo_NoAuditWithNilEmitter(t *testing.T) {
 // TestRolloutUndo_AuditOutcomeOnContextCanceled verifies that the deferred audit event
 // carries a non-empty Outcome even when Execute returns early due to context cancellation.
 func TestRolloutUndo_AuditOutcomeOnContextCanceled(t *testing.T) {
-	auditSink := &testutil.CaptureAudit{}
+	auditSink := &testfakes.CaptureAudit{}
 	kube := k8sfake.NewSimpleClientset()
 	kube.PrependReactor("get", "deployments", func(_ k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, context.Canceled

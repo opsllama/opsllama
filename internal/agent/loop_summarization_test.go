@@ -32,19 +32,19 @@ import (
 	"github.com/devops-thiago/opsllama/internal/guard"
 	"github.com/devops-thiago/opsllama/internal/ollama"
 	"github.com/devops-thiago/opsllama/internal/prompt"
-	"github.com/devops-thiago/opsllama/internal/testutil"
+	"github.com/devops-thiago/opsllama/internal/testfakes"
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
-func setupFakeClient(t *testing.T, turns []testutil.OllamaTurn) (*ollama.Client, tools.Deps, *testutil.CaptureHandler) {
+func setupFakeClient(t *testing.T, turns []testfakes.OllamaTurn) (*ollama.Client, tools.Deps, *testfakes.CaptureHandler) {
 	t.Helper()
-	srv := testutil.NewFakeOllamaServer(t, turns)
+	srv := testfakes.NewFakeOllamaServer(t, turns)
 	t.Setenv("OLLAMA_HOST", srv.URL)
 
 	client, err := ollama.New("test-model", ollama.Options{})
 	require.NoError(t, err)
 
-	logger, captureH := testutil.NewCaptureLogger()
+	logger, captureH := testfakes.NewCaptureLogger()
 	deps := buildDeps()
 	deps.Logger = logger
 	deps.RunID = "test-run-123"
@@ -52,22 +52,22 @@ func setupFakeClient(t *testing.T, turns []testutil.OllamaTurn) (*ollama.Client,
 	return client, deps, captureH
 }
 
-func setupSummarizationTest(t *testing.T) (*ollama.Client, *tools.Registry, tools.Deps, guard.BudgetConfig, *testutil.CaptureHandler) {
+func setupSummarizationTest(t *testing.T) (*ollama.Client, *tools.Registry, tools.Deps, guard.BudgetConfig, *testfakes.CaptureHandler) {
 	reg := tools.NewRegistry()
 	reg.Register(newEchoTool("echo"))
 	reg.Register(agent.FinalReportTool{})
 
 	// 1. Program the Ollama turns
-	turns := []testutil.OllamaTurn{
+	turns := []testfakes.OllamaTurn{
 		// Main Turn 1: Call echo tool. PromptTokens=200, EvalTokens=100 -> ContextToks=300
 		{
-			ToolCalls:    []testutil.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"arg": "first " + strings.Repeat("a", 300)}}},
+			ToolCalls:    []testfakes.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"arg": "first " + strings.Repeat("a", 300)}}},
 			PromptTokens: 200,
 			EvalTokens:   100,
 		},
 		// Main Turn 2: Call echo tool. PromptTokens=600, EvalTokens=100 -> ActiveContextSize=700 (crosses 640 threshold)
 		{
-			ToolCalls:    []testutil.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"arg": "second"}}},
+			ToolCalls:    []testfakes.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"arg": "second"}}},
 			PromptTokens: 600,
 			EvalTokens:   100,
 		},
@@ -81,7 +81,7 @@ func setupSummarizationTest(t *testing.T) (*ollama.Client, *tools.Registry, tool
 		},
 		// Main Turn 3: Call final_report. PromptTokens=100, EvalTokens=50
 		{
-			ToolCalls:    []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}},
+			ToolCalls:    []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}},
 			PromptTokens: 100,
 			EvalTokens:   50,
 		},
@@ -129,7 +129,7 @@ func TestLoop_ContextSummarizationFlow(t *testing.T) {
 	assert.Contains(t, output, "[turn 3/10 | summarising history...]")
 
 	// 4. Assert that the context summarisation audit event was emitted
-	auditor := deps.Audit.(*testutil.CaptureAudit)
+	auditor := deps.Audit.(*testfakes.CaptureAudit)
 	require.NotEmpty(t, auditor.Events)
 	var foundSummarisation bool
 	for _, ev := range auditor.Events {
@@ -150,21 +150,21 @@ func TestLoop_NoContextSummarizationFlag(t *testing.T) {
 
 	// ContextToks exceeds MaxContextTokens (700 > 600) but summarization is disabled.
 	// It should directly trigger budget_exhausted.
-	turns := []testutil.OllamaTurn{
+	turns := []testfakes.OllamaTurn{
 		{
-			ToolCalls:    []testutil.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"arg": "first"}}},
+			ToolCalls:    []testfakes.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"arg": "first"}}},
 			PromptTokens: 400,
 			EvalTokens:   300,
 		},
 	}
 
-	srv := testutil.NewFakeOllamaServer(t, turns)
+	srv := testfakes.NewFakeOllamaServer(t, turns)
 	t.Setenv("OLLAMA_HOST", srv.URL)
 
 	client, err := ollama.New("test-model", ollama.Options{})
 	require.NoError(t, err)
 
-	logger, _ := testutil.NewCaptureLogger()
+	logger, _ := testfakes.NewCaptureLogger()
 	deps := buildDeps()
 	deps.Logger = logger
 
@@ -198,9 +198,9 @@ func TestLoop_NoContextSummarization_PreCallContextExhaustion(t *testing.T) {
 	reg.Register(newEchoTool("echo"))
 	reg.Register(agent.FinalReportTool{})
 
-	turns := []testutil.OllamaTurn{
+	turns := []testfakes.OllamaTurn{
 		{
-			ToolCalls: []testutil.OllamaToolCall{
+			ToolCalls: []testfakes.OllamaToolCall{
 				{Name: "echo", Arguments: map[string]any{"blob": strings.Repeat("x", 30000)}},
 			},
 			PromptTokens: 5,
@@ -252,13 +252,13 @@ func TestLoop_ContextSummarizationJSONOutput(t *testing.T) {
 }
 
 type summarizationTestParams struct {
-	Turns            []testutil.OllamaTurn
+	Turns            []testfakes.OllamaTurn
 	Threshold        float64
 	MaxIterations    int
 	MaxContextTokens int
 }
 
-func runSummarizationTest(t *testing.T, params summarizationTestParams) (agent.FinalReport, *testutil.CaptureHandler, error) {
+func runSummarizationTest(t *testing.T, params summarizationTestParams) (agent.FinalReport, *testfakes.CaptureHandler, error) {
 	t.Helper()
 	reg := tools.NewRegistry()
 	reg.Register(newEchoTool("echo"))
@@ -307,10 +307,10 @@ func assertSummarizationWarning(t *testing.T, params summarizationTestParams, ex
 }
 
 func TestLoop_Summarization_SingleAssistant(t *testing.T) {
-	turns := []testutil.OllamaTurn{
+	turns := []testfakes.OllamaTurn{
 		// Turn 1: Uses 700 tokens, which exceeds 0.5 * 800 = 400 threshold.
 		{
-			ToolCalls:    []testutil.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"arg": "first"}}},
+			ToolCalls:    []testfakes.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"arg": "first"}}},
 			PromptTokens: 400,
 			EvalTokens:   300,
 		},
@@ -322,7 +322,7 @@ func TestLoop_Summarization_SingleAssistant(t *testing.T) {
 		},
 		// Turn 3: Completes the run.
 		{
-			ToolCalls:    []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}},
+			ToolCalls:    []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}},
 			PromptTokens: 100,
 			EvalTokens:   50,
 		},
@@ -347,14 +347,14 @@ func TestLoop_Summarization_SingleAssistant(t *testing.T) {
 
 func TestLoop_Summarization_ChatError(t *testing.T) {
 	// Only 2 turns programmed.
-	turns := []testutil.OllamaTurn{
+	turns := []testfakes.OllamaTurn{
 		{
-			ToolCalls:    []testutil.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"arg": "first"}}},
+			ToolCalls:    []testfakes.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"arg": "first"}}},
 			PromptTokens: 200,
 			EvalTokens:   100,
 		},
 		{
-			ToolCalls:    []testutil.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"arg": "second"}}},
+			ToolCalls:    []testfakes.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"arg": "second"}}},
 			PromptTokens: 600,
 			EvalTokens:   100,
 		},
@@ -384,10 +384,10 @@ func TestLoop_Summarization_LargeSummaryCallDoesNotExhaustBudget(t *testing.T) {
 	// StatusBudgetExhausted before history was ever compressed. The
 	// summarisation call must now be excluded from the context-budget limit so
 	// compression completes and the run proceeds.
-	turns := []testutil.OllamaTurn{
+	turns := []testfakes.OllamaTurn{
 		// Turn 1: Uses 700 tokens, exceeding the 0.5 * 800 = 400 threshold.
 		{
-			ToolCalls:    []testutil.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"arg": "first"}}},
+			ToolCalls:    []testfakes.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"arg": "first"}}},
 			PromptTokens: 400,
 			EvalTokens:   300,
 		},
@@ -400,7 +400,7 @@ func TestLoop_Summarization_LargeSummaryCallDoesNotExhaustBudget(t *testing.T) {
 		},
 		// Turn 3: Completes the run after successful compression.
 		{
-			ToolCalls:    []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}},
+			ToolCalls:    []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}},
 			PromptTokens: 100,
 			EvalTokens:   50,
 		},
@@ -429,10 +429,10 @@ func TestLoop_Summarization_CompressedHistoryStillOverBudget(t *testing.T) {
 	// the resulting active context still exceeds MaxContextTokens (here the
 	// summary's EvalCount of 900 alone exceeds the 800 limit), the run must
 	// stop with StatusBudgetExhausted rather than proceeding to another call.
-	turns := []testutil.OllamaTurn{
+	turns := []testfakes.OllamaTurn{
 		// Turn 1: Uses 700 tokens, exceeding the 0.5 * 800 = 400 threshold.
 		{
-			ToolCalls:    []testutil.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"arg": "first"}}},
+			ToolCalls:    []testfakes.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"arg": "first"}}},
 			PromptTokens: 400,
 			EvalTokens:   300,
 		},
@@ -445,7 +445,7 @@ func TestLoop_Summarization_CompressedHistoryStillOverBudget(t *testing.T) {
 		},
 		// Turn 3 would complete the run, but must never be reached.
 		{
-			ToolCalls:    []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}},
+			ToolCalls:    []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}},
 			PromptTokens: 100,
 			EvalTokens:   50,
 		},
@@ -473,10 +473,10 @@ func TestLoop_Summarization_EstimatedOverBudgetSkipsExtraCall(t *testing.T) {
 	// characters but whose programmed EvalCount is small reproduces exactly this
 	// case: the EvalCount guard cannot fire, yet the estimated active context
 	// lands far above MaxContextTokens.
-	turns := []testutil.OllamaTurn{
+	turns := []testfakes.OllamaTurn{
 		// Turn 1: Uses 700 tokens, exceeding the 0.5 * 800 = 400 threshold.
 		{
-			ToolCalls:    []testutil.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"arg": "first"}}},
+			ToolCalls:    []testfakes.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"arg": "first"}}},
 			PromptTokens: 400,
 			EvalTokens:   300,
 		},
@@ -491,13 +491,13 @@ func TestLoop_Summarization_EstimatedOverBudgetSkipsExtraCall(t *testing.T) {
 		// Turn 3 would complete the run, but must never be reached — proving no
 		// extra LLM round-trip is issued.
 		{
-			ToolCalls:    []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}},
+			ToolCalls:    []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}},
 			PromptTokens: 100,
 			EvalTokens:   50,
 		},
 	}
 
-	srv := testutil.NewFakeOllamaServer(t, turns)
+	srv := testfakes.NewFakeOllamaServer(t, turns)
 	t.Setenv("OLLAMA_HOST", srv.URL)
 
 	client, err := ollama.New("test-model", ollama.Options{})
@@ -507,7 +507,7 @@ func TestLoop_Summarization_EstimatedOverBudgetSkipsExtraCall(t *testing.T) {
 	reg.Register(newEchoTool("echo"))
 	reg.Register(agent.FinalReportTool{})
 
-	logger, _ := testutil.NewCaptureLogger()
+	logger, _ := testfakes.NewCaptureLogger()
 	deps := buildDeps()
 	deps.Logger = logger
 	deps.RunID = "test-run-estimate-overshoot"
@@ -540,14 +540,14 @@ func TestLoop_Summarization_EstimatedOverBudgetSkipsExtraCall(t *testing.T) {
 }
 
 func TestLoop_Summarization_EmptySummary(t *testing.T) {
-	turns := []testutil.OllamaTurn{
+	turns := []testfakes.OllamaTurn{
 		{
-			ToolCalls:    []testutil.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"arg": "first"}}},
+			ToolCalls:    []testfakes.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"arg": "first"}}},
 			PromptTokens: 200,
 			EvalTokens:   100,
 		},
 		{
-			ToolCalls:    []testutil.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"arg": "second"}}},
+			ToolCalls:    []testfakes.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"arg": "second"}}},
 			PromptTokens: 600,
 			EvalTokens:   100,
 		},
@@ -559,7 +559,7 @@ func TestLoop_Summarization_EmptySummary(t *testing.T) {
 		},
 		// Turn 4: Completes the run.
 		{
-			ToolCalls:    []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}},
+			ToolCalls:    []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}},
 			PromptTokens: 100,
 			EvalTokens:   50,
 		},
@@ -571,15 +571,15 @@ func TestLoop_Summarization_EmptySummary(t *testing.T) {
 	}, "summarisation returned empty text")
 }
 
-func baseRecoveryTurns() []testutil.OllamaTurn {
-	return []testutil.OllamaTurn{
+func baseRecoveryTurns() []testfakes.OllamaTurn {
+	return []testfakes.OllamaTurn{
 		{
-			ToolCalls:    []testutil.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"arg": "first"}}},
+			ToolCalls:    []testfakes.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"arg": "first"}}},
 			PromptTokens: 100,
 			EvalTokens:   200,
 		},
 		{
-			ToolCalls:    []testutil.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"arg": "second"}}},
+			ToolCalls:    []testfakes.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"arg": "second"}}},
 			PromptTokens: 300,
 			EvalTokens:   300,
 		},
@@ -592,8 +592,8 @@ func baseRecoveryTurns() []testutil.OllamaTurn {
 }
 
 func TestLoop_ContextSummarizationRecovery(t *testing.T) {
-	turns := append(baseRecoveryTurns(), testutil.OllamaTurn{
-		ToolCalls:    []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}},
+	turns := append(baseRecoveryTurns(), testfakes.OllamaTurn{
+		ToolCalls:    []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}},
 		PromptTokens: 100,
 		EvalTokens:   50,
 	})
@@ -622,9 +622,9 @@ func TestLoop_ContextSummarizationRecovery(t *testing.T) {
 func TestLoop_ContextSummarizationRecovery_NoHistory(t *testing.T) {
 	// budget.MaxContextTokens = 100
 	// Turn 1: Call echo. Prompt=150, Eval=50 -> 200 (exceeds limit on first turn!)
-	turns := []testutil.OllamaTurn{
+	turns := []testfakes.OllamaTurn{
 		{
-			ToolCalls:    []testutil.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"arg": "first"}}},
+			ToolCalls:    []testfakes.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"arg": "first"}}},
 			PromptTokens: 150,
 			EvalTokens:   50,
 		},
@@ -649,14 +649,14 @@ func TestLoop_ContextSummarizationRecovery_NoHistory(t *testing.T) {
 
 func TestLoop_ContextSummarizationRecovery_SummarizationError(t *testing.T) {
 	// Program only 2 turns. The 3rd Chat call (summarization) will fail.
-	turns := []testutil.OllamaTurn{
+	turns := []testfakes.OllamaTurn{
 		{
-			ToolCalls:    []testutil.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"arg": "first"}}},
+			ToolCalls:    []testfakes.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"arg": "first"}}},
 			PromptTokens: 100,
 			EvalTokens:   200,
 		},
 		{
-			ToolCalls:    []testutil.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"arg": "second"}}},
+			ToolCalls:    []testfakes.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"arg": "second"}}},
 			PromptTokens: 300,
 			EvalTokens:   300,
 		},
@@ -698,8 +698,8 @@ func TestLoop_ContextSummarizationRecovery_ChatRetryError(t *testing.T) {
 }
 
 func TestLoop_ContextSummarizationRecovery_AddTokensRetryError(t *testing.T) {
-	turns := append(baseRecoveryTurns(), testutil.OllamaTurn{
-		ToolCalls:    []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}},
+	turns := append(baseRecoveryTurns(), testfakes.OllamaTurn{
+		ToolCalls:    []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}},
 		PromptTokens: 400,
 		EvalTokens:   200,
 	})
@@ -833,7 +833,7 @@ func runCancellationTest(t *testing.T, cancelAtChatTurn int) {
 	client, err := ollama.New("test-model", ollama.Options{})
 	require.NoError(t, err)
 
-	logger, _ := testutil.NewCaptureLogger()
+	logger, _ := testfakes.NewCaptureLogger()
 	deps := buildDeps()
 	deps.Logger = logger
 
@@ -864,14 +864,14 @@ func TestLoop_ContextSummarizationRecovery_RetryChatCancel(t *testing.T) {
 }
 
 func TestLoop_ContextSummarizationRecovery_SummarizationIterationBudget(t *testing.T) {
-	turns := []testutil.OllamaTurn{
+	turns := []testfakes.OllamaTurn{
 		{
-			ToolCalls:    []testutil.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"arg": "first"}}},
+			ToolCalls:    []testfakes.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"arg": "first"}}},
 			PromptTokens: 100,
 			EvalTokens:   200,
 		},
 		{
-			ToolCalls:    []testutil.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"arg": "second"}}},
+			ToolCalls:    []testfakes.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"arg": "second"}}},
 			PromptTokens: 300,
 			EvalTokens:   300,
 		},

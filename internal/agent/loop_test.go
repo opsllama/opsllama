@@ -31,12 +31,12 @@ import (
 	"github.com/devops-thiago/opsllama/internal/guard"
 	"github.com/devops-thiago/opsllama/internal/ollama"
 	"github.com/devops-thiago/opsllama/internal/prompt"
-	"github.com/devops-thiago/opsllama/internal/testutil"
+	"github.com/devops-thiago/opsllama/internal/testfakes"
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
 func buildDeps() tools.Deps {
-	logger, _ := testutil.NewCaptureLogger()
+	logger, _ := testfakes.NewCaptureLogger()
 	return tools.Deps{
 		Kube:    k8sfake.NewSimpleClientset(),
 		Metrics: metricsfake.NewSimpleClientset(),
@@ -44,7 +44,7 @@ func buildDeps() tools.Deps {
 		Limits:  tools.Limits{MaxToolBytes: 64 * 1024, MaxLogBytes: 64 * 1024, MaxItems: 50},
 		Clock:   tools.RealClocker{},
 		State:   &tools.ToolState{},
-		Audit:   &testutil.CaptureAudit{},
+		Audit:   &testfakes.CaptureAudit{},
 		Logger:  logger,
 	}
 }
@@ -133,7 +133,7 @@ func goodFinalReport() map[string]any {
 	}
 }
 
-func assertToolOutcome(t *testing.T, recs []testutil.LogRecord, toolName string, want tools.Outcome) {
+func assertToolOutcome(t *testing.T, recs []testfakes.LogRecord, toolName string, want tools.Outcome) {
 	t.Helper()
 	var found bool
 	for _, rec := range recs {
@@ -145,7 +145,7 @@ func assertToolOutcome(t *testing.T, recs []testutil.LogRecord, toolName string,
 	assert.True(t, found, "expected 'tool executed' log entry for %s", toolName)
 }
 
-func assertPanicLogged(t *testing.T, recs []testutil.LogRecord) {
+func assertPanicLogged(t *testing.T, recs []testfakes.LogRecord) {
 	t.Helper()
 	for _, rec := range recs {
 		if rec.Message == "tool panicked" {
@@ -157,7 +157,7 @@ func assertPanicLogged(t *testing.T, recs []testutil.LogRecord) {
 
 func runLoop(
 	t *testing.T,
-	turns []testutil.OllamaTurn,
+	turns []testfakes.OllamaTurn,
 	reg *tools.Registry,
 	deps tools.Deps,
 	budget guard.BudgetConfig,
@@ -169,19 +169,19 @@ func runLoop(
 
 func runLoopCapture(
 	t *testing.T,
-	turns []testutil.OllamaTurn,
+	turns []testfakes.OllamaTurn,
 	reg *tools.Registry,
 	deps tools.Deps,
 	budget guard.BudgetConfig,
-) (agent.FinalReport, *testutil.CaptureHandler, error) {
+) (agent.FinalReport, *testfakes.CaptureHandler, error) {
 	t.Helper()
-	srv := testutil.NewFakeOllamaServer(t, turns)
+	srv := testfakes.NewFakeOllamaServer(t, turns)
 	t.Setenv("OLLAMA_HOST", srv.URL)
 
 	client, err := ollama.New("test-model", ollama.Options{})
 	require.NoError(t, err)
 
-	logger, captureH := testutil.NewCaptureLogger()
+	logger, captureH := testfakes.NewCaptureLogger()
 	deps.Logger = logger
 	cfg := agent.RunConfig{
 		Task:         "test task",
@@ -197,8 +197,8 @@ func TestLoop_DirectFinalReport(t *testing.T) {
 	reg := tools.NewRegistry()
 	reg.Register(agent.FinalReportTool{})
 
-	report, err := runLoop(t, []testutil.OllamaTurn{
-		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
+	report, err := runLoop(t, []testfakes.OllamaTurn{
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
 	}, reg, buildDeps(), minBudget())
 
 	require.NoError(t, err)
@@ -211,9 +211,9 @@ func TestLoop_MultiToolThenFinalReport(t *testing.T) {
 	reg.Register(newEchoTool("echo"))
 	reg.Register(agent.FinalReportTool{})
 
-	report, err := runLoop(t, []testutil.OllamaTurn{
-		{ToolCalls: []testutil.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"x": 1}}}},
-		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
+	report, err := runLoop(t, []testfakes.OllamaTurn{
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"x": 1}}}},
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
 	}, reg, buildDeps(), minBudget())
 
 	require.NoError(t, err)
@@ -224,9 +224,9 @@ func TestLoop_NoToolCallsExhaustsBudget(t *testing.T) {
 	reg := tools.NewRegistry()
 	reg.Register(agent.FinalReportTool{})
 
-	plainTextTurns := make([]testutil.OllamaTurn, 15)
+	plainTextTurns := make([]testfakes.OllamaTurn, 15)
 	for i := range plainTextTurns {
-		plainTextTurns[i] = testutil.OllamaTurn{Content: "everything looks fine"}
+		plainTextTurns[i] = testfakes.OllamaTurn{Content: "everything looks fine"}
 	}
 
 	budget := minBudget()
@@ -242,14 +242,14 @@ func TestLoop_FinalReportNotAlone_ForceClose(t *testing.T) {
 	reg.Register(newEchoTool("echo"))
 	reg.Register(agent.FinalReportTool{})
 
-	notAlone := testutil.OllamaTurn{
-		ToolCalls: []testutil.OllamaToolCall{
+	notAlone := testfakes.OllamaTurn{
+		ToolCalls: []testfakes.OllamaToolCall{
 			{Name: "echo", Arguments: map[string]any{}},
 			{Name: "final_report", Arguments: goodFinalReport()},
 		},
 	}
 
-	report, err := runLoop(t, []testutil.OllamaTurn{notAlone, notAlone, notAlone}, reg, buildDeps(), minBudget())
+	report, err := runLoop(t, []testfakes.OllamaTurn{notAlone, notAlone, notAlone}, reg, buildDeps(), minBudget())
 	require.NoError(t, err)
 	assert.Equal(t, agent.StatusInconclusive, report.Status)
 }
@@ -259,12 +259,12 @@ func TestLoop_FinalReportNotAlone_ThenCorrect(t *testing.T) {
 	reg.Register(newEchoTool("echo"))
 	reg.Register(agent.FinalReportTool{})
 
-	report, err := runLoop(t, []testutil.OllamaTurn{
-		{ToolCalls: []testutil.OllamaToolCall{
+	report, err := runLoop(t, []testfakes.OllamaTurn{
+		{ToolCalls: []testfakes.OllamaToolCall{
 			{Name: "echo", Arguments: map[string]any{}},
 			{Name: "final_report", Arguments: goodFinalReport()},
 		}},
-		{ToolCalls: []testutil.OllamaToolCall{
+		{ToolCalls: []testfakes.OllamaToolCall{
 			{Name: "final_report", Arguments: goodFinalReport()},
 		}},
 	}, reg, buildDeps(), minBudget())
@@ -277,14 +277,14 @@ func TestLoop_SchemaRetry_ThenOK(t *testing.T) {
 	reg := tools.NewRegistry()
 	reg.Register(agent.FinalReportTool{})
 
-	report, err := runLoop(t, []testutil.OllamaTurn{
-		{ToolCalls: []testutil.OllamaToolCall{
+	report, err := runLoop(t, []testfakes.OllamaTurn{
+		{ToolCalls: []testfakes.OllamaToolCall{
 			{Name: "final_report", Arguments: map[string]any{
 				"status": "no_findings", "summary": "ok",
 				"next_action": "done", "confidence": "ultra",
 			}},
 		}},
-		{ToolCalls: []testutil.OllamaToolCall{
+		{ToolCalls: []testfakes.OllamaToolCall{
 			{Name: "final_report", Arguments: goodFinalReport()},
 		}},
 	}, reg, buildDeps(), minBudget())
@@ -301,14 +301,14 @@ func TestLoop_SchemaRetry_StillInvalid_ForceCloses(t *testing.T) {
 	reg := tools.NewRegistry()
 	reg.Register(agent.FinalReportTool{})
 
-	invalid := testutil.OllamaTurn{ToolCalls: []testutil.OllamaToolCall{
+	invalid := testfakes.OllamaTurn{ToolCalls: []testfakes.OllamaToolCall{
 		{Name: "final_report", Arguments: map[string]any{
 			"status": "no_findings", "summary": "ok",
 			"next_action": "done", "confidence": "ultra",
 		}},
 	}}
 
-	report, err := runLoop(t, []testutil.OllamaTurn{invalid, invalid}, reg, buildDeps(), minBudget())
+	report, err := runLoop(t, []testfakes.OllamaTurn{invalid, invalid}, reg, buildDeps(), minBudget())
 
 	require.NoError(t, err)
 	assert.Equal(t, agent.StatusInconclusive, report.Status)
@@ -320,18 +320,18 @@ func TestLoop_SplitRetryBudgets(t *testing.T) {
 	reg.Register(newEchoTool("echo"))
 	reg.Register(agent.FinalReportTool{})
 
-	report, err := runLoop(t, []testutil.OllamaTurn{
-		{ToolCalls: []testutil.OllamaToolCall{
+	report, err := runLoop(t, []testfakes.OllamaTurn{
+		{ToolCalls: []testfakes.OllamaToolCall{
 			{Name: "echo", Arguments: map[string]any{}},
 			{Name: "final_report", Arguments: goodFinalReport()},
 		}},
-		{ToolCalls: []testutil.OllamaToolCall{
+		{ToolCalls: []testfakes.OllamaToolCall{
 			{Name: "final_report", Arguments: map[string]any{
 				"status": "no_findings", "summary": "ok",
 				"next_action": "done", "confidence": "ultra",
 			}},
 		}},
-		{ToolCalls: []testutil.OllamaToolCall{
+		{ToolCalls: []testfakes.OllamaToolCall{
 			{Name: "final_report", Arguments: goodFinalReport()},
 		}},
 	}, reg, buildDeps(), minBudget())
@@ -346,10 +346,10 @@ func TestLoop_BudgetExhaustion(t *testing.T) {
 	reg.Register(newEchoTool("echo"))
 	reg.Register(agent.FinalReportTool{})
 
-	turns := make([]testutil.OllamaTurn, 30)
+	turns := make([]testfakes.OllamaTurn, 30)
 	for i := range turns {
-		turns[i] = testutil.OllamaTurn{
-			ToolCalls: []testutil.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"i": i}}},
+		turns[i] = testfakes.OllamaTurn{
+			ToolCalls: []testfakes.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"i": i}}},
 		}
 	}
 
@@ -368,7 +368,7 @@ func TestLoop_NudgeShortCircuitsWhenBudgetCritical(t *testing.T) {
 	budget := guard.DefaultBudget()
 	budget.MaxIterations = 1
 
-	report, err := runLoop(t, []testutil.OllamaTurn{
+	report, err := runLoop(t, []testfakes.OllamaTurn{
 		{Content: "I investigated but found nothing suspicious."},
 	}, reg, buildDeps(), budget)
 
@@ -384,7 +384,7 @@ func TestLoop_NudgeShortCircuitsEmptyContent(t *testing.T) {
 	budget := guard.DefaultBudget()
 	budget.MaxIterations = 1
 
-	report, err := runLoop(t, []testutil.OllamaTurn{
+	report, err := runLoop(t, []testfakes.OllamaTurn{
 		{Content: ""},
 	}, reg, buildDeps(), budget)
 
@@ -400,9 +400,9 @@ func TestLoop_NudgeFiresWhenBudgetNonCritical(t *testing.T) {
 	budget := guard.DefaultBudget()
 	budget.MaxIterations = 2
 
-	report, err := runLoop(t, []testutil.OllamaTurn{
+	report, err := runLoop(t, []testfakes.OllamaTurn{
 		{Content: "I investigated the cluster."},
-		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
 	}, reg, buildDeps(), budget)
 
 	require.NoError(t, err)
@@ -413,9 +413,9 @@ func TestLoop_UnknownToolEnvelope(t *testing.T) {
 	reg := tools.NewRegistry()
 	reg.Register(agent.FinalReportTool{})
 
-	report, err := runLoop(t, []testutil.OllamaTurn{
-		{ToolCalls: []testutil.OllamaToolCall{{Name: "ghost_tool", Arguments: map[string]any{}}}},
-		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
+	report, err := runLoop(t, []testfakes.OllamaTurn{
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "ghost_tool", Arguments: map[string]any{}}}},
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
 	}, reg, buildDeps(), minBudget())
 
 	require.NoError(t, err)
@@ -427,9 +427,9 @@ func TestLoop_PanicToolReturnsErrorEnvelope(t *testing.T) {
 	reg.Register(panicTool)
 	reg.Register(agent.FinalReportTool{})
 
-	report, captureH, err := runLoopCapture(t, []testutil.OllamaTurn{
-		{ToolCalls: []testutil.OllamaToolCall{{Name: "panic_tool", Arguments: map[string]any{}}}},
-		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
+	report, captureH, err := runLoopCapture(t, []testfakes.OllamaTurn{
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "panic_tool", Arguments: map[string]any{}}}},
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
 	}, reg, buildDeps(), minBudget())
 
 	require.NoError(t, err)
@@ -442,8 +442,8 @@ func TestLoop_PanicWithContextCanceled_ReturnsError(t *testing.T) {
 	reg.Register(ctxPanicTool)
 	reg.Register(agent.FinalReportTool{})
 
-	_, err := runLoop(t, []testutil.OllamaTurn{
-		{ToolCalls: []testutil.OllamaToolCall{{Name: "ctx_panic_tool", Arguments: map[string]any{}}}},
+	_, err := runLoop(t, []testfakes.OllamaTurn{
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "ctx_panic_tool", Arguments: map[string]any{}}}},
 	}, reg, buildDeps(), minBudget())
 
 	require.ErrorIs(t, err, context.Canceled)
@@ -454,9 +454,9 @@ func TestLoop_PanicToolLongMessage_ContinuesLoop(t *testing.T) {
 	reg.Register(longPanicTool)
 	reg.Register(agent.FinalReportTool{})
 
-	report, captureH, err := runLoopCapture(t, []testutil.OllamaTurn{
-		{ToolCalls: []testutil.OllamaToolCall{{Name: "long_panic_tool", Arguments: map[string]any{}}}},
-		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
+	report, captureH, err := runLoopCapture(t, []testfakes.OllamaTurn{
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "long_panic_tool", Arguments: map[string]any{}}}},
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
 	}, reg, buildDeps(), minBudget())
 
 	require.NoError(t, err)
@@ -481,7 +481,7 @@ func TestLoop_PanicToolLongMessage_ContinuesLoop(t *testing.T) {
 }
 
 func TestLoop_PanicToolNilLogger_UsesDefault(t *testing.T) {
-	defaultCapture, captureH := testutil.NewCaptureLogger()
+	defaultCapture, captureH := testfakes.NewCaptureLogger()
 	orig := slog.Default()
 	slog.SetDefault(defaultCapture)
 	t.Cleanup(func() { slog.SetDefault(orig) })
@@ -493,16 +493,16 @@ func TestLoop_PanicToolNilLogger_UsesDefault(t *testing.T) {
 	reg.Register(panicTool)
 	reg.Register(agent.FinalReportTool{})
 
-	srv := testutil.NewFakeOllamaServer(t, []testutil.OllamaTurn{
-		{ToolCalls: []testutil.OllamaToolCall{{Name: "panic_tool", Arguments: map[string]any{}}}},
-		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
+	srv := testfakes.NewFakeOllamaServer(t, []testfakes.OllamaTurn{
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "panic_tool", Arguments: map[string]any{}}}},
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
 	})
 	t.Setenv("OLLAMA_HOST", srv.URL)
 
 	client, err := ollama.New("test-model", ollama.Options{})
 	require.NoError(t, err)
 
-	cfgLogger, _ := testutil.NewCaptureLogger()
+	cfgLogger, _ := testfakes.NewCaptureLogger()
 	cfg := agent.RunConfig{
 		Task:         "test task",
 		SystemPrompt: prompt.SystemPrompt,
@@ -521,9 +521,9 @@ func TestLoop_PanicNilReturnsErrorEnvelope(t *testing.T) {
 	reg.Register(panicNilTool)
 	reg.Register(agent.FinalReportTool{})
 
-	report, captureH, err := runLoopCapture(t, []testutil.OllamaTurn{
-		{ToolCalls: []testutil.OllamaToolCall{{Name: "panic_nil_tool", Arguments: map[string]any{}}}},
-		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
+	report, captureH, err := runLoopCapture(t, []testfakes.OllamaTurn{
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "panic_nil_tool", Arguments: map[string]any{}}}},
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
 	}, reg, buildDeps(), minBudget())
 
 	require.NoError(t, err)
@@ -536,9 +536,9 @@ func TestLoop_ValidatePanicReturnsErrorEnvelope(t *testing.T) {
 	reg.Register(validatePanicTool)
 	reg.Register(agent.FinalReportTool{})
 
-	report, err := runLoop(t, []testutil.OllamaTurn{
-		{ToolCalls: []testutil.OllamaToolCall{{Name: "validate_panic_tool", Arguments: map[string]any{}}}},
-		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
+	report, err := runLoop(t, []testfakes.OllamaTurn{
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "validate_panic_tool", Arguments: map[string]any{}}}},
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
 	}, reg, buildDeps(), minBudget())
 
 	require.NoError(t, err)
@@ -550,16 +550,16 @@ func TestLoop_LogToolBodies_EmitsDebugEntries(t *testing.T) {
 	reg.Register(newEchoTool("echo"))
 	reg.Register(agent.FinalReportTool{})
 
-	srv := testutil.NewFakeOllamaServer(t, []testutil.OllamaTurn{
-		{ToolCalls: []testutil.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"x": "1"}}}},
-		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
+	srv := testfakes.NewFakeOllamaServer(t, []testfakes.OllamaTurn{
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"x": "1"}}}},
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
 	})
 	t.Setenv("OLLAMA_HOST", srv.URL)
 
 	client, err := ollama.New("test-model", ollama.Options{})
 	require.NoError(t, err)
 
-	logger, capture := testutil.NewCaptureLogger()
+	logger, capture := testfakes.NewCaptureLogger()
 	cfg := agent.RunConfig{
 		Task:          "test task",
 		SystemPrompt:  prompt.SystemPrompt,
@@ -600,16 +600,16 @@ func TestLoop_ToolExecutedSummaryTruncation(t *testing.T) {
 	reg.Register(longSummaryTool)
 	reg.Register(agent.FinalReportTool{})
 
-	srv := testutil.NewFakeOllamaServer(t, []testutil.OllamaTurn{
-		{ToolCalls: []testutil.OllamaToolCall{{Name: "long_summary_tool", Arguments: map[string]any{}}}},
-		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
+	srv := testfakes.NewFakeOllamaServer(t, []testfakes.OllamaTurn{
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "long_summary_tool", Arguments: map[string]any{}}}},
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
 	})
 	t.Setenv("OLLAMA_HOST", srv.URL)
 
 	client, err := ollama.New("test-model", ollama.Options{})
 	require.NoError(t, err)
 
-	logger, capture := testutil.NewCaptureLogger()
+	logger, capture := testfakes.NewCaptureLogger()
 	cfg := agent.RunConfig{
 		Task:         "test task",
 		SystemPrompt: prompt.SystemPrompt,

@@ -30,7 +30,7 @@ import (
 
 	"github.com/devops-thiago/opsllama/internal/clients"
 	"github.com/devops-thiago/opsllama/internal/guard"
-	"github.com/devops-thiago/opsllama/internal/testutil"
+	"github.com/devops-thiago/opsllama/internal/testfakes"
 	"github.com/devops-thiago/opsllama/internal/tools"
 	cwtools "github.com/devops-thiago/opsllama/internal/tools/cloudwatch"
 )
@@ -85,7 +85,7 @@ func TestLogsQuery_RealSDK_OK(t *testing.T) {
 
 func newTestLogsClient(t *testing.T, srv *httptest.Server) *cloudwatchlogs.Client {
 	t.Helper()
-	return cloudwatchlogs.NewFromConfig(testutil.AWSTestConfig(t), func(o *cloudwatchlogs.Options) {
+	return cloudwatchlogs.NewFromConfig(testfakes.AWSTestConfig(t), func(o *cloudwatchlogs.Options) {
 		o.BaseEndpoint = aws.String(srv.URL)
 	})
 }

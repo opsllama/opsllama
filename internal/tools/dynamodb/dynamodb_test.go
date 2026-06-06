@@ -32,7 +32,7 @@ import (
 
 	"github.com/devops-thiago/opsllama/internal/clients"
 	"github.com/devops-thiago/opsllama/internal/guard"
-	"github.com/devops-thiago/opsllama/internal/testutil"
+	"github.com/devops-thiago/opsllama/internal/testfakes"
 	"github.com/devops-thiago/opsllama/internal/tools"
 	ddbtools "github.com/devops-thiago/opsllama/internal/tools/dynamodb"
 )
@@ -107,7 +107,7 @@ func TestDescribeTable_Metadata(t *testing.T) {
 }
 
 func TestDescribeTable_Validate(t *testing.T) {
-	testutil.AssertValidateCases(t, ddbtools.DescribeTableTool{}, []testutil.ValidateCase{
+	testfakes.AssertValidateCases(t, ddbtools.DescribeTableTool{}, []testfakes.ValidateCase{
 		{Name: "valid", Raw: `{"table_name":"my-table"}`, OK: true},
 		{Name: "bad json", Raw: `nope`, OK: false},
 		{Name: "missing table_name", Raw: `{}`, OK: false},
@@ -117,7 +117,7 @@ func TestDescribeTable_Validate(t *testing.T) {
 }
 
 func TestDescribeTable_Execute_NoClient(t *testing.T) {
-	testutil.AssertToolNoClient(t, ddbtools.DescribeTableTool{}, `{"table_name":"my-table"}`, "requires AWS access")
+	testfakes.AssertToolNoClient(t, ddbtools.DescribeTableTool{}, `{"table_name":"my-table"}`, "requires AWS access")
 }
 
 func TestDescribeTable_Execute_OK(t *testing.T) {
@@ -189,18 +189,18 @@ func TestDescribeTable_Execute_OK(t *testing.T) {
 
 func TestDescribeTable_Execute_BreakerOpen(t *testing.T) {
 	breakers := guard.NewBreakers()
-	testutil.TripBreaker(breakers.DynamoDB)
+	testfakes.TripBreaker(breakers.DynamoDB)
 	deps := tools.Deps{
 		AWS:      &clients.AWSClients{DynamoDB: &fakeDDB{}},
 		Breakers: breakers,
 		Limits:   tools.Limits{MaxToolBytes: 1024},
 	}
-	testutil.AssertToolBreakerOpen(t, ddbtools.DescribeTableTool{}, `{"table_name":"my-table"}`, deps)
+	testfakes.AssertToolBreakerOpen(t, ddbtools.DescribeTableTool{}, `{"table_name":"my-table"}`, deps)
 }
 
 func TestDescribeTable_Execute_APIError(t *testing.T) {
 	ddb := &fakeDDB{descErr: errors.New("access denied")}
-	env := testutil.ExecuteTool(t, ddbtools.DescribeTableTool{}, `{"table_name":"my-table"}`, depsWithClients(ddb, nil))
+	env := testfakes.ExecuteTool(t, ddbtools.DescribeTableTool{}, `{"table_name":"my-table"}`, depsWithClients(ddb, nil))
 	assert.Equal(t, tools.OutcomeError, env.Outcome)
 	assert.True(t, env.Retryable)
 }
@@ -215,7 +215,7 @@ func TestGetThrottleMetrics_Metadata(t *testing.T) {
 }
 
 func TestGetThrottleMetrics_Validate(t *testing.T) {
-	testutil.AssertValidateCases(t, ddbtools.GetThrottleMetricsTool{}, []testutil.ValidateCase{
+	testfakes.AssertValidateCases(t, ddbtools.GetThrottleMetricsTool{}, []testfakes.ValidateCase{
 		{Name: "valid minimal", Raw: `{"table_name":"my-table"}`, OK: true},
 		{Name: "valid full", Raw: `{"table_name":"my-table","period":60,"start_time":"2026-05-31T12:00:00Z","end_time":"2026-05-31T13:00:00Z"}`, OK: true},
 		{Name: "bad period", Raw: `{"table_name":"my-table","period":30}`, OK: false},

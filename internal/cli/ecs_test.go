@@ -28,14 +28,14 @@ import (
 	"github.com/devops-thiago/opsllama/internal/clients"
 	"github.com/devops-thiago/opsllama/internal/config"
 	"github.com/devops-thiago/opsllama/internal/telemetry"
-	"github.com/devops-thiago/opsllama/internal/testutil"
+	"github.com/devops-thiago/opsllama/internal/testfakes"
 )
 
 // TestInitRunContext_ECSStandalone_BuildsClient covers the kubeconfig
 // path where --enable-ecs forces a standalone AWS client to be built
 // (connectKubernetes returns no AWS client on the kubeconfig path).
 func TestInitRunContext_ECSStandalone_BuildsClient(t *testing.T) {
-	fakeSrv := testutil.NewFakeOllamaServer(t, nil)
+	fakeSrv := testfakes.NewFakeOllamaServer(t, nil)
 	t.Setenv("OLLAMA_HOST", fakeSrv.URL)
 
 	dir := t.TempDir()
@@ -72,7 +72,7 @@ func TestInitRunContext_ECSStandalone_BuildsClient(t *testing.T) {
 // TestInitRunContext_ECSStandalone_Error covers the error branch when
 // building the standalone AWS client fails.
 func TestInitRunContext_ECSStandalone_Error(t *testing.T) {
-	fakeSrv := testutil.NewFakeOllamaServer(t, nil)
+	fakeSrv := testfakes.NewFakeOllamaServer(t, nil)
 	t.Setenv("OLLAMA_HOST", fakeSrv.URL)
 
 	dir := t.TempDir()
@@ -106,7 +106,7 @@ func TestInitRunContext_ECSStandalone_Error(t *testing.T) {
 // TestInitRunContext_AWSStandalone_BothEnabledError covers the error branch when
 // both CloudWatch and ECS are enabled, and building the client fails.
 func TestInitRunContext_AWSStandalone_BothEnabledError(t *testing.T) {
-	fakeSrv := testutil.NewFakeOllamaServer(t, nil)
+	fakeSrv := testfakes.NewFakeOllamaServer(t, nil)
 	t.Setenv("OLLAMA_HOST", fakeSrv.URL)
 
 	dir := t.TempDir()

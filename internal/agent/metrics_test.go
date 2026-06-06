@@ -29,7 +29,7 @@ import (
 	"github.com/devops-thiago/opsllama/internal/guard"
 	ollama "github.com/devops-thiago/opsllama/internal/ollama"
 	"github.com/devops-thiago/opsllama/internal/prompt"
-	"github.com/devops-thiago/opsllama/internal/testutil"
+	"github.com/devops-thiago/opsllama/internal/testfakes"
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
@@ -65,7 +65,7 @@ func (r *collectingRegistration) Unregister() error {
 // the final report and a collected metric snapshot.
 func runLoopWithMeter(
 	t *testing.T,
-	turns []testutil.OllamaTurn,
+	turns []testfakes.OllamaTurn,
 	reg *tools.Registry,
 	reader *sdkmetric.ManualReader,
 	budget guard.BudgetConfig,
@@ -75,7 +75,7 @@ func runLoopWithMeter(
 	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
 	t.Cleanup(func() { _ = mp.Shutdown(context.Background()) })
 
-	srv := testutil.NewFakeOllamaServer(t, turns)
+	srv := testfakes.NewFakeOllamaServer(t, turns)
 	t.Setenv("OLLAMA_HOST", srv.URL)
 
 	client, err := ollama.New("test-model", ollama.Options{})
@@ -91,7 +91,7 @@ func runLoopWithMeter(
 		},
 	}
 
-	logger, _ := testutil.NewCaptureLogger()
+	logger, _ := testfakes.NewCaptureLogger()
 	cfg := agent.RunConfig{
 		Task:         "test task",
 		SystemPrompt: prompt.SystemPrompt,
@@ -105,7 +105,7 @@ func runLoopWithMeter(
 	// If the callback wasn't unregistered or we didn't collect for any reason,
 	// fallback to collecting metrics now.
 	if len(collectedRM.ScopeMetrics) == 0 {
-		collectedRM = testutil.CollectMetrics(t, reader)
+		collectedRM = testfakes.CollectMetrics(t, reader)
 	}
 	return report, collectedRM
 }
@@ -149,10 +149,10 @@ func TestMetrics_HallucinatedToolNameSanitised(t *testing.T) {
 	reg := tools.NewRegistry()
 	reg.Register(agent.FinalReportTool{})
 
-	_, rm := runLoopWithMeter(t, []testutil.OllamaTurn{
-		{ToolCalls: []testutil.OllamaToolCall{{Name: "hallucinated_tool", Arguments: map[string]any{}}}},
-		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
-	}, reg, testutil.NewInMemoryMeterReader(), minBudget())
+	_, rm := runLoopWithMeter(t, []testfakes.OllamaTurn{
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "hallucinated_tool", Arguments: map[string]any{}}}},
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
+	}, reg, testfakes.NewInMemoryMeterReader(), minBudget())
 
 	toolAttrs := attributeValues(rm, "opsllama.tool_calls", "tool")
 	for _, v := range toolAttrs {
@@ -170,10 +170,10 @@ func TestMetrics_ToolCallsHaveToolAndOutcomeLabels(t *testing.T) {
 	reg.Register(newEchoTool("my_tool"))
 	reg.Register(agent.FinalReportTool{})
 
-	_, rm := runLoopWithMeter(t, []testutil.OllamaTurn{
-		{ToolCalls: []testutil.OllamaToolCall{{Name: "my_tool", Arguments: map[string]any{}}}},
-		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
-	}, reg, testutil.NewInMemoryMeterReader(), minBudget())
+	_, rm := runLoopWithMeter(t, []testfakes.OllamaTurn{
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "my_tool", Arguments: map[string]any{}}}},
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
+	}, reg, testfakes.NewInMemoryMeterReader(), minBudget())
 
 	toolNames := attributeValues(rm, "opsllama.tool_calls", "tool")
 	outcomes := attributeValues(rm, "opsllama.tool_calls", "outcome")
@@ -185,9 +185,9 @@ func TestMetrics_LLMCallsHaveModelAndOutcomeLabels(t *testing.T) {
 	reg := tools.NewRegistry()
 	reg.Register(agent.FinalReportTool{})
 
-	_, rm := runLoopWithMeter(t, []testutil.OllamaTurn{
-		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
-	}, reg, testutil.NewInMemoryMeterReader(), minBudget())
+	_, rm := runLoopWithMeter(t, []testfakes.OllamaTurn{
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
+	}, reg, testfakes.NewInMemoryMeterReader(), minBudget())
 
 	assert.NotEmpty(t, attributeValues(rm, "opsllama.llm_calls", "model"),
 		"opsllama.llm_calls must carry a model label")
@@ -206,13 +206,13 @@ func TestMetrics_BreakerTrip_RepeatedCall(t *testing.T) {
 	budget := guard.BudgetConfig{
 		MaxIterations: 20, MaxToolCalls: 40, MaxRepeatedKey: 1, MaxContextTokens: 180_000,
 	}
-	_, rm := runLoopWithMeter(t, []testutil.OllamaTurn{
-		{ToolCalls: []testutil.OllamaToolCall{
+	_, rm := runLoopWithMeter(t, []testfakes.OllamaTurn{
+		{ToolCalls: []testfakes.OllamaToolCall{
 			{Name: "my_tool", Arguments: map[string]any{}},
 			{Name: "my_tool", Arguments: map[string]any{}}, // triggers breaker
 		}},
-		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
-	}, reg, testutil.NewInMemoryMeterReader(), budget)
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
+	}, reg, testfakes.NewInMemoryMeterReader(), budget)
 
 	breakers := attributeValues(rm, "opsllama.breaker_trips", "breaker")
 	assert.NotEmpty(t, breakers, "expected opsllama.breaker_trips to be emitted")
@@ -234,10 +234,10 @@ func TestMetrics_BreakerTrip_Dependency(t *testing.T) {
 	reg.Register(depBreakerTool)
 	reg.Register(agent.FinalReportTool{})
 
-	_, rm := runLoopWithMeter(t, []testutil.OllamaTurn{
-		{ToolCalls: []testutil.OllamaToolCall{{Name: "dep_breaker_tool", Arguments: map[string]any{}}}},
-		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
-	}, reg, testutil.NewInMemoryMeterReader(), minBudget())
+	_, rm := runLoopWithMeter(t, []testfakes.OllamaTurn{
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "dep_breaker_tool", Arguments: map[string]any{}}}},
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
+	}, reg, testfakes.NewInMemoryMeterReader(), minBudget())
 
 	assert.Contains(t, attributeValues(rm, "opsllama.breaker_trips", "breaker"), "dependency",
 		"tools returning OutcomeBreakerOpen should set breaker=dependency")
@@ -251,10 +251,10 @@ func TestMetrics_BudgetExhausted_Iterations(t *testing.T) {
 	reg.Register(agent.FinalReportTool{})
 
 	budget := guard.BudgetConfig{MaxIterations: 1, MaxToolCalls: 100, MaxContextTokens: 180_000}
-	report, rm := runLoopWithMeter(t, []testutil.OllamaTurn{
-		{ToolCalls: []testutil.OllamaToolCall{{Name: "my_tool", Arguments: map[string]any{}}}},
-		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
-	}, reg, testutil.NewInMemoryMeterReader(), budget)
+	report, rm := runLoopWithMeter(t, []testfakes.OllamaTurn{
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "my_tool", Arguments: map[string]any{}}}},
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
+	}, reg, testfakes.NewInMemoryMeterReader(), budget)
 
 	assert.Equal(t, agent.StatusBudgetExhausted, report.Status)
 	assert.NotEmpty(t, attributeValues(rm, "opsllama.budget_exhausted", "budget"),
@@ -268,13 +268,13 @@ func TestMetrics_BudgetExhausted_ToolCalls(t *testing.T) {
 
 	// MaxToolCalls=1: the second call in the same turn hits the limit.
 	budget := guard.BudgetConfig{MaxIterations: 10, MaxToolCalls: 1, MaxContextTokens: 180_000}
-	report, rm := runLoopWithMeter(t, []testutil.OllamaTurn{
-		{ToolCalls: []testutil.OllamaToolCall{
+	report, rm := runLoopWithMeter(t, []testfakes.OllamaTurn{
+		{ToolCalls: []testfakes.OllamaToolCall{
 			{Name: "my_tool", Arguments: map[string]any{}},
 			{Name: "my_tool", Arguments: map[string]any{}},
 		}},
-		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
-	}, reg, testutil.NewInMemoryMeterReader(), budget)
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
+	}, reg, testfakes.NewInMemoryMeterReader(), budget)
 
 	assert.Equal(t, agent.StatusBudgetExhausted, report.Status)
 	assert.Contains(t, attributeValues(rm, "opsllama.budget_exhausted", "budget"), "tool_calls")
@@ -287,10 +287,10 @@ func TestMetrics_BudgetExhausted_ToolBytes(t *testing.T) {
 
 	// MaxToolBytes=1: any tool result exceeds the limit immediately.
 	budget := guard.BudgetConfig{MaxIterations: 10, MaxToolCalls: 100, MaxToolBytes: 1, MaxContextTokens: 180_000}
-	report, rm := runLoopWithMeter(t, []testutil.OllamaTurn{
-		{ToolCalls: []testutil.OllamaToolCall{{Name: "my_tool", Arguments: map[string]any{}}}},
-		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
-	}, reg, testutil.NewInMemoryMeterReader(), budget)
+	report, rm := runLoopWithMeter(t, []testfakes.OllamaTurn{
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "my_tool", Arguments: map[string]any{}}}},
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
+	}, reg, testfakes.NewInMemoryMeterReader(), budget)
 
 	assert.Equal(t, agent.StatusBudgetExhausted, report.Status)
 	assert.Contains(t, attributeValues(rm, "opsllama.budget_exhausted", "budget"), "tool_bytes")
@@ -307,7 +307,7 @@ func TestMetrics_BudgetExhausted_WallClock(t *testing.T) {
 		MaxWallClock:     time.Second,
 		StartTime:        time.Now().Add(-2 * time.Second),
 	}
-	report, rm := runLoopWithMeter(t, nil, reg, testutil.NewInMemoryMeterReader(), budget)
+	report, rm := runLoopWithMeter(t, nil, reg, testfakes.NewInMemoryMeterReader(), budget)
 
 	assert.Equal(t, agent.StatusBudgetExhausted, report.Status)
 	assert.Contains(t, attributeValues(rm, "opsllama.budget_exhausted", "budget"), "wall_clock")
@@ -319,9 +319,9 @@ func TestMetrics_BudgetExhausted_ContextTokens(t *testing.T) {
 
 	// MaxContextTokens=1: any non-zero token response exceeds the limit.
 	budget := guard.BudgetConfig{MaxIterations: 10, MaxToolCalls: 100, MaxContextTokens: 1}
-	report, rm := runLoopWithMeter(t, []testutil.OllamaTurn{
+	report, rm := runLoopWithMeter(t, []testfakes.OllamaTurn{
 		{Content: "", PromptTokens: 1, EvalTokens: 1}, // 2 total > MaxContextTokens=1
-	}, reg, testutil.NewInMemoryMeterReader(), budget)
+	}, reg, testfakes.NewInMemoryMeterReader(), budget)
 
 	assert.Equal(t, agent.StatusBudgetExhausted, report.Status)
 	assert.Contains(t, attributeValues(rm, "opsllama.budget_exhausted", "budget"), "context_tokens")
@@ -332,13 +332,13 @@ func TestMetrics_ContextTokensUsed(t *testing.T) {
 	reg.Register(agent.FinalReportTool{})
 
 	budget := guard.BudgetConfig{MaxIterations: 10, MaxToolCalls: 100, MaxContextTokens: 1000}
-	_, rm := runLoopWithMeter(t, []testutil.OllamaTurn{
+	_, rm := runLoopWithMeter(t, []testfakes.OllamaTurn{
 		{
-			ToolCalls:    []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}},
+			ToolCalls:    []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}},
 			PromptTokens: 200,
 			EvalTokens:   100,
 		},
-	}, reg, testutil.NewInMemoryMeterReader(), budget)
+	}, reg, testfakes.NewInMemoryMeterReader(), budget)
 
 	var found bool
 	for _, scope := range rm.ScopeMetrics {

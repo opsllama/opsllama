@@ -38,7 +38,7 @@ import (
 
 	"github.com/devops-thiago/opsllama/internal/clients"
 	"github.com/devops-thiago/opsllama/internal/guard"
-	"github.com/devops-thiago/opsllama/internal/testutil"
+	"github.com/devops-thiago/opsllama/internal/testfakes"
 	"github.com/devops-thiago/opsllama/internal/tools"
 	lambdatools "github.com/devops-thiago/opsllama/internal/tools/lambda"
 )
@@ -378,7 +378,7 @@ func TestLambda_Integration_RealSDK(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	cfg := testutil.AWSTestConfig(t)
+	cfg := testfakes.AWSTestConfig(t)
 
 	lambdaClient := awslambda.NewFromConfig(cfg, func(o *awslambda.Options) {
 		o.BaseEndpoint = aws.String(srv.URL)
