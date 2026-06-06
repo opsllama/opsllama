@@ -27,21 +27,25 @@ jobs:
           go-version-file: go.mod
           cache: false
 
-      - name: Cache Go Modules
-        uses: actions/cache@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
+      # Split restore/save so only a cache-missing job uploads — prevents lint
+      # and quick from both uploading the same blob in parallel.
+      - name: Restore Go Modules cache
+        id: gomod-lint
+        uses: actions/cache/restore@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
         with:
           path: ~/go/pkg/mod
           key: ${{ runner.os }}-gomod-${{ hashFiles('go.sum') }}
           restore-keys: |
             ${{ runner.os }}-gomod-
 
-      # Shared build cache key across lint and quick — both jobs build the same
-      # code, so a single cache entry is sufficient and avoids redundant I/O.
-      - name: Cache Go Build Cache
-        uses: actions/cache@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
+      # Shared build cache key — includes go.mod so a toolchain version bump
+      # (without a go.sum change) still invalidates and avoids a stale restore.
+      - name: Restore Go Build cache
+        id: gobuild-lint
+        uses: actions/cache/restore@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
         with:
           path: ~/.cache/go-build
-          key: ${{ runner.os }}-gobuild-${{ hashFiles('go.sum') }}
+          key: ${{ runner.os }}-gobuild-${{ hashFiles('go.mod', 'go.sum') }}
           restore-keys: |
             ${{ runner.os }}-gobuild-
 
@@ -58,6 +62,20 @@ jobs:
           fi
           echo "ok — no forbidden exec/syscall usage found"
 
+      - name: Save Go Modules cache
+        if: steps.gomod-lint.outputs.cache-hit != 'true'
+        uses: actions/cache/save@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
+        with:
+          path: ~/go/pkg/mod
+          key: ${{ runner.os }}-gomod-${{ hashFiles('go.sum') }}
+
+      - name: Save Go Build cache
+        if: steps.gobuild-lint.outputs.cache-hit != 'true'
+        uses: actions/cache/save@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
+        with:
+          path: ~/.cache/go-build
+          key: ${{ runner.os }}-gobuild-${{ hashFiles('go.mod', 'go.sum') }}
+
   # ─── Quick ──────────────────────────────────────────────────────────────────
   quick:
     name: Quick
@@ -70,21 +88,26 @@ jobs:
           go-version-file: go.mod
           cache: false
 
-      - name: Cache Go Modules
-        uses: actions/cache@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
+      # Shared key with lint — a hit on restore means the cache was already
+      # populated this run or a prior one; the save step below is skipped so
+      # only one job ever uploads the blob.
+      - name: Restore Go Modules cache
+        id: gomod-quick
+        uses: actions/cache/restore@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
         with:
           path: ~/go/pkg/mod
           key: ${{ runner.os }}-gomod-${{ hashFiles('go.sum') }}
           restore-keys: |
             ${{ runner.os }}-gomod-
 
-      # Same key as lint — whichever job runs first populates the cache;
-      # the other hits it directly without an upload.
-      - name: Cache Go Build Cache
-        uses: actions/cache@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
+      # go.mod included in the key so a toolchain bump invalidates the cache
+      # even when go.sum is unchanged.
+      - name: Restore Go Build cache
+        id: gobuild-quick
+        uses: actions/cache/restore@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
         with:
           path: ~/.cache/go-build
-          key: ${{ runner.os }}-gobuild-${{ hashFiles('go.sum') }}
+          key: ${{ runner.os }}-gobuild-${{ hashFiles('go.mod', 'go.sum') }}
           restore-keys: |
             ${{ runner.os }}-gobuild-
 
@@ -98,6 +121,20 @@ jobs:
 
       - name: Build
         run: go build ./...
+
+      - name: Save Go Modules cache
+        if: steps.gomod-quick.outputs.cache-hit != 'true'
+        uses: actions/cache/save@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
+        with:
+          path: ~/go/pkg/mod
+          key: ${{ runner.os }}-gomod-${{ hashFiles('go.sum') }}
+
+      - name: Save Go Build cache
+        if: steps.gobuild-quick.outputs.cache-hit != 'true'
+        uses: actions/cache/save@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
+        with:
+          path: ~/.cache/go-build
+          key: ${{ runner.os }}-gobuild-${{ hashFiles('go.mod', 'go.sum') }}
 
   # ─── Unit ───────────────────────────────────────────────────────────────────
   unit:
@@ -160,6 +197,16 @@ jobs:
           # go mod tidy/verify don't benefit from a warm build cache;
           # disabling avoids a ~3 min cache save on teardown.
           cache: false
+
+      # Restore module cache so go mod tidy doesn't re-download the full graph
+      # every run. No save step — mod hygiene never changes the module cache.
+      - name: Restore Go Modules cache
+        uses: actions/cache/restore@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
+        with:
+          path: ~/go/pkg/mod
+          key: ${{ runner.os }}-gomod-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-gomod-
 
       - name: Module hygiene
         run: |
