@@ -77,7 +77,7 @@ func openLogFileWriter(cfg Config, base io.Writer, cleanup func()) (io.Writer, f
 	return io.MultiWriter(base, f), newCleanup, nil, nil
 }
 
-// Package-level hooks for testing defensive error paths
+// Package-level hooks for testing defensive error paths.
 var (
 	osNewFile = os.NewFile
 	fileStat  = func(f *os.File) (os.FileInfo, error) {

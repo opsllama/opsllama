@@ -87,7 +87,7 @@ func validateMetricParams(loadBalancer, targetGroup string, period int32) (strin
 	return loadBalancer, targetGroup, period, nil
 }
 
-// MetricFetchArgs groups arguments for handleMetricFetch
+// MetricFetchArgs groups arguments for handleMetricFetch.
 type MetricFetchArgs struct {
 	LBName     string
 	ToolName   string

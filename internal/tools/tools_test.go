@@ -226,7 +226,7 @@ func (s stubtool) Execute(_ context.Context, _ any, _ tools.Deps) (tools.Envelop
 	return tools.Envelope{Outcome: tools.OutcomeOK}, nil
 }
 
-// compile-time interface check
+// compile-time interface check.
 var _ tools.Tool = stubtool{}
 
 // ── ForCluster ────────────────────────────────────────────────────────────────

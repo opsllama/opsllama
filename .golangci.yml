@@ -18,6 +18,8 @@ linters:
     - unconvert
     - usestdlibvars
     - testifylint
+    - godot
+    - sloglint
   exclusions:
     rules:
       # The forbidigo exec-ban (os/exec, syscall.Exec, syscall.ForkExec) is only

@@ -86,7 +86,7 @@ func makeRestartedPod(name string) corev1.Pod {
 	}
 }
 
-// ─── k8s_list_unhealthy_pods ─────────────────────────────────────────────────
+// ─── k8s_list_unhealthy_pods ─────────────────────────────────────────────────.
 
 func TestListUnhealthyPods_EmptyCluster(t *testing.T) {
 	kube := fake.NewSimpleClientset()
@@ -197,7 +197,7 @@ func TestListUnhealthyPods_SparseNamespaceFixedPageSize(t *testing.T) {
 	assert.Equal(t, 2, calls)
 }
 
-// ─── k8s_list_restarted_pods ─────────────────────────────────────────────────
+// ─── k8s_list_restarted_pods ─────────────────────────────────────────────────.
 func TestListRestartedPods_FindsRestarts(t *testing.T) {
 	exitCode := int32(137)
 	kube := fake.NewSimpleClientset(&corev1.Pod{
@@ -300,7 +300,7 @@ func TestListRestartedPods_SparseNamespaceFixedPageSize(t *testing.T) {
 	assert.Equal(t, 3, calls)
 }
 
-// ─── k8s_get_pod ─────────────────────────────────────────────────────────────
+// ─── k8s_get_pod ─────────────────────────────────────────────────────────────.
 
 func TestGetPod_NotFound(t *testing.T) {
 	kube := fake.NewSimpleClientset()
@@ -312,7 +312,7 @@ func TestGetPod_NotFound(t *testing.T) {
 	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
 }
 
-// ─── Validate tests ───────────────────────────────────────────────────────────
+// ─── Validate tests ───────────────────────────────────────────────────────────.
 
 func TestGetPodLogs_DefaultsTo100Lines(t *testing.T) {
 	tool := k8stools.GetPodLogsTool{}
@@ -338,7 +338,7 @@ func TestListRestartedPods_DefaultMinRestarts(t *testing.T) {
 	assert.Equal(t, 1, a.MinRestarts)
 }
 
-// ─── k8s_list_failing_workloads ──────────────────────────────────────────────
+// ─── k8s_list_failing_workloads ──────────────────────────────────────────────.
 
 func makeFailingDeployment(name, ns string, desired, ready int32) *appsv1.Deployment {
 	return &appsv1.Deployment{
