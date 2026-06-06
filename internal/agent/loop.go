@@ -1015,13 +1015,13 @@ func (s *runState) summarizeHistory(
 		if ctx.Err() != nil {
 			return false, ctx.Err()
 		}
-		return false, fmt.Errorf("summarisation model call: %w", err)
+		return false, wrapSentinel(ErrSummarizationFailed, fmt.Errorf("summarisation model call: %w", err))
 	}
 	s.am.recordLLMCall(ctx, llmDur, "success", turn.Usage.EvalCount)
 
 	summaryText := tools.ScrubRedact(strings.TrimSpace(turn.Message.Content))
 	if summaryText == "" {
-		return false, errors.New("summarisation returned empty text")
+		return false, ErrSummarizationEmpty
 	}
 
 	// The summarisation call is an implementation detail that reduces future
