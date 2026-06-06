@@ -245,8 +245,7 @@ func newForbiddenDynamic() *dynamicfake.FakeDynamicClient {
 	dc := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
 	dc.PrependReactor("patch", "*", func(_ k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, k8serrors.NewForbidden(
-			schema.GroupResource{Resource: "configmaps"}, "test-config", fmt.Errorf("access denied"),
-		)
+			schema.GroupResource{Resource: "configmaps"}, "test-config", errors.New("access denied"))
 	})
 	return dc
 }
