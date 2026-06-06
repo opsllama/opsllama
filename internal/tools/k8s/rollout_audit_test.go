@@ -26,17 +26,17 @@ import (
 	metricsfake "k8s.io/metrics/pkg/client/clientset/versioned/fake"
 
 	"github.com/devops-thiago/opsllama/internal/audit"
-	"github.com/devops-thiago/opsllama/internal/testutil"
+	"github.com/devops-thiago/opsllama/internal/testfakes"
 	"github.com/devops-thiago/opsllama/internal/tools"
 	k8stools "github.com/devops-thiago/opsllama/internal/tools/k8s"
 )
 
-func buildDepsWithAudit(auditSink *testutil.CaptureAudit) tools.Deps {
+func buildDepsWithAudit(auditSink *testfakes.CaptureAudit) tools.Deps {
 	return makeTestDeps(nil, auditSink, "run-abc123")
 }
 
 func TestRolloutRestart_AuditEmitted(t *testing.T) {
-	auditSink := &testutil.CaptureAudit{}
+	auditSink := &testfakes.CaptureAudit{}
 	deps := buildDepsWithAudit(auditSink)
 
 	tool := k8stools.RolloutRestartTool{}
@@ -61,7 +61,7 @@ func TestRolloutRestart_AuditEmitted(t *testing.T) {
 }
 
 func TestRolloutRestart_AuditEmitted_WithSpan(t *testing.T) {
-	auditSink := &testutil.CaptureAudit{}
+	auditSink := &testfakes.CaptureAudit{}
 	deps := buildDepsWithAudit(auditSink)
 
 	tp := sdktrace.NewTracerProvider()
@@ -94,7 +94,7 @@ func TestRolloutRestart_NoAuditWithNilEmitter(t *testing.T) {
 }
 
 func TestMetricsAvailability_CachedInState(t *testing.T) {
-	logger, _ := testutil.NewCaptureLogger()
+	logger, _ := testfakes.NewCaptureLogger()
 	state := &tools.ToolState{}
 	deps := tools.Deps{
 		Kube:    k8sfake.NewSimpleClientset(),

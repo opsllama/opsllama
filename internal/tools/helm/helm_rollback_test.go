@@ -42,7 +42,7 @@ import (
 
 	"github.com/devops-thiago/opsllama/internal/audit"
 	"github.com/devops-thiago/opsllama/internal/guard"
-	"github.com/devops-thiago/opsllama/internal/testutil"
+	"github.com/devops-thiago/opsllama/internal/testfakes"
 	"github.com/devops-thiago/opsllama/internal/tools"
 	helmtools "github.com/devops-thiago/opsllama/internal/tools/helm"
 )
@@ -141,7 +141,7 @@ func useStoreAndMapper(t *testing.T, store *helmstorage.Storage, mapperFn func(t
 }
 
 func makeHelmDeps(auditSink audit.Emitter) tools.Deps {
-	logger, _ := testutil.NewCaptureLogger()
+	logger, _ := testfakes.NewCaptureLogger()
 	return tools.Deps{
 		Kube:    k8sfake.NewSimpleClientset(),
 		Metrics: metricsfake.NewSimpleClientset(),
@@ -547,7 +547,7 @@ func TestHelmRollbackExecute_AuditEmittedOnError(t *testing.T) {
 	store := newMemStore()
 	useStoreAndMapper(t, store, noopMapperFn)
 
-	auditSink := &testutil.CaptureAudit{}
+	auditSink := &testfakes.CaptureAudit{}
 	deps := makeHelmDeps(auditSink)
 	args, _ := helmtools.RollbackTool{}.Validate(json.RawMessage(`{"namespace":"default","release":"missing"}`))
 
@@ -569,7 +569,7 @@ func TestHelmRollbackExecute_AuditEmittedOnSuccess(t *testing.T) {
 	require.NoError(t, seedRelease(store, "default", "app", 2))
 	useStoreAndMapper(t, store, noopMapperFn)
 
-	auditSink := &testutil.CaptureAudit{}
+	auditSink := &testfakes.CaptureAudit{}
 	deps := makeHelmDeps(auditSink)
 	args, _ := helmtools.RollbackTool{}.Validate(json.RawMessage(`{"namespace":"default","release":"app"}`))
 
@@ -760,10 +760,10 @@ func TestHelmRollbackExecute_EmitAuditWithTraceSpan(t *testing.T) {
 	require.NoError(t, seedRelease(store, "default", "app", 2))
 	useStoreAndMapper(t, store, noopMapperFn)
 
-	auditSink := &testutil.CaptureAudit{}
+	auditSink := &testfakes.CaptureAudit{}
 	deps := makeHelmDeps(auditSink)
 
-	tp := testutil.NewInMemoryTracerProvider(testutil.NewInMemorySpanExporter())
+	tp := testfakes.NewInMemoryTracerProvider(testfakes.NewInMemorySpanExporter())
 	ctx, span := tp.Tracer("test").Start(context.Background(), "test-op")
 	defer span.End()
 
@@ -828,7 +828,7 @@ func TestHelmRollbackExecute_AuditScrubbedError(t *testing.T) {
 	})
 	t.Cleanup(helmtools.ResetHelmStoreFn)
 
-	auditSink := &testutil.CaptureAudit{}
+	auditSink := &testfakes.CaptureAudit{}
 	deps := makeHelmDeps(auditSink)
 	args, _ := helmtools.RollbackTool{}.Validate(json.RawMessage(`{"namespace":"default","release":"app"}`))
 

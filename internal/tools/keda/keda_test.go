@@ -33,7 +33,7 @@ import (
 
 	"github.com/sony/gobreaker/v2"
 
-	"github.com/devops-thiago/opsllama/internal/testutil"
+	"github.com/devops-thiago/opsllama/internal/testfakes"
 	"github.com/devops-thiago/opsllama/internal/tools"
 	"github.com/devops-thiago/opsllama/internal/tools/keda"
 )
@@ -59,7 +59,7 @@ func serverNotFoundErr() error {
 }
 
 func makeDynDeps(gvr schema.GroupVersionResource, listKind string, maxItems int, objs ...runtime.Object) tools.Deps {
-	return testutil.DynamicDeps(gvr, listKind, maxItems, objs...)
+	return testfakes.DynamicDeps(gvr, listKind, maxItems, objs...)
 }
 
 func makeCRDAbsentDeps(gvr schema.GroupVersionResource, listKind, resource string) tools.Deps {

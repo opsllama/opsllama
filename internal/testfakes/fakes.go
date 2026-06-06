@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Package testutil provides test helpers for the opsllama test suite.
-package testutil
+// Package testfakes provides test helpers for the opsllama test suite.
+package testfakes
 
 import (
 	"context"

@@ -26,7 +26,7 @@ import (
 
 	"github.com/devops-thiago/opsllama/internal/agent"
 	"github.com/devops-thiago/opsllama/internal/guard"
-	"github.com/devops-thiago/opsllama/internal/testutil"
+	"github.com/devops-thiago/opsllama/internal/testfakes"
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
@@ -133,9 +133,9 @@ func runWatchAndResolvePoll(t *testing.T, nextPollAfter string) (agent.FinalRepo
 	reg.Register(pollToolStub)
 	reg.Register(agent.FinalReportTool{})
 
-	return runLoop(t, []testutil.OllamaTurn{
-		{ToolCalls: []testutil.OllamaToolCall{{Name: "watch_tool", Arguments: map[string]any{}}}},
-		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
+	return runLoop(t, []testfakes.OllamaTurn{
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "watch_tool", Arguments: map[string]any{}}}},
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
 	}, reg, buildAsyncDeps(store), minBudget())
 }
 
@@ -194,9 +194,9 @@ func TestLoop_AutoPoll_MultiplePolls_ThenDone(t *testing.T) {
 	reg.Register(multiPollTool)
 	reg.Register(agent.FinalReportTool{})
 
-	report, err := runLoop(t, []testutil.OllamaTurn{
-		{ToolCalls: []testutil.OllamaToolCall{{Name: "watch_tool", Arguments: map[string]any{}}}},
-		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
+	report, err := runLoop(t, []testfakes.OllamaTurn{
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "watch_tool", Arguments: map[string]any{}}}},
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
 	}, reg, buildAsyncDeps(newFakeAsyncStore()), minBudget())
 
 	require.NoError(t, err)
@@ -247,8 +247,8 @@ func TestLoop_AutoPoll_BudgetExhaustedDuringPoll(t *testing.T) {
 	budget := minBudget()
 	budget.MaxToolCalls = 3
 
-	report, err := runLoop(t, []testutil.OllamaTurn{
-		{ToolCalls: []testutil.OllamaToolCall{{Name: "watch_tool", Arguments: map[string]any{}}}},
+	report, err := runLoop(t, []testfakes.OllamaTurn{
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "watch_tool", Arguments: map[string]any{}}}},
 	}, reg, buildAsyncDeps(newFakeAsyncStore()), budget)
 
 	require.NoError(t, err)
@@ -285,8 +285,8 @@ func TestLoop_AutoPoll_ContextCancelledDuringWait(t *testing.T) {
 		cancel()
 	}()
 
-	_, err := runLoopWithCtx(ctx, t, []testutil.OllamaTurn{
-		{ToolCalls: []testutil.OllamaToolCall{{Name: "watch_tool", Arguments: map[string]any{}}}},
+	_, err := runLoopWithCtx(ctx, t, []testfakes.OllamaTurn{
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "watch_tool", Arguments: map[string]any{}}}},
 	}, reg, buildAsyncDeps(newFakeAsyncStore()), minBudget())
 
 	assert.ErrorIs(t, err, context.Canceled)
@@ -314,9 +314,9 @@ func TestLoop_AutoPoll_MalformedNextPollAfter(t *testing.T) {
 	reg.Register(watchTool)
 	reg.Register(agent.FinalReportTool{})
 
-	report, err := runLoop(t, []testutil.OllamaTurn{
-		{ToolCalls: []testutil.OllamaToolCall{{Name: "watch_tool", Arguments: map[string]any{}}}},
-		{ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
+	report, err := runLoop(t, []testfakes.OllamaTurn{
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "watch_tool", Arguments: map[string]any{}}}},
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
 	}, reg, buildDeps(), minBudget())
 
 	require.NoError(t, err)
@@ -361,8 +361,8 @@ func TestLoop_AutoPoll_PollToolExecError(t *testing.T) {
 	reg.Register(ctxErrPollTool)
 	reg.Register(agent.FinalReportTool{})
 
-	_, err := runLoop(t, []testutil.OllamaTurn{
-		{ToolCalls: []testutil.OllamaToolCall{{Name: "watch_tool", Arguments: map[string]any{}}}},
+	_, err := runLoop(t, []testfakes.OllamaTurn{
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "watch_tool", Arguments: map[string]any{}}}},
 	}, reg, buildDeps(), minBudget())
 
 	require.Error(t, err)

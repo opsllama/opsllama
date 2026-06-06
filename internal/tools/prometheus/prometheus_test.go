@@ -31,7 +31,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/registry"
-	"github.com/devops-thiago/opsllama/internal/testutil"
+	"github.com/devops-thiago/opsllama/internal/testfakes"
 	"github.com/devops-thiago/opsllama/internal/tools"
 	prometheustools "github.com/devops-thiago/opsllama/internal/tools/prometheus"
 )
@@ -86,7 +86,7 @@ func newPromServer(t *testing.T, routes map[string][]byte) (*httptest.Server, pr
 // depsWithPrometheus returns a MinimalDeps with the given Prometheus API client.
 func depsWithPrometheus(t *testing.T, api prometheusv1.API) tools.Deps {
 	t.Helper()
-	d := testutil.MinimalDeps(t)
+	d := testfakes.MinimalDeps(t)
 	d.Prometheus = api
 	return d
 }
@@ -206,7 +206,7 @@ func TestListMetrics_NotConfigured(t *testing.T) {
 	args, env := tool.Validate(json.RawMessage(raw))
 	require.Nil(t, env)
 
-	d := testutil.MinimalDeps(t) // no Prometheus field set
+	d := testfakes.MinimalDeps(t) // no Prometheus field set
 	result, err := tool.Execute(context.Background(), args, d)
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeError, result.Outcome)
@@ -560,7 +560,7 @@ func TestAllTools_InterfaceContracts(t *testing.T) {
 // ─── notConfigured — all Execute paths ───────────────────────────────────────
 
 func TestAllTools_NotConfiguredReturnsError(t *testing.T) {
-	d := testutil.MinimalDeps(t) // Prometheus field is nil
+	d := testfakes.MinimalDeps(t) // Prometheus field is nil
 
 	now := time.Now().UTC()
 	start := now.Add(-5 * time.Minute).Format(time.RFC3339)
