@@ -502,6 +502,9 @@ func parseClusters(raw string) []string {
 			out = append(out, s)
 		}
 	}
+	if len(out) == 0 {
+		return nil
+	}
 	return out
 }
 
