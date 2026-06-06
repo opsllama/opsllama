@@ -59,9 +59,10 @@ const (
 	maxQueueIdentifierLen = 1024
 )
 
-// queueSelectorSchema is the JSON Schema shared by the attribute tools: exactly
-// one of queue_url or queue_name identifies the target queue.
-const queueSelectorSchema = `{
+const (
+	// queueSelectorSchema is the JSON Schema shared by the attribute tools: exactly
+	// one of queue_url or queue_name identifies the target queue.
+	queueSelectorSchema = `{
 	"type":"object",
 	"additionalProperties":false,
 	"properties":{
@@ -71,9 +72,9 @@ const queueSelectorSchema = `{
 	"required":[]
 }`
 
-// metricSelectorSchema is the JSON Schema shared by the CloudWatch-backed metric
-// tools: a queue selector plus a bounded time range and aggregation period.
-const metricSelectorSchema = `{
+	// metricSelectorSchema is the JSON Schema shared by the CloudWatch-backed metric
+	// tools: a queue selector plus a bounded time range and aggregation period.
+	metricSelectorSchema = `{
 	"type":"object",
 	"additionalProperties":false,
 	"properties":{
@@ -85,6 +86,7 @@ const metricSelectorSchema = `{
 	},
 	"required":[]
 }`
+)
 
 // requireSQS returns an error envelope when no SQS client is configured for the
 // run, and the client otherwise.

@@ -837,19 +837,19 @@ func rawArgsFor(tc ollamaapi.ToolCall) json.RawMessage {
 const (
 	maxLogBodyBytes    = 4096
 	maxLogSummaryBytes = 512
+
+	// maxPanicSummaryLen caps the model-facing panic summary (in runes) so that a
+	// panicking tool can never inject an unbounded amount of text (such as a raw
+	// panic payload) into the conversation. The summary only carries the tool name
+	// and the panic value's type, both of which are well within this limit.
+	maxPanicSummaryLen = 160
+
+	// scrubMarginBytes is the minimum headroom scrubbed past maxLogBodyBytes. The
+	// scrub window is at least maxLogBodyBytes+scrubMarginBytes and is then extended
+	// to the next whitespace boundary (see scrubWindow) so no secret token is ever
+	// bisected before redaction.
+	scrubMarginBytes = 512
 )
-
-// maxPanicSummaryLen caps the model-facing panic summary (in runes) so that a
-// panicking tool can never inject an unbounded amount of text (such as a raw
-// panic payload) into the conversation. The summary only carries the tool name
-// and the panic value's type, both of which are well within this limit.
-const maxPanicSummaryLen = 160
-
-// scrubMarginBytes is the minimum headroom scrubbed past maxLogBodyBytes. The
-// scrub window is at least maxLogBodyBytes+scrubMarginBytes and is then extended
-// to the next whitespace boundary (see scrubWindow) so no secret token is ever
-// bisected before redaction.
-const scrubMarginBytes = 512
 
 // isLogWhitespace reports whether b is an ASCII whitespace byte. It is a
 // superset of regexp's \s so that any byte the scrub patterns treat as a token
