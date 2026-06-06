@@ -60,9 +60,10 @@ func LogWarning(format string, args ...any) {
 }
 
 // DefaultModel is the default Ollama model used when no model flag is provided.
-const DefaultModel = "qwen3.6:35b"
-
-const contextSummarizationThresholdKey = "context-summarization-threshold"
+const (
+	DefaultModel                     = "qwen3.6:35b"
+	contextSummarizationThresholdKey = "context-summarization-threshold"
+)
 
 // Inference parameter defaults.
 const (

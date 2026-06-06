@@ -31,11 +31,11 @@ import (
 	cloudwatch "github.com/devops-thiago/opsllama/internal/tools/cloudwatch"
 )
 
-// dbLoadMetric is the only Performance Insights metric this tool reads: DB load
-// expressed as Average Active Sessions.
-const dbLoadMetric = "db.load.avg"
-
 const (
+	// dbLoadMetric is the only Performance Insights metric this tool reads: DB load
+	// expressed as Average Active Sessions.
+	dbLoadMetric = "db.load.avg"
+
 	defaultPILoadPeriod = int32(300)
 	maxPILoadDatapoints = 1440
 )

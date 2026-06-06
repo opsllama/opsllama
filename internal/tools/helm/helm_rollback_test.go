@@ -47,7 +47,8 @@ import (
 	helmtools "github.com/devops-thiago/opsllama/internal/tools/helm"
 )
 
-const configMapManifest = `
+const (
+	configMapManifest = `
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -56,9 +57,9 @@ data:
   key: value
 `
 
-// crossNamespaceManifest has metadata.namespace set to a different namespace
-// than the one the rollback is requested for, exercising the cross-namespace guard.
-const crossNamespaceManifest = `
+	// crossNamespaceManifest has metadata.namespace set to a different namespace
+	// than the one the rollback is requested for, exercising the cross-namespace guard.
+	crossNamespaceManifest = `
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -68,9 +69,9 @@ data:
   key: value
 `
 
-// clusterRoleManifest is a cluster-scoped resource for exercising the
-// non-namespaced Patch branch in applyManifest.
-const clusterRoleManifest = `
+	// clusterRoleManifest is a cluster-scoped resource for exercising the
+	// non-namespaced Patch branch in applyManifest.
+	clusterRoleManifest = `
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -78,9 +79,9 @@ metadata:
 rules: []
 `
 
-// noNameManifest has a Kind but no metadata.name, exercising the
-// generateName-unsupported error path in applyManifest.
-const noNameManifest = `
+	// noNameManifest has a Kind but no metadata.name, exercising the
+	// generateName-unsupported error path in applyManifest.
+	noNameManifest = `
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -88,12 +89,13 @@ metadata:
     app: test
 `
 
-// skipBranchesManifest starts with a YAML null document (decoded to an
-// Unstructured with nil Object) which exercises the obj.Object==nil continue
-// branch. The second document is a valid ConfigMap that is applied successfully.
-// Note: the gvk.Kind=="" branch is unreachable via the k8s YAML decoder because
-// Unstructured.UnmarshalJSON enforces the presence of "kind".
-const skipBranchesManifest = "null\n---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: real-config\ndata:\n  k: v\n"
+	// skipBranchesManifest starts with a YAML null document (decoded to an
+	// Unstructured with nil Object) which exercises the obj.Object==nil continue
+	// branch. The second document is a valid ConfigMap that is applied successfully.
+	// Note: the gvk.Kind=="" branch is unreachable via the k8s YAML decoder because
+	// Unstructured.UnmarshalJSON enforces the presence of "kind".
+	skipBranchesManifest = "null\n---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: real-config\ndata:\n  k: v\n"
+)
 
 // inMemoryStoreFn returns a store override backed by an in-memory driver.
 func inMemoryStoreFn(store *helmstorage.Storage) func(tools.Deps, string) (*helmstorage.Storage, error) {
@@ -910,8 +912,9 @@ func TestRecordRollback(t *testing.T) {
 
 // ── delete-stale (true rollback semantics) tests ─────────────────────────────
 
-// keepConfigMapManifest renders a single ConfigMap named "keep".
-const keepConfigMapManifest = `
+const (
+	// keepConfigMapManifest renders a single ConfigMap named "keep".
+	keepConfigMapManifest = `
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -920,8 +923,8 @@ data:
   k: v
 `
 
-// keepAndStaleConfigMapsManifest renders two ConfigMaps: "keep" and "stale".
-const keepAndStaleConfigMapsManifest = `
+	// keepAndStaleConfigMapsManifest renders two ConfigMaps: "keep" and "stale".
+	keepAndStaleConfigMapsManifest = `
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -937,8 +940,8 @@ data:
   k: v
 `
 
-// staleClusterRoleManifest renders a single cluster-scoped ClusterRole.
-const staleClusterRoleManifest = `
+	// staleClusterRoleManifest renders a single cluster-scoped ClusterRole.
+	staleClusterRoleManifest = `
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -946,9 +949,9 @@ metadata:
 rules: []
 `
 
-// keepDeploymentV1beta1Manifest and keepDeploymentV1Manifest represent the same
-// Deployment resource at two different apiVersions to exercise version-change safety.
-const keepDeploymentV1beta1Manifest = `
+	// keepDeploymentV1beta1Manifest and keepDeploymentV1Manifest represent the same
+	// Deployment resource at two different apiVersions to exercise version-change safety.
+	keepDeploymentV1beta1Manifest = `
 apiVersion: apps/v1beta1
 kind: Deployment
 metadata:
@@ -957,7 +960,7 @@ metadata:
 spec: {}
 `
 
-const keepDeploymentV1Manifest = `
+	keepDeploymentV1Manifest = `
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -965,6 +968,7 @@ metadata:
   namespace: default
 spec: {}
 `
+)
 
 // seedReleaseWithManifests seeds revision 1 (target, superseded) with
 // targetManifest and revision 2 (current, deployed) with currentManifest.
