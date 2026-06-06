@@ -122,11 +122,14 @@ func TestNRQLQueryTool_Execute_Success(t *testing.T) {
 		assert.Equal(t, "my-user-key", r.Header.Get("API-Key"))
 
 		body, err := io.ReadAll(r.Body)
-		assert.NoError(t, err)
+		if !assert.NoError(t, err) {
+			return
+		}
 
 		var payload map[string]any
-		err = json.Unmarshal(body, &payload)
-		assert.NoError(t, err)
+		if err := json.Unmarshal(body, &payload); !assert.NoError(t, err) {
+			return
+		}
 
 		assert.Contains(t, payload["query"], "nrql(query: $nrql)")
 
