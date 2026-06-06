@@ -15,68 +15,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # ─── Lint ───────────────────────────────────────────────────────────────────
-  lint:
-    name: Lint
-    runs-on: ${{ (vars.RUNNER && startsWith(vars.RUNNER, '[') && fromJSON(vars.RUNNER)) || vars.RUNNER || 'ubuntu-latest' }}
-    steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-
-      - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0
-        with:
-          go-version-file: go.mod
-          cache: false
-
-      # Split restore/save so only a cache-missing job uploads — prevents lint
-      # and quick from both uploading the same blob in parallel.
-      - name: Restore Go Modules cache
-        id: gomod-lint
-        uses: actions/cache/restore@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
-        with:
-          path: ~/go/pkg/mod
-          key: ${{ runner.os }}-gomod-${{ hashFiles('go.sum') }}
-          restore-keys: |
-            ${{ runner.os }}-gomod-
-
-      # Shared build cache key — includes go.mod so a toolchain version bump
-      # (without a go.sum change) still invalidates and avoids a stale restore.
-      - name: Restore Go Build cache
-        id: gobuild-lint
-        uses: actions/cache/restore@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
-        with:
-          path: ~/.cache/go-build
-          key: ${{ runner.os }}-gobuild-${{ hashFiles('go.mod', 'go.sum') }}
-          restore-keys: |
-            ${{ runner.os }}-gobuild-
-
-      - name: golangci-lint
-        # Version is locked via the `tool` directive in go.mod (and go.sum),
-        # so this is a lock-file-enforcing install.
-        run: go tool golangci-lint run ./...
-
-      - name: Forbidden exec usage
-        run: |
-          if grep -rEn '"os/exec"|syscall\.Exec|syscall\.ForkExec' internal/tools internal/agent; then
-            echo "ERROR: forbidden exec/syscall usage found in tool or agent packages"
-            exit 1
-          fi
-          echo "ok — no forbidden exec/syscall usage found"
-
-      - name: Save Go Modules cache
-        if: steps.gomod-lint.outputs.cache-hit != 'true'
-        uses: actions/cache/save@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
-        with:
-          path: ~/go/pkg/mod
-          key: ${{ runner.os }}-gomod-${{ hashFiles('go.sum') }}
-
-      - name: Save Go Build cache
-        if: steps.gobuild-lint.outputs.cache-hit != 'true'
-        uses: actions/cache/save@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
-        with:
-          path: ~/.cache/go-build
-          key: ${{ runner.os }}-gobuild-${{ hashFiles('go.mod', 'go.sum') }}
-
   # ─── Quick ──────────────────────────────────────────────────────────────────
+  # Runs first: warms the shared module + build cache used by lint and unit.
   quick:
     name: Quick
     runs-on: ${{ (vars.RUNNER && startsWith(vars.RUNNER, '[') && fromJSON(vars.RUNNER)) || vars.RUNNER || 'ubuntu-latest' }}
@@ -88,9 +28,6 @@ jobs:
           go-version-file: go.mod
           cache: false
 
-      # Shared key with lint — a hit on restore means the cache was already
-      # populated this run or a prior one; the save step below is skipped so
-      # only one job ever uploads the blob.
       - name: Restore Go Modules cache
         id: gomod-quick
         uses: actions/cache/restore@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
@@ -100,8 +37,8 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-gomod-
 
-      # go.mod included in the key so a toolchain bump invalidates the cache
-      # even when go.sum is unchanged.
+      # go.mod included in the key so a toolchain bump (no go.sum change)
+      # still invalidates the cache and avoids a pointless large restore.
       - name: Restore Go Build cache
         id: gobuild-quick
         uses: actions/cache/restore@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
@@ -122,6 +59,8 @@ jobs:
       - name: Build
         run: go build ./...
 
+      # Save caches after the build so lint and unit always get a warm hit.
+      # Only saves when the exact key was not already present.
       - name: Save Go Modules cache
         if: steps.gomod-quick.outputs.cache-hit != 'true'
         uses: actions/cache/save@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
@@ -135,6 +74,49 @@ jobs:
         with:
           path: ~/.cache/go-build
           key: ${{ runner.os }}-gobuild-${{ hashFiles('go.mod', 'go.sum') }}
+
+  # ─── Lint ───────────────────────────────────────────────────────────────────
+  # Runs after quick so it always restores a warm cache — no upload ever needed.
+  lint:
+    name: Lint
+    runs-on: ${{ (vars.RUNNER && startsWith(vars.RUNNER, '[') && fromJSON(vars.RUNNER)) || vars.RUNNER || 'ubuntu-latest' }}
+    needs: quick
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+
+      - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Restore Go Modules cache
+        uses: actions/cache/restore@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
+        with:
+          path: ~/go/pkg/mod
+          key: ${{ runner.os }}-gomod-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-gomod-
+
+      - name: Restore Go Build cache
+        uses: actions/cache/restore@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
+        with:
+          path: ~/.cache/go-build
+          key: ${{ runner.os }}-gobuild-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-gobuild-
+
+      - name: golangci-lint
+        # Version is locked via the `tool` directive in go.mod (and go.sum),
+        # so this is a lock-file-enforcing install.
+        run: go tool golangci-lint run ./...
+
+      - name: Forbidden exec usage
+        run: |
+          if grep -rEn '"os/exec"|syscall\.Exec|syscall\.ForkExec' internal/tools internal/agent; then
+            echo "ERROR: forbidden exec/syscall usage found in tool or agent packages"
+            exit 1
+          fi
+          echo "ok — no forbidden exec/syscall usage found"
 
   # ─── Unit ───────────────────────────────────────────────────────────────────
   unit:
@@ -195,7 +177,7 @@ jobs:
         with:
           go-version-file: go.mod
           # go mod tidy/verify don't benefit from a warm build cache;
-          # disabling avoids a ~3 min cache save on teardown.
+          # disabling avoids a cache save on teardown.
           cache: false
 
       # Restore module cache so go mod tidy doesn't re-download the full graph
@@ -229,8 +211,8 @@ jobs:
           go-version-file: go.mod
           cache: false
 
-      - name: Cache Go Modules
-        uses: actions/cache@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
+      - name: Restore Go Modules cache
+        uses: actions/cache/restore@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
         with:
           path: ~/go/pkg/mod
           key: ${{ runner.os }}-gomod-${{ hashFiles('go.sum') }}
