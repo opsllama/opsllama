@@ -14,11 +14,27 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Caching strategy
+# ─────────────────────────────────────────────────────────────────────────────
+# We cache ~/go/pkg/mod (module source tarballs) only — NOT ~/.cache/go-build.
+#
+# Why not the build cache?
+#   setup-go cache: true bundles mod + build cache into one blob. Empirically
+#   the blob takes 3–5 min to upload and 3–5 min to download on every job, while
+#   the actual compilation it saves takes <30 s. Net result: caching the build
+#   cache costs ~10 min per run in I/O overhead.
+#
+# Why module cache only?
+#   Module tarballs are small, stable (key = go.sum hash), and download from
+#   proxy.golang.org on a cold start takes 2–4 min. Caching only this path keeps
+#   the blob small and the transfer fast (<30 s on warm hits).
+#
+# Key format: ${{ runner.os }}-gomod-${{ hashFiles('go.sum') }}
+#   Exact hit → cache saved once (first writer wins), all other jobs skip save.
+#   go.sum change → new key, partial hit via restore-key pulls most packages.
+
 jobs:
   # ─── Quick ──────────────────────────────────────────────────────────────────
-  # Runs first: warms the shared cache used by lint and unit.
-  # setup-go with cache: true saves mod + build cache on post; subsequent
-  # jobs that get an exact cache hit skip the post-save automatically.
   quick:
     name: Quick
     runs-on: ${{ (vars.RUNNER && startsWith(vars.RUNNER, '[') && fromJSON(vars.RUNNER)) || vars.RUNNER || 'ubuntu-latest' }}
@@ -28,7 +44,14 @@ jobs:
       - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
+
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ~/go/pkg/mod
+          key: ${{ runner.os }}-gomod-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-gomod-
 
       - name: Format check
         run: |
@@ -42,8 +65,6 @@ jobs:
         run: go build ./...
 
   # ─── Lint ───────────────────────────────────────────────────────────────────
-  # Runs after quick: setup-go gets an exact cache hit and skips the post-save,
-  # so the cache blob is uploaded exactly once per key across all jobs.
   lint:
     name: Lint
     runs-on: ${{ (vars.RUNNER && startsWith(vars.RUNNER, '[') && fromJSON(vars.RUNNER)) || vars.RUNNER || 'ubuntu-latest' }}
@@ -54,7 +75,14 @@ jobs:
       - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
+
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ~/go/pkg/mod
+          key: ${{ runner.os }}-gomod-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-gomod-
 
       - name: golangci-lint
         # Version is locked via the `tool` directive in go.mod (and go.sum),
@@ -82,7 +110,14 @@ jobs:
       - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
+
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ~/go/pkg/mod
+          key: ${{ runner.os }}-gomod-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-gomod-
 
       - name: Test
         shell: bash
@@ -127,11 +162,14 @@ jobs:
       - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0
         with:
           go-version-file: go.mod
-          # setup-go cache: true uses the same key namespace as quick/lint/unit
-          # (setup-go-Linux-x64-*), so this job gets a module cache hit from
-          # quick's post-save without a separate upload. go mod tidy/verify
-          # don't compile, so the build cache blob will be empty.
-          cache: true
+          cache: false
+
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ~/go/pkg/mod
+          key: ${{ runner.os }}-gomod-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-gomod-
 
       - name: Module hygiene
         run: |
@@ -152,10 +190,14 @@ jobs:
       - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0
         with:
           go-version-file: go.mod
-          # setup-go cache: true uses the same key namespace as quick/lint/unit
-          # so the module cache is warm from quick's post-save. govulncheck
-          # doesn't compile packages so the build cache blob stays empty.
-          cache: true
+          cache: false
+
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ~/go/pkg/mod
+          key: ${{ runner.os }}-gomod-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-gomod-
 
       - name: govulncheck
         # Version is locked via the `tool` directive in go.mod (and go.sum),
