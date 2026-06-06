@@ -22,12 +22,13 @@ import (
 	"strings"
 	"testing"
 
-	ollamaclient "github.com/devops-thiago/opsllama/internal/ollama"
-	"github.com/devops-thiago/opsllama/internal/prompt"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/metric/noop"
+
+	ollamaclient "github.com/devops-thiago/opsllama/internal/ollama"
+	"github.com/devops-thiago/opsllama/internal/prompt"
 
 	"github.com/devops-thiago/opsllama/internal/agent"
 	"github.com/devops-thiago/opsllama/internal/guard"

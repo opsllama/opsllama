@@ -25,10 +25,7 @@ func validateRequiredNamespaceAndName(ns, name string) *tools.Envelope {
 	if env := validateNamespaceLabel(ns); env != nil {
 		return env
 	}
-	if env := validateDNS1123Subdomain("name", name); env != nil {
-		return env
-	}
-	return nil
+	return validateDNS1123Subdomain("name", name)
 }
 
 func validateRequiredNamespaceAndPod(ns, pod string) *tools.Envelope {
@@ -38,10 +35,7 @@ func validateRequiredNamespaceAndPod(ns, pod string) *tools.Envelope {
 	if env := validateNamespaceLabel(ns); env != nil {
 		return env
 	}
-	if env := validateDNS1123Subdomain("pod", pod); env != nil {
-		return env
-	}
-	return nil
+	return validateDNS1123Subdomain("pod", pod)
 }
 
 func validateRequiredNamespacePodOptionalContainer(ns, pod, container string) *tools.Envelope {

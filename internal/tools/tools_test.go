@@ -23,11 +23,12 @@ import (
 
 	k8sfake "k8s.io/client-go/kubernetes/fake"
 
-	"github.com/devops-thiago/opsllama/internal/clients"
-	"github.com/devops-thiago/opsllama/internal/tools"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/trace"
+
+	"github.com/devops-thiago/opsllama/internal/clients"
+	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
 func TestEquivalentCallKey_StableAndCanonical(t *testing.T) {

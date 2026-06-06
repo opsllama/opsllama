@@ -29,11 +29,12 @@ import (
 	smithyhttp "github.com/aws/smithy-go/transport/http"
 	"go.opentelemetry.io/otel"
 
-	"github.com/devops-thiago/opsllama/internal/sanitize"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
+
+	"github.com/devops-thiago/opsllama/internal/sanitize"
 
 	metricsclient "k8s.io/metrics/pkg/client/clientset/versioned"
 

@@ -1,8 +1,7 @@
-# Local validation gate for Windows/PowerShell
-# Usage: pwsh scripts/check.ps1
 $ErrorActionPreference = 'Continue'
 $root = Split-Path $PSScriptRoot -Parent
 $fail = $false
+$parallel = if ($env:NUMBER_OF_PROCESSORS) { $env:NUMBER_OF_PROCESSORS } else { 4 }
 
 function Run {
     param([string[]]$cmd)
@@ -15,13 +14,12 @@ Push-Location $root
 
 Run go, fmt, ./...
 Run go, vet, ./...
-Run go, test, ./...
-Run go, test, "-race",
+Run go, test, "-count=1", "-shuffle=on", "-vet=off", "-p=$parallel", ./...
+Run go, test, "-count=1", "-shuffle=on", "-vet=off", "-p=$parallel", "-race",
     github.com/devops-thiago/opsllama/internal/agent,
     github.com/devops-thiago/opsllama/internal/guard,
     github.com/devops-thiago/opsllama/internal/audit
 
-# Same tidy gate as check.sh: compare before/after snapshots (not git diff).
 Copy-Item go.mod go.mod.bak -Force
 if (Test-Path go.sum) { Copy-Item go.sum go.sum.bak -Force }
 Run go, mod, tidy
@@ -42,7 +40,6 @@ if (-not $modOk -or -not $sumOk) {
     Write-Host "  ok - go.mod and go.sum are tidy"
 }
 
-# Safety gate: no os/exec or syscall.Exec in tool/agent packages
 Write-Host "==> checking for forbidden exec usage in internal/tools and internal/agent"
 $execMatches = Get-ChildItem -Path "$root/internal/tools","$root/internal/agent" `
     -Filter "*.go" -Recurse -ErrorAction SilentlyContinue |
@@ -60,7 +57,7 @@ Run go, tool, golangci-lint, run, ./...
 Write-Host "==> go tool govulncheck ./..."
 & go tool govulncheck ./...
 if ($LASTEXITCODE -ne 0) {
-    Write-Host "WARNING: govulncheck reported vulnerabilities (see above). Review dependency fixes upstream."
+    Write-Host "WARNING: govulncheck reported vulnerabilities (see above)."
 }
 
 Pop-Location

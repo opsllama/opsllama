@@ -31,10 +31,11 @@ import (
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	k8stesting "k8s.io/client-go/testing"
 
+	"github.com/sony/gobreaker/v2"
+
 	"github.com/devops-thiago/opsllama/internal/testutil"
 	"github.com/devops-thiago/opsllama/internal/tools"
 	"github.com/devops-thiago/opsllama/internal/tools/keda"
-	"github.com/sony/gobreaker/v2"
 )
 
 var (

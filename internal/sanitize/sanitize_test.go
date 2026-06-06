@@ -3,8 +3,9 @@ package sanitize_test
 import (
 	"testing"
 
-	"github.com/devops-thiago/opsllama/internal/sanitize"
 	"github.com/stretchr/testify/assert"
+
+	"github.com/devops-thiago/opsllama/internal/sanitize"
 )
 
 func TestScrubRedact(t *testing.T) {
