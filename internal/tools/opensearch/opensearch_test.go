@@ -226,7 +226,7 @@ func TestGetClusterHealth_Success(t *testing.T) {
 	require.NoError(t, json.Unmarshal(res.Data, &health))
 	assert.Equal(t, "green", health.Status)
 	assert.Equal(t, 6, health.NumberOfNodes)
-	assert.Equal(t, 100.0, health.ActiveShardsPercent)
+	assert.InDelta(t, 100.0, health.ActiveShardsPercent, 0.0001)
 }
 
 func TestGetClusterHealth_NoEndpoint(t *testing.T) {
@@ -660,13 +660,13 @@ func TestValidateDomainName_MinLength(t *testing.T) {
 
 func TestAccountIDFromARN(t *testing.T) {
 	assert.Equal(t, "123456789012", accountIDFromARN("arn:aws:es:us-east-1:123456789012:domain/prod-logs"))
-	assert.Equal(t, "", accountIDFromARN("not-an-arn"))
-	assert.Equal(t, "", accountIDFromARN(""))
+	assert.Empty(t, accountIDFromARN("not-an-arn"))
+	assert.Empty(t, accountIDFromARN(""))
 	// Partial ARN missing the resource component must not yield a ClientId.
-	assert.Equal(t, "", accountIDFromARN("arn:aws:es:us-east-1:123456789012"))
+	assert.Empty(t, accountIDFromARN("arn:aws:es:us-east-1:123456789012"))
 	// Full segment count but empty resource / account id.
-	assert.Equal(t, "", accountIDFromARN("arn:aws:es:us-east-1:123456789012:"))
-	assert.Equal(t, "", accountIDFromARN("arn:aws:es:us-east-1::domain/prod-logs"))
+	assert.Empty(t, accountIDFromARN("arn:aws:es:us-east-1:123456789012:"))
+	assert.Empty(t, accountIDFromARN("arn:aws:es:us-east-1::domain/prod-logs"))
 }
 
 func TestBuildSignedHealthRequest_SignsWithES(t *testing.T) {

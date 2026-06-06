@@ -61,7 +61,7 @@ func TestExecute_ErrorPassesThrough(t *testing.T) {
 		return nil, sentinel
 	})
 	require.Error(t, err)
-	assert.ErrorIs(t, err, sentinel)
+	require.ErrorIs(t, err, sentinel)
 	// single failure should NOT open the circuit
 	assert.False(t, guard.IsOpenCircuit(err))
 }
@@ -96,12 +96,12 @@ func TestIsOpenCircuit_UnrelatedErrorReturnsFalse(t *testing.T) {
 
 func TestDefaultBudget_AllFieldsNonZero(t *testing.T) {
 	d := guard.DefaultBudget()
-	assert.Greater(t, d.MaxIterations, 0, "MaxIterations")
-	assert.Greater(t, d.MaxToolCalls, 0, "MaxToolCalls")
-	assert.Greater(t, d.MaxRepeatedKey, 0, "MaxRepeatedKey")
-	assert.Greater(t, int64(d.MaxWallClock), int64(0), "MaxWallClock")
-	assert.Greater(t, d.MaxToolBytes, 0, "MaxToolBytes")
-	assert.Greater(t, d.MaxContextTokens, 0, "MaxContextTokens")
+	assert.Positive(t, d.MaxIterations, "MaxIterations")
+	assert.Positive(t, d.MaxToolCalls, "MaxToolCalls")
+	assert.Positive(t, d.MaxRepeatedKey, "MaxRepeatedKey")
+	assert.Positive(t, int64(d.MaxWallClock), "MaxWallClock")
+	assert.Positive(t, d.MaxToolBytes, "MaxToolBytes")
+	assert.Positive(t, d.MaxContextTokens, "MaxContextTokens")
 }
 
 func TestBudget_CheckWallClock_UnderLimit(t *testing.T) {

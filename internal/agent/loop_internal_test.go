@@ -59,11 +59,11 @@ func TestHandlePanic_ExactCap_NotTruncated(t *testing.T) {
 }
 
 func TestTruncateLogBody_ShortContent(t *testing.T) {
-	assert.Equal(t, `{"key":"value"}`, truncateLogBody(`{"key":"value"}`))
+	assert.JSONEq(t, `{"key":"value"}`, truncateLogBody(`{"key":"value"}`))
 }
 
 func TestTruncateLogBody_Empty(t *testing.T) {
-	assert.Equal(t, "", truncateLogBody(""))
+	assert.Empty(t, truncateLogBody(""))
 }
 
 func TestTruncateLogBody_AtLimit(t *testing.T) {
@@ -90,7 +90,7 @@ func TestTruncateLogBody_RuneBoundary(t *testing.T) {
 	prefix := strings.Repeat("a", maxLogBodyBytes-1)
 	s := prefix + "é" + strings.Repeat("b", 100)
 	result := truncateLogBody(s)
-	assert.True(t, len(result) <= maxLogBodyBytes+50, "result should be near cap")
+	assert.LessOrEqual(t, len(result), maxLogBodyBytes+50, "result should be near cap")
 	assert.Contains(t, result, "bytes truncated")
 }
 

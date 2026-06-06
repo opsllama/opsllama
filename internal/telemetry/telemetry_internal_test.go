@@ -82,7 +82,7 @@ func TestOpenLogFileWriterFallback_Symlink(t *testing.T) {
 
 	cfg := Config{LogFile: linkPath}
 	_, _, err1, err2 := openLogFileWriterFallback(cfg, &buf, cleanup)
-	assert.Error(t, err1)
+	require.Error(t, err1)
 	assert.Contains(t, err1.Error(), "is a symlink")
 	assert.NoError(t, err2)
 }
@@ -95,7 +95,7 @@ func TestOpenLogFileWriterFallback_NonRegular(t *testing.T) {
 
 	cfg := Config{LogFile: tmpDir}
 	_, _, err1, err2 := openLogFileWriterFallback(cfg, &buf, cleanup)
-	assert.Error(t, err1)
+	require.Error(t, err1)
 	assert.Contains(t, err1.Error(), "is not a regular file")
 	assert.NoError(t, err2)
 }
@@ -109,7 +109,7 @@ func TestOpenLogFileWriterFallback_OpenError(t *testing.T) {
 
 	cfg := Config{LogFile: badPath}
 	_, _, err1, err2 := openLogFileWriterFallback(cfg, &buf, cleanup)
-	assert.Error(t, err1)
+	require.Error(t, err1)
 	assert.NoError(t, err2)
 }
 
@@ -128,7 +128,7 @@ func TestOpenLogFileWriterFallback_ChmodError(t *testing.T) {
 
 	cfg := Config{LogFile: logPath}
 	_, _, err1, err2 := openLogFileWriterFallback(cfg, &buf, cleanup)
-	assert.NoError(t, err1)
-	assert.Error(t, err2)
+	require.NoError(t, err1)
+	require.Error(t, err2)
 	assert.Contains(t, err2.Error(), "forced chmod error")
 }

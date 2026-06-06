@@ -851,7 +851,7 @@ func TestListNodeClaims_NilStatus(t *testing.T) {
 	var claims []map[string]any
 	require.NoError(t, json.Unmarshal(result.Data, &claims))
 	require.Len(t, claims, 1)
-	assert.Equal(t, "", claims[0]["phase"])
+	assert.Empty(t, claims[0]["phase"])
 }
 
 func TestListNodeClaims_MultiPage(t *testing.T) {

@@ -320,7 +320,7 @@ func TestDescribeTask_Validate(t *testing.T) {
 		assert.Nil(t, failEnv)
 		a := args.(ecstools.DescribeTaskArgs)
 		assert.Equal(t, "prod-cluster", a.Cluster)
-		assert.Equal(t, 2, len(a.Tasks))
+		assert.Len(t, a.Tasks, 2)
 	})
 
 	t.Run("too many tasks", func(t *testing.T) {
@@ -556,7 +556,7 @@ func TestGetServiceMetrics_Execute_Success(t *testing.T) {
 		getMetricDataFunc: func(_ context.Context, in *cloudwatch.GetMetricDataInput, _ ...func(*cloudwatch.Options)) (*cloudwatch.GetMetricDataOutput, error) {
 			assert.Equal(t, fixedTime.Add(-1*time.Hour), *in.StartTime)
 			assert.Equal(t, fixedTime, *in.EndTime)
-			assert.Equal(t, 2, len(in.MetricDataQueries))
+			assert.Len(t, in.MetricDataQueries, 2)
 			callCount++
 
 			// Assert that ARNs are normalized to names for CloudWatch dimensions

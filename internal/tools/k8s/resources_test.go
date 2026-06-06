@@ -336,8 +336,8 @@ func TestCheckEndpoints_SpecificService(t *testing.T) {
 
 	var entry map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &entry))
-	assert.Equal(t, float64(3), entry["ready_addresses"])
-	assert.Equal(t, float64(1), entry["not_ready_addresses"])
+	assert.InDelta(t, float64(3), entry["ready_addresses"], 0.0001)
+	assert.InDelta(t, float64(1), entry["not_ready_addresses"], 0.0001)
 	readyIPs, ok := entry["ready_ips"].([]any)
 	require.True(t, ok, "ready_ips must be present in specific-service response")
 	assert.Len(t, readyIPs, 3)
@@ -570,7 +570,7 @@ func TestCheckEndpoints_ServiceExistsNoSlices(t *testing.T) {
 
 	var entry map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &entry))
-	assert.Equal(t, float64(0), entry["ready_addresses"])
+	assert.InDelta(t, float64(0), entry["ready_addresses"], 0.0001)
 }
 
 func TestCheckEndpoints_ListIncludesServiceWithNoSlices(t *testing.T) {
@@ -804,8 +804,8 @@ func TestCheckEndpoints_NilReadyTreatedAsNotReady(t *testing.T) {
 
 	var entry map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &entry))
-	assert.Equal(t, float64(0), entry["ready_addresses"], "nil Ready must not be counted as ready")
-	assert.Equal(t, float64(1), entry["not_ready_addresses"], "nil Ready must be counted as not-ready")
+	assert.InDelta(t, float64(0), entry["ready_addresses"], 0.0001, "nil Ready must not be counted as ready")
+	assert.InDelta(t, float64(1), entry["not_ready_addresses"], 0.0001, "nil Ready must be counted as not-ready")
 }
 
 func TestCheckEndpoints_AllNamespacesServiceWithAndWithoutSlices(t *testing.T) {

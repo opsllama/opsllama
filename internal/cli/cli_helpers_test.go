@@ -361,7 +361,7 @@ func TestNonZeroFloat64Ptr_ZeroReturnsNil(t *testing.T) {
 func TestNonZeroFloat64Ptr_NonZeroReturnsPointer(t *testing.T) {
 	p := nonZeroFloat64Ptr(1.1)
 	require.NotNil(t, p)
-	assert.Equal(t, 1.1, *p)
+	assert.InDelta(t, 1.1, *p, 0.0001)
 }
 
 // ─── runAsk & newOllamaClient Integration ──────────────────────────────────────

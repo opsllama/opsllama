@@ -17,7 +17,8 @@ func TestUnmarshalArgs_InvalidJSON(t *testing.T) {
 	_, env := unmarshalArgs[args](json.RawMessage(`{`))
 	require.NotNil(t, env)
 	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
-	require.Equal(t, invalidJSONSummary, env.Summary)
+	wantSummary := invalidJSONSummary
+	require.Equal(t, wantSummary, env.Summary)
 }
 
 func TestValidateRequiredNamespaceAndName(t *testing.T) {

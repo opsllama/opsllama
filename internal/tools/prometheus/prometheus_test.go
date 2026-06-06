@@ -1531,7 +1531,7 @@ func TestQuery_ParentContextCanceled(t *testing.T) {
 
 	_, err := tool.Execute(ctx, args, depsWithPrometheus(t, api))
 	require.Error(t, err, "canceled parent ctx must propagate as a Go error, not an Envelope")
-	assert.True(t, errors.Is(err, context.Canceled))
+	assert.ErrorIs(t, err, context.Canceled)
 }
 
 // TestQuery_EmptyMetricLabelSet covers query.go 306-308: labelSetToMap returns nil

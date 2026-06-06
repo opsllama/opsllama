@@ -139,7 +139,7 @@ func TestTelemetryContract_SpanHierarchyAndAttributes(t *testing.T) {
 	// 1. Span hierarchy assertions
 	agentRunSpan, ok := spanMap["agent_run"]
 	require.True(t, ok, "missing agent_run span")
-	assert.True(t, agentRunSpan.Parent.SpanID().IsValid() == false, "agent_run must be the root span")
+	assert.False(t, agentRunSpan.Parent.SpanID().IsValid(), "agent_run must be the root span")
 
 	iter0Span, ok := spanMap["iteration.0"]
 	require.True(t, ok, "missing iteration.0 span")
@@ -192,7 +192,7 @@ func TestTelemetryContract_SpanHierarchyAndAttributes(t *testing.T) {
 
 	assert.Equal(t, "echo", toolAttrs["tool.name"].AsString())
 	assert.Equal(t, "ok", toolAttrs["tool.outcome"].AsString())
-	assert.True(t, toolAttrs["tool.duration_ms"].AsInt64() >= 0, "tool.duration_ms must be non-negative")
+	assert.GreaterOrEqual(t, toolAttrs["tool.duration_ms"].AsInt64(), int64(0), "tool.duration_ms must be non-negative")
 }
 
 func TestTelemetryContract_MetricNamesAndLabels(t *testing.T) {

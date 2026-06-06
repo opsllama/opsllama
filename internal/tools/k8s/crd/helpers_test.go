@@ -346,7 +346,7 @@ func TestListDynamic_ContextCancelled(t *testing.T) {
 	})
 	list, env, err := crd.ListDynamic(context.Background(), deps, testGVR, "ns", metav1.ListOptions{}, "CRD not installed")
 	require.Error(t, err)
-	assert.ErrorIs(t, err, context.Canceled)
+	require.ErrorIs(t, err, context.Canceled)
 	assert.Nil(t, list)
 	assert.Nil(t, env)
 }
@@ -413,7 +413,7 @@ func TestGetDynamic_ContextCancelled(t *testing.T) {
 	})
 	obj, env, err := crd.GetDynamic(context.Background(), deps, testGVR, "ns", "myobj", "CRD not installed")
 	require.Error(t, err)
-	assert.ErrorIs(t, err, context.Canceled)
+	require.ErrorIs(t, err, context.Canceled)
 	assert.Nil(t, obj)
 	assert.Nil(t, env)
 }
