@@ -66,20 +66,49 @@ func TestLoad_EmptyModelFallsBackToDefault(t *testing.T) {
 	assert.Equal(t, config.DefaultModel, cfg.Model)
 }
 
-func TestLoad_InvalidMaxIterations(t *testing.T) {
-	v := newViper()
-	v.Set("max-iterations", -1)
-	_, err := config.Load(v)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "max-iterations")
-}
+func TestLoad_ValidationErrors(t *testing.T) {
+	tests := []struct {
+		name      string
+		key       string
+		value     any
+		errSubstr string
+	}{
+		{name: "invalid_max_iterations", key: "max-iterations", value: -1, errSubstr: "max-iterations"},
+		{name: "invalid_max_tool_calls", key: "max-tool-calls", value: -1, errSubstr: "max-tool-calls"},
+		{name: "invalid_log_level", key: "log-level", value: "debgu", errSubstr: "log-level"},
+		{name: "invalid_log_format", key: "log-format", value: "xml", errSubstr: "log-format"},
+		{name: "invalid_otel_protocol", key: "otel-protocol", value: "grpc/http", errSubstr: "otel-protocol"},
+		{name: "invalid_repeated_calls", key: "max-repeated-calls", value: -1, errSubstr: "max-repeated-calls"},
+		{name: "invalid_duration", key: "max-duration", value: -time.Second, errSubstr: "max-duration"},
+		{name: "invalid_tool_bytes", key: "max-tool-bytes", value: -1, errSubstr: "max-tool-bytes"},
+		{name: "invalid_context_tokens", key: "max-context-tokens", value: -1, errSubstr: "max-context-tokens"},
+		{name: "invalid_num_ctx", key: "num-ctx", value: 512, errSubstr: "num-ctx"},
+		{name: "invalid_temperature_negative", key: "temperature", value: -0.1, errSubstr: "temperature"},
+		{name: "invalid_top_k", key: "top-k", value: -1, errSubstr: "top-k"},
+		{name: "invalid_top_p_too_high", key: "top-p", value: 1.5, errSubstr: "top-p"},
+		{name: "invalid_top_p_negative", key: "top-p", value: -0.1, errSubstr: "top-p"},
+		{name: "invalid_repeat_penalty_negative", key: "repeat-penalty", value: -1.0, errSubstr: "repeat-penalty"},
+		{name: "invalid_temperature_too_high", key: "temperature", value: 2.1, errSubstr: "temperature"},
+		{name: "invalid_seed", key: "seed", value: -1, errSubstr: "seed"},
+		{name: "nan_temperature", key: "temperature", value: math.NaN(), errSubstr: "temperature"},
+		{name: "inf_temperature", key: "temperature", value: math.Inf(1), errSubstr: "temperature"},
+		{name: "nan_top_p", key: "top-p", value: math.NaN(), errSubstr: "top-p"},
+		{name: "inf_repeat_penalty", key: "repeat-penalty", value: math.Inf(1), errSubstr: "repeat-penalty"},
+		{name: "invalid_context_summarization_threshold_too_low", key: "context-summarization-threshold", value: 0.0, errSubstr: "context-summarization-threshold"},
+		{name: "invalid_context_summarization_threshold_too_high", key: "context-summarization-threshold", value: 1.1, errSubstr: "context-summarization-threshold"},
+		{name: "nan_context_summarization_threshold", key: "context-summarization-threshold", value: math.NaN(), errSubstr: "context-summarization-threshold"},
+		{name: "inf_context_summarization_threshold", key: "context-summarization-threshold", value: math.Inf(1), errSubstr: "context-summarization-threshold"},
+	}
 
-func TestLoad_InvalidMaxToolCalls(t *testing.T) {
-	v := newViper()
-	v.Set("max-tool-calls", -1)
-	_, err := config.Load(v)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "max-tool-calls")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			v := newViper()
+			v.Set(tt.key, tt.value)
+			_, err := config.Load(v)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tt.errSubstr)
+		})
+	}
 }
 
 func TestLoad_ZeroBudgetFieldsSubstituteDefaults(t *testing.T) {
@@ -151,30 +180,6 @@ func TestLoad_LoggingFlags(t *testing.T) {
 	assert.True(t, cfg.LogToolBodies)
 }
 
-func TestLoad_InvalidLogLevel(t *testing.T) {
-	v := newViper()
-	v.Set("log-level", "debgu")
-	_, err := config.Load(v)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "log-level")
-}
-
-func TestLoad_InvalidLogFormat(t *testing.T) {
-	v := newViper()
-	v.Set("log-format", "xml")
-	_, err := config.Load(v)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "log-format")
-}
-
-func TestLoad_InvalidOTelProtocol(t *testing.T) {
-	v := newViper()
-	v.Set("otel-protocol", "grpc/http")
-	_, err := config.Load(v)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "otel-protocol")
-}
-
 func TestLoad_ValidOTelProtocol(t *testing.T) {
 	v := newViper()
 	v.Set("otel-protocol", "Http/Protobuf")
@@ -198,38 +203,6 @@ func TestSetDefaults_RegistersAllBudgetFields(t *testing.T) {
 	assert.NotZero(t, v.GetDuration("max-duration"))
 	assert.NotZero(t, v.GetInt("max-tool-bytes"))
 	assert.NotZero(t, v.GetInt("max-context-tokens"))
-}
-
-func TestLoad_InvalidRepeatedCalls(t *testing.T) {
-	v := newViper()
-	v.Set("max-repeated-calls", -1)
-	_, err := config.Load(v)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "max-repeated-calls")
-}
-
-func TestLoad_InvalidDuration(t *testing.T) {
-	v := newViper()
-	v.Set("max-duration", -time.Second)
-	_, err := config.Load(v)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "max-duration")
-}
-
-func TestLoad_InvalidToolBytes(t *testing.T) {
-	v := newViper()
-	v.Set("max-tool-bytes", -1)
-	_, err := config.Load(v)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "max-tool-bytes")
-}
-
-func TestLoad_InvalidContextTokens(t *testing.T) {
-	v := newViper()
-	v.Set("max-context-tokens", -1)
-	_, err := config.Load(v)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "max-context-tokens")
 }
 
 func TestLoad_MultiCluster_CommaList(t *testing.T) {
@@ -605,54 +578,6 @@ func TestLoad_ZeroNumCtxIsAllowed(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestLoad_InvalidNumCtx(t *testing.T) {
-	v := newViper()
-	v.Set("num-ctx", 512)
-	_, err := config.Load(v)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "num-ctx")
-}
-
-func TestLoad_InvalidTemperature(t *testing.T) {
-	v := newViper()
-	v.Set("temperature", -0.1)
-	_, err := config.Load(v)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "temperature")
-}
-
-func TestLoad_InvalidTopK(t *testing.T) {
-	v := newViper()
-	v.Set("top-k", -1)
-	_, err := config.Load(v)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "top-k")
-}
-
-func TestLoad_InvalidTopP_TooHigh(t *testing.T) {
-	v := newViper()
-	v.Set("top-p", 1.5)
-	_, err := config.Load(v)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "top-p")
-}
-
-func TestLoad_InvalidTopP_Negative(t *testing.T) {
-	v := newViper()
-	v.Set("top-p", -0.1)
-	_, err := config.Load(v)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "top-p")
-}
-
-func TestLoad_InvalidRepeatPenalty_Negative(t *testing.T) {
-	v := newViper()
-	v.Set("repeat-penalty", -1.0)
-	_, err := config.Load(v)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "repeat-penalty")
-}
-
 func TestLoad_RepeatPenaltyZeroIsValid(t *testing.T) {
 	// 0.0 means "use server default" — not sent to Ollama — so it must be valid.
 	v := newViper()
@@ -661,59 +586,11 @@ func TestLoad_RepeatPenaltyZeroIsValid(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestLoad_InvalidTemperature_TooHigh(t *testing.T) {
-	v := newViper()
-	v.Set("temperature", 2.1)
-	_, err := config.Load(v)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "temperature")
-}
-
 func TestLoad_TemperatureZeroIsValid(t *testing.T) {
 	v := newViper()
 	v.Set("temperature", 0.0)
 	_, err := config.Load(v)
 	require.NoError(t, err)
-}
-
-func TestLoad_InvalidSeed(t *testing.T) {
-	v := newViper()
-	v.Set("seed", -1)
-	_, err := config.Load(v)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "seed")
-}
-
-func TestLoad_NaNTemperatureRejected(t *testing.T) {
-	v := newViper()
-	v.Set("temperature", math.NaN())
-	_, err := config.Load(v)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "temperature")
-}
-
-func TestLoad_InfTemperatureRejected(t *testing.T) {
-	v := newViper()
-	v.Set("temperature", math.Inf(1))
-	_, err := config.Load(v)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "temperature")
-}
-
-func TestLoad_NaNTopPRejected(t *testing.T) {
-	v := newViper()
-	v.Set("top-p", math.NaN())
-	_, err := config.Load(v)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "top-p")
-}
-
-func TestLoad_InfRepeatPenaltyRejected(t *testing.T) {
-	v := newViper()
-	v.Set("repeat-penalty", math.Inf(1))
-	_, err := config.Load(v)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "repeat-penalty")
 }
 
 func TestSetDefaults_RegistersInferenceFields(t *testing.T) {
@@ -725,22 +602,6 @@ func TestSetDefaults_RegistersInferenceFields(t *testing.T) {
 	assert.InDelta(t, config.DefaultTopP, v.GetFloat64("top-p"), 0.0001)
 	assert.InDelta(t, config.DefaultRepeatPenalty, v.GetFloat64("repeat-penalty"), 0.0001)
 	assert.Equal(t, 0, v.GetInt("seed"))
-}
-
-func TestLoad_InvalidContextSummarizationThreshold_TooLow(t *testing.T) {
-	v := newViper()
-	v.Set("context-summarization-threshold", 0.0)
-	_, err := config.Load(v)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "context-summarization-threshold")
-}
-
-func TestLoad_InvalidContextSummarizationThreshold_TooHigh(t *testing.T) {
-	v := newViper()
-	v.Set("context-summarization-threshold", 1.1)
-	_, err := config.Load(v)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "context-summarization-threshold")
 }
 
 func TestLoad_ContextSummarizationThreshold_Default(t *testing.T) {
@@ -761,22 +622,6 @@ func TestLoad_ContextSummarizationThreshold_Valid(t *testing.T) {
 	cfg, err = config.Load(v)
 	require.NoError(t, err)
 	assert.InDelta(t, 1.0, cfg.ContextSummarizationThreshold, 0.0001)
-}
-
-func TestLoad_NaNContextSummarizationThresholdRejected(t *testing.T) {
-	v := newViper()
-	v.Set("context-summarization-threshold", math.NaN())
-	_, err := config.Load(v)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "context-summarization-threshold")
-}
-
-func TestLoad_InfContextSummarizationThresholdRejected(t *testing.T) {
-	v := newViper()
-	v.Set("context-summarization-threshold", math.Inf(1))
-	_, err := config.Load(v)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "context-summarization-threshold")
 }
 
 func TestLoad_ClampMaxContextTokens(t *testing.T) {
