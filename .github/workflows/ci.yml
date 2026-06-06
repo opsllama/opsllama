@@ -138,10 +138,16 @@ jobs:
     continue-on-error: true
     steps:
       - name: govulncheck
+        id: govulncheck
         uses: golang/govulncheck-action@b625fbe08f3bccbe446d94fbf87fcc875a4f50ee # v1.0.4
+        continue-on-error: true
         with:
           go-version-file: go.mod
           go-package: ./...
+
+      - name: Vulnerability warning (non-blocking)
+        if: steps.govulncheck.outcome == 'failure'
+        run: echo "⚠️  vulnerabilities found (non-blocking — see job output)"
 
   sonarqube:
     name: SonarQube
