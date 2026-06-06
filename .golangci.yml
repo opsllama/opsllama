@@ -20,6 +20,7 @@ linters:
     - testifylint
     - godot
     - sloglint
+    - depguard
   exclusions:
     rules:
       # The forbidigo exec-ban (os/exec, syscall.Exec, syscall.ForkExec) is only
@@ -50,6 +51,19 @@ linters:
         - pattern: "^syscall\\.ForkExec$"
           msg: "syscall.ForkExec is forbidden; use a mapped Go SDK instead"
       exclude-godoc-examples: true
+
+    depguard:
+      rules:
+        main:
+          # depguard v2 defaults to deny-all without list-mode; lax allows everything except explicit denies.
+          list-mode: lax
+          deny:
+            - pkg: io/ioutil
+              desc: "Use corresponding 'os' or 'io' functions instead."
+            - pkg: github.com/pkg/errors
+              desc: "Use 'errors' or 'fmt' instead."
+            - pkg: golang.org/x/exp/slices
+              desc: "Use 'slices' from the standard library instead."
 
 formatters:
   enable:
