@@ -68,7 +68,8 @@ func makeCRDAbsentDeps(gvr schema.GroupVersionResource, listKind, resource strin
 		schema.GroupVersionKind{Group: gvr.Group, Version: gvr.Version, Kind: listKind},
 		&unstructured.UnstructuredList{},
 	)
-	dc := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(s,
+	dc := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(
+		s,
 		map[schema.GroupVersionResource]string{gvr: listKind},
 	)
 	dc.PrependReactor("list", resource, func(_ k8stesting.Action) (bool, runtime.Object, error) {

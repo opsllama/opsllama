@@ -17,12 +17,11 @@ package gitops_test
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"net/http"
 
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -51,7 +50,8 @@ func makeCRDAbsentDeps(gvr schema.GroupVersionResource, listKind, resource strin
 		schema.GroupVersionKind{Group: gvr.Group, Version: gvr.Version, Kind: listKind},
 		&unstructured.UnstructuredList{},
 	)
-	dc := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(s,
+	dc := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(
+		s,
 		map[schema.GroupVersionResource]string{gvr: listKind},
 	)
 	dc.PrependReactor("list", resource, func(_ k8stesting.Action) (bool, runtime.Object, error) {
@@ -66,7 +66,8 @@ func makeDynDeps(gvr schema.GroupVersionResource, listKind string, maxItems int,
 		schema.GroupVersionKind{Group: gvr.Group, Version: gvr.Version, Kind: listKind},
 		&unstructured.UnstructuredList{},
 	)
-	dc := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(s,
+	dc := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(
+		s,
 		map[schema.GroupVersionResource]string{gvr: listKind},
 		objs...,
 	)

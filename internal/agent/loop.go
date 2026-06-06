@@ -40,8 +40,10 @@ import (
 	"github.com/devops-thiago/opsllama/internal/tools/preflight"
 )
 
-const finalReportTool = "final_report"
-const targetPreflightTool = "target_preflight"
+const (
+	finalReportTool     = "final_report"
+	targetPreflightTool = "target_preflight"
+)
 
 // RunConfig configures a single agent run.
 type RunConfig struct {
@@ -147,7 +149,8 @@ func (s *runState) iterate(ctx context.Context) (FinalReport, bool, error) {
 	}
 
 	if !s.cfg.JSONOutput {
-		_, _ = fmt.Fprintf(s.cfg.Out, "[turn %d/%d | %s / %s tokens]\n",
+		_, _ = fmt.Fprintf(
+			s.cfg.Out, "[turn %d/%d | %s / %s tokens]\n",
 			s.budget.IterationCount()+1,
 			s.cfg.Budget.MaxIterations,
 			formatCommas(s.budget.ActiveContext()),
@@ -314,7 +317,8 @@ func (s *runState) callModel(ctx context.Context) (ollama.TurnResult, *FinalRepo
 		return s.recoverAndRetryCallModel(ctx, isFinalTurn, tokenErr)
 	}
 
-	s.logger.InfoContext(ctx, "agent turn",
+	s.logger.InfoContext(
+		ctx, "agent turn",
 		"iteration", s.budget.IterationCount(),
 		"tool_calls", len(turn.Message.ToolCalls),
 		"prompt_tokens", turn.Usage.PromptEvalCount,
@@ -394,7 +398,8 @@ func (s *runState) retryCallModel(ctx context.Context, isFinalTurn bool) (ollama
 		return ollama.TurnResult{}, &r, nil
 	}
 
-	s.logger.InfoContext(ctx, "agent turn retry succeeded",
+	s.logger.InfoContext(
+		ctx, "agent turn retry succeeded",
 		"iteration", s.budget.IterationCount(),
 		"tool_calls", len(turn.Message.ToolCalls),
 		"prompt_tokens", turn.Usage.PromptEvalCount,
@@ -578,7 +583,8 @@ func (s *runState) runOneToolCall(
 
 	rawArgs := rawArgsFor(tc)
 	if s.cfg.LogToolBodies && s.logger.Enabled(ctx, slog.LevelDebug) {
-		s.logger.DebugContext(ctx, "tool input",
+		s.logger.DebugContext(
+			ctx, "tool input",
 			"tool_name", tc.Function.Name,
 			"args", scrubLogBody(string(rawArgs)),
 		)
@@ -621,7 +627,8 @@ func (s *runState) runOneToolCall(
 	}
 
 	if s.cfg.LogToolBodies && s.logger.Enabled(ctx, slog.LevelDebug) {
-		s.logger.DebugContext(ctx, "tool output",
+		s.logger.DebugContext(
+			ctx, "tool output",
 			"tool_name", tc.Function.Name,
 			"outcome", env.Outcome,
 			"summary", tools.ScrubRedact(env.Summary),
@@ -662,7 +669,8 @@ func (s *runState) runOneToolCall(
 
 	s.updateScopeFromTool(tc, env)
 
-	s.logger.InfoContext(ctx, "tool executed",
+	s.logger.InfoContext(
+		ctx, "tool executed",
 		"tool_name", tc.Function.Name,
 		"outcome", env.Outcome,
 		"summary", truncateLogSummary(tools.ScrubRedact(env.Summary)),
@@ -826,8 +834,10 @@ func rawArgsFor(tc ollamaapi.ToolCall) json.RawMessage {
 	return json.RawMessage(b)
 }
 
-const maxLogBodyBytes = 4096
-const maxLogSummaryBytes = 512
+const (
+	maxLogBodyBytes    = 4096
+	maxLogSummaryBytes = 512
+)
 
 // maxPanicSummaryLen caps the model-facing panic summary (in runes) so that a
 // panicking tool can never inject an unbounded amount of text (such as a raw
@@ -973,7 +983,8 @@ func (s *runState) summarizeHistory(
 
 	messagesToSummarize := s.msgs[2:splitIdx]
 	tokensBefore := s.budget.ActiveContext()
-	s.logger.DebugContext(ctx, "context summarisation triggered",
+	s.logger.DebugContext(
+		ctx, "context summarisation triggered",
 		"tokens_before", tokensBefore,
 		"messages_to_summarize", len(messagesToSummarize),
 	)
@@ -987,7 +998,8 @@ func (s *runState) summarizeHistory(
 	s.am.addIteration(ctx)
 
 	if !s.cfg.JSONOutput {
-		_, _ = fmt.Fprintf(s.cfg.Out, "[turn %d/%d | summarising history...]\n",
+		_, _ = fmt.Fprintf(
+			s.cfg.Out, "[turn %d/%d | summarising history...]\n",
 			s.budget.IterationCount(),
 			s.cfg.Budget.MaxIterations,
 		)

@@ -163,7 +163,8 @@ func TestTelemetryContract_SpanHierarchyAndAttributes(t *testing.T) {
 	require.Len(t, llmSpans, 2)
 
 	// One llm_call should be child of iteration.0, other under iteration.1
-	assert.True(t,
+	assert.True(
+		t,
 		(llmSpans[0].Parent.SpanID() == iter0Span.SpanContext.SpanID() && llmSpans[1].Parent.SpanID() == iter1Span.SpanContext.SpanID()) ||
 			(llmSpans[0].Parent.SpanID() == iter1Span.SpanContext.SpanID() && llmSpans[1].Parent.SpanID() == iter0Span.SpanContext.SpanID()),
 		"llm_call spans must belong to respective iteration spans",

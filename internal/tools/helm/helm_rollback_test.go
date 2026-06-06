@@ -851,21 +851,26 @@ type staticRESTMapper struct {
 func (m *staticRESTMapper) KindFor(_ schema.GroupVersionResource) (schema.GroupVersionKind, error) {
 	return schema.GroupVersionKind{}, nil
 }
+
 func (m *staticRESTMapper) KindsFor(_ schema.GroupVersionResource) ([]schema.GroupVersionKind, error) {
 	return nil, nil
 }
+
 func (m *staticRESTMapper) ResourceFor(_ schema.GroupVersionResource) (schema.GroupVersionResource, error) {
 	return schema.GroupVersionResource{}, nil
 }
+
 func (m *staticRESTMapper) ResourcesFor(_ schema.GroupVersionResource) ([]schema.GroupVersionResource, error) {
 	return nil, nil
 }
+
 func (m *staticRESTMapper) RESTMapping(_ schema.GroupKind, _ ...string) (*apimeta.RESTMapping, error) {
 	if m.mapping != nil {
 		return m.mapping, nil
 	}
 	return nil, errors.New("not found")
 }
+
 func (m *staticRESTMapper) RESTMappings(_ schema.GroupKind, _ ...string) ([]*apimeta.RESTMapping, error) {
 	return nil, nil
 }

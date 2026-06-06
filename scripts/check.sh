@@ -21,7 +21,20 @@ if ! command -v nproc >/dev/null 2>&1; then
   nproc() { sysctl -n hw.ncpu; }
 fi
 
-run "$GO" fmt ./...
+# Verify go.mod/go.sum are tidy
+# Snapshot before any 'go tool' invocations.
+cp go.mod go.mod.bak && cp go.sum go.sum.bak 2>/dev/null || true
+
+echo "==> checking formatting (gofmt -s)"
+UNFMT=$(gofmt -s -l .)
+if [[ -n "$UNFMT" ]]; then
+  echo "ERROR: Code is not formatted. Run 'gofmt -s -w .'" >&2
+  echo "$UNFMT" >&2
+  FAIL=1
+else
+  echo "  ok — formatting is correct"
+fi
+
 run "$GO" vet ./...
 run "$GO" test -count=1 -shuffle=on -vet=off -p=$(nproc) ./...
 run "$GO" test -count=1 -shuffle=on -vet=off -p=$(nproc) -race \
@@ -29,7 +42,6 @@ run "$GO" test -count=1 -shuffle=on -vet=off -p=$(nproc) -race \
   github.com/devops-thiago/opsllama/internal/guard \
   github.com/devops-thiago/opsllama/internal/audit
 
-cp go.mod go.mod.bak && cp go.sum go.sum.bak 2>/dev/null || true
 run "$GO" mod tidy
 if ! diff -q go.mod go.mod.bak > /dev/null 2>&1 || ! diff -q go.sum go.sum.bak > /dev/null 2>&1; then
   echo "ERROR: go.mod or go.sum not tidy — run 'go mod tidy'" >&2; FAIL=1

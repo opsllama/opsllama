@@ -25,10 +25,12 @@ import (
 )
 
 // Package-level hooks for testing defensive error paths
-var osNewFile = os.NewFile
-var fileStat = func(f *os.File) (os.FileInfo, error) {
-	return f.Stat()
-}
+var (
+	osNewFile = os.NewFile
+	fileStat  = func(f *os.File) (os.FileInfo, error) {
+		return f.Stat()
+	}
+)
 var setNonblock = unix.SetNonblock
 
 func loadSecretsFile(path string) (map[string]string, error) {

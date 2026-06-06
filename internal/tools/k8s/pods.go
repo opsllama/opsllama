@@ -526,12 +526,14 @@ func ownerKind(p *corev1.Pod) string {
 	}
 	return ""
 }
+
 func ownerName(p *corev1.Pod) string {
 	if len(p.OwnerReferences) > 0 {
 		return p.OwnerReferences[0].Name
 	}
 	return ""
 }
+
 func coalesceNS(ns string) string {
 	if ns == "" {
 		return "all"

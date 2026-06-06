@@ -807,7 +807,8 @@ func TestRolloutUndo_Deployment_PatchTransientError(t *testing.T) {
 	kube := k8sfake.NewSimpleClientset(dep, rs1, rs2)
 	kube.PrependReactor("patch", "deployments", func(_ k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, k8serrors.NewServerTimeout(
-			schema.GroupResource{Group: "apps", Resource: "deployments"}, "web", 5)
+			schema.GroupResource{Group: "apps", Resource: "deployments"}, "web", 5,
+		)
 	})
 
 	tool := k8stools.RolloutUndoTool{}

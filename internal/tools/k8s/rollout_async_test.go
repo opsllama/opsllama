@@ -122,6 +122,7 @@ func (c *capturingJobStore) Submit(_ context.Context, _ func(context.Context) (t
 	// Do not execute fn — this stub only records that Submit was called.
 	return "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", time.Now().Add(interval), nil
 }
+
 func (c *capturingJobStore) Poll(_ string) (tools.AsyncJobSnapshot, bool) {
 	return tools.AsyncJobSnapshot{}, false
 }
@@ -141,6 +142,7 @@ func (s *syncJobStore) Submit(ctx context.Context, fn func(context.Context) (too
 	_, _ = fn(ctx) // run synchronously for coverage; result not used by Execute
 	return "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", time.Now().Add(interval), nil
 }
+
 func (s *syncJobStore) Poll(_ string) (tools.AsyncJobSnapshot, bool) {
 	return tools.AsyncJobSnapshot{}, false
 }
@@ -152,6 +154,7 @@ type failingSubmitStore struct{}
 func (f *failingSubmitStore) Submit(_ context.Context, _ func(context.Context) (tools.Envelope, error), _ time.Duration) (string, time.Time, error) {
 	return "", time.Time{}, errSubmitFailed
 }
+
 func (f *failingSubmitStore) Poll(_ string) (tools.AsyncJobSnapshot, bool) {
 	return tools.AsyncJobSnapshot{}, false
 }

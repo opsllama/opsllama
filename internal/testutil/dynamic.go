@@ -32,7 +32,8 @@ func DynamicDeps(gvr schema.GroupVersionResource, listKind string, maxItems int,
 		schema.GroupVersionKind{Group: gvr.Group, Version: gvr.Version, Kind: listKind},
 		&unstructured.UnstructuredList{},
 	)
-	dc := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(s,
+	dc := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(
+		s,
 		map[schema.GroupVersionResource]string{gvr: listKind},
 		objs...,
 	)

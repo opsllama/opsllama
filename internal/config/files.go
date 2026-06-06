@@ -74,13 +74,15 @@ func UserConfigPath(home string) string {
 func CandidateFiles(home, wd string) []File {
 	var out []File
 	if home != "" {
-		out = append(out,
+		out = append(
+			out,
 			File{Path: filepath.Join(home, "opsllama.yaml"), Format: FormatYAML, Scope: ScopeUser, Legacy: true},
 			File{Path: UserConfigPath(home), Format: FormatJSON, Scope: ScopeUser},
 		)
 	}
 	if wd != "" {
-		out = append(out,
+		out = append(
+			out,
 			File{Path: filepath.Join(wd, "opsllama.yaml"), Format: FormatYAML, Scope: ScopeProject, Legacy: true},
 			File{Path: filepath.Join(wd, UserConfigDir, FileName), Format: FormatJSON, Scope: ScopeProject},
 		)

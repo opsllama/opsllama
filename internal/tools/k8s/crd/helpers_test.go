@@ -49,7 +49,8 @@ func makeTestDeps(maxItems int, objs ...runtime.Object) tools.Deps {
 		schema.GroupVersionKind{Group: testGVR.Group, Version: testGVR.Version, Kind: "TestResourceList"},
 		&unstructured.UnstructuredList{},
 	)
-	dc := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(s,
+	dc := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(
+		s,
 		map[schema.GroupVersionResource]string{testGVR: "TestResourceList"},
 		objs...,
 	)

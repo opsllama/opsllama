@@ -119,7 +119,8 @@ func TestApplyFrontMatter_AppliesWhenFlagUnset(t *testing.T) {
 
 func TestApplyFrontMatter_FlagWins(t *testing.T) {
 	// Every overridable flag is explicitly set; front-matter must not override.
-	cmd := newTestCmd(t,
+	cmd := newTestCmd(
+		t,
 		"--model", "cli-model",
 		"--ollama-host", "http://cli-host:11434",
 		"--num-ctx", "8192",

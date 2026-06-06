@@ -149,7 +149,8 @@ func newTestECSClient(t *testing.T, srv *httptest.Server) *awsecs.Client {
 	t.Setenv("AWS_CONFIG_FILE", blankCfg)
 	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(dir, "credentials"))
 
-	cfg, err := config.LoadDefaultConfig(context.Background(),
+	cfg, err := config.LoadDefaultConfig(
+		context.Background(),
 		config.WithRegion("us-west-2"),
 		config.WithCredentialsProvider(credentials.NewStaticCredentialsProvider("TEST", "TEST", "")),
 	)

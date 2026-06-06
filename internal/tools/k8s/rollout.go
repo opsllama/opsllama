@@ -90,13 +90,16 @@ func (RolloutRestartTool) Execute(ctx context.Context, args any, deps tools.Deps
 	switch a.Kind {
 	case "Deployment":
 		_, patchErr = deps.Kube.AppsV1().Deployments(a.Namespace).Patch(
-			ctx, a.Name, types.MergePatchType, patch, metav1.PatchOptions{})
+			ctx, a.Name, types.MergePatchType, patch, metav1.PatchOptions{},
+		)
 	case "DaemonSet":
 		_, patchErr = deps.Kube.AppsV1().DaemonSets(a.Namespace).Patch(
-			ctx, a.Name, types.MergePatchType, patch, metav1.PatchOptions{})
+			ctx, a.Name, types.MergePatchType, patch, metav1.PatchOptions{},
+		)
 	case "StatefulSet":
 		_, patchErr = deps.Kube.AppsV1().StatefulSets(a.Namespace).Patch(
-			ctx, a.Name, types.MergePatchType, patch, metav1.PatchOptions{})
+			ctx, a.Name, types.MergePatchType, patch, metav1.PatchOptions{},
+		)
 	}
 
 	var env tools.Envelope

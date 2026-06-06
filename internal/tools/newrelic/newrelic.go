@@ -272,7 +272,6 @@ func (NRQLQueryTool) Execute(ctx context.Context, args any, deps tools.Deps) (to
 	a := args.(NRQLQueryArgs)
 
 	res, err := executeNRQLRequest(ctx, deps, a.AccountID, a.Query)
-
 	if err != nil {
 		return tools.MapExecutionError(err, "NewRelic NRQL query failed")
 	}
