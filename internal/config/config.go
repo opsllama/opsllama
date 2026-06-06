@@ -493,14 +493,18 @@ func (c *Config) validatePrometheus(errs *[]string) {
 // parseClusters splits a comma-separated cluster flag value, trims whitespace,
 // and deduplicates while preserving order. Returns nil when raw is empty.
 func parseClusters(raw string) []string {
-	var out []string
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
 	seen := make(map[string]bool)
-	for _, s := range strings.Split(raw, ",") {
+	for _, s := range parts {
 		s = strings.TrimSpace(s)
 		if s != "" && !seen[s] {
 			seen[s] = true
 			out = append(out, s)
 		}
+	}
+	if len(out) == 0 {
+		return nil
 	}
 	return out
 }

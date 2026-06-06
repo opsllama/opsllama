@@ -938,7 +938,7 @@ func truncateLogSummary(s string) string {
 }
 
 func findSummarizationSplitIdx(msgs []ollamaapi.Message) (int, bool) {
-	var assistantIndices []int
+	assistantIndices := make([]int, 0, len(msgs)/2)
 	for i := 2; i < len(msgs); i++ {
 		if msgs[i].Role == "assistant" {
 			assistantIndices = append(assistantIndices, i)
