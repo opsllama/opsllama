@@ -2,19 +2,27 @@
 # Local validation gate: fmt, vet, test, race (critical pkgs), lint, vuln, mod hygiene
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 GO="${GO:-go}"
-# golangci-lint and govulncheck are pinned via the `tool` directive in go.mod,
-# so we invoke them through `go tool` to get lock-file-verified versions.
-# Override with a scalar path before invoking this script if needed:
-#   GOLANGCI=golangci-lint bash scripts/check.sh
+# golangci-lint and govulncheck are managed by their official GitHub Actions in CI.
+# Locally, they must be installed and available on $PATH.
+# Override with a custom binary path before invoking this script if needed:
+#   GOLANGCI=/path/to/golangci-lint bash scripts/check.sh
 if [[ -n "${GOLANGCI+x}" ]]; then
   read -ra GOLANGCI <<< "$GOLANGCI"
 else
-  GOLANGCI=("$GO" tool golangci-lint)
+  if ! command -v golangci-lint >/dev/null 2>&1; then
+    echo "ERROR: golangci-lint not found. Install it from https://golangci-lint.run/welcome/install/" >&2
+    exit 1
+  fi
+  GOLANGCI=(golangci-lint)
 fi
 if [[ -n "${GOVULN+x}" ]]; then
   read -ra GOVULN <<< "$GOVULN"
 else
-  GOVULN=("$GO" tool govulncheck)
+  if ! command -v govulncheck >/dev/null 2>&1; then
+    echo "ERROR: govulncheck not found. Install it with: go install golang.org/x/vuln/cmd/govulncheck@latest" >&2
+    exit 1
+  fi
+  GOVULN=(govulncheck)
 fi
 FAIL=0
 
