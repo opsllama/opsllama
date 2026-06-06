@@ -48,6 +48,11 @@ type WorkloadKey struct {
 	Name      string
 }
 
+var (
+	_ Emitter = (*Writer)(nil)
+	_ Emitter = Nop{}
+)
+
 // Writer emits audit events as JSONL to stderr and optionally to a file.
 type Writer struct {
 	mu     sync.Mutex

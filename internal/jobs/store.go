@@ -106,6 +106,8 @@ type Store struct {
 	ttl     time.Duration
 }
 
+var _ tools.AsyncJobStore = (*Store)(nil)
+
 // NewStore creates a Store, ensures dir exists, and loads non-expired completed
 // jobs from disk. Any job persisted with state "running" (i.e. from a crashed
 // invocation) is treated as failed on reload.
