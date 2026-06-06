@@ -16,7 +16,9 @@ concurrency:
 
 jobs:
   # ─── Quick ──────────────────────────────────────────────────────────────────
-  # Runs first: warms the shared module + build cache used by lint and unit.
+  # Runs first: warms the shared cache used by lint and unit.
+  # setup-go with cache: true saves mod + build cache on post; subsequent
+  # jobs that get an exact cache hit skip the post-save automatically.
   quick:
     name: Quick
     runs-on: ${{ (vars.RUNNER && startsWith(vars.RUNNER, '[') && fromJSON(vars.RUNNER)) || vars.RUNNER || 'ubuntu-latest' }}
@@ -26,27 +28,7 @@ jobs:
       - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0
         with:
           go-version-file: go.mod
-          cache: false
-
-      - name: Restore Go Modules cache
-        id: gomod-quick
-        uses: actions/cache/restore@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
-        with:
-          path: ~/go/pkg/mod
-          key: ${{ runner.os }}-gomod-${{ hashFiles('go.sum') }}
-          restore-keys: |
-            ${{ runner.os }}-gomod-
-
-      # go.mod included in the key so a toolchain bump (no go.sum change)
-      # still invalidates the cache and avoids a pointless large restore.
-      - name: Restore Go Build cache
-        id: gobuild-quick
-        uses: actions/cache/restore@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
-        with:
-          path: ~/.cache/go-build
-          key: ${{ runner.os }}-gobuild-${{ hashFiles('go.mod', 'go.sum') }}
-          restore-keys: |
-            ${{ runner.os }}-gobuild-
+          cache: true
 
       - name: Format check
         run: |
@@ -59,24 +41,9 @@ jobs:
       - name: Build
         run: go build ./...
 
-      # Save caches after the build so lint and unit always get a warm hit.
-      # Only saves when the exact key was not already present.
-      - name: Save Go Modules cache
-        if: steps.gomod-quick.outputs.cache-hit != 'true'
-        uses: actions/cache/save@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
-        with:
-          path: ~/go/pkg/mod
-          key: ${{ runner.os }}-gomod-${{ hashFiles('go.sum') }}
-
-      - name: Save Go Build cache
-        if: steps.gobuild-quick.outputs.cache-hit != 'true'
-        uses: actions/cache/save@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
-        with:
-          path: ~/.cache/go-build
-          key: ${{ runner.os }}-gobuild-${{ hashFiles('go.mod', 'go.sum') }}
-
   # ─── Lint ───────────────────────────────────────────────────────────────────
-  # Runs after quick so it always restores a warm cache — no upload ever needed.
+  # Runs after quick: setup-go gets an exact cache hit and skips the post-save,
+  # so the cache blob is uploaded exactly once per key across all jobs.
   lint:
     name: Lint
     runs-on: ${{ (vars.RUNNER && startsWith(vars.RUNNER, '[') && fromJSON(vars.RUNNER)) || vars.RUNNER || 'ubuntu-latest' }}
@@ -87,23 +54,7 @@ jobs:
       - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0
         with:
           go-version-file: go.mod
-          cache: false
-
-      - name: Restore Go Modules cache
-        uses: actions/cache/restore@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
-        with:
-          path: ~/go/pkg/mod
-          key: ${{ runner.os }}-gomod-${{ hashFiles('go.sum') }}
-          restore-keys: |
-            ${{ runner.os }}-gomod-
-
-      - name: Restore Go Build cache
-        uses: actions/cache/restore@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
-        with:
-          path: ~/.cache/go-build
-          key: ${{ runner.os }}-gobuild-${{ hashFiles('go.mod', 'go.sum') }}
-          restore-keys: |
-            ${{ runner.os }}-gobuild-
+          cache: true
 
       - name: golangci-lint
         # Version is locked via the `tool` directive in go.mod (and go.sum),
@@ -176,14 +127,13 @@ jobs:
       - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0
         with:
           go-version-file: go.mod
-          # go mod tidy/verify don't benefit from a warm build cache;
-          # disabling avoids a cache save on teardown.
+          # Module hygiene only needs the module download cache, not the build
+          # cache. cache: true here would save a large build cache on teardown
+          # for no benefit — go mod tidy/verify don't compile packages.
           cache: false
 
-      # Restore module cache so go mod tidy doesn't re-download the full graph
-      # every run. No save step — mod hygiene never changes the module cache.
-      - name: Restore Go Modules cache
-        uses: actions/cache/restore@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
+      - name: Cache Go Modules
+        uses: actions/cache@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
         with:
           path: ~/go/pkg/mod
           key: ${{ runner.os }}-gomod-${{ hashFiles('go.sum') }}
@@ -209,19 +159,19 @@ jobs:
       - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0
         with:
           go-version-file: go.mod
+          # govulncheck analyses the module graph and binary metadata only —
+          # it does not compile packages, so a warm build cache saves nothing.
+          # cache: false avoids a large build cache upload on teardown.
           cache: false
 
-      - name: Restore Go Modules cache
-        uses: actions/cache/restore@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
+      - name: Cache Go Modules
+        uses: actions/cache@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
         with:
           path: ~/go/pkg/mod
           key: ${{ runner.os }}-gomod-${{ hashFiles('go.sum') }}
           restore-keys: |
             ${{ runner.os }}-gomod-
 
-      # govulncheck analyses the module graph and binary metadata — it does not
-      # execute compiled artifacts and gains no benefit from a warm build cache.
-      # Removing the build cache step saves ~4 min of upload/download I/O here.
       - name: govulncheck
         # Version is locked via the `tool` directive in go.mod (and go.sum),
         # so this is a lock-file-enforcing install.
