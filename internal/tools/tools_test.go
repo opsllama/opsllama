@@ -185,6 +185,30 @@ func TestTruncateForModel_FitsExactly(t *testing.T) {
 	assert.Equal(t, string(b), string(raw))
 }
 
+func TestTruncateRawForModel_MatchesTruncateForModel(t *testing.T) {
+	cases := []struct {
+		name     string
+		data     any
+		maxBytes int
+	}{
+		{"array", []string{"a", "b", "c", "d", "e"}, 5},
+		{"long string", string(make([]byte, 500)), 100},
+		{"multi-byte string", "prefix" + "日本語テスト" + "suffix_long_suffix_long_suffix_long_suffix_long_suffix", 30},
+		{"object", map[string]string{"key": "this value is long enough to exceed the tiny limit"}, 40},
+		{"unlimited", map[string]string{"key": "value"}, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			b, err := json.Marshal(tc.data)
+			require.NoError(t, err)
+			fromAny, truncAny := tools.TruncateForModel(tc.data, tc.maxBytes)
+			fromRaw, truncRaw := tools.TruncateRawForModel(b, tc.maxBytes)
+			assert.Equal(t, truncAny, truncRaw)
+			assert.Equal(t, string(fromAny), string(fromRaw))
+		})
+	}
+}
+
 func TestRegistry_DuplicatePanics(t *testing.T) {
 	reg := tools.NewRegistry()
 	reg.Register(stubTool("mytool"))

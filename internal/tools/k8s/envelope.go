@@ -14,7 +14,11 @@
 
 package k8s
 
-import "github.com/devops-thiago/opsllama/internal/tools"
+import (
+	"encoding/json"
+
+	"github.com/devops-thiago/opsllama/internal/tools"
+)
 
 // Common envelope strings shared across tools in this package.
 // Centralised here so duplicate string literals don't drift.
@@ -34,6 +38,14 @@ func okEnvelope(data any, sum string, maxBytes int) tools.Envelope {
 		sum += truncatedSuffix
 	}
 	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: raw, Truncated: truncated}
+}
+
+func okEnvelopeRaw(raw json.RawMessage, sum string, maxBytes int) tools.Envelope {
+	data, truncated := tools.TruncateRawForModel(raw, maxBytes)
+	if truncated {
+		sum += truncatedSuffix
+	}
+	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}
 }
 
 // effectiveLimit returns the page limit from deps, defaulting to 100.

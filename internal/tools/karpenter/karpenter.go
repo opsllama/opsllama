@@ -357,7 +357,7 @@ func (GetNodePoolTool) Execute(ctx context.Context, args any, deps tools.Deps) (
 		return tools.Envelope{Outcome: tools.OutcomeError, Summary: "failed to marshal NodePool", Error: marshalErr.Error()}, nil
 	}
 
-	data, truncated := tools.TruncateForModel(json.RawMessage(raw), deps.Limits.MaxToolBytes)
+	data, truncated := tools.TruncateRawForModel(raw, deps.Limits.MaxToolBytes)
 	sum := "Karpenter NodePool " + a.Name
 	if truncated {
 		sum += tools.OutputTruncatedSuffix

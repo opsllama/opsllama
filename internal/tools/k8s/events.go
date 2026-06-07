@@ -91,12 +91,12 @@ func (GetPodEventsTool) Execute(ctx context.Context, args any, deps tools.Deps) 
 	if evErr != nil {
 		return tools.TryMapKubeError(evErr)
 	}
-	data, truncated := tools.TruncateForModel(entries, deps.Limits.MaxToolBytes)
-	sum := fmt.Sprintf("%d event(s) for pod %s/%s (via %s)", len(entries), a.Namespace, a.Pod, source)
-	if truncated {
-		sum += truncatedSuffix
+	raw, marshalErr := json.Marshal(entries)
+	if marshalErr != nil {
+		return tools.Envelope{Outcome: tools.OutcomeError, Summary: "failed to marshal events", Error: marshalErr.Error()}, nil
 	}
-	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
+	sum := fmt.Sprintf("%d event(s) for pod %s/%s (via %s)", len(entries), a.Namespace, a.Pod, source)
+	return okEnvelopeRaw(raw, sum, deps.Limits.MaxToolBytes), nil
 }
 
 // getPodEvents tries events.k8s.io/v1 first, falls back to core v1.

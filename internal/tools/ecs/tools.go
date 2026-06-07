@@ -286,7 +286,7 @@ func (DescribeServiceTool) Execute(ctx context.Context, args any, deps tools.Dep
 	}
 
 	data, _ := json.Marshal(s)
-	data, truncated := tools.TruncateForModel(json.RawMessage(data), deps.Limits.MaxToolBytes)
+	data, truncated := tools.TruncateRawForModel(data, deps.Limits.MaxToolBytes)
 
 	sum := fmt.Sprintf("Service %s: status=%s running=%d desired=%d pending=%d",
 		aws.ToString(svc.ServiceName), aws.ToString(svc.Status), svc.RunningCount, svc.DesiredCount, svc.PendingCount)
@@ -434,7 +434,7 @@ func (ListStoppedTasksTool) Execute(ctx context.Context, args any, deps tools.De
 	}
 
 	data, _ := json.Marshal(results)
-	data, truncated := tools.TruncateForModel(json.RawMessage(data), deps.Limits.MaxToolBytes)
+	data, truncated := tools.TruncateRawForModel(data, deps.Limits.MaxToolBytes)
 
 	sum := fmt.Sprintf("Found %d stopped task(s) in cluster %s", len(results), a.Cluster)
 	if truncated {
@@ -624,7 +624,7 @@ func (DescribeTaskTool) Execute(ctx context.Context, args any, deps tools.Deps) 
 	nextTools := buildNextTools(categoriesFound)
 
 	data, _ := json.Marshal(taskSummaries)
-	data, truncated := tools.TruncateForModel(json.RawMessage(data), deps.Limits.MaxToolBytes)
+	data, truncated := tools.TruncateRawForModel(data, deps.Limits.MaxToolBytes)
 
 	sum := fmt.Sprintf("Described %d tasks in cluster %s", len(taskSummaries), a.Cluster)
 	if truncated {
@@ -809,7 +809,7 @@ func (DescribeTaskDefTool) Execute(ctx context.Context, args any, deps tools.Dep
 	}
 
 	data, _ := json.Marshal(summary)
-	data, truncated := tools.TruncateForModel(json.RawMessage(data), deps.Limits.MaxToolBytes)
+	data, truncated := tools.TruncateRawForModel(data, deps.Limits.MaxToolBytes)
 
 	sum := fmt.Sprintf("Task Definition %s: CPU=%s Memory=%s",
 		aws.ToString(td.Family), aws.ToString(td.Cpu), aws.ToString(td.Memory))
@@ -924,7 +924,11 @@ func (GetServiceMetricsTool) Execute(ctx context.Context, args any, deps tools.D
 	series1 = append(series1, series2...)
 	total := total1 + total2
 
-	data, truncated := tools.TruncateForModel(series1, deps.Limits.MaxToolBytes)
+	raw, marshalErr := json.Marshal(series1)
+	if marshalErr != nil {
+		return tools.Envelope{Outcome: tools.OutcomeError, Summary: "failed to marshal metrics", Error: marshalErr.Error()}, nil
+	}
+	data, truncated := tools.TruncateRawForModel(raw, deps.Limits.MaxToolBytes)
 
 	sum := fmt.Sprintf("Service %s Metrics: returned %d data point(s) over the last 1 hour", serviceName, total)
 	if truncated {
