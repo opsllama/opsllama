@@ -46,6 +46,13 @@ var proxyTCPDialContext = func(ctx context.Context, network, addr string) (net.C
 	return d.DialContext(ctx, network, addr)
 }
 
+// proxyTLSDialContext dials the proxy TLS endpoint; tests may override it.
+var proxyTLSDialContext = func(ctx context.Context, network, addr string, config *tls.Config) (net.Conn, error) {
+	var d tls.Dialer
+	d.Config = config
+	return d.DialContext(ctx, network, addr)
+}
+
 // grpcDialOptions returns gRPC dial options that route connections through
 // proxyURL. When proxyURL is empty, nil is returned so gRPC keeps its default
 // direct-connection dialer.
@@ -97,9 +104,7 @@ func httpProxyDialer(u *url.URL) func(context.Context, string) (net.Conn, error)
 		var conn net.Conn
 		var err error
 		if u.Scheme == "https" {
-			var d tls.Dialer
-			d.Config = proxyTLSConfig(u.Hostname())
-			conn, err = d.DialContext(ctx, "tcp", proxyAddr)
+			conn, err = proxyTLSDialContext(ctx, "tcp", proxyAddr, proxyTLSConfig(u.Hostname()))
 		} else {
 			conn, err = proxyTCPDialContext(ctx, "tcp", proxyAddr)
 		}

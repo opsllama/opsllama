@@ -78,22 +78,38 @@ func TestGRPCDialOptions_ValidProxy(t *testing.T) {
 }
 
 func TestGRPCContextDialer_HTTPDefaultPort(t *testing.T) {
+	var dialedAddr string
+	restore := setProxyTCPDialContextForTest(func(_ context.Context, _, addr string) (net.Conn, error) {
+		dialedAddr = addr
+		return nil, errors.New("dial stopped for test")
+	})
+	defer restore()
+
 	dialer, err := grpcContextDialer("http://127.0.0.1")
 	require.NoError(t, err)
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
 	_, err = dialer(ctx, "127.0.0.1:9")
 	require.Error(t, err)
+	assert.Equal(t, "127.0.0.1:80", dialedAddr)
 	assert.Contains(t, err.Error(), "proxy dial")
 }
 
 func TestGRPCContextDialer_HTTPSDefaultPort(t *testing.T) {
+	var dialedAddr string
+	restore := setProxyTLSDialContextForTest(func(_ context.Context, _, addr string, _ *tls.Config) (net.Conn, error) {
+		dialedAddr = addr
+		return nil, errors.New("dial stopped for test")
+	})
+	defer restore()
+
 	dialer, err := grpcContextDialer("https://127.0.0.1")
 	require.NoError(t, err)
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
 	_, err = dialer(ctx, "127.0.0.1:9")
 	require.Error(t, err)
+	assert.Equal(t, "127.0.0.1:443", dialedAddr)
 	assert.Contains(t, err.Error(), "proxy dial")
 }
 
@@ -690,6 +706,12 @@ func setProxyTCPDialContextForTest(fn func(context.Context, string, string) (net
 	prev := proxyTCPDialContext
 	proxyTCPDialContext = fn
 	return func() { proxyTCPDialContext = prev }
+}
+
+func setProxyTLSDialContextForTest(fn func(context.Context, string, string, *tls.Config) (net.Conn, error)) func() {
+	prev := proxyTLSDialContext
+	proxyTLSDialContext = fn
+	return func() { proxyTLSDialContext = prev }
 }
 
 func setSocks5ConstructorForTest(fn func(string, string, *proxy.Auth, proxy.Dialer) (proxy.Dialer, error)) func() {
