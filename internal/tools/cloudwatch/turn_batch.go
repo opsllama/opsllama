@@ -63,10 +63,8 @@ type turnBatchGroup struct {
 	start    time.Time
 	end      time.Time
 	allSpecs []NamespacedMetricSpec
-	flat     []MetricSpec
 	specByID map[string]NamespacedMetricSpec
 	series   []MetricSeries
-	total    int
 	fetchEnv *tools.Envelope
 	fetchErr error
 }
@@ -232,7 +230,6 @@ func mergeContribution(batch *MetricTurnBatch, c BatchContribution) {
 		}
 		group.specByID[s.ID] = nsSpec
 		group.allSpecs = append(group.allSpecs, nsSpec)
-		group.flat = append(group.flat, s)
 	}
 }
 
@@ -253,9 +250,8 @@ func fetchTurnGroup(ctx context.Context, deps tools.Deps, group *turnBatchGroup)
 	if len(group.allSpecs) == 0 || group.fetchEnv != nil {
 		return
 	}
-	series, total, env, err := FetchMetricsBulk(ctx, deps, group.allSpecs, group.start, group.end)
+	series, _, env, err := FetchMetricsBulk(ctx, deps, group.allSpecs, group.start, group.end)
 	group.series = series
-	group.total = total
 	group.fetchEnv = env
 	group.fetchErr = err
 }

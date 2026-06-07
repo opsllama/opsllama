@@ -525,3 +525,35 @@ func TestExecuteToolBatch_PrefetchesMetricCalls(t *testing.T) {
 	assert.Equal(t, 1, cw.calls)
 	assert.True(t, cwtools.TurnBatchActive(s.deps))
 }
+
+func TestExecuteToolBatch_SkipsMetricPrefetchOnCacheHit(t *testing.T) {
+	cw := &metricPrefetchCW{}
+	reg := tools.NewRegistry()
+	reg.Register(rdstools.GetConnectionsMetricTool{})
+	s := newBatchTestRunState(t, reg)
+	s.deps.AWS = &clients.AWSClients{CloudWatch: cw}
+	s.deps.Breakers = guard.NewBreakers()
+	s.deps.State = &tools.ToolState{}
+	s.deps.Limits = tools.Limits{MaxToolBytes: 64 * 1024}
+
+	args := ollamaapi.NewToolCallFunctionArguments()
+	args.Set("db_instance_identifier", "prod-db")
+	args.Set("period", float64(300))
+	rawArgs, err := json.Marshal(args)
+	require.NoError(t, err)
+
+	cacheKey := toolCacheKey("rds_get_connections_metric", json.RawMessage(rawArgs), s.deps.Target)
+	s.toolCache.put(cacheKey, tools.Envelope{Outcome: tools.OutcomeOK, Summary: "cached"})
+
+	_, done, err := s.executeToolBatch(context.Background(), ollama.TurnResult{
+		Message: ollamaapi.Message{Role: "assistant", ToolCalls: []ollamaapi.ToolCall{{
+			Function: ollamaapi.ToolCallFunction{
+				Name:      "rds_get_connections_metric",
+				Arguments: args,
+			},
+		}}},
+	})
+	require.NoError(t, err)
+	assert.False(t, done)
+	assert.Equal(t, 0, cw.calls)
+}

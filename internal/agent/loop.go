@@ -559,20 +559,22 @@ func (s *runState) executeToolBatch(
 		return FinalReport{}, false, nil
 	}
 
-	cloudwatch.BeginTurnBatch(s.deps)
-	metricCalls := make([]cloudwatch.ToolCallInput, 0, len(calls))
-	for _, tc := range calls {
-		metricCalls = append(metricCalls, cloudwatch.ToolCallInput{
-			Name:    tc.Function.Name,
-			RawArgs: rawArgsFor(tc),
-		})
-	}
-	cloudwatch.PrefetchTurnMetrics(ctx, s.deps, s.reg, metricCalls)
-
+	// Invalidate the tool cache before prefetch so we do not issue CloudWatch
+	// reads for calls that will be served from the per-run tool cache.
 	if len(calls) == 1 {
 		if tools.InvalidatesToolCache(calls[0].Function.Name) {
 			s.toolCache.invalidateAll()
 		}
+	} else if batchContainsCacheInvalidatingTool(calls) {
+		s.toolCache.invalidateAll()
+		s.toolCacheBatchMutation = true
+		defer func() { s.toolCacheBatchMutation = false }()
+	}
+
+	cloudwatch.BeginTurnBatch(s.deps)
+	cloudwatch.PrefetchTurnMetrics(ctx, s.deps, s.reg, s.metricCallsForPrefetch(calls))
+
+	if len(calls) == 1 {
 		env, terminal, err := s.runOneToolCall(ctx, calls[0])
 		if err != nil {
 			return FinalReport{}, true, err
@@ -584,12 +586,6 @@ func (s *runState) executeToolBatch(
 			s.msgs, turn.Message, []ollama.ToolResult{{Envelope: env}}, false, s.cfg.EnableThinking,
 		)
 		return FinalReport{}, false, nil
-	}
-
-	if batchContainsCacheInvalidatingTool(calls) {
-		s.toolCache.invalidateAll()
-		s.toolCacheBatchMutation = true
-		defer func() { s.toolCacheBatchMutation = false }()
 	}
 
 	outcomes := make([]toolExecOutcome, len(calls))
@@ -627,6 +623,31 @@ func (s *runState) executeToolBatch(
 	}
 	s.msgs = ollama.AppendAssistantAndToolResults(s.msgs, turn.Message, toolResults, false, s.cfg.EnableThinking)
 	return FinalReport{}, false, nil
+}
+
+func (s *runState) metricCallsForPrefetch(calls []ollamaapi.ToolCall) []cloudwatch.ToolCallInput {
+	if s.toolCacheBatchMutation {
+		metricCalls := make([]cloudwatch.ToolCallInput, 0, len(calls))
+		for _, tc := range calls {
+			metricCalls = append(metricCalls, cloudwatch.ToolCallInput{
+				Name:    tc.Function.Name,
+				RawArgs: rawArgsFor(tc),
+			})
+		}
+		return metricCalls
+	}
+	metricCalls := make([]cloudwatch.ToolCallInput, 0, len(calls))
+	for _, tc := range calls {
+		cacheKey := toolCacheKey(tc.Function.Name, rawArgsFor(tc), s.deps.Target)
+		if _, ok := s.toolCache.get(cacheKey); ok {
+			continue
+		}
+		metricCalls = append(metricCalls, cloudwatch.ToolCallInput{
+			Name:    tc.Function.Name,
+			RawArgs: rawArgsFor(tc),
+		})
+	}
+	return metricCalls
 }
 
 const (
