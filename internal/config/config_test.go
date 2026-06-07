@@ -368,156 +368,59 @@ func TestLoad_NewRelicMissingHeaders(t *testing.T) {
 	assert.Contains(t, err.Error(), "--newrelic-headers is required")
 }
 
-func TestLoad_CloudWatchMissingRegion(t *testing.T) {
-	v := newViper()
-	v.Set("enable-cloudwatch", true)
-	v.Set("region", "")
-	_, err := config.Load(v)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "--region is required when --enable-cloudwatch is set")
+func TestLoad_AWSFlagsRequireRegion(t *testing.T) {
+	tests := []struct {
+		flag    string
+		wantErr string
+	}{
+		{"enable-cloudwatch", "--region is required when --enable-cloudwatch is set"},
+		{"enable-rds", "--region is required when --enable-rds is set"},
+		{"enable-sqs", "--region is required when --enable-sqs is set"},
+		{"enable-elasticache", "--region is required when --enable-elasticache is set"},
+		{"enable-ec2", "--region is required when --enable-ec2 is set"},
+		{"enable-ecs", "--region is required when --enable-ecs is set"},
+		{"enable-opensearch", "--region is required when --enable-opensearch is set"},
+		{"enable-msk", "--region is required when --enable-msk is set"},
+		{"enable-lambda", "--region is required when --enable-lambda is set"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.flag, func(t *testing.T) {
+			v := newViper()
+			v.Set(tt.flag, true)
+			v.Set("region", "")
+			_, err := config.Load(v)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tt.wantErr)
+		})
+	}
 }
 
-func TestLoad_CloudWatchWithRegion(t *testing.T) {
-	v := newViper()
-	v.Set("enable-cloudwatch", true)
-	v.Set("region", "us-east-1")
-	cfg, err := config.Load(v)
-	require.NoError(t, err)
-	assert.True(t, cfg.EnableCloudWatch)
-	assert.Equal(t, "us-east-1", cfg.Region)
-}
-
-func TestLoad_RDSMissingRegion(t *testing.T) {
-	v := newViper()
-	v.Set("enable-rds", true)
-	v.Set("region", "")
-	_, err := config.Load(v)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "--region is required when --enable-rds is set")
-}
-
-func TestLoad_RDSWithRegion(t *testing.T) {
-	v := newViper()
-	v.Set("enable-rds", true)
-	v.Set("region", "us-east-1")
-	cfg, err := config.Load(v)
-	require.NoError(t, err)
-	assert.True(t, cfg.EnableRDS)
-	assert.Equal(t, "us-east-1", cfg.Region)
-}
-
-func TestLoad_SQSMissingRegion(t *testing.T) {
-	v := newViper()
-	v.Set("enable-sqs", true)
-	v.Set("region", "")
-	_, err := config.Load(v)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "--region is required when --enable-sqs is set")
-}
-
-func TestLoad_SQSWithRegion(t *testing.T) {
-	v := newViper()
-	v.Set("enable-sqs", true)
-	v.Set("region", "us-east-1")
-	cfg, err := config.Load(v)
-	require.NoError(t, err)
-	assert.True(t, cfg.EnableSQS)
-	assert.Equal(t, "us-east-1", cfg.Region)
-}
-
-func TestLoad_ElastiCacheMissingRegion(t *testing.T) {
-	v := newViper()
-	v.Set("enable-elasticache", true)
-	v.Set("region", "")
-	_, err := config.Load(v)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "--region is required when --enable-elasticache is set")
-}
-
-func TestLoad_ElastiCacheWithRegion(t *testing.T) {
-	v := newViper()
-	v.Set("enable-elasticache", true)
-	v.Set("region", "us-east-1")
-	cfg, err := config.Load(v)
-	require.NoError(t, err)
-	assert.True(t, cfg.EnableElastiCache)
-	assert.Equal(t, "us-east-1", cfg.Region)
-}
-
-func TestLoad_EC2MissingRegion(t *testing.T) {
-	v := newViper()
-	v.Set("enable-ec2", true)
-	v.Set("region", "")
-	_, err := config.Load(v)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "--region is required when --enable-ec2 is set")
-}
-
-func TestLoad_EC2WithRegion(t *testing.T) {
-	v := newViper()
-	v.Set("enable-ec2", true)
-	v.Set("region", "us-east-1")
-	cfg, err := config.Load(v)
-	require.NoError(t, err)
-	assert.True(t, cfg.EnableEC2)
-	assert.Equal(t, "us-east-1", cfg.Region)
-}
-
-func TestLoad_ECSMissingRegion(t *testing.T) {
-	v := newViper()
-	v.Set("enable-ecs", true)
-	v.Set("region", "")
-	_, err := config.Load(v)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "--region is required when --enable-ecs is set")
-}
-
-func TestLoad_ECSWithRegion(t *testing.T) {
-	v := newViper()
-	v.Set("enable-ecs", true)
-	v.Set("region", "us-east-1")
-	cfg, err := config.Load(v)
-	require.NoError(t, err)
-	assert.True(t, cfg.EnableECS)
-	assert.Equal(t, "us-east-1", cfg.Region)
-}
-
-func TestLoad_OpenSearchMissingRegion(t *testing.T) {
-	v := newViper()
-	v.Set("enable-opensearch", true)
-	v.Set("region", "")
-	_, err := config.Load(v)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "--region is required when --enable-opensearch is set")
-}
-
-func TestLoad_OpenSearchWithRegion(t *testing.T) {
-	v := newViper()
-	v.Set("enable-opensearch", true)
-	v.Set("region", "us-east-1")
-	cfg, err := config.Load(v)
-	require.NoError(t, err)
-	assert.True(t, cfg.EnableOpenSearch)
-	assert.Equal(t, "us-east-1", cfg.Region)
-}
-
-func TestLoad_LambdaMissingRegion(t *testing.T) {
-	v := newViper()
-	v.Set("enable-lambda", true)
-	v.Set("region", "")
-	_, err := config.Load(v)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "--region is required when --enable-lambda is set")
-}
-
-func TestLoad_LambdaWithRegion(t *testing.T) {
-	v := newViper()
-	v.Set("enable-lambda", true)
-	v.Set("region", "us-east-1")
-	cfg, err := config.Load(v)
-	require.NoError(t, err)
-	assert.True(t, cfg.EnableLambda)
-	assert.Equal(t, "us-east-1", cfg.Region)
+func TestLoad_AWSFlagsWithRegion(t *testing.T) {
+	tests := []struct {
+		flag    string
+		enabled func(*config.Config) bool
+	}{
+		{"enable-cloudwatch", func(c *config.Config) bool { return c.EnableCloudWatch }},
+		{"enable-rds", func(c *config.Config) bool { return c.EnableRDS }},
+		{"enable-sqs", func(c *config.Config) bool { return c.EnableSQS }},
+		{"enable-elasticache", func(c *config.Config) bool { return c.EnableElastiCache }},
+		{"enable-ec2", func(c *config.Config) bool { return c.EnableEC2 }},
+		{"enable-ecs", func(c *config.Config) bool { return c.EnableECS }},
+		{"enable-opensearch", func(c *config.Config) bool { return c.EnableOpenSearch }},
+		{"enable-msk", func(c *config.Config) bool { return c.EnableMSK }},
+		{"enable-lambda", func(c *config.Config) bool { return c.EnableLambda }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.flag, func(t *testing.T) {
+			v := newViper()
+			v.Set(tt.flag, true)
+			v.Set("region", "us-east-1")
+			cfg, err := config.Load(v)
+			require.NoError(t, err)
+			assert.True(t, tt.enabled(cfg))
+			assert.Equal(t, "us-east-1", cfg.Region)
+		})
+	}
 }
 
 func TestLoad_DatadogMalformedHeaders(t *testing.T) {
