@@ -14,11 +14,7 @@
 
 package k8s
 
-import (
-	"encoding/json"
-
-	"github.com/devops-thiago/opsllama/internal/tools"
-)
+import "github.com/devops-thiago/opsllama/internal/tools"
 
 // Common envelope strings shared across tools in this package.
 // Centralised here so duplicate string literals don't drift.
@@ -40,7 +36,7 @@ func okEnvelope(data any, sum string, maxBytes int) tools.Envelope {
 	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: raw, Truncated: truncated}
 }
 
-func okEnvelopeRaw(raw json.RawMessage, sum string, maxBytes int) tools.Envelope {
+func okEnvelopeRaw(raw []byte, sum string, maxBytes int) tools.Envelope {
 	data, truncated := tools.TruncateRawForModel(raw, maxBytes)
 	if truncated {
 		sum += truncatedSuffix

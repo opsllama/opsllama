@@ -46,14 +46,15 @@ func TruncateForModel(data any, maxBytes int) (json.RawMessage, bool) {
 
 // TruncateRawForModel caps pre-serialized JSON at maxBytes without an initial
 // marshal step. Behavior matches TruncateForModel for the same logical value.
-func TruncateRawForModel(raw json.RawMessage, maxBytes int) (json.RawMessage, bool) {
+// raw is typically the []byte returned by json.Marshal.
+func TruncateRawForModel(raw []byte, maxBytes int) (json.RawMessage, bool) {
 	if maxBytes > 0 && maxBytes < 4 {
 		maxBytes = 4 // minimum to fit "null"
 	}
-	b := []byte(raw)
-	if maxBytes <= 0 || len(b) <= maxBytes {
-		return raw, false
+	if maxBytes <= 0 || len(raw) <= maxBytes {
+		return json.RawMessage(raw), false
 	}
+	b := raw
 
 	if len(b) > 0 && b[0] == '[' {
 		if trimmed, ok := truncateJSONArray(b, maxBytes); ok {

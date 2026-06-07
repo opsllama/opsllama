@@ -285,8 +285,8 @@ func (DescribeServiceTool) Execute(ctx context.Context, args any, deps tools.Dep
 		RecentEvents: mapEvents(svc.Events),
 	}
 
-	data, _ := json.Marshal(s)
-	data, truncated := tools.TruncateRawForModel(data, deps.Limits.MaxToolBytes)
+	raw, _ := json.Marshal(s)
+	data, truncated := tools.TruncateRawForModel(raw, deps.Limits.MaxToolBytes)
 
 	sum := fmt.Sprintf("Service %s: status=%s running=%d desired=%d pending=%d",
 		aws.ToString(svc.ServiceName), aws.ToString(svc.Status), svc.RunningCount, svc.DesiredCount, svc.PendingCount)
@@ -433,8 +433,8 @@ func (ListStoppedTasksTool) Execute(ctx context.Context, args any, deps tools.De
 		})
 	}
 
-	data, _ := json.Marshal(results)
-	data, truncated := tools.TruncateRawForModel(data, deps.Limits.MaxToolBytes)
+	raw, _ := json.Marshal(results)
+	data, truncated := tools.TruncateRawForModel(raw, deps.Limits.MaxToolBytes)
 
 	sum := fmt.Sprintf("Found %d stopped task(s) in cluster %s", len(results), a.Cluster)
 	if truncated {
@@ -623,8 +623,8 @@ func (DescribeTaskTool) Execute(ctx context.Context, args any, deps tools.Deps) 
 	taskSummaries, categoriesFound := mapTasks(out.Tasks)
 	nextTools := buildNextTools(categoriesFound)
 
-	data, _ := json.Marshal(taskSummaries)
-	data, truncated := tools.TruncateRawForModel(data, deps.Limits.MaxToolBytes)
+	raw, _ := json.Marshal(taskSummaries)
+	data, truncated := tools.TruncateRawForModel(raw, deps.Limits.MaxToolBytes)
 
 	sum := fmt.Sprintf("Described %d tasks in cluster %s", len(taskSummaries), a.Cluster)
 	if truncated {
@@ -808,8 +808,8 @@ func (DescribeTaskDefTool) Execute(ctx context.Context, args any, deps tools.Dep
 		Containers:        mapContainerDefinitions(td.ContainerDefinitions),
 	}
 
-	data, _ := json.Marshal(summary)
-	data, truncated := tools.TruncateRawForModel(data, deps.Limits.MaxToolBytes)
+	raw, _ := json.Marshal(summary)
+	data, truncated := tools.TruncateRawForModel(raw, deps.Limits.MaxToolBytes)
 
 	sum := fmt.Sprintf("Task Definition %s: CPU=%s Memory=%s",
 		aws.ToString(td.Family), aws.ToString(td.Cpu), aws.ToString(td.Memory))
