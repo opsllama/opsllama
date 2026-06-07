@@ -90,7 +90,7 @@ func TestExecuteTool_PreExecutionBudgetCheck(t *testing.T) {
 		budget := guard.NewBudget(guard.BudgetConfig{MaxToolBytes: 100})
 		require.NoError(t, budget.AddToolBytes(60))
 
-		env, err := executeTool(ctx, "expensive_tool", json.RawMessage(`{}`), reg, tools.Deps{}, budget)
+		env, _, err := executeTool(ctx, "expensive_tool", json.RawMessage(`{}`), reg, tools.Deps{}, budget)
 		require.NoError(t, err)
 		assert.Equal(t, tools.OutcomeBudgetExhausted, env.Outcome)
 		assert.Contains(t, env.Summary, "skipped")
@@ -111,10 +111,42 @@ func TestExecuteTool_PreExecutionBudgetCheck(t *testing.T) {
 		budget := guard.NewBudget(guard.BudgetConfig{MaxToolBytes: 100})
 		require.NoError(t, budget.AddToolBytes(60))
 
-		env, err := executeTool(ctx, "affordable_tool", json.RawMessage(`{}`), reg, tools.Deps{}, budget)
+		env, _, err := executeTool(ctx, "affordable_tool", json.RawMessage(`{}`), reg, tools.Deps{}, budget)
 		require.NoError(t, err)
 		assert.Equal(t, tools.OutcomeOK, env.Outcome)
 		assert.True(t, executed)
+	})
+
+	t.Run("reservation prevents a second hinted tool from over-committing the budget", func(t *testing.T) {
+		reg := tools.NewRegistry()
+		reg.Register(budgetPrecheckStub{
+			name: "hinted_tool",
+			hint: 60,
+			execute: func(_ context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
+				return tools.Envelope{Outcome: tools.OutcomeOK, Summary: "ran"}, nil
+			},
+		})
+		budget := guard.NewBudget(guard.BudgetConfig{MaxToolBytes: 100})
+
+		// First call reserves 60 bytes and is not released (simulating an in-flight
+		// tool within a parallel batch whose finalize has not run yet).
+		env1, reserved1, err := executeTool(ctx, "hinted_tool", json.RawMessage(`{}`), reg, tools.Deps{}, budget)
+		require.NoError(t, err)
+		assert.Equal(t, tools.OutcomeOK, env1.Outcome)
+		assert.Equal(t, 60, reserved1)
+
+		// Second call sees only 40 bytes remaining (100-60 reserved) < 60 hint, so
+		// it is skipped rather than over-committing.
+		env2, reserved2, err := executeTool(ctx, "hinted_tool", json.RawMessage(`{}`), reg, tools.Deps{}, budget)
+		require.NoError(t, err)
+		assert.Equal(t, tools.OutcomeBudgetExhausted, env2.Outcome)
+		assert.Equal(t, 0, reserved2)
+
+		// Releasing the first reservation frees the budget for a later call.
+		budget.ReleaseToolBytes(reserved1)
+		env3, _, err := executeTool(ctx, "hinted_tool", json.RawMessage(`{}`), reg, tools.Deps{}, budget)
+		require.NoError(t, err)
+		assert.Equal(t, tools.OutcomeOK, env3.Outcome)
 	})
 
 	t.Run("budget nil skips precheck even for hinted tools", func(t *testing.T) {
@@ -131,7 +163,7 @@ func TestExecuteTool_PreExecutionBudgetCheck(t *testing.T) {
 		budget := guard.NewBudget(guard.BudgetConfig{MaxToolBytes: 10})
 		require.NoError(t, budget.AddToolBytes(9))
 
-		env, err := executeTool(ctx, "hinted_tool", json.RawMessage(`{}`), reg, tools.Deps{}, nil)
+		env, _, err := executeTool(ctx, "hinted_tool", json.RawMessage(`{}`), reg, tools.Deps{}, nil)
 		require.NoError(t, err)
 		assert.Equal(t, tools.OutcomeOK, env.Outcome)
 		assert.True(t, executed)
@@ -150,7 +182,7 @@ func TestExecuteTool_PreExecutionBudgetCheck(t *testing.T) {
 		budget := guard.NewBudget(guard.BudgetConfig{MaxToolBytes: 10})
 		require.NoError(t, budget.AddToolBytes(9))
 
-		env, err := executeTool(ctx, "plain_tool", json.RawMessage(`{}`), reg, tools.Deps{}, budget)
+		env, _, err := executeTool(ctx, "plain_tool", json.RawMessage(`{}`), reg, tools.Deps{}, budget)
 		require.NoError(t, err)
 		assert.Equal(t, tools.OutcomeOK, env.Outcome)
 		assert.True(t, executed)
@@ -173,7 +205,7 @@ func TestExecuteTool_PreExecutionBudgetCheck(t *testing.T) {
 		hint := tools.EffectiveMaxOutputHint(budgetPrecheckStub{name: "log_tool", hint: tools.OutputHintCategoryLog}, deps)
 		require.LessOrEqual(t, hint, budget.ToolBytesRemaining())
 
-		env, err := executeTool(ctx, "log_tool", json.RawMessage(`{}`), reg, deps, budget)
+		env, _, err := executeTool(ctx, "log_tool", json.RawMessage(`{}`), reg, deps, budget)
 		require.NoError(t, err)
 		assert.Equal(t, tools.OutcomeOK, env.Outcome)
 		assert.True(t, executed)
@@ -194,7 +226,7 @@ func TestExecuteTool_PreExecutionBudgetCheck(t *testing.T) {
 		hint := tools.EffectiveMaxOutputHint(budgetPrecheckStub{name: "oversized_hint_tool", hint: tools.OutputHintCategoryLog}, deps)
 		budget := guard.NewBudget(guard.BudgetConfig{MaxToolBytes: hint + 1024})
 
-		env, err := executeTool(ctx, "oversized_hint_tool", json.RawMessage(`{}`), reg, deps, budget)
+		env, _, err := executeTool(ctx, "oversized_hint_tool", json.RawMessage(`{}`), reg, deps, budget)
 		require.NoError(t, err)
 		assert.Equal(t, tools.OutcomeOK, env.Outcome)
 		assert.True(t, executed)
@@ -215,7 +247,7 @@ func TestExecuteTool_PreExecutionBudgetCheck(t *testing.T) {
 		deps := tools.Deps{Limits: tools.Limits{MaxLogBytes: 16 * 1024}}
 		require.NoError(t, budget.AddToolBytes(100*1024))
 
-		env, err := executeTool(ctx, "log_tool", json.RawMessage(`{}`), reg, deps, budget)
+		env, _, err := executeTool(ctx, "log_tool", json.RawMessage(`{}`), reg, deps, budget)
 		require.NoError(t, err)
 		assert.Equal(t, tools.OutcomeOK, env.Outcome)
 		assert.True(t, executed)
@@ -237,7 +269,7 @@ func TestExecuteTool_PreExecutionBudgetCheck(t *testing.T) {
 		hint := tools.EffectiveMaxOutputHint(budgetPrecheckStub{name: "log_tool", hint: tools.OutputHintCategoryLog}, deps)
 		require.NoError(t, budget.AddToolBytes(1024*1024-hint+1024))
 
-		env, err := executeTool(ctx, "log_tool", json.RawMessage(`{}`), reg, deps, budget)
+		env, _, err := executeTool(ctx, "log_tool", json.RawMessage(`{}`), reg, deps, budget)
 		require.NoError(t, err)
 		assert.Equal(t, tools.OutcomeBudgetExhausted, env.Outcome)
 		assert.False(t, executed)
@@ -259,7 +291,7 @@ func TestExecuteTool_PreExecutionBudgetCheck(t *testing.T) {
 		})
 		budget := guard.NewBudget(guard.BudgetConfig{MaxToolBytes: 10})
 
-		env, err := executeTool(ctx, "invalid_tool", json.RawMessage(`{}`), reg, tools.Deps{}, budget)
+		env, _, err := executeTool(ctx, "invalid_tool", json.RawMessage(`{}`), reg, tools.Deps{}, budget)
 		require.NoError(t, err)
 		assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 		assert.False(t, executed)

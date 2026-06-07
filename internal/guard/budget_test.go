@@ -84,6 +84,44 @@ func TestBudget_ToolBytesRemaining(t *testing.T) {
 	})
 }
 
+func TestBudget_ReserveToolBytes(t *testing.T) {
+	t.Run("reservation reduces remaining and is released", func(t *testing.T) {
+		b := guard.NewBudget(guard.BudgetConfig{MaxToolBytes: 100})
+		assert.True(t, b.TryReserveToolBytes(60))
+		assert.Equal(t, 40, b.ToolBytesRemaining())
+
+		// A second reservation that would exceed the remaining budget fails.
+		assert.False(t, b.TryReserveToolBytes(60))
+		assert.Equal(t, 40, b.ToolBytesRemaining())
+
+		b.ReleaseToolBytes(60)
+		assert.Equal(t, 100, b.ToolBytesRemaining())
+	})
+
+	t.Run("release clamps at zero and ignores non-positive", func(t *testing.T) {
+		b := guard.NewBudget(guard.BudgetConfig{MaxToolBytes: 100})
+		require.True(t, b.TryReserveToolBytes(10))
+		b.ReleaseToolBytes(50) // over-release
+		b.ReleaseToolBytes(-5) // no-op
+		assert.Equal(t, 100, b.ToolBytesRemaining())
+	})
+
+	t.Run("no-op when uncapped", func(t *testing.T) {
+		b := guard.NewBudget(guard.BudgetConfig{})
+		assert.True(t, b.TryReserveToolBytes(1<<40))
+		assert.Equal(t, math.MaxInt, b.ToolBytesRemaining())
+		b.ReleaseToolBytes(1 << 40)
+		assert.Equal(t, math.MaxInt, b.ToolBytesRemaining())
+	})
+
+	t.Run("reservation and consumed bytes combine", func(t *testing.T) {
+		b := guard.NewBudget(guard.BudgetConfig{MaxToolBytes: 100})
+		require.NoError(t, b.AddToolBytes(30))
+		require.True(t, b.TryReserveToolBytes(50))
+		assert.Equal(t, 20, b.ToolBytesRemaining())
+	})
+}
+
 func TestBudget_WallClock(t *testing.T) {
 	b := guard.NewBudget(guard.BudgetConfig{MaxWallClock: 1 * time.Millisecond})
 	time.Sleep(5 * time.Millisecond)

@@ -16,8 +16,9 @@ var scrubPatterns = []*regexp.Regexp{
 const scrubRedactedMarker = "[REDACTED]"
 
 // MaxJSONStringMarshaledLen returns a safe upper bound on len(json.Marshal(s)) when
-// len(s) <= maxLen. encoding/json may escape control bytes, '<', '>', '&', U+2028,
-// and U+2029 as six-byte \uXXXX sequences inside the quoted string.
+// 0 < len(s) <= maxLen. encoding/json may escape control bytes, '<', '>', '&',
+// U+2028, and U+2029 as six-byte \uXXXX sequences inside the quoted string. A
+// maxLen <= 0 means the bound is unset and the function returns 0.
 func MaxJSONStringMarshaledLen(maxLen int) int {
 	if maxLen <= 0 {
 		return 0
