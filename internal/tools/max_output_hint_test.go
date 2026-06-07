@@ -39,10 +39,10 @@ func (t hintTool) MaxOutputHint() int { return t.hint }
 
 type plainTool struct{}
 
-func (plainTool) Name() string                                       { return "plain" }
-func (plainTool) Description() string                                { return "plain" }
-func (plainTool) Schema() json.RawMessage                            { return json.RawMessage(`{}`) }
-func (plainTool) Validate(json.RawMessage) (any, *tools.Envelope)    { return struct{}{}, nil }
+func (plainTool) Name() string                                    { return "plain" }
+func (plainTool) Description() string                             { return "plain" }
+func (plainTool) Schema() json.RawMessage                         { return json.RawMessage(`{}`) }
+func (plainTool) Validate(json.RawMessage) (any, *tools.Envelope) { return struct{}{}, nil }
 func (plainTool) Execute(context.Context, any, tools.Deps) (tools.Envelope, error) {
 	return tools.Envelope{}, nil
 }
