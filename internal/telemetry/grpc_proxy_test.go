@@ -52,6 +52,12 @@ func TestGRPCDialOptions_InvalidScheme(t *testing.T) {
 	assert.Contains(t, err.Error(), "unsupported scheme")
 }
 
+func TestGRPCDialOptions_InvalidURLParse(t *testing.T) {
+	_, err := grpcDialOptions("http://%")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "proxy URL")
+}
+
 func TestGRPCDialOptions_ValidProxy(t *testing.T) {
 	opts, err := grpcDialOptions("http://127.0.0.1:9")
 	require.NoError(t, err)
@@ -374,6 +380,36 @@ func TestSetup_OTelGrpc_ThroughHTTPProxy(t *testing.T) {
 	case <-exportCh:
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for trace export through HTTP CONNECT proxy")
+	}
+}
+
+func TestSetup_NoProxySkipsDialOptions(t *testing.T) {
+	exportCh := make(chan struct{}, 1)
+	collectorLn, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = collectorLn.Close() })
+
+	grpcServer := grpc.NewServer()
+	coltracepb.RegisterTraceServiceServer(grpcServer, &traceCollectorStub{exportCh: exportCh})
+	go func() { _ = grpcServer.Serve(collectorLn) }()
+	t.Cleanup(func() { grpcServer.Stop() })
+
+	p := Setup(context.Background(), Config{
+		ServiceName:  "no-proxy",
+		OTelEndpoint: collectorLn.Addr().String(),
+		Insecure:     true,
+	})
+	_, span := p.Tracer.Start(context.Background(), "direct")
+	span.End()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	p.Shutdown(ctx)
+
+	select {
+	case <-exportCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for direct trace export")
 	}
 }
 
