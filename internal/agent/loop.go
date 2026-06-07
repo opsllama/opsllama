@@ -622,6 +622,8 @@ const (
 	attrToolOutcome    = "tool.outcome"
 	attrToolDurationMs = "tool.duration_ms"
 
+	// toolOutcomeCacheHit is a metric-only label for opsllama.tool_calls when a
+	// cached envelope is returned. It is not a tools.Outcome value.
 	toolOutcomeCacheHit = "cache_hit"
 )
 
