@@ -121,9 +121,9 @@ These tools are always registered. They do not require SaaS APIs or `registry.ol
 |----------|-------|--------------|
 | Kubernetes | All `k8s_*` diagnostic tools | Kubernetes API |
 | Helm (read-only) | `helm_list_releases`, `helm_get_values`, `helm_get_manifest`, `helm_release_history` | Kubernetes API |
-| EKS metadata | `eks_list_clusters`, `eks_describe_cluster` | AWS EKS API (`--region` + credentials; VPC endpoints suffice — no public internet) |
+| EKS metadata | `eks_list_clusters`, `eks_describe_cluster` | AWS EKS API (requires `--cluster` or an AWS `--enable-*` gate; `--region` + credentials; VPC endpoints suffice — no public internet) |
 
-In a kubeconfig-only air-gapped run, `eks_*` tools are listed but return a missing-AWS-client message unless `--region` and credentials are configured.
+In a kubeconfig-only air-gapped run, `eks_*` tools are registered but return a missing-AWS-client message because AWS clients are only built for `--cluster` (EKS mode) or when an AWS provider gate (e.g. `--enable-cloudwatch`) is enabled — setting `--region` and credentials alone is not enough.
 
 ### Opt-in gates (Kubernetes API only)
 
@@ -150,7 +150,7 @@ opsllama "Why are pods crashing in namespace payments?" \
   --namespace payments
 ```
 
-No `--enable-*` flags — the baseline registry (`k8s_*`, Helm read-only, and `eks_*`) is active. For kubeconfig-only runs, rely on `k8s_*` and Helm tools; configure `--region` and AWS credentials only when EKS metadata tools are needed.
+No `--enable-*` flags — the baseline registry (`k8s_*`, Helm read-only, and `eks_*`) is active. For kubeconfig-only runs, rely on `k8s_*` and Helm tools; use `--cluster` (EKS mode) if you need `eks_*` metadata tools.
 
 ---
 
