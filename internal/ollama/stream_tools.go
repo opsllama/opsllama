@@ -20,7 +20,9 @@ import (
 	ollamaapi "github.com/ollama/ollama/api"
 )
 
-const maxToolCallStreamIndex = 32
+// maxToolCallStreamIndex matches guard.DefaultBudget().MaxToolCalls so streamed
+// tool-call indices remain reassemblable for a full turn.
+const maxToolCallStreamIndex = 60
 
 // toolCallAccumulator reassembles tool calls that may arrive across multiple
 // stream chunks, keyed by function.index.

@@ -360,6 +360,24 @@ func TestToolCallAccumulator_ResolveIndexOverMax(t *testing.T) {
 	require.Len(t, acc.assembled(), 1)
 }
 
+func TestToolCallAccumulator_ReassemblesHighIndexAcrossChunks(t *testing.T) {
+	acc := newToolCallAccumulator(nil)
+	err := acc.ingest([]ollamaapi.ToolCall{
+		toolCallChunk(33, "list_pods", map[string]any{}),
+	}, false)
+	require.NoError(t, err)
+	err = acc.ingest([]ollamaapi.ToolCall{
+		toolCallChunk(33, "", map[string]any{"namespace": "prod"}),
+	}, true)
+	require.NoError(t, err)
+	assembled := acc.assembled()
+	require.Len(t, assembled, 1)
+	assert.Equal(t, "list_pods", assembled[0].Function.Name)
+	v, ok := assembled[0].Function.Arguments.Get("namespace")
+	require.True(t, ok)
+	assert.Equal(t, "prod", v)
+}
+
 func TestToolCallAccumulator_ResolveIndexZeroArgCollision(t *testing.T) {
 	var names []string
 	acc := newToolCallAccumulator(func(tc ollamaapi.ToolCall) error {

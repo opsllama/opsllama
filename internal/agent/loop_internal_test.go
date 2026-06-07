@@ -591,6 +591,28 @@ func TestRetryFinalNotAlone_IncrementalFlushedAppendsOnlyFinalReport(t *testing.
 	assert.True(t, s.needsFinalTurn)
 }
 
+func TestRecoverAndRetryCallModel_DiscardsPendingToolBatch(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(streamTestEchoTool{})
+	s := newBatchTestRunState(t, reg)
+	s.cfg.NoContextSummarization = true
+
+	batch := newIncrementalToolBatch(s, context.Background())
+	require.NoError(t, batch.beginChunk())
+	require.NoError(t, batch.beginChunk())
+	tc := ollamaapi.ToolCall{Function: ollamaapi.ToolCallFunction{Index: 0, Name: "echo"}}
+	tc.Function.Arguments.Set("x", 1)
+	require.NoError(t, batch.executeToolCall(tc))
+	s.pendingToolBatch = batch
+	s.incrementalToolResultsFlushed = true
+
+	_, report, err := s.recoverAndRetryCallModel(context.Background(), false, errors.New("context tokens exceeded"))
+	require.NoError(t, err)
+	require.NotNil(t, report)
+	assert.Nil(t, s.pendingToolBatch)
+	assert.False(t, s.incrementalToolResultsFlushed)
+}
+
 func TestExecuteToolBatch_IncrementalFastPath(t *testing.T) {
 	reg := tools.NewRegistry()
 	reg.Register(streamTestEchoTool{})

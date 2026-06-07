@@ -372,11 +372,21 @@ func (s *runState) callModel(ctx context.Context) (ollama.TurnResult, *FinalRepo
 	return turn, nil, nil
 }
 
+func (s *runState) discardPendingToolBatch() {
+	if batch := s.pendingToolBatch; batch != nil {
+		batch.cancelTools()
+		s.pendingToolBatch = nil
+	}
+	s.incrementalToolResultsFlushed = false
+}
+
 func (s *runState) recoverAndRetryCallModel(
 	ctx context.Context,
 	isFinalTurn bool,
 	tokenErr error,
 ) (ollama.TurnResult, *FinalReport, error) {
+	s.discardPendingToolBatch()
+
 	if s.cfg.NoContextSummarization || s.cfg.Budget.MaxContextTokens <= 0 {
 		s.am.addBudgetExhausted(ctx, "context_tokens")
 		r := forceReport(StatusBudgetExhausted, tokenErr.Error(), s.scope)
