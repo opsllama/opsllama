@@ -191,6 +191,14 @@ func TestTruncateForModel_Unrepresentable(t *testing.T) {
 	assert.Equal(t, `null`, string(raw))
 }
 
+func TestTruncateRawForModel_EmptyRaw(t *testing.T) {
+	for _, raw := range [][]byte{nil, {}} {
+		out, truncated := tools.TruncateRawForModel(raw, 0)
+		assert.False(t, truncated)
+		assert.Equal(t, `null`, string(out))
+	}
+}
+
 func TestTruncateRawForModel_InvalidJSONArray(t *testing.T) {
 	invalid := json.RawMessage(`[not-valid-json-with-enough-bytes-to-exceed-the-limit]`)
 	raw, truncated := tools.TruncateRawForModel(invalid, 20)
