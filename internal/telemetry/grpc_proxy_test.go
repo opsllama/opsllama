@@ -51,6 +51,64 @@ func TestGRPCDialOptions_InvalidScheme(t *testing.T) {
 	assert.Contains(t, err.Error(), "unsupported scheme")
 }
 
+func TestGRPCDialOptions_ValidProxy(t *testing.T) {
+	opts, err := grpcDialOptions("http://127.0.0.1:9")
+	require.NoError(t, err)
+	require.Len(t, opts, 1)
+}
+
+func TestGRPCContextDialer_HTTPDefaultPort(t *testing.T) {
+	dialer, err := grpcContextDialer("http://127.0.0.1")
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	_, err = dialer(ctx, "127.0.0.1:9")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "proxy dial")
+}
+
+func TestGRPCContextDialer_HTTPSDefaultPort(t *testing.T) {
+	dialer, err := grpcContextDialer("https://127.0.0.1")
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	_, err = dialer(ctx, "127.0.0.1:9")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "proxy dial")
+}
+
+func TestGRPCContextDialer_SOCKS5DefaultPort(t *testing.T) {
+	dialer, err := grpcContextDialer("socks5://127.0.0.1")
+	require.NoError(t, err)
+	require.NotNil(t, dialer)
+}
+
+func TestGRPCContextDialer_CONNECTBadGateway(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer func() { _ = c.Close() }()
+				_, _ = io.WriteString(c, "HTTP/1.1 502 Bad Gateway\r\n\r\n")
+			}(conn)
+		}
+	}()
+
+	dialer, err := grpcContextDialer("http://" + ln.Addr().String())
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, err = dialer(ctx, "127.0.0.1:9")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "502")
+}
+
 func TestGRPCContextDialer_HTTPProxy_CONNECT(t *testing.T) {
 	echoLn, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -227,7 +285,10 @@ func TestSetup_InvalidProxyURLDisablesOTel(t *testing.T) {
 		Writer:       &buf,
 	})
 	require.NotNil(t, p.Tracer)
-	assert.Contains(t, buf.String(), "invalid proxy URL")
+	out := buf.String()
+	assert.Contains(t, out, "invalid proxy URL; traces disabled")
+	assert.Contains(t, out, "invalid proxy URL; metrics disabled")
+	assert.Contains(t, out, "invalid proxy URL; OTel logs disabled")
 }
 
 func acceptEcho(t *testing.T, ln net.Listener) {

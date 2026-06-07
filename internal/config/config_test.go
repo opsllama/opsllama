@@ -101,6 +101,7 @@ func TestLoad_ValidationErrors(t *testing.T) {
 		{name: "invalid_proxy_scheme", key: "proxy", value: "ftp://proxy:21", errSubstr: "proxy"},
 		{name: "invalid_proxy_malformed", key: "proxy", value: "://bad", errSubstr: "proxy"},
 		{name: "invalid_proxy_missing_host", key: "proxy", value: "http://", errSubstr: "missing host"},
+		{name: "invalid_proxy_parse", key: "proxy", value: "http://%zz", errSubstr: "invalid --proxy"},
 	}
 
 	for _, tt := range tests {
