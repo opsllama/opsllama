@@ -32,7 +32,7 @@ import (
 
 	"github.com/devops-thiago/opsllama/internal/clients"
 	"github.com/devops-thiago/opsllama/internal/guard"
-	"github.com/devops-thiago/opsllama/internal/testutil"
+	"github.com/devops-thiago/opsllama/internal/testfakes"
 	"github.com/devops-thiago/opsllama/internal/tools"
 	ddbtools "github.com/devops-thiago/opsllama/internal/tools/dynamodb"
 )
@@ -86,13 +86,13 @@ func TestDescribeTable_RealSDK_OK(t *testing.T) {
 
 func newTestDDBClient(t *testing.T, srv *httptest.Server) *dynamodb.Client {
 	t.Helper()
-	return dynamodb.NewFromConfig(testutil.AWSTestConfig(t), func(o *dynamodb.Options) {
+	return dynamodb.NewFromConfig(testfakes.AWSTestConfig(t), func(o *dynamodb.Options) {
 		o.BaseEndpoint = aws.String(srv.URL)
 	})
 }
 
 func TestGetCapacityMetrics_Validate(t *testing.T) {
-	testutil.AssertValidateCases(t, ddbtools.GetCapacityMetricsTool{}, []testutil.ValidateCase{
+	testfakes.AssertValidateCases(t, ddbtools.GetCapacityMetricsTool{}, []testfakes.ValidateCase{
 		{Name: "valid minimal", Raw: `{"table_name":"my-table"}`, OK: true},
 		{Name: "valid full", Raw: `{"table_name":"my-table","period":60}`, OK: true},
 		{Name: "bad table_name", Raw: `{"table_name":""}`, OK: false},
@@ -101,7 +101,7 @@ func TestGetCapacityMetrics_Validate(t *testing.T) {
 }
 
 func TestGetLatencyMetrics_Validate(t *testing.T) {
-	testutil.AssertValidateCases(t, ddbtools.GetLatencyMetricsTool{}, []testutil.ValidateCase{
+	testfakes.AssertValidateCases(t, ddbtools.GetLatencyMetricsTool{}, []testfakes.ValidateCase{
 		{Name: "valid minimal", Raw: `{"table_name":"my-table"}`, OK: true},
 		{Name: "valid operation", Raw: `{"table_name":"my-table","operation":"GetItem"}`, OK: true},
 		{Name: "invalid operation type", Raw: `{"table_name":"my-table","operation":123}`, OK: false},
@@ -150,13 +150,13 @@ func TestGetLatencyMetrics_Execute_Errors(t *testing.T) {
 // summary (runMetrics prepends it to the raw breaker message).
 func TestGetThrottleMetrics_Execute_BreakerOpen(t *testing.T) {
 	breakers := guard.NewBreakers()
-	testutil.TripBreaker(breakers.CloudWatch)
+	testfakes.TripBreaker(breakers.CloudWatch)
 	deps := tools.Deps{
 		AWS:      &clients.AWSClients{CloudWatch: &fakeCW{}},
 		Breakers: breakers,
 		Limits:   tools.Limits{MaxToolBytes: 1024},
 	}
-	env := testutil.ExecuteTool(t, ddbtools.GetThrottleMetricsTool{}, `{"table_name":"my-table"}`, deps)
+	env := testfakes.ExecuteTool(t, ddbtools.GetThrottleMetricsTool{}, `{"table_name":"my-table"}`, deps)
 	assert.Equal(t, tools.OutcomeBreakerOpen, env.Outcome)
 	assert.Contains(t, env.Summary, "table my-table")
 }

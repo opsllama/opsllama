@@ -36,7 +36,7 @@ import (
 	"github.com/devops-thiago/opsllama/internal/ollama"
 	"github.com/devops-thiago/opsllama/internal/prompt"
 	"github.com/devops-thiago/opsllama/internal/telemetry"
-	"github.com/devops-thiago/opsllama/internal/testutil"
+	"github.com/devops-thiago/opsllama/internal/testfakes"
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
@@ -48,7 +48,7 @@ func testDeps(logger *slog.Logger, tracer trace.Tracer, meter metric.Meter) tool
 		Limits:  tools.Limits{MaxToolBytes: 64 * 1024, MaxLogBytes: 64 * 1024, MaxItems: 50},
 		Clock:   tools.RealClocker{},
 		State:   &tools.ToolState{},
-		Audit:   &testutil.CaptureAudit{},
+		Audit:   &testfakes.CaptureAudit{},
 		Logger:  logger,
 		Tracer:  tracer,
 		Meter:   meter,
@@ -58,7 +58,7 @@ func testDeps(logger *slog.Logger, tracer trace.Tracer, meter metric.Meter) tool
 // runAgentWithTelemetry executes the agent with fully configured in-memory trace and metric providers.
 func runAgentWithTelemetry(
 	t *testing.T,
-	turns []testutil.OllamaTurn,
+	turns []testfakes.OllamaTurn,
 	reg *tools.Registry,
 	exp *tracetest.InMemoryExporter,
 	reader *sdkmetric.ManualReader,
@@ -75,14 +75,14 @@ func runAgentWithTelemetry(
 	})
 
 	// 2. Setup Ollama Server mock
-	srv := testutil.NewFakeOllamaServer(t, turns)
+	srv := testfakes.NewFakeOllamaServer(t, turns)
 	t.Setenv("OLLAMA_HOST", srv.URL)
 
 	client, err := ollama.New("test-model", ollama.Options{})
 	require.NoError(t, err)
 
 	// 3. Build Deps with instrumentation
-	logger, _ := testutil.NewCaptureLogger()
+	logger, _ := testfakes.NewCaptureLogger()
 	meter := mp.Meter("opsllama")
 	if onUnregister != nil {
 		meter = &collectingMeter{
@@ -108,21 +108,21 @@ func TestTelemetryContract_SpanHierarchyAndAttributes(t *testing.T) {
 	reg.Register(newEchoTool("echo"))
 	reg.Register(agent.FinalReportTool{})
 
-	turns := []testutil.OllamaTurn{
+	turns := []testfakes.OllamaTurn{
 		{
-			ToolCalls:    []testutil.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"msg": "hello"}}},
+			ToolCalls:    []testfakes.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"msg": "hello"}}},
 			PromptTokens: 10,
 			EvalTokens:   20,
 		},
 		{
-			ToolCalls:    []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}},
+			ToolCalls:    []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}},
 			PromptTokens: 15,
 			EvalTokens:   25,
 		},
 	}
 
-	exp := testutil.NewInMemorySpanExporter()
-	reader := testutil.NewInMemoryMeterReader()
+	exp := testfakes.NewInMemorySpanExporter()
+	reader := testfakes.NewInMemoryMeterReader()
 
 	_, err := runAgentWithTelemetry(t, turns, reg, exp, reader, nil)
 	require.NoError(t, err)
@@ -201,20 +201,20 @@ func TestTelemetryContract_MetricNamesAndLabels(t *testing.T) {
 	reg.Register(agent.FinalReportTool{})
 
 	// Program turns to trigger a repeated call breaker trip
-	turns := []testutil.OllamaTurn{
+	turns := []testfakes.OllamaTurn{
 		{
-			ToolCalls: []testutil.OllamaToolCall{
+			ToolCalls: []testfakes.OllamaToolCall{
 				{Name: "echo", Arguments: map[string]any{"msg": "test"}},
 				{Name: "echo", Arguments: map[string]any{"msg": "test"}}, // repeated call trips breaker
 			},
 		},
 		{
-			ToolCalls: []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}},
+			ToolCalls: []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}},
 		},
 	}
 
-	exp := testutil.NewInMemorySpanExporter()
-	reader := testutil.NewInMemoryMeterReader()
+	exp := testfakes.NewInMemorySpanExporter()
+	reader := testfakes.NewInMemoryMeterReader()
 
 	var collectedRM metricdata.ResourceMetrics
 	onUnregister := func() {
@@ -226,7 +226,7 @@ func TestTelemetryContract_MetricNamesAndLabels(t *testing.T) {
 	budget.MaxRepeatedKey = 1
 	budget.MaxToolBytes = 100
 
-	srv := testutil.NewFakeOllamaServer(t, turns)
+	srv := testfakes.NewFakeOllamaServer(t, turns)
 	t.Setenv("OLLAMA_HOST", srv.URL)
 
 	client, err := ollama.New("test-model", ollama.Options{})
@@ -239,7 +239,7 @@ func TestTelemetryContract_MetricNamesAndLabels(t *testing.T) {
 		_ = mp.Shutdown(context.Background())
 	})
 
-	logger, _ := testutil.NewCaptureLogger()
+	logger, _ := testfakes.NewCaptureLogger()
 	deps := testDeps(logger, tp.Tracer("opsllama"), &collectingMeter{
 		Meter:        mp.Meter("opsllama"),
 		onUnregister: onUnregister,
@@ -255,7 +255,7 @@ func TestTelemetryContract_MetricNamesAndLabels(t *testing.T) {
 	_, _ = agent.Run(context.Background(), cfg, client, reg, deps)
 
 	if len(collectedRM.ScopeMetrics) == 0 {
-		collectedRM = testutil.CollectMetrics(t, reader)
+		collectedRM = testfakes.CollectMetrics(t, reader)
 	}
 
 	metricNames, toolCallSum, llmCallSum := extractMetricSums(collectedRM)

@@ -29,7 +29,7 @@ import (
 
 	"github.com/devops-thiago/opsllama/internal/clients"
 	"github.com/devops-thiago/opsllama/internal/guard"
-	"github.com/devops-thiago/opsllama/internal/testutil"
+	"github.com/devops-thiago/opsllama/internal/testfakes"
 	"github.com/devops-thiago/opsllama/internal/tools"
 	sqstools "github.com/devops-thiago/opsllama/internal/tools/sqs"
 )
@@ -88,7 +88,7 @@ func TestGetQueueDepth_RealSDK_OK(t *testing.T) {
 
 func newTestSQSClient(t *testing.T, srv *httptest.Server) *awssqs.Client {
 	t.Helper()
-	return awssqs.NewFromConfig(testutil.AWSTestConfig(t), func(o *awssqs.Options) {
+	return awssqs.NewFromConfig(testfakes.AWSTestConfig(t), func(o *awssqs.Options) {
 		o.BaseEndpoint = aws.String(srv.URL)
 	})
 }

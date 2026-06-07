@@ -18,7 +18,8 @@ package prometheus
 // additionalProperties:false on every schema prevents the model from
 // inventing fields that the tool does not support.
 
-const schemaListMetrics = `{
+const (
+	schemaListMetrics = `{
 	"type": "object",
 	"additionalProperties": false,
 	"properties": {
@@ -37,7 +38,7 @@ const schemaListMetrics = `{
 	"required": []
 }`
 
-const schemaGetLabelNames = `{
+	schemaGetLabelNames = `{
 	"type": "object",
 	"additionalProperties": false,
 	"properties": {
@@ -50,7 +51,7 @@ const schemaGetLabelNames = `{
 	"required": []
 }`
 
-const schemaGetLabelValues = `{
+	schemaGetLabelValues = `{
 	"type": "object",
 	"additionalProperties": false,
 	"properties": {
@@ -74,7 +75,7 @@ const schemaGetLabelValues = `{
 	"required": ["label"]
 }`
 
-const schemaListAlerts = `{
+	schemaListAlerts = `{
 	"type": "object",
 	"additionalProperties": false,
 	"properties": {
@@ -92,7 +93,7 @@ const schemaListAlerts = `{
 	"required": []
 }`
 
-const schemaListRules = `{
+	schemaListRules = `{
 	"type": "object",
 	"additionalProperties": false,
 	"properties": {
@@ -110,7 +111,7 @@ const schemaListRules = `{
 	"required": []
 }`
 
-const schemaQuery = `{
+	schemaQuery = `{
 	"type": "object",
 	"additionalProperties": false,
 	"properties": {
@@ -128,7 +129,7 @@ const schemaQuery = `{
 	"required": ["query"]
 }`
 
-const schemaQueryRange = `{
+	schemaQueryRange = `{
 	"type": "object",
 	"additionalProperties": false,
 	"properties": {
@@ -153,3 +154,4 @@ const schemaQueryRange = `{
 	},
 	"required": ["query", "start", "end"]
 }`
+)

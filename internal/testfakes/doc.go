@@ -12,28 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package testutil_test
-
-import (
-	"testing"
-
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
-
-	"github.com/devops-thiago/opsllama/internal/audit"
-	"github.com/devops-thiago/opsllama/internal/testutil"
-)
-
-func TestCaptureAudit_Emit(t *testing.T) {
-	ca := &testutil.CaptureAudit{}
-
-	// Valid event
-	ca.Emit(&audit.Event{Action: "test_action"})
-	require.Len(t, ca.Events, 1)
-	assert.Equal(t, "test_action", ca.Events[0].Action)
-
-	// Nil event must panic by contract
-	assert.PanicsWithValue(t, "audit: Emit received nil event", func() {
-		ca.Emit(nil)
-	})
-}
+// Package testfakes provides test doubles and helpers: a capturing slog
+// handler, an in-memory audit sink, OTel metric/trace readers, and a fake
+// Ollama HTTP server for scripted tool-call sequences.
+package testfakes

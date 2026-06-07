@@ -39,7 +39,7 @@ import (
 	"github.com/devops-thiago/opsllama/internal/config"
 	"github.com/devops-thiago/opsllama/internal/guard"
 	"github.com/devops-thiago/opsllama/internal/telemetry"
-	"github.com/devops-thiago/opsllama/internal/testutil"
+	"github.com/devops-thiago/opsllama/internal/testfakes"
 )
 
 // stubEKS is a clients.EKSAPI implementation that returns canned results,
@@ -368,9 +368,9 @@ func TestNonZeroFloat64Ptr_NonZeroReturnsPointer(t *testing.T) {
 
 func TestRunAsk_Success(t *testing.T) {
 	// 1. Setup Fake Ollama Server
-	turns := []testutil.OllamaTurn{
+	turns := []testfakes.OllamaTurn{
 		{
-			ToolCalls: []testutil.OllamaToolCall{
+			ToolCalls: []testfakes.OllamaToolCall{
 				{
 					Name: "final_report",
 					Arguments: map[string]any{
@@ -383,7 +383,7 @@ func TestRunAsk_Success(t *testing.T) {
 			},
 		},
 	}
-	fakeSrv := testutil.NewFakeOllamaServer(t, turns)
+	fakeSrv := testfakes.NewFakeOllamaServer(t, turns)
 
 	// 2. Setup a valid kubeconfig file
 	dir := t.TempDir()
@@ -435,7 +435,7 @@ func TestRunAsk_OllamaError(t *testing.T) {
 
 func TestRunAsk_AgentRunError(t *testing.T) {
 	// Setup Fake Ollama Server but with empty turns to trigger chat error
-	fakeSrv := testutil.NewFakeOllamaServer(t, nil)
+	fakeSrv := testfakes.NewFakeOllamaServer(t, nil)
 
 	dir := t.TempDir()
 	kf := filepath.Join(dir, "kubeconfig")
@@ -462,7 +462,7 @@ func TestRunAsk_AgentRunError(t *testing.T) {
 
 func TestInitRunContext_BuildDepsErrorResourceCleanup(t *testing.T) {
 	// 1. Setup Fake Ollama Server
-	fakeSrv := testutil.NewFakeOllamaServer(t, nil)
+	fakeSrv := testfakes.NewFakeOllamaServer(t, nil)
 	t.Setenv("OLLAMA_HOST", fakeSrv.URL)
 
 	// 2. Setup a valid kubeconfig file
@@ -495,7 +495,7 @@ func TestInitRunContext_BuildDepsErrorResourceCleanup(t *testing.T) {
 }
 
 func TestInitRunContext_ConnectKubernetesError(t *testing.T) {
-	fakeSrv := testutil.NewFakeOllamaServer(t, nil)
+	fakeSrv := testfakes.NewFakeOllamaServer(t, nil)
 	t.Setenv("OLLAMA_HOST", fakeSrv.URL)
 
 	cfg := &config.Config{
@@ -512,7 +512,7 @@ func TestInitRunContext_ConnectKubernetesError(t *testing.T) {
 }
 
 func TestInitRunContext_AuditWriterError(t *testing.T) {
-	fakeSrv := testutil.NewFakeOllamaServer(t, nil)
+	fakeSrv := testfakes.NewFakeOllamaServer(t, nil)
 	t.Setenv("OLLAMA_HOST", fakeSrv.URL)
 
 	dir := t.TempDir()
@@ -533,9 +533,9 @@ func TestInitRunContext_AuditWriterError(t *testing.T) {
 }
 
 func TestRunAsk_SecretsFile(t *testing.T) {
-	turns := []testutil.OllamaTurn{
+	turns := []testfakes.OllamaTurn{
 		{
-			ToolCalls: []testutil.OllamaToolCall{
+			ToolCalls: []testfakes.OllamaToolCall{
 				{
 					Name: "final_report",
 					Arguments: map[string]any{
@@ -548,7 +548,7 @@ func TestRunAsk_SecretsFile(t *testing.T) {
 			},
 		},
 	}
-	fakeSrv := testutil.NewFakeOllamaServer(t, turns)
+	fakeSrv := testfakes.NewFakeOllamaServer(t, turns)
 
 	dir := t.TempDir()
 	kf := filepath.Join(dir, "kubeconfig")

@@ -27,16 +27,18 @@ import (
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
-const nodePageSize = 500
+const (
+	nodePageSize = 500
 
-// nodeEventFetchCap is the maximum number of Warning events retained in memory
-// across all pages; after each page the list is sorted newest-first and
-// trimmed to this size so only the top-N events are kept.
-const nodeEventFetchCap = 500
+	// nodeEventFetchCap is the maximum number of Warning events retained in memory
+	// across all pages; after each page the list is sorted newest-first and
+	// trimmed to this size so only the top-N events are kept.
+	nodeEventFetchCap = 500
 
-// nodeEventMaxPages caps the number of List API calls per invocation so that
-// clusters with very large event histories cannot cause unbounded API load.
-const nodeEventMaxPages = 10
+	// nodeEventMaxPages caps the number of List API calls per invocation so that
+	// clusters with very large event histories cannot cause unbounded API load.
+	nodeEventMaxPages = 10
+)
 
 type nodeCondition struct {
 	Type    string `json:"type"`

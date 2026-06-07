@@ -67,11 +67,27 @@ func TestLogEnabledCapabilities(t *testing.T) {
 	promURL := "https://" + creds + "@prom.example.com/path"
 	cfg := &config.Config{
 		EnableRolloutRestart:          true,
+		EnableRolloutUndo:             true,
 		EnableHelmRollback:            true,
 		EnableHelmRollbackDeleteStale: true,
+		EnableArgoCD:                  true,
+		EnableFlux:                    true,
+		EnableKEDA:                    true,
+		EnableKarpenter:               true,
 		EnablePrometheus:              true,
 		PrometheusURL:                 promURL,
+		EnableDatadog:                 true,
+		DatadogURL:                    "https://api.datadoghq.com",
+		EnableNewRelic:                true,
+		NewRelicURL:                   "https://api.newrelic.com",
+		EnableCloudWatch:              true,
 		EnableRDS:                     true,
+		EnableSQS:                     true,
+		EnableECS:                     true,
+		EnableMSK:                     true,
+		EnableElastiCache:             true,
+		EnableEC2:                     true,
+		EnableOpenSearch:              true,
 		EnableLambda:                  true,
 		Region:                        "us-east-1",
 	}
@@ -80,16 +96,39 @@ func TestLogEnabledCapabilities(t *testing.T) {
 		logEnabledCapabilities(cfg, l)
 	})
 
-	assert.Contains(t, out, "rollout-restart capability enabled")
-	assert.Contains(t, out, "helm-rollback capability enabled")
-	assert.Contains(t, out, "helm-rollback delete-stale enabled")
-	assert.Contains(t, out, "prometheus capability enabled")
-	assert.Contains(t, out, "rds capability enabled")
-	assert.Contains(t, out, "lambda capability enabled")
+	for _, msg := range []string{
+		"rollout-restart capability enabled",
+		"rollout-undo capability enabled",
+		"helm-rollback capability enabled",
+		"helm-rollback delete-stale enabled",
+		"argocd capability enabled",
+		"flux capability enabled",
+		"keda capability enabled",
+		"karpenter capability enabled",
+		"prometheus capability enabled",
+		"datadog capability enabled",
+		"newrelic capability enabled",
+		"cloudwatch capability enabled",
+		"rds capability enabled",
+		"sqs capability enabled",
+		"ecs capability enabled",
+		"msk capability enabled",
+		"elasticache capability enabled",
+		"ec2 capability enabled",
+		"opensearch capability enabled",
+		"lambda capability enabled",
+	} {
+		assert.Contains(t, out, msg)
+	}
 	assert.Contains(t, out, "us-east-1")
 	// The Prometheus URL must be scrubbed to scheme://host (no credentials/path).
 	assert.Contains(t, out, "https://prom.example.com")
 	assert.NotContains(t, out, "secret")
-	// Disabled capabilities must not be logged.
-	assert.NotContains(t, out, "datadog capability enabled")
+}
+
+func TestLogEnabledCapabilities_noneEnabled(t *testing.T) {
+	out := captureCapabilityLog(func(l *slog.Logger) {
+		logEnabledCapabilities(&config.Config{}, l)
+	})
+	assert.Empty(t, out)
 }

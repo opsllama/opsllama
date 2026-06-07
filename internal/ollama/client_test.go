@@ -27,13 +27,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/ollama"
-	"github.com/devops-thiago/opsllama/internal/testutil"
+	"github.com/devops-thiago/opsllama/internal/testfakes"
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
-func newTestClient(t *testing.T, turns []testutil.OllamaTurn) *ollama.Client {
+func newTestClient(t *testing.T, turns []testfakes.OllamaTurn) *ollama.Client {
 	t.Helper()
-	srv := testutil.NewFakeOllamaServer(t, turns)
+	srv := testfakes.NewFakeOllamaServer(t, turns)
 	t.Setenv("OLLAMA_HOST", srv.URL)
 	client, err := ollama.New("test-model", ollama.Options{})
 	require.NoError(t, err)
@@ -68,7 +68,7 @@ func TestCheckToolCapability_ModelSupportsTools(t *testing.T) {
 // ─── Chat ────────────────────────────────────────────────────────────────────
 
 func TestChat_PlainTextResponse(t *testing.T) {
-	turns := []testutil.OllamaTurn{
+	turns := []testfakes.OllamaTurn{
 		{Content: "I found no issues.", PromptTokens: 50, EvalTokens: 10},
 	}
 	client := newTestClient(t, turns)
@@ -114,9 +114,9 @@ func TestChat_StreamingRolePreservation(t *testing.T) {
 }
 
 func TestChat_ToolCallResponse(t *testing.T) {
-	turns := []testutil.OllamaTurn{
+	turns := []testfakes.OllamaTurn{
 		{
-			ToolCalls: []testutil.OllamaToolCall{
+			ToolCalls: []testfakes.OllamaToolCall{
 				{Name: "k8s_list_unhealthy_pods", Arguments: map[string]any{"namespace": "default"}},
 			},
 			PromptTokens: 100,
@@ -135,7 +135,7 @@ func TestChat_ToolCallResponse(t *testing.T) {
 
 func TestChat_FinalTurnKeepsThinking(t *testing.T) {
 	thinking := "<think>reasoning</think>answer"
-	turns := []testutil.OllamaTurn{{Content: thinking}}
+	turns := []testfakes.OllamaTurn{{Content: thinking}}
 	client := newTestClient(t, turns)
 	reg := tools.NewRegistry()
 	msgs := []ollamaapi.Message{{Role: "user", Content: "summarise"}}
@@ -147,7 +147,7 @@ func TestChat_FinalTurnKeepsThinking(t *testing.T) {
 }
 
 func TestChat_ToolTurnStripsThinking(t *testing.T) {
-	turns := []testutil.OllamaTurn{{Content: "<think>internal</think>actual answer"}}
+	turns := []testfakes.OllamaTurn{{Content: "<think>internal</think>actual answer"}}
 	client := newTestClient(t, turns)
 	reg := tools.NewRegistry()
 	msgs := []ollamaapi.Message{{Role: "user", Content: "Check it"}}
@@ -160,8 +160,8 @@ func TestChat_ToolTurnStripsThinking(t *testing.T) {
 }
 
 func TestChat_EnableThinkingAllTurns(t *testing.T) {
-	turns := []testutil.OllamaTurn{{Content: "<think>reason</think>answer"}}
-	srv := testutil.NewFakeOllamaServer(t, turns)
+	turns := []testfakes.OllamaTurn{{Content: "<think>reason</think>answer"}}
+	srv := testfakes.NewFakeOllamaServer(t, turns)
 	t.Setenv("OLLAMA_HOST", srv.URL)
 	client, err := ollama.New("test-model", ollama.Options{EnableThinkingAllTurns: true})
 	require.NoError(t, err)
@@ -219,7 +219,7 @@ func TestAppendAssistantAndToolResults_EnableThinkingAllTurns_ToolTurnPreservesT
 
 func TestChat_StripThinking_UnclosedTag(t *testing.T) {
 	// <think> without </think> — should strip from <think> to end of string.
-	turns := []testutil.OllamaTurn{{Content: "prefix<think>dangling"}}
+	turns := []testfakes.OllamaTurn{{Content: "prefix<think>dangling"}}
 	client := newTestClient(t, turns)
 	reg := tools.NewRegistry()
 	result, err := client.Chat(context.Background(), []ollamaapi.Message{{Role: "user", Content: "x"}}, reg, false)
@@ -228,7 +228,7 @@ func TestChat_StripThinking_UnclosedTag(t *testing.T) {
 }
 
 func TestChat_StripThinking_MultipleBlocks(t *testing.T) {
-	turns := []testutil.OllamaTurn{{Content: "<think>a</think>mid<think>b</think>end"}}
+	turns := []testfakes.OllamaTurn{{Content: "<think>a</think>mid<think>b</think>end"}}
 	client := newTestClient(t, turns)
 	reg := tools.NewRegistry()
 	result, err := client.Chat(context.Background(), []ollamaapi.Message{{Role: "user", Content: "x"}}, reg, false)
@@ -237,7 +237,7 @@ func TestChat_StripThinking_MultipleBlocks(t *testing.T) {
 }
 
 func TestChat_StripThinking_NoThinking(t *testing.T) {
-	turns := []testutil.OllamaTurn{{Content: "plain answer"}}
+	turns := []testfakes.OllamaTurn{{Content: "plain answer"}}
 	client := newTestClient(t, turns)
 	reg := tools.NewRegistry()
 	result, err := client.Chat(context.Background(), []ollamaapi.Message{{Role: "user", Content: "x"}}, reg, false)
@@ -385,7 +385,7 @@ func TestChat_NilInferenceOptionsOmitted(t *testing.T) {
 // ─── buildTools (exercised via Chat which calls buildTools) ───────────────────
 
 func TestChat_WithToolRegistry(t *testing.T) {
-	turns := []testutil.OllamaTurn{{Content: "ok"}}
+	turns := []testfakes.OllamaTurn{{Content: "ok"}}
 	client := newTestClient(t, turns)
 	reg := tools.NewRegistry()
 

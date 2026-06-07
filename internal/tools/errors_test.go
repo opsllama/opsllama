@@ -33,85 +33,130 @@ var gr = schema.GroupResource{Group: "", Resource: "pods"}
 
 // ─── TryMapKubeError ─────────────────────────────────────────────────────────
 
-func TestTryMapKubeError_Nil(t *testing.T) {
-	env, err := tools.TryMapKubeError(nil)
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "TryMapKubeError")
-}
-
-func TestTryMapKubeError_ContextCanceled(t *testing.T) {
-	env, err := tools.TryMapKubeError(context.Canceled)
-	assert.Empty(t, env.Outcome)
-	assert.ErrorIs(t, err, context.Canceled)
-}
-
-func TestTryMapKubeError_ContextDeadlineExceeded(t *testing.T) {
-	env, err := tools.TryMapKubeError(context.DeadlineExceeded)
-	assert.Empty(t, env.Outcome)
-	assert.ErrorIs(t, err, context.DeadlineExceeded)
-}
-
-func TestTryMapKubeError_NotFound(t *testing.T) {
-	env, err := tools.TryMapKubeError(k8serrors.NewNotFound(gr, "my-pod"))
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
-	assert.False(t, env.Retryable)
-}
-
-func TestTryMapKubeError_Forbidden(t *testing.T) {
-	env, err := tools.TryMapKubeError(k8serrors.NewForbidden(gr, "my-pod", errors.New("access denied")))
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeBlocked, env.Outcome)
-	assert.False(t, env.Retryable)
-}
-
-func TestTryMapKubeError_Unauthorized(t *testing.T) {
-	env, err := tools.TryMapKubeError(k8serrors.NewUnauthorized("not authenticated"))
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeBlocked, env.Outcome)
-}
-
-func TestTryMapKubeError_ServerTimeout(t *testing.T) {
-	env, err := tools.TryMapKubeError(k8serrors.NewServerTimeout(gr, "list", 5))
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.True(t, env.Retryable)
-}
-
-func TestTryMapKubeError_TooManyRequests(t *testing.T) {
-	env, err := tools.TryMapKubeError(k8serrors.NewTooManyRequests("rate limited", 30))
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.True(t, env.Retryable)
-}
-
-func TestTryMapKubeError_InternalServerError(t *testing.T) {
+func TestTryMapKubeError(t *testing.T) {
 	statusErr := &k8serrors.StatusError{}
 	statusErr.ErrStatus.Code = int32(http.StatusInternalServerError)
-	env, err := tools.TryMapKubeError(statusErr)
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.True(t, env.Retryable)
-}
 
-func TestTryMapKubeError_UnknownError(t *testing.T) {
-	env, err := tools.TryMapKubeError(errors.New("some unknown k8s error"))
-	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.False(t, env.Retryable)
+	tests := []struct {
+		name             string
+		err              error
+		wantOutcome      tools.Outcome
+		wantEmptyOutcome bool
+		wantErr          error
+		wantRetryable    *bool
+		wantSummary      string
+	}{
+		{
+			name:        "nil",
+			err:         nil,
+			wantOutcome: tools.OutcomeError,
+			wantSummary: "TryMapKubeError",
+		},
+		{
+			name:             "context_canceled",
+			err:              context.Canceled,
+			wantEmptyOutcome: true,
+			wantErr:          context.Canceled,
+		},
+		{
+			name:             "context_deadline_exceeded",
+			err:              context.DeadlineExceeded,
+			wantEmptyOutcome: true,
+			wantErr:          context.DeadlineExceeded,
+		},
+		{
+			name:          "not_found",
+			err:           k8serrors.NewNotFound(gr, "my-pod"),
+			wantOutcome:   tools.OutcomeNotFound,
+			wantRetryable: boolPtr(false),
+		},
+		{
+			name:          "forbidden",
+			err:           k8serrors.NewForbidden(gr, "my-pod", errors.New("access denied")),
+			wantOutcome:   tools.OutcomeBlocked,
+			wantRetryable: boolPtr(false),
+		},
+		{
+			name:        "unauthorized",
+			err:         k8serrors.NewUnauthorized("not authenticated"),
+			wantOutcome: tools.OutcomeBlocked,
+		},
+		{
+			name:          "server_timeout",
+			err:           k8serrors.NewServerTimeout(gr, "list", 5),
+			wantOutcome:   tools.OutcomeError,
+			wantRetryable: boolPtr(true),
+		},
+		{
+			name:          "too_many_requests",
+			err:           k8serrors.NewTooManyRequests("rate limited", 30),
+			wantOutcome:   tools.OutcomeError,
+			wantRetryable: boolPtr(true),
+		},
+		{
+			name:          "internal_server_error",
+			err:           statusErr,
+			wantOutcome:   tools.OutcomeError,
+			wantRetryable: boolPtr(true),
+		},
+		{
+			name:          "unknown_error",
+			err:           errors.New("some unknown k8s error"),
+			wantOutcome:   tools.OutcomeError,
+			wantRetryable: boolPtr(false),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env, err := tools.TryMapKubeError(tt.err)
+			if tt.wantErr != nil {
+				assert.Empty(t, env.Outcome)
+				assert.ErrorIs(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			if tt.wantEmptyOutcome {
+				assert.Empty(t, env.Outcome)
+				return
+			}
+			assert.Equal(t, tt.wantOutcome, env.Outcome)
+			if tt.wantRetryable != nil {
+				assert.Equal(t, *tt.wantRetryable, env.Retryable)
+			}
+			if tt.wantSummary != "" {
+				assert.Contains(t, env.Summary, tt.wantSummary)
+			}
+		})
+	}
 }
 
 // ─── MapKubeError ────────────────────────────────────────────────────────────
 
-func TestMapKubeError_Nil(t *testing.T) {
-	env := tools.MapKubeError(nil)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-}
+func TestMapKubeError(t *testing.T) {
+	tests := []struct {
+		name        string
+		err         error
+		wantOutcome tools.Outcome
+	}{
+		{
+			name:        "nil",
+			err:         nil,
+			wantOutcome: tools.OutcomeError,
+		},
+		{
+			name:        "not_found",
+			err:         k8serrors.NewNotFound(gr, "thing"),
+			wantOutcome: tools.OutcomeNotFound,
+		},
+	}
 
-func TestMapKubeError_NotFound(t *testing.T) {
-	env := tools.MapKubeError(k8serrors.NewNotFound(gr, "thing"))
-	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env := tools.MapKubeError(tt.err)
+			assert.Equal(t, tt.wantOutcome, env.Outcome)
+		})
+	}
 }
 
 func TestMapKubeError_ContextCanceled_Panics(t *testing.T) {
@@ -125,3 +170,5 @@ func TestMapKubeError_ContextDeadlineExceeded_Panics(t *testing.T) {
 		tools.MapKubeError(context.DeadlineExceeded)
 	})
 }
+
+func boolPtr(b bool) *bool { return &b }

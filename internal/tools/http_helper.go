@@ -30,23 +30,31 @@ import (
 // an HTTP status code and (scrubbed, truncated) response body.
 const httpStatusErrFmt = "HTTP %d: %s"
 
+// noRedirectClient is shared across all tool HTTP calls so connections can be
+// reused via the default Transport's pool. Redirects are not followed to prevent
+// custom authentication headers from leaking to attacker-controlled targets.
+var noRedirectClient = &http.Client{
+	CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+		// Never follow redirects; the provider APIs we target do not issue them
+		// in normal operation, and following them could leak auth headers.
+		return http.ErrUseLastResponse
+	},
+}
+
 // DoHTTPWithLimit performs an HTTP request, checks the response body size limit, and returns the body and status code.
 // Redirects are not followed (CheckRedirect returns http.ErrUseLastResponse) to prevent custom authentication headers
 // such as DD-API-KEY or API-Key from being forwarded to an attacker-controlled redirect target.
 func DoHTTPWithLimit(req *http.Request, maxToolBytes int, timeout time.Duration) ([]byte, int, error) {
-	client := &http.Client{
-		Timeout: timeout,
-		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
-			// Never follow redirects; the provider APIs we target do not issue them
-			// in normal operation, and following them could leak auth headers.
-			return http.ErrUseLastResponse
-		},
+	if timeout > 0 {
+		ctx, cancel := context.WithTimeout(req.Context(), timeout)
+		defer cancel()
+		req = req.WithContext(ctx)
 	}
 
 	// #nosec G704 -- the request URL is built from an operator-configured provider
 	// endpoint (e.g. deps.DatadogURL), not from model or end-user input, and redirects
 	// are disabled above so auth headers cannot leak to an attacker-controlled target.
-	resp, err := client.Do(req)
+	resp, err := noRedirectClient.Do(req)
 	if err != nil {
 		return nil, 0, err
 	}

@@ -38,17 +38,19 @@ import (
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
-// envEnable is the environment variable that opts a run into the integration
-// suite. Any value other than "1" skips every test in this package.
-const envEnable = "INTEGRATION"
+const (
+	// envEnable is the environment variable that opts a run into the integration
+	// suite. Any value other than "1" skips every test in this package.
+	envEnable = "INTEGRATION"
 
-// testNamespace is the namespace every scenario fixture is deployed into.
-// It must match the namespace declared in deploy/scenarios/*.yaml.
-const testNamespace = "sre-demo"
+	// testNamespace is the namespace every scenario fixture is deployed into.
+	// It must match the namespace declared in deploy/scenarios/*.yaml.
+	testNamespace = "sre-demo"
 
-// fieldManager identifies this suite as the owner of server-side-applied
-// fixture objects.
-const fieldManager = "opsllama-integration"
+	// fieldManager identifies this suite as the owner of server-side-applied
+	// fixture objects.
+	fieldManager = "opsllama-integration"
+)
 
 // harness is the shared, process-wide fixture built once in TestMain and
 // consumed by every test through the package-level `env` variable.

@@ -26,10 +26,11 @@ import (
 	"github.com/devops-thiago/opsllama/internal/tools/cloudwatch"
 )
 
-// DynamoDBNamespace is the shared namespace used for DynamoDB CloudWatch metrics.
-const DynamoDBNamespace = "AWS/DynamoDB"
-
-const invalidJSONArgs = "invalid JSON arguments"
+const (
+	// DynamoDBNamespace is the shared namespace used for DynamoDB CloudWatch metrics.
+	DynamoDBNamespace = "AWS/DynamoDB"
+	invalidJSONArgs   = "invalid JSON arguments"
+)
 
 // DescribeTableArgs holds the arguments for dynamodb_describe_table.
 type DescribeTableArgs struct {

@@ -152,8 +152,10 @@ func TestBudget_ConcurrentAccess(t *testing.T) {
 		MaxRepeatedKey:   1_000_000,
 	})
 
-	const goroutines = 16
-	const perGoroutine = 500
+	const (
+		goroutines   = 16
+		perGoroutine = 500
+	)
 
 	var wg sync.WaitGroup
 	for g := 0; g < goroutines; g++ {

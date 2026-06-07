@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package testutil_test
+package testfakes_test
 
 import (
 	"context"
@@ -25,7 +25,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
-	"github.com/devops-thiago/opsllama/internal/testutil"
+	"github.com/devops-thiago/opsllama/internal/testfakes"
 )
 
 func TestDynamicDeps(t *testing.T) {
@@ -36,7 +36,7 @@ func TestDynamicDeps(t *testing.T) {
 		"metadata":   map[string]any{"name": "w1", "namespace": "default"},
 	}}
 
-	deps := testutil.DynamicDeps(gvr, "WidgetList", 25, obj)
+	deps := testfakes.DynamicDeps(gvr, "WidgetList", 25, obj)
 
 	require.NotNil(t, deps.Dynamic, "Dynamic client must be set")
 	assert.Equal(t, 25, deps.Limits.MaxItems)

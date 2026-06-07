@@ -33,7 +33,7 @@ import (
 	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/devops-thiago/opsllama/internal/guard"
-	"github.com/devops-thiago/opsllama/internal/testutil"
+	"github.com/devops-thiago/opsllama/internal/testfakes"
 	"github.com/devops-thiago/opsllama/internal/tools"
 	"github.com/devops-thiago/opsllama/internal/tools/karpenter"
 )
@@ -50,7 +50,7 @@ func makeUnstructured(obj map[string]any) runtime.Object {
 }
 
 func makeDeps(gvr schema.GroupVersionResource, listKind string, maxItems int, objs ...runtime.Object) tools.Deps {
-	return testutil.DynamicDeps(gvr, listKind, maxItems, objs...)
+	return testfakes.DynamicDeps(gvr, listKind, maxItems, objs...)
 }
 
 func makeCRDAbsentDeps(gvr schema.GroupVersionResource, listKind, resource string) tools.Deps {
