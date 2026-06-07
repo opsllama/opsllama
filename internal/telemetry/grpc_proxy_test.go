@@ -28,6 +28,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"testing"
@@ -81,6 +82,38 @@ func TestGRPCContextDialer_SOCKS5DefaultPort(t *testing.T) {
 	dialer, err := grpcContextDialer("socks5://127.0.0.1")
 	require.NoError(t, err)
 	require.NotNil(t, dialer)
+}
+
+func TestGRPCContextDialer_CONNECTWriteError(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_ = conn.Close()
+		}
+	}()
+
+	dialer, err := grpcContextDialer("http://" + ln.Addr().String())
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, err = dialer(ctx, "127.0.0.1:9")
+	require.Error(t, err)
+	assert.True(t, strings.Contains(err.Error(), "CONNECT write") || strings.Contains(err.Error(), "CONNECT response"))
+}
+
+func TestSocks5ProxyDialer_DialUnreachable(t *testing.T) {
+	dialer, err := socks5ProxyDialer(&url.URL{Scheme: "socks5", Host: "127.0.0.1:1"})
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	_, err = dialer(ctx, "127.0.0.1:9")
+	require.Error(t, err)
 }
 
 func TestGRPCContextDialer_CONNECTMalformedResponse(t *testing.T) {
@@ -263,6 +296,49 @@ func TestGRPCContextDialer_SOCKS5WithAuth(t *testing.T) {
 	dialer, err := grpcContextDialer("socks5://user:pass@127.0.0.1:19999")
 	require.NoError(t, err)
 	require.NotNil(t, dialer)
+}
+
+func TestSetup_OTelGrpc_ThroughHTTPSProxy(t *testing.T) {
+	exportCh := make(chan struct{}, 1)
+	collectorLn, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = collectorLn.Close() })
+
+	grpcServer := grpc.NewServer()
+	coltracepb.RegisterTraceServiceServer(grpcServer, &traceCollectorStub{exportCh: exportCh})
+	go func() { _ = grpcServer.Serve(collectorLn) }()
+	t.Cleanup(func() { grpcServer.Stop() })
+
+	ca, serverCert := generateLoopbackCertChain(t)
+	t.Cleanup(setProxyTLSConfigForTest(func(hostname string) *tls.Config {
+		pool := x509.NewCertPool()
+		pool.AddCert(ca)
+		return &tls.Config{RootCAs: pool, ServerName: hostname}
+	}))
+
+	proxyURL, proxyLn := startHTTPSConnectProxyWithCert(t, serverCert, "", "")
+	t.Cleanup(func() { _ = proxyLn.Close() })
+
+	p := Setup(context.Background(), Config{
+		ServiceName:  "proxy-test-tls",
+		OTelEndpoint: collectorLn.Addr().String(),
+		Insecure:     true,
+		ProxyURL:     proxyURL,
+	})
+	require.NotNil(t, p.Tracer)
+
+	_, span := p.Tracer.Start(context.Background(), "through-https-proxy")
+	span.End()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	p.Shutdown(ctx)
+
+	select {
+	case <-exportCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for trace export through HTTPS CONNECT proxy")
+	}
 }
 
 func TestSetup_OTelGrpc_ThroughHTTPProxy(t *testing.T) {
