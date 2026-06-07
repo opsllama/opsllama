@@ -59,11 +59,15 @@ func (f *fakeDDB) DescribeTimeToLive(_ context.Context, in *dynamodb.DescribeTim
 }
 
 type fakeCW struct {
-	getOut *cloudwatch.GetMetricDataOutput
-	getErr error
+	getOut  *cloudwatch.GetMetricDataOutput
+	getErr  error
+	getFunc func(context.Context, *cloudwatch.GetMetricDataInput, ...func(*cloudwatch.Options)) (*cloudwatch.GetMetricDataOutput, error)
 }
 
-func (f *fakeCW) GetMetricData(_ context.Context, _ *cloudwatch.GetMetricDataInput, _ ...func(*cloudwatch.Options)) (*cloudwatch.GetMetricDataOutput, error) {
+func (f *fakeCW) GetMetricData(ctx context.Context, in *cloudwatch.GetMetricDataInput, optFns ...func(*cloudwatch.Options)) (*cloudwatch.GetMetricDataOutput, error) {
+	if f.getFunc != nil {
+		return f.getFunc(ctx, in, optFns...)
+	}
 	return f.getOut, f.getErr
 }
 
@@ -71,22 +75,47 @@ func (f *fakeCW) DescribeAlarms(_ context.Context, _ *cloudwatch.DescribeAlarmsI
 	return nil, nil
 }
 
-// singleResultCW builds a fakeCW returning GetMetricData series for queries
-// m0 through m4 (one datapoint each) — the shared fixture for the metric tools' OK tests.
+// singleResultCW builds a fakeCW whose GetMetricData echoes one datapoint per
+// requested query ID so the fixture stays aligned with whatever batched spec IDs
+// FetchMetrics generates (m0, m1, …) without hard-coding a fixed ID set.
 func singleResultCW(label string, value float64) *fakeCW {
 	ts := []time.Time{time.Date(2026, 5, 31, 12, 0, 0, 0, time.UTC)}
 	vs := []float64{value}
 	return &fakeCW{
-		getOut: &cloudwatch.GetMetricDataOutput{
-			MetricDataResults: []cwtypes.MetricDataResult{
-				{Id: aws.String("m0"), Label: aws.String(label), StatusCode: cwtypes.StatusCodeComplete, Timestamps: ts, Values: vs},
-				{Id: aws.String("m1"), Label: aws.String(label), StatusCode: cwtypes.StatusCodeComplete, Timestamps: ts, Values: vs},
-				{Id: aws.String("m2"), Label: aws.String(label), StatusCode: cwtypes.StatusCodeComplete, Timestamps: ts, Values: vs},
-				{Id: aws.String("m3"), Label: aws.String(label), StatusCode: cwtypes.StatusCodeComplete, Timestamps: ts, Values: vs},
-				{Id: aws.String("m4"), Label: aws.String(label), StatusCode: cwtypes.StatusCodeComplete, Timestamps: ts, Values: vs},
-			},
+		getFunc: func(_ context.Context, in *cloudwatch.GetMetricDataInput, _ ...func(*cloudwatch.Options)) (*cloudwatch.GetMetricDataOutput, error) {
+			results := make([]cwtypes.MetricDataResult, 0, len(in.MetricDataQueries))
+			for _, q := range in.MetricDataQueries {
+				results = append(results, cwtypes.MetricDataResult{
+					Id:         q.Id,
+					Label:      aws.String(label),
+					StatusCode: cwtypes.StatusCodeComplete,
+					Timestamps: ts,
+					Values:     vs,
+				})
+			}
+			return &cloudwatch.GetMetricDataOutput{MetricDataResults: results}, nil
 		},
 	}
+}
+
+// assertLegacyMetricField checks a per-stat response field has the legacy
+// one-element-array shape, normalized "m1" id, expected metric name, and one
+// datapoint with the given value string.
+func assertLegacyMetricField(t *testing.T, raw any, wantMetricName, wantValue string) {
+	t.Helper()
+	field, ok := raw.([]any)
+	require.True(t, ok, "field must be a JSON array")
+	require.Len(t, field, 1)
+	series, ok := field[0].(map[string]any)
+	require.True(t, ok, "series must be a JSON object")
+	assert.Equal(t, "m1", series["id"])
+	assert.Equal(t, wantMetricName, series["metric_name"])
+	points, ok := series["points"].([]any)
+	require.True(t, ok, "points must be a JSON array")
+	require.Len(t, points, 1)
+	point, ok := points[0].(map[string]any)
+	require.True(t, ok, "point must be a JSON object")
+	assert.Equal(t, wantValue, point["value"])
 }
 
 func depsWithClients(ddb clients.DynamoDBAPI, cw clients.CloudWatchAPI) tools.Deps {
@@ -240,17 +269,9 @@ func TestGetThrottleMetrics_Execute_OK(t *testing.T) {
 
 	// Each per-stat field keeps the legacy one-element-array shape with the
 	// series ID normalized to "m1", so batching does not alter the payload.
-	readField := got["read_throttle_events"].([]any)
-	require.Len(t, readField, 1)
-	assert.Equal(t, "m1", readField[0].(map[string]any)["id"])
-
-	writeField := got["write_throttle_events"].([]any)
-	require.Len(t, writeField, 1)
-	assert.Equal(t, "m1", writeField[0].(map[string]any)["id"])
-
-	throttledField := got["throttled_requests"].([]any)
-	require.Len(t, throttledField, 1)
-	assert.Equal(t, "m1", throttledField[0].(map[string]any)["id"])
+	assertLegacyMetricField(t, got["read_throttle_events"], "ReadThrottleEvents", "5")
+	assertLegacyMetricField(t, got["write_throttle_events"], "WriteThrottleEvents", "5")
+	assertLegacyMetricField(t, got["throttled_requests"], "ThrottledRequests", "5")
 }
 
 // ─── GetCapacityMetricsTool Tests ─────────────────────────────────────────────
@@ -274,11 +295,11 @@ func TestGetCapacityMetrics_Execute_OK(t *testing.T) {
 	var got map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &got))
 	assert.Equal(t, "my-table", got["table_name"])
-	assert.NotEmpty(t, got["consumed_read_capacity_units"])
-	assert.NotEmpty(t, got["consumed_write_capacity_units"])
-	assert.NotEmpty(t, got["provisioned_read_capacity_units"])
-	assert.NotEmpty(t, got["provisioned_write_capacity_units"])
-	assert.NotEmpty(t, got["system_errors"])
+	assertLegacyMetricField(t, got["consumed_read_capacity_units"], "ConsumedReadCapacityUnits", "10")
+	assertLegacyMetricField(t, got["consumed_write_capacity_units"], "ConsumedWriteCapacityUnits", "10")
+	assertLegacyMetricField(t, got["provisioned_read_capacity_units"], "ProvisionedReadCapacityUnits", "10")
+	assertLegacyMetricField(t, got["provisioned_write_capacity_units"], "ProvisionedWriteCapacityUnits", "10")
+	assertLegacyMetricField(t, got["system_errors"], "SystemErrors", "10")
 }
 
 // ─── GetLatencyMetricsTool Tests ──────────────────────────────────────────────
@@ -304,9 +325,12 @@ func TestGetLatencyMetrics_Execute_OK(t *testing.T) {
 	require.NoError(t, json.Unmarshal(env.Data, &got))
 	assert.Equal(t, "my-table", got["table_name"])
 	opsList := got["operations"].([]any)
-	assert.Len(t, opsList, 1)
+	require.Len(t, opsList, 1)
 	opDetails := opsList[0].(map[string]any)
 	assert.Equal(t, "GetItem", opDetails["operation"])
+	assertLegacyMetricField(t, opDetails["p50"], "SuccessfulRequestLatency", "2.5")
+	assertLegacyMetricField(t, opDetails["p95"], "SuccessfulRequestLatency", "2.5")
+	assertLegacyMetricField(t, opDetails["p99"], "SuccessfulRequestLatency", "2.5")
 
 	// 2. Without specific operation (defaults to all common operations)
 	args2, _ := tool.Validate(json.RawMessage(`{"table_name":"my-table","period":60}`))
@@ -317,7 +341,13 @@ func TestGetLatencyMetrics_Execute_OK(t *testing.T) {
 	var got2 map[string]any
 	require.NoError(t, json.Unmarshal(env2.Data, &got2))
 	opsList2 := got2["operations"].([]any)
-	assert.Len(t, opsList2, 6)
+	require.Len(t, opsList2, 6)
+	for _, opRaw := range opsList2 {
+		op := opRaw.(map[string]any)
+		assertLegacyMetricField(t, op["p50"], "SuccessfulRequestLatency", "2.5")
+		assertLegacyMetricField(t, op["p95"], "SuccessfulRequestLatency", "2.5")
+		assertLegacyMetricField(t, op["p99"], "SuccessfulRequestLatency", "2.5")
+	}
 }
 
 func TestDescribeTable_Execute_TTLErr(t *testing.T) {
