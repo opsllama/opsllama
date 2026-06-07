@@ -103,6 +103,9 @@ func FetchMetricsBulk(ctx context.Context, deps tools.Deps, specs []NamespacedMe
 	if venv := validateSpecs(flat, start, end); venv != nil {
 		return nil, 0, venv, nil
 	}
+	if venv := validateUniqueSpecIDs(flat); venv != nil {
+		return nil, 0, venv, nil
+	}
 
 	res, ferr := withCloudWatchBreaker(deps, func() (any, error) {
 		return cw.GetMetricData(ctx, &cloudwatch.GetMetricDataInput{
@@ -149,6 +152,21 @@ func validateSpecs(specs []MetricSpec, start, end time.Time) *tools.Envelope {
 			Outcome: tools.OutcomeInvalidArgs,
 			Summary: fmt.Sprintf("requested %d datapoints across %d metric(s) exceeds the cap of %d; widen period or narrow the time range", total, len(specs), maxDatapoints),
 		}
+	}
+	return nil
+}
+
+// validateUniqueSpecIDs rejects batches where two specs share the same query ID.
+func validateUniqueSpecIDs(specs []MetricSpec) *tools.Envelope {
+	seen := make(map[string]struct{}, len(specs))
+	for _, s := range specs {
+		if _, dup := seen[s.ID]; dup {
+			return &tools.Envelope{
+				Outcome: tools.OutcomeInvalidArgs,
+				Summary: fmt.Sprintf("duplicate CloudWatch query id %q in batched metric request", s.ID),
+			}
+		}
+		seen[s.ID] = struct{}{}
 	}
 	return nil
 }

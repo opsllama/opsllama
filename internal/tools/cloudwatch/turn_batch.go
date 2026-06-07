@@ -63,6 +63,7 @@ type turnBatchGroup struct {
 	end      time.Time
 	allSpecs []NamespacedMetricSpec
 	flat     []MetricSpec
+	specIDs  map[string]struct{}
 	series   []MetricSeries
 	total    int
 	fetchEnv *tools.Envelope
@@ -151,13 +152,13 @@ func FetchForTurn(ctx context.Context, deps tools.Deps, req TurnMetricRequest) (
 		return nil, 0, nil, group.fetchErr
 	}
 
-	want := make(map[string]struct{}, len(req.Specs))
-	for _, s := range req.Specs {
-		want[s.ID] = struct{}{}
+	byID := make(map[string]MetricSeries, len(group.series))
+	for _, s := range group.series {
+		byID[s.ID] = s
 	}
 	series = make([]MetricSeries, 0, len(req.Specs))
-	for _, s := range group.series {
-		if _, ok := want[s.ID]; ok {
+	for _, spec := range req.Specs {
+		if s, ok := byID[spec.ID]; ok {
 			series = append(series, s)
 			total += len(s.Points)
 		}
@@ -192,6 +193,13 @@ func mergeContribution(batch *MetricTurnBatch, c BatchContribution) {
 		batch.groups[c.GroupKey] = group
 	}
 	for _, s := range c.Specs {
+		if group.specIDs == nil {
+			group.specIDs = make(map[string]struct{})
+		}
+		if _, dup := group.specIDs[s.ID]; dup {
+			continue
+		}
+		group.specIDs[s.ID] = struct{}{}
 		group.allSpecs = append(group.allSpecs, NamespacedMetricSpec{
 			Namespace:  c.Namespace,
 			MetricSpec: s,

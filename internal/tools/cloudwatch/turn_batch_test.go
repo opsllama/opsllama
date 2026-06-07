@@ -302,6 +302,45 @@ func TestPrefetchTurnMetrics_SingleGetMetricDataForElastiCache(t *testing.T) {
 	assert.Equal(t, 1, cw.calls)
 }
 
+func TestFetchMetricsBulk_DuplicateQueryIDRejected(t *testing.T) {
+	ts := time.Date(2026, 5, 31, 12, 0, 0, 0, time.UTC)
+	deps := depsWithCW(&fakeCW{}, nil)
+	specs := []cwtools.NamespacedMetricSpec{
+		{Namespace: "AWS/RDS", MetricSpec: cwtools.MetricSpec{ID: "dup", MetricName: "CPUUtilization", Stat: "Average", Period: 300, Dimensions: []cwtools.Dimension{{Name: "DBInstanceIdentifier", Value: "db1"}}}},
+		{Namespace: "AWS/RDS", MetricSpec: cwtools.MetricSpec{ID: "dup", MetricName: "ReadIOPS", Stat: "Average", Period: 300, Dimensions: []cwtools.Dimension{{Name: "DBInstanceIdentifier", Value: "db1"}}}},
+	}
+	_, _, env, err := cwtools.FetchMetricsBulk(context.Background(), deps, specs, ts.Add(-time.Hour), ts)
+	require.NoError(t, err)
+	require.NotNil(t, env)
+	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+}
+
+func TestPrefetchTurnMetrics_DeduplicatesRepeatedToolCalls(t *testing.T) {
+	ts := time.Date(2026, 5, 31, 12, 0, 0, 0, time.UTC)
+	cw := &countingCW{fakeCW: fakeCW{getOut: &cloudwatch.GetMetricDataOutput{
+		MetricDataResults: []cwtypes.MetricDataResult{{
+			Id: aws.String("connections"), Timestamps: []time.Time{ts}, Values: []float64{10},
+		}},
+	}}}
+	deps := tools.Deps{
+		AWS:      &clients.AWSClients{CloudWatch: cw},
+		Breakers: guard.NewBreakers(),
+		State:    &tools.ToolState{},
+	}
+	reg := tools.NewRegistry()
+	reg.Register(rdstools.GetConnectionsMetricTool{})
+
+	raw := `{"db_instance_identifier":"prod-db","period":300}`
+	cwtools.BeginTurnBatch(deps)
+	cwtools.PrefetchTurnMetrics(context.Background(), deps, reg, []cwtools.ToolCallInput{
+		{Name: "rds_get_connections_metric", RawArgs: json.RawMessage(raw)},
+		{Name: "rds_get_connections_metric", RawArgs: json.RawMessage(raw)},
+	})
+	assert.Equal(t, 1, cw.calls)
+	require.NotNil(t, cw.lastGetIn)
+	assert.Len(t, cw.lastGetIn.MetricDataQueries, 1)
+}
+
 type fakeCoalescer struct{}
 
 func (fakeCoalescer) IsMetricTurnCoalescer() {}
