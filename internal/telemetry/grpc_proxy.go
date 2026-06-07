@@ -37,6 +37,15 @@ var proxyTLSConfig = func(hostname string) *tls.Config {
 	return &tls.Config{ServerName: hostname}
 }
 
+// socks5Constructor is the SOCKS5 dialer factory; tests may override it.
+var socks5Constructor = proxy.SOCKS5
+
+// proxyTCPDialContext dials the proxy TCP endpoint; tests may override it.
+var proxyTCPDialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+	var d net.Dialer
+	return d.DialContext(ctx, network, addr)
+}
+
 // grpcDialOptions returns gRPC dial options that route connections through
 // proxyURL. When proxyURL is empty, nil is returned so gRPC keeps its default
 // direct-connection dialer.
@@ -91,8 +100,7 @@ func httpProxyDialer(u *url.URL) func(context.Context, string) (net.Conn, error)
 			d.Config = proxyTLSConfig(u.Hostname())
 			conn, err = d.DialContext(ctx, "tcp", proxyAddr)
 		} else {
-			var d net.Dialer
-			conn, err = d.DialContext(ctx, "tcp", proxyAddr)
+			conn, err = proxyTCPDialContext(ctx, "tcp", proxyAddr)
 		}
 		if err != nil {
 			return nil, fmt.Errorf("proxy dial: %w", err)
@@ -159,7 +167,7 @@ func socks5ProxyDialer(u *url.URL) (func(context.Context, string) (net.Conn, err
 		pw, _ := u.User.Password()
 		auth = &proxy.Auth{User: u.User.Username(), Password: pw}
 	}
-	d, err := proxy.SOCKS5("tcp", addr, auth, proxy.Direct)
+	d, err := socks5Constructor("tcp", addr, auth, proxy.Direct)
 	if err != nil {
 		return nil, fmt.Errorf("socks5 proxy: %w", err)
 	}

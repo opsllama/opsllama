@@ -24,7 +24,9 @@ import (
 	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/pem"
+	"errors"
 	"io"
+	"log/slog"
 	"math/big"
 	"net"
 	"net/http"
@@ -36,7 +38,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/sdk/resource"
 	coltracepb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
+	"golang.org/x/net/proxy"
 	"google.golang.org/grpc"
 )
 
@@ -96,19 +100,29 @@ func TestGRPCContextDialer_SOCKS5DefaultPort(t *testing.T) {
 	require.NotNil(t, dialer)
 }
 
+type failWriteConn struct {
+	net.Conn
+}
+
+func (c *failWriteConn) Write([]byte) (int, error) {
+	return 0, io.ErrClosedPipe
+}
+
 func TestGRPCContextDialer_CONNECTWriteError(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = ln.Close() })
-	go func() {
-		for {
-			conn, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			_ = conn.Close()
+	go acceptEcho(t, ln)
+
+	origDial := proxyTCPDialContext
+	restore := setProxyTCPDialContextForTest(func(ctx context.Context, network, addr string) (net.Conn, error) {
+		conn, err := origDial(ctx, network, addr)
+		if err != nil {
+			return nil, err
 		}
-	}()
+		return &failWriteConn{Conn: conn}, nil
+	})
+	defer restore()
 
 	dialer, err := grpcContextDialer("http://" + ln.Addr().String())
 	require.NoError(t, err)
@@ -116,7 +130,7 @@ func TestGRPCContextDialer_CONNECTWriteError(t *testing.T) {
 	defer cancel()
 	_, err = dialer(ctx, "127.0.0.1:9")
 	require.Error(t, err)
-	assert.True(t, strings.Contains(err.Error(), "CONNECT write") || strings.Contains(err.Error(), "CONNECT response"))
+	assert.Contains(t, err.Error(), "CONNECT write")
 }
 
 func TestGRPCContextDialer_CONNECTRespectsContextCancel(t *testing.T) {
@@ -518,6 +532,100 @@ func TestSetup_InvalidProxyURLDisablesOTel(t *testing.T) {
 	assert.Contains(t, out, "invalid proxy URL; traces disabled")
 	assert.Contains(t, out, "invalid proxy URL; metrics disabled")
 	assert.Contains(t, out, "invalid proxy URL; OTel logs disabled")
+	assert.Contains(t, out, "unsupported scheme")
+}
+
+func TestSetup_UnknownProtocolFallsBackToGRPC(t *testing.T) {
+	var buf strings.Builder
+	p := Setup(context.Background(), Config{
+		ServiceName:  "unknown-proto",
+		OTelEndpoint: "127.0.0.1:4317",
+		Insecure:     true,
+		Protocol:     "websocket",
+		Writer:       &buf,
+	})
+	require.NotNil(t, p.Tracer)
+	assert.Contains(t, buf.String(), "unknown protocol; falling back to grpc")
+}
+
+func TestBuildTracerProvider_GRPC_InvalidProxyWithHeaders(t *testing.T) {
+	var buf strings.Builder
+	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	_, shutdown := buildTracerProvider(context.Background(), Config{
+		OTelEndpoint: "127.0.0.1:4317",
+		Insecure:     true,
+		Protocol:     protocolGRPC,
+		Headers:      map[string]string{"x-test": "1"},
+		ProxyURL:     "ftp://proxy:21",
+	}, resource.Default(), logger)
+	assert.Nil(t, shutdown)
+	assert.Contains(t, buf.String(), "invalid proxy URL; traces disabled")
+	assert.Contains(t, buf.String(), "unsupported scheme")
+}
+
+func TestBuildMeterProvider_GRPC_InvalidProxyWithHeaders(t *testing.T) {
+	var buf strings.Builder
+	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	_, shutdown := buildMeterProvider(context.Background(), Config{
+		OTelEndpoint: "127.0.0.1:4317",
+		Insecure:     true,
+		Protocol:     protocolGRPC,
+		Headers:      map[string]string{"x-test": "1"},
+		ProxyURL:     "ftp://proxy:21",
+	}, resource.Default(), logger)
+	assert.Nil(t, shutdown)
+	assert.Contains(t, buf.String(), "invalid proxy URL; metrics disabled")
+}
+
+func TestBuildLogProvider_GRPC_InvalidProxyWithHeaders(t *testing.T) {
+	var buf strings.Builder
+	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	lp, shutdown := buildLogProvider(context.Background(), Config{
+		OTelEndpoint: "127.0.0.1:4317",
+		Insecure:     true,
+		Protocol:     protocolGRPC,
+		Headers:      map[string]string{"x-test": "1"},
+		ProxyURL:     "ftp://proxy:21",
+	}, resource.Default(), logger)
+	assert.Nil(t, lp)
+	assert.Nil(t, shutdown)
+	assert.Contains(t, buf.String(), "invalid proxy URL; OTel logs disabled")
+}
+
+type staticSocks5Dialer struct{}
+
+func (staticSocks5Dialer) Dial(string, string) (net.Conn, error) { return nil, nil }
+
+func TestSocks5ProxyDialer_ConstructorError(t *testing.T) {
+	restore := setSocks5ConstructorForTest(func(string, string, *proxy.Auth, proxy.Dialer) (proxy.Dialer, error) {
+		return nil, errors.New("socks5 init failed")
+	})
+	defer restore()
+	_, err := socks5ProxyDialer(&url.URL{Scheme: "socks5", Host: "127.0.0.1:1080"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "socks5 init failed")
+}
+
+func TestSocks5ProxyDialer_NotContextDialer(t *testing.T) {
+	restore := setSocks5ConstructorForTest(func(string, string, *proxy.Auth, proxy.Dialer) (proxy.Dialer, error) {
+		return staticSocks5Dialer{}, nil
+	})
+	defer restore()
+	_, err := socks5ProxyDialer(&url.URL{Scheme: "socks5", Host: "127.0.0.1:1080"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "context dialer not supported")
+}
+
+func setProxyTCPDialContextForTest(fn func(context.Context, string, string) (net.Conn, error)) func() {
+	prev := proxyTCPDialContext
+	proxyTCPDialContext = fn
+	return func() { proxyTCPDialContext = prev }
+}
+
+func setSocks5ConstructorForTest(fn func(string, string, *proxy.Auth, proxy.Dialer) (proxy.Dialer, error)) func() {
+	prev := socks5Constructor
+	socks5Constructor = fn
+	return func() { socks5Constructor = prev }
 }
 
 func setProxyTLSConfigForTest(fn func(hostname string) *tls.Config) func() {
