@@ -38,7 +38,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/resource"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	coltracepb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
 	"golang.org/x/net/proxy"
 	"google.golang.org/grpc"
@@ -617,6 +620,46 @@ func TestBuildLogProvider_GRPC_InvalidProxyWithHeaders(t *testing.T) {
 	assert.Nil(t, lp)
 	assert.Nil(t, shutdown)
 	assert.Contains(t, buf.String(), "invalid proxy URL; OTel logs disabled")
+}
+
+func TestBuildTracerProvider_InvalidProxyReturnsFreshNoop(t *testing.T) {
+	prevTP := otel.GetTracerProvider()
+	t.Cleanup(func() { otel.SetTracerProvider(prevTP) })
+
+	exporting := sdktrace.NewTracerProvider()
+	otel.SetTracerProvider(exporting)
+
+	var buf strings.Builder
+	logger := slog.New(slog.NewTextHandler(&buf, nil))
+	tp, shutdown := buildTracerProvider(context.Background(), Config{
+		OTelEndpoint: "127.0.0.1:4317",
+		Insecure:     true,
+		Protocol:     protocolGRPC,
+		ProxyURL:     "ftp://proxy:21",
+	}, resource.Default(), logger)
+	assert.Nil(t, shutdown)
+	require.NotEqual(t, exporting, tp)
+	assert.Equal(t, tp, otel.GetTracerProvider())
+}
+
+func TestBuildMeterProvider_InvalidProxyReturnsFreshNoop(t *testing.T) {
+	prevMP := otel.GetMeterProvider()
+	t.Cleanup(func() { otel.SetMeterProvider(prevMP) })
+
+	exporting := sdkmetric.NewMeterProvider()
+	otel.SetMeterProvider(exporting)
+
+	var buf strings.Builder
+	logger := slog.New(slog.NewTextHandler(&buf, nil))
+	mp, shutdown := buildMeterProvider(context.Background(), Config{
+		OTelEndpoint: "127.0.0.1:4317",
+		Insecure:     true,
+		Protocol:     protocolGRPC,
+		ProxyURL:     "ftp://proxy:21",
+	}, resource.Default(), logger)
+	assert.Nil(t, shutdown)
+	require.NotEqual(t, exporting, mp)
+	assert.Equal(t, mp, otel.GetMeterProvider())
 }
 
 type staticSocks5Dialer struct{}

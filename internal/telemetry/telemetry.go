@@ -276,6 +276,18 @@ func noopProviders(serviceName string, logger *slog.Logger) Providers {
 	}
 }
 
+func disabledTracerProvider() trace.TracerProvider {
+	tp := sdktrace.NewTracerProvider()
+	otel.SetTracerProvider(tp)
+	return tp
+}
+
+func disabledMeterProvider() metric.MeterProvider {
+	mp := sdkmetric.NewMeterProvider()
+	otel.SetMeterProvider(mp)
+	return mp
+}
+
 func buildTracerProvider(
 	ctx context.Context, cfg Config, res *resource.Resource, logger *slog.Logger,
 ) (trace.TracerProvider, []func(context.Context) error) {
@@ -294,7 +306,7 @@ func buildTracerProvider(
 		opts, err = appendOTLPTraceHTTPProxy(opts, cfg.ProxyURL)
 		if err != nil {
 			logger.Warn("otel: invalid proxy URL; traces disabled", "error", err)
-			return otel.GetTracerProvider(), nil
+			return disabledTracerProvider(), nil
 		}
 		exp, err = otlptracehttp.New(ctx, opts...)
 	} else {
@@ -307,7 +319,7 @@ func buildTracerProvider(
 		}
 		if dialOpts, dialErr := grpcDialOptions(cfg.ProxyURL); dialErr != nil {
 			logger.Warn("otel: invalid proxy URL; traces disabled", "error", dialErr)
-			return otel.GetTracerProvider(), nil
+			return disabledTracerProvider(), nil
 		} else if len(dialOpts) > 0 {
 			opts = append(opts, otlptracegrpc.WithDialOption(dialOpts...))
 		}
@@ -315,7 +327,7 @@ func buildTracerProvider(
 	}
 	if err != nil {
 		logger.Warn("otel: failed to create trace exporter; traces disabled", "error", err)
-		return otel.GetTracerProvider(), nil
+		return disabledTracerProvider(), nil
 	}
 	sampler := sdktrace.ParentBased(sdktrace.TraceIDRatioBased(*cfg.SampleRatio))
 	sdkTP := sdktrace.NewTracerProvider(
@@ -346,7 +358,7 @@ func buildMeterProvider(
 		opts, err = appendOTLPMetricHTTPProxy(opts, cfg.ProxyURL)
 		if err != nil {
 			logger.Warn("otel: invalid proxy URL; metrics disabled", "error", err)
-			return otel.GetMeterProvider(), nil
+			return disabledMeterProvider(), nil
 		}
 		exp, err = otlpmetrichttp.New(ctx, opts...)
 	} else {
@@ -359,7 +371,7 @@ func buildMeterProvider(
 		}
 		if dialOpts, dialErr := grpcDialOptions(cfg.ProxyURL); dialErr != nil {
 			logger.Warn("otel: invalid proxy URL; metrics disabled", "error", dialErr)
-			return otel.GetMeterProvider(), nil
+			return disabledMeterProvider(), nil
 		} else if len(dialOpts) > 0 {
 			opts = append(opts, otlpmetricgrpc.WithDialOption(dialOpts...))
 		}
@@ -367,7 +379,7 @@ func buildMeterProvider(
 	}
 	if err != nil {
 		logger.Warn("otel: failed to create metric exporter; metrics disabled", "error", err)
-		return otel.GetMeterProvider(), nil
+		return disabledMeterProvider(), nil
 	}
 	sdkMP := sdkmetric.NewMeterProvider(
 		sdkmetric.WithReader(sdkmetric.NewPeriodicReader(exp)),
