@@ -164,6 +164,35 @@ func TestToolCallAccumulator_SkipsDispatchOnMixedFinalReportDoneChunk(t *testing
 	assert.Empty(t, names, "mixed final_report chunk must not dispatch during stream")
 }
 
+func TestToolCallAccumulator_PreservesExplicitIndex(t *testing.T) {
+	acc := newToolCallAccumulator(nil)
+	err := acc.ingest([]ollamaapi.ToolCall{
+		toolCallChunk(1, "echo", map[string]any{"x": 1}),
+	}, true)
+	require.NoError(t, err)
+	assembled := acc.assembled()
+	require.Len(t, assembled, 1)
+	assert.Equal(t, 1, assembled[0].Function.Index)
+}
+
+func TestToolCallAccumulator_SkipsDispatchAfterLaterFinalReportChunk(t *testing.T) {
+	var names []string
+	acc := newToolCallAccumulator(func(tc ollamaapi.ToolCall) error {
+		names = append(names, tc.Function.Name)
+		return nil
+	})
+	require.NoError(t, acc.ingest([]ollamaapi.ToolCall{
+		toolCallChunk(0, "list_pods", map[string]any{}),
+	}, false))
+	require.NoError(t, acc.ingest([]ollamaapi.ToolCall{
+		toolCallChunk(0, "", map[string]any{"namespace": "default"}),
+	}, false))
+	require.NoError(t, acc.ingest([]ollamaapi.ToolCall{
+		toolCallChunk(1, "final_report", map[string]any{"status": "ok"}),
+	}, true))
+	assert.Empty(t, names)
+}
+
 func TestToolCallAccumulator_LargeIndexAppendsAtEnd(t *testing.T) {
 	acc := newToolCallAccumulator(nil)
 	err := acc.ingest([]ollamaapi.ToolCall{

@@ -34,6 +34,7 @@ type incrementalToolOutcome struct {
 type incrementalToolBatch struct {
 	state        *runState
 	toolCtx      context.Context
+	toolCancel   context.CancelFunc
 	mu           sync.Mutex
 	byIndex      map[int]incrementalToolOutcome
 	terminal     *FinalReport
@@ -44,7 +45,21 @@ type incrementalToolBatch struct {
 }
 
 func newIncrementalToolBatch(s *runState, toolCtx context.Context) *incrementalToolBatch {
-	return &incrementalToolBatch{state: s, toolCtx: toolCtx}
+	toolCtx, toolCancel := context.WithCancel(toolCtx)
+	return &incrementalToolBatch{state: s, toolCtx: toolCtx, toolCancel: toolCancel}
+}
+
+func (b *incrementalToolBatch) cancelTools() {
+	if b.toolCancel != nil {
+		b.toolCancel()
+	}
+}
+
+func normalizedToolIndex(idx int) int {
+	if idx < 0 {
+		return 0
+	}
+	return idx
 }
 
 func (b *incrementalToolBatch) beginChunk() error {
@@ -69,6 +84,7 @@ func (b *incrementalToolBatch) flushPending() error {
 
 func (b *incrementalToolBatch) onToolCall(ctx context.Context, tc ollamaapi.ToolCall) error {
 	if err := ctx.Err(); err != nil {
+		b.cancelTools()
 		return err
 	}
 	if err := b.toolCtx.Err(); err != nil {
@@ -106,15 +122,15 @@ func (b *incrementalToolBatch) onToolCall(ctx context.Context, tc ollamaapi.Tool
 }
 
 func (b *incrementalToolBatch) executeToolCall(tc ollamaapi.ToolCall) error {
+	if tools.InvalidatesToolCache(tc.Function.Name) {
+		b.state.toolCache.invalidateAll()
+	}
 	env, terminal, err := b.state.runOneToolCall(b.toolCtx, tc)
 	if err != nil {
 		return err
 	}
 
-	idx := tc.Function.Index
-	if idx < 0 {
-		idx = 0
-	}
+	idx := normalizedToolIndex(tc.Function.Index)
 
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -143,10 +159,7 @@ func (b *incrementalToolBatch) executedCalls(calls []ollamaapi.ToolCall) []ollam
 		if tc.Function.Name == finalReportTool {
 			continue
 		}
-		idx := tc.Function.Index
-		if idx < 0 {
-			idx = 0
-		}
+		idx := normalizedToolIndex(tc.Function.Index)
 		if _, ok := b.byIndex[idx]; ok {
 			out = append(out, tc)
 		}
@@ -175,7 +188,7 @@ func (b *incrementalToolBatch) toolResults(calls []ollamaapi.ToolCall) []ollama.
 		if tc.Function.Name == finalReportTool {
 			continue
 		}
-		o, ok := b.byIndex[tc.Function.Index]
+		o, ok := b.byIndex[normalizedToolIndex(tc.Function.Index)]
 		if !ok {
 			continue
 		}

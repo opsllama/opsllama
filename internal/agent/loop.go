@@ -330,6 +330,9 @@ func (s *runState) callModel(ctx context.Context) (ollama.TurnResult, *FinalRepo
 
 	turn, err := s.chatWithTimingOpts(ctx, s.msgs, isFinalTurn, chatOpts)
 	if err != nil {
+		if batch := s.pendingToolBatch; batch != nil {
+			batch.cancelTools()
+		}
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return ollama.TurnResult{}, nil, err
 		}

@@ -328,10 +328,37 @@ func TestIncrementalToolBatch_ExecuteToolCallNegativeIndex(t *testing.T) {
 	tc := ollamaapi.ToolCall{Function: ollamaapi.ToolCallFunction{Index: -1, Name: "echo"}}
 	tc.Function.Arguments.Set("x", 1)
 	require.NoError(t, batch.executeToolCall(tc))
-	batch.mu.Lock()
-	_, ok := batch.byIndex[0]
-	batch.mu.Unlock()
-	assert.True(t, ok)
+	results := batch.toolResults([]ollamaapi.ToolCall{tc})
+	require.Len(t, results, 1)
+	assert.Equal(t, "echo", results[0].Envelope.Summary)
+}
+
+func TestIncrementalToolBatch_InvalidatesToolCache(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(streamTestEchoTool{})
+	s := newBatchTestRunState(t, reg)
+	s.toolCache = newToolResultCache(defaultToolCacheSize)
+	s.toolCache.put("echo", tools.Envelope{Outcome: tools.OutcomeOK, Summary: "cached"})
+	batch := newIncrementalToolBatch(s, context.Background())
+	tc := ollamaapi.ToolCall{Function: ollamaapi.ToolCallFunction{Index: 0, Name: "helm_rollback"}}
+	tc.Function.Arguments.Set("release", "app")
+	require.NoError(t, batch.executeToolCall(tc))
+	_, ok := s.toolCache.get("echo")
+	assert.False(t, ok)
+}
+
+func TestIncrementalToolBatch_CancelToolsOnHandlerAbort(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(streamTestEchoTool{})
+	s := newBatchTestRunState(t, reg)
+	batch := newIncrementalToolBatch(s, context.Background())
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := batch.onToolCall(ctx, ollamaapi.ToolCall{
+		Function: ollamaapi.ToolCallFunction{Index: 0, Name: "echo"},
+	})
+	require.Error(t, err)
+	assert.ErrorIs(t, batch.toolCtx.Err(), context.Canceled)
 }
 
 func TestIncrementalToolBatch_OnToolCallSkipsWhenInvalidAfterSecondChunk(t *testing.T) {

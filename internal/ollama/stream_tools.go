@@ -25,9 +25,10 @@ const maxToolCallStreamIndex = 32
 // toolCallAccumulator reassembles tool calls that may arrive across multiple
 // stream chunks, keyed by function.index.
 type toolCallAccumulator struct {
-	slots      []ollamaapi.ToolCall
-	dispatched []bool
-	onComplete func(ollamaapi.ToolCall) error
+	slots           []ollamaapi.ToolCall
+	dispatched      []bool
+	skipAllDispatch bool
+	onComplete      func(ollamaapi.ToolCall) error
 }
 
 func newToolCallAccumulator(onComplete func(ollamaapi.ToolCall) error) *toolCallAccumulator {
@@ -35,7 +36,10 @@ func newToolCallAccumulator(onComplete func(ollamaapi.ToolCall) error) *toolCall
 }
 
 func (a *toolCallAccumulator) ingest(chunks []ollamaapi.ToolCall, streamDone bool) error {
-	skipDispatch := hasFinalReportInChunks(chunks) && len(chunks) > 1
+	if hasFinalReportInChunks(chunks) {
+		a.skipAllDispatch = true
+	}
+	skipDispatch := a.skipAllDispatch
 	for _, chunk := range chunks {
 		priorLen := len(a.slots)
 		idx := a.resolveIndex(chunk)
@@ -73,20 +77,19 @@ func (a *toolCallAccumulator) resolveIndex(chunk ollamaapi.ToolCall) int {
 	if idx < 0 || idx > maxToolCallStreamIndex {
 		return len(a.slots)
 	}
-	if idx >= len(a.slots) {
-		return len(a.slots)
-	}
 	if idx < len(a.dispatched) && a.dispatched[idx] {
 		return len(a.slots)
 	}
-	existing := a.slots[idx]
-	if existing.Function.Name != "" && chunk.Function.Name != "" {
-		if existing.Function.Name != chunk.Function.Name {
-			return len(a.slots)
-		}
-		// Two standalone zero-arg calls may both use index 0.
-		if existing.Function.Arguments.Len() == 0 && chunk.Function.Arguments.Len() == 0 {
-			return len(a.slots)
+	if idx < len(a.slots) {
+		existing := a.slots[idx]
+		if existing.Function.Name != "" && chunk.Function.Name != "" {
+			if existing.Function.Name != chunk.Function.Name {
+				return len(a.slots)
+			}
+			// Two standalone zero-arg calls may both use index 0.
+			if existing.Function.Arguments.Len() == 0 && chunk.Function.Arguments.Len() == 0 {
+				return len(a.slots)
+			}
 		}
 	}
 	return idx
@@ -126,9 +129,9 @@ func hasValidToolCallJSON(tc ollamaapi.ToolCall) bool {
 }
 
 // shouldDispatchAfterChunk reports whether a merged tool call is ready for
-// mid-stream dispatch after applying chunk. Named empty-arg headers wait for
-// arg-only follow-up fragments; zero-arg tools dispatch when a later index
-// starts or at stream end.
+// mid-stream dispatch after applying chunk. Dispatch requires a named chunk
+// with arguments in the same fragment; name-only and arg-only fragments
+// complete when a later index starts or at stream end.
 func shouldDispatchAfterChunk(merged ollamaapi.ToolCall, chunk ollamaapi.ToolCall) bool {
 	if !hasValidToolCallJSON(merged) || merged.Function.Name == "final_report" {
 		return false
