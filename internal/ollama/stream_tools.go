@@ -124,8 +124,8 @@ func hasValidToolCallJSON(tc ollamaapi.ToolCall) bool {
 	if tc.Function.Name == "" {
 		return false
 	}
-	b, err := json.Marshal(tc.Function.Arguments)
-	return err == nil && json.Valid(b)
+	_, err := json.Marshal(tc.Function.Arguments)
+	return err == nil
 }
 
 // shouldDispatchAfterChunk reports whether a merged tool call is ready for
