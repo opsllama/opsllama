@@ -35,9 +35,10 @@ type incrementalToolBatch struct {
 	state      *runState
 	toolCtx    context.Context
 	mu         sync.Mutex
-	outcomes   []incrementalToolOutcome
+	byIndex    map[int]incrementalToolOutcome
 	terminal   *FinalReport
 	dispatched bool
+	invalid    bool
 }
 
 func newIncrementalToolBatch(s *runState, toolCtx context.Context) *incrementalToolBatch {
@@ -49,8 +50,19 @@ func (b *incrementalToolBatch) onToolCall(ctx context.Context, tc ollamaapi.Tool
 		return err
 	}
 	if tc.Function.Name == finalReportTool {
+		b.mu.Lock()
+		b.invalid = true
+		b.mu.Unlock()
 		return nil
 	}
+
+	b.mu.Lock()
+	if b.invalid {
+		b.mu.Unlock()
+		return nil
+	}
+	b.mu.Unlock()
+
 	env, terminal, err := b.state.runOneToolCall(b.toolCtx, tc)
 	if err != nil {
 		return err
@@ -64,20 +76,20 @@ func (b *incrementalToolBatch) onToolCall(ctx context.Context, tc ollamaapi.Tool
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.dispatched = true
-	for len(b.outcomes) <= idx {
-		b.outcomes = append(b.outcomes, incrementalToolOutcome{})
+	if b.byIndex == nil {
+		b.byIndex = make(map[int]incrementalToolOutcome)
 	}
-	b.outcomes[idx] = incrementalToolOutcome{envelope: env, terminal: terminal}
+	b.byIndex[idx] = incrementalToolOutcome{envelope: env, terminal: terminal}
 	if terminal != nil && b.terminal == nil {
 		b.terminal = terminal
 	}
 	return nil
 }
 
-func (b *incrementalToolBatch) wasDispatched() bool {
+func (b *incrementalToolBatch) isUsable() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.dispatched
+	return b.dispatched && !b.invalid
 }
 
 func (b *incrementalToolBatch) terminalReport() *FinalReport {
@@ -86,12 +98,19 @@ func (b *incrementalToolBatch) terminalReport() *FinalReport {
 	return b.terminal
 }
 
-func (b *incrementalToolBatch) toolResults() []ollama.ToolResult {
+func (b *incrementalToolBatch) toolResults(calls []ollamaapi.ToolCall) []ollama.ToolResult {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	out := make([]ollama.ToolResult, len(b.outcomes))
-	for i, o := range b.outcomes {
-		out[i] = ollama.ToolResult{Envelope: o.envelope}
+	out := make([]ollama.ToolResult, 0, len(calls))
+	for _, tc := range calls {
+		if tc.Function.Name == finalReportTool {
+			continue
+		}
+		o, ok := b.byIndex[tc.Function.Index]
+		if !ok {
+			continue
+		}
+		out = append(out, ollama.ToolResult{Envelope: o.envelope})
 	}
 	return out
 }

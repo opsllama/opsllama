@@ -20,6 +20,8 @@ import (
 	ollamaapi "github.com/ollama/ollama/api"
 )
 
+const maxToolCallStreamIndex = 32
+
 // toolCallAccumulator reassembles tool calls that may arrive across multiple
 // stream chunks, keyed by function.index.
 type toolCallAccumulator struct {
@@ -33,41 +35,52 @@ func newToolCallAccumulator(onComplete func(ollamaapi.ToolCall) error) *toolCall
 }
 
 func (a *toolCallAccumulator) ingest(chunks []ollamaapi.ToolCall, streamDone bool) error {
+	skipDispatch := hasFinalReportInChunks(chunks) && len(chunks) > 1
 	for _, chunk := range chunks {
 		idx := a.resolveIndex(chunk)
 		a.ensureSlot(idx)
 		a.mergeInto(idx, chunk)
 
-		if isCompleteToolCall(a.slots[idx]) {
+		if !skipDispatch && isCompleteToolCall(a.slots[idx]) {
 			if err := a.tryDispatch(idx); err != nil {
 				return err
 			}
 		}
 	}
 	if streamDone {
-		return a.flushRemaining()
+		return a.flushRemaining(skipDispatch)
 	}
 	return nil
 }
 
+func hasFinalReportInChunks(chunks []ollamaapi.ToolCall) bool {
+	for _, chunk := range chunks {
+		if chunk.Function.Name == "final_report" {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *toolCallAccumulator) resolveIndex(chunk ollamaapi.ToolCall) int {
 	idx := chunk.Function.Index
-	if idx < 0 {
+	if idx < 0 || idx > maxToolCallStreamIndex {
+		return len(a.slots)
+	}
+	if idx >= len(a.slots) {
 		return len(a.slots)
 	}
 	if idx < len(a.dispatched) && a.dispatched[idx] {
 		return len(a.slots)
 	}
-	if idx < len(a.slots) {
-		existing := a.slots[idx]
-		if existing.Function.Name != "" && chunk.Function.Name != "" {
-			if existing.Function.Name != chunk.Function.Name {
-				return len(a.slots)
-			}
-			// Two standalone zero-arg calls may both use index 0.
-			if existing.Function.Arguments.Len() == 0 && chunk.Function.Arguments.Len() == 0 {
-				return len(a.slots)
-			}
+	existing := a.slots[idx]
+	if existing.Function.Name != "" && chunk.Function.Name != "" {
+		if existing.Function.Name != chunk.Function.Name {
+			return len(a.slots)
+		}
+		// Two standalone zero-arg calls may both use index 0.
+		if existing.Function.Arguments.Len() == 0 && chunk.Function.Arguments.Len() == 0 {
+			return len(a.slots)
 		}
 	}
 	return idx
@@ -125,13 +138,16 @@ func (a *toolCallAccumulator) tryDispatch(idx int) error {
 	return nil
 }
 
-func (a *toolCallAccumulator) flushRemaining() error {
+func (a *toolCallAccumulator) flushRemaining(skipDispatch bool) error {
+	if skipDispatch {
+		return nil
+	}
 	for i := range a.slots {
 		if a.dispatched[i] {
 			continue
 		}
 		tc := a.slots[i]
-		if tc.Function.Name == "" {
+		if tc.Function.Name == "" || tc.Function.Name == "final_report" {
 			continue
 		}
 		a.dispatched[i] = true

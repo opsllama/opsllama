@@ -61,13 +61,23 @@ func (d *asyncToolDispatch) onComplete(tc ollamaapi.ToolCall) error {
 	}
 	d.mu.Lock()
 	if d.err != nil {
+		err := d.err
 		d.mu.Unlock()
-		return d.err
+		return err
 	}
 	d.mu.Unlock()
 
 	d.g.Go(func() error {
-		return d.handler(d.ctx, tc)
+		err := d.handler(d.ctx, tc)
+		if err != nil {
+			d.mu.Lock()
+			if d.err == nil {
+				d.err = err
+				d.cancel()
+			}
+			d.mu.Unlock()
+		}
+		return err
 	})
 	return nil
 }

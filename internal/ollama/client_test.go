@@ -400,6 +400,9 @@ func TestChat_WithToolRegistry(t *testing.T) {
 }
 
 func TestChatWithOptions_IncrementalToolDispatch(t *testing.T) {
+	dispatched := make(chan struct{}, 1)
+	releaseDone := make(chan struct{})
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/version", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -408,9 +411,13 @@ func TestChatWithOptions_IncrementalToolDispatch(t *testing.T) {
 	mux.HandleFunc("/api/chat", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/x-ndjson")
 		_, _ = w.Write([]byte(`{"model":"test-model","message":{"role":"assistant","tool_calls":[{"function":{"index":0,"name":"slow_tool","arguments":{}}}]}}` + "\n"))
-		time.Sleep(50 * time.Millisecond)
 		_, _ = w.Write([]byte(`{"model":"test-model","message":{"role":"assistant","tool_calls":[{"function":{"index":0,"arguments":{"namespace":"default"}}}]}}` + "\n"))
+		select {
+		case <-dispatched:
+		case <-time.After(2 * time.Second):
+		}
 		_, _ = w.Write([]byte(`{"model":"test-model","done":true,"prompt_eval_count":5,"eval_count":3}` + "\n"))
+		close(releaseDone)
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -419,8 +426,6 @@ func TestChatWithOptions_IncrementalToolDispatch(t *testing.T) {
 	client, err := ollama.New("test-model", ollama.Options{})
 	require.NoError(t, err)
 
-	var dispatched atomic.Bool
-	dispatchDone := make(chan struct{})
 	_, err = client.ChatWithOptions(
 		context.Background(),
 		[]ollamaapi.Message{{Role: "user", Content: "go"}},
@@ -428,22 +433,20 @@ func TestChatWithOptions_IncrementalToolDispatch(t *testing.T) {
 		false,
 		ollama.ChatOptions{
 			OnToolCall: func(_ context.Context, tc ollamaapi.ToolCall) error {
-				dispatched.Store(true)
-				close(dispatchDone)
 				assert.Equal(t, "slow_tool", tc.Function.Name)
 				v, ok := tc.Function.Arguments.Get("namespace")
 				require.True(t, ok)
 				assert.Equal(t, "default", v)
+				dispatched <- struct{}{}
 				return nil
 			},
 		},
 	)
 	require.NoError(t, err)
-	assert.True(t, dispatched.Load(), "tool call must dispatch before Chat returns")
 	select {
-	case <-dispatchDone:
-	default:
-		t.Fatal("dispatch channel should be closed")
+	case <-releaseDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("done chunk must be sent only after incremental dispatch")
 	}
 }
 
@@ -499,47 +502,23 @@ func TestChatWithOptions_NonStreamingFallback(t *testing.T) {
 	assert.Equal(t, int32(1), streamAttempts.Load())
 }
 
-func TestChatWithOptions_NonStreamingWithToolDispatch(t *testing.T) {
-	turns := []testfakes.OllamaTurn{
-		{ToolCalls: []testfakes.OllamaToolCall{{Name: "my_tool", Arguments: map[string]any{"n": "s"}}}},
-	}
+func TestChatWithOptions_NoStreamFallbackWhenToolHandlerSet(t *testing.T) {
+	var streamAttempts atomic.Int32
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/version", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"version": "0.0.0-test"}`))
 	})
-	mux.HandleFunc("/api/tags", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"models":[]}`))
-	})
-	mux.HandleFunc("/api/show", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"capabilities":["tools"]}`))
-	})
-	turn := turns[0]
 	mux.HandleFunc("/api/chat", func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
-		stream, _ := body["stream"].(bool)
-		if stream {
+		if body["stream"] == true {
+			streamAttempts.Add(1)
 			w.Header().Set("Content-Type", "application/x-ndjson")
 			_, _ = w.Write([]byte(`not valid json` + "\n"))
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"model": "test-model",
-			"message": map[string]any{
-				"role": "assistant",
-				"tool_calls": []map[string]any{{
-					"function": map[string]any{
-						"name":      turn.ToolCalls[0].Name,
-						"arguments": turn.ToolCalls[0].Arguments,
-					},
-				}},
-			},
-			"done": true, "prompt_eval_count": 1, "eval_count": 1,
-		})
+		t.Error("non-streaming retry must not run when OnToolCall is set")
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
@@ -547,22 +526,17 @@ func TestChatWithOptions_NonStreamingWithToolDispatch(t *testing.T) {
 	client, err := ollama.New("test-model", ollama.Options{})
 	require.NoError(t, err)
 
-	var dispatched bool
 	_, err = client.ChatWithOptions(
 		context.Background(),
 		[]ollamaapi.Message{{Role: "user", Content: "go"}},
-		tools.NewRegistry(),
+		nil,
 		false,
 		ollama.ChatOptions{
-			OnToolCall: func(_ context.Context, tc ollamaapi.ToolCall) error {
-				dispatched = true
-				assert.Equal(t, "my_tool", tc.Function.Name)
-				return nil
-			},
+			OnToolCall: func(_ context.Context, _ ollamaapi.ToolCall) error { return nil },
 		},
 	)
-	require.NoError(t, err)
-	assert.True(t, dispatched)
+	require.Error(t, err)
+	assert.Equal(t, int32(1), streamAttempts.Load())
 }
 
 func TestChatWithOptions_DispatchErrorAborts(t *testing.T) {

@@ -127,7 +127,8 @@ func (c *Client) ChatWithOptions(
 	opts ChatOptions,
 ) (TurnResult, error) {
 	result, err := c.chatStream(ctx, msgs, reg, isFinalTurn, opts)
-	if err != nil && shouldNonStreamFallback(err) {
+	// Avoid re-executing tools that were already dispatched before a stream error.
+	if err != nil && opts.OnToolCall == nil && shouldNonStreamFallback(err) {
 		result, err = c.chatNonStream(ctx, msgs, reg, isFinalTurn, opts)
 	}
 	return result, err

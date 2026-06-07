@@ -231,6 +231,10 @@ func (s *runState) processModelTurn(
 	ctx context.Context,
 	turn ollama.TurnResult,
 ) (FinalReport, bool, error) {
+	if hasFinalReportCall(turn.Message.ToolCalls) {
+		s.pendingToolBatch = nil
+	}
+
 	if len(turn.Message.ToolCalls) == 0 {
 		if r, done := s.appendNudgeForFinalReport(ctx, turn); done {
 			return r, true, nil
@@ -570,9 +574,11 @@ func (s *runState) executeToolBatch(
 	ctx context.Context,
 	turn ollama.TurnResult,
 ) (FinalReport, bool, error) {
-	if batch := s.pendingToolBatch; batch != nil && batch.wasDispatched() {
+	if batch := s.pendingToolBatch; batch != nil && batch.isUsable() {
 		s.pendingToolBatch = nil
-		s.msgs = ollama.AppendAssistantAndToolResults(s.msgs, turn.Message, batch.toolResults(), false, s.cfg.EnableThinking)
+		s.msgs = ollama.AppendAssistantAndToolResults(
+			s.msgs, turn.Message, batch.toolResults(turn.Message.ToolCalls), false, s.cfg.EnableThinking,
+		)
 		return FinalReport{}, false, nil
 	}
 

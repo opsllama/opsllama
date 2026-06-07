@@ -127,6 +127,18 @@ func TestToolCallAccumulator_DifferentNamesSameIndex(t *testing.T) {
 	assert.Equal(t, []string{"tool_a", "tool_b"}, names)
 }
 
+func TestToolCallAccumulator_LargeIndexAppendsAtEnd(t *testing.T) {
+	acc := newToolCallAccumulator(nil)
+	err := acc.ingest([]ollamaapi.ToolCall{
+		toolCallChunk(99, "far_tool", map[string]any{"k": "v"}),
+	}, true)
+	require.NoError(t, err)
+	assembled := acc.assembled()
+	require.Len(t, assembled, 1)
+	assert.Equal(t, 0, assembled[0].Function.Index)
+	assert.Equal(t, "far_tool", assembled[0].Function.Name)
+}
+
 func TestIsCompleteToolCall(t *testing.T) {
 	assert.False(t, isCompleteToolCall(toolCallChunk(0, "", map[string]any{"a": 1})))
 	assert.False(t, isCompleteToolCall(toolCallChunk(0, "fn", map[string]any{})))

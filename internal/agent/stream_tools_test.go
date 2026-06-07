@@ -36,7 +36,7 @@ func TestIncrementalToolBatch_SkipsFinalReport(t *testing.T) {
 		Function: ollamaapi.ToolCallFunction{Name: finalReportTool},
 	})
 	require.NoError(t, err)
-	assert.False(t, batch.wasDispatched())
+	assert.False(t, batch.isUsable())
 }
 
 func TestIncrementalToolBatch_CancelledContext(t *testing.T) {
@@ -54,20 +54,24 @@ func TestIncrementalToolBatch_CancelledContext(t *testing.T) {
 	assert.ErrorIs(t, err, context.Canceled)
 }
 
-func TestIncrementalToolBatch_ToolResultsOrderedByIndex(t *testing.T) {
+func TestIncrementalToolBatch_ToolResultsMatchToolCalls(t *testing.T) {
 	batch := newIncrementalToolBatch(&runState{}, context.Background())
 	batch.mu.Lock()
 	batch.dispatched = true
-	batch.outcomes = []incrementalToolOutcome{
-		{envelope: tools.Envelope{Outcome: tools.OutcomeOK, Summary: "a"}},
-		{envelope: tools.Envelope{Outcome: tools.OutcomeOK, Summary: "b"}},
+	batch.byIndex = map[int]incrementalToolOutcome{
+		0: {envelope: tools.Envelope{Outcome: tools.OutcomeOK, Summary: "a"}},
+		5: {envelope: tools.Envelope{Outcome: tools.OutcomeOK, Summary: "sparse"}},
 	}
 	batch.mu.Unlock()
 
-	results := batch.toolResults()
+	calls := []ollamaapi.ToolCall{
+		{Function: ollamaapi.ToolCallFunction{Index: 0, Name: "echo"}},
+		{Function: ollamaapi.ToolCallFunction{Index: 5, Name: "other"}},
+	}
+	results := batch.toolResults(calls)
 	require.Len(t, results, 2)
 	assert.Equal(t, "a", results[0].Envelope.Summary)
-	assert.Equal(t, "b", results[1].Envelope.Summary)
+	assert.Equal(t, "sparse", results[1].Envelope.Summary)
 }
 
 func TestIncrementalToolBatch_TerminalReport(t *testing.T) {
