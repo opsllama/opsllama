@@ -109,6 +109,27 @@ func TestGetPodEvents_WithV1Events(t *testing.T) {
 	assert.Contains(t, env.Summary, "1 event(s)")
 }
 
+func TestGetPodEvents_Truncated(t *testing.T) {
+	now := metav1.MicroTime{Time: time.Now()}
+	ev := &eventsv1.Event{
+		ObjectMeta: metav1.ObjectMeta{Name: "ev1", Namespace: "default"},
+		Regarding:  corev1.ObjectReference{Kind: "Pod", Name: "mypod"},
+		Reason:     "BackOff",
+		Note:       "Back-off restarting failed container with a long note",
+		Type:       "Warning",
+		EventTime:  now,
+	}
+	kube := k8sfake.NewSimpleClientset(ev)
+	tool := k8stools.GetPodEventsTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default","pod":"mypod"}`))
+	deps := makeDeps(kube)
+	deps.Limits.MaxToolBytes = 10
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.True(t, env.Truncated)
+	assert.Contains(t, env.Summary, "truncated")
+}
+
 func TestGetPodEvents_DefaultLimit(t *testing.T) {
 	tool := k8stools.GetPodEventsTool{}
 	args, failEnv := tool.Validate([]byte(`{"namespace":"default","pod":"mypod"}`))

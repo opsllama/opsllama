@@ -126,7 +126,8 @@ func (ListReleasesTool) Execute(ctx context.Context, args any, deps tools.Deps) 
 
 	summaries := buildReleaseSummaries(releases)
 
-	data, truncated := tools.TruncateForModel(summaries, deps.Limits.MaxToolBytes)
+	raw, err := json.Marshal(summaries)
+	data, truncated := tools.TruncateMarshaled(summaries, raw, err, deps.Limits.MaxToolBytes)
 	sum := fmt.Sprintf("%d Helm release(s) found in namespace %q", len(summaries), ns)
 	if truncated {
 		sum += tools.OutputTruncatedSuffix

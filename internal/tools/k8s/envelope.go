@@ -36,6 +36,14 @@ func okEnvelope(data any, sum string, maxBytes int) tools.Envelope {
 	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: raw, Truncated: truncated}
 }
 
+func okEnvelopeRaw(raw []byte, sum string, maxBytes int) tools.Envelope {
+	data, truncated := tools.TruncateRawForModel(raw, maxBytes)
+	if truncated {
+		sum += truncatedSuffix
+	}
+	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}
+}
+
 // effectiveLimit returns the page limit from deps, defaulting to 100.
 func effectiveLimit(deps tools.Deps) int {
 	n := deps.Limits.MaxItems

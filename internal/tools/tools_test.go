@@ -185,6 +185,68 @@ func TestTruncateForModel_FitsExactly(t *testing.T) {
 	assert.Equal(t, string(b), string(raw))
 }
 
+func TestTruncateForModel_Unrepresentable(t *testing.T) {
+	raw, truncated := tools.TruncateForModel(make(chan int), 100)
+	assert.True(t, truncated)
+	assert.Equal(t, `null`, string(raw))
+}
+
+func TestTruncateMarshaled_MarshalErrorFallsBack(t *testing.T) {
+	ch := make(chan int)
+	data, truncated := tools.TruncateMarshaled(ch, nil, errors.New("marshal failed"), 100)
+	assert.True(t, truncated)
+	assert.Equal(t, `null`, string(data))
+}
+
+func TestTruncateMarshaled_UsesRawPath(t *testing.T) {
+	v := []string{"a", "b", "c"}
+	raw, err := json.Marshal(v)
+	require.NoError(t, err)
+	fromMarshaled, truncM := tools.TruncateMarshaled(v, raw, err, 0)
+	fromAny, truncA := tools.TruncateForModel(v, 0)
+	assert.Equal(t, truncA, truncM)
+	assert.Equal(t, string(fromAny), string(fromMarshaled))
+}
+
+func TestTruncateRawForModel_EmptyRaw(t *testing.T) {
+	for _, raw := range [][]byte{nil, {}} {
+		out, truncated := tools.TruncateRawForModel(raw, 0)
+		assert.False(t, truncated)
+		assert.Equal(t, `null`, string(out))
+	}
+}
+
+func TestTruncateRawForModel_InvalidJSONArray(t *testing.T) {
+	invalid := json.RawMessage(`[not-valid-json-with-enough-bytes-to-exceed-the-limit]`)
+	raw, truncated := tools.TruncateRawForModel(invalid, 20)
+	assert.True(t, truncated)
+	assert.LessOrEqual(t, len(raw), 20)
+}
+
+func TestTruncateRawForModel_MatchesTruncateForModel(t *testing.T) {
+	cases := []struct {
+		name     string
+		data     any
+		maxBytes int
+	}{
+		{"array", []string{"a", "b", "c", "d", "e"}, 5},
+		{"long string", string(make([]byte, 500)), 100},
+		{"multi-byte string", "prefix" + "日本語テスト" + "suffix_long_suffix_long_suffix_long_suffix_long_suffix", 30},
+		{"object", map[string]string{"key": "this value is long enough to exceed the tiny limit"}, 40},
+		{"unlimited", map[string]string{"key": "value"}, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			b, err := json.Marshal(tc.data)
+			require.NoError(t, err)
+			fromAny, truncAny := tools.TruncateForModel(tc.data, tc.maxBytes)
+			fromRaw, truncRaw := tools.TruncateRawForModel(b, tc.maxBytes)
+			assert.Equal(t, truncAny, truncRaw)
+			assert.Equal(t, string(fromAny), string(fromRaw))
+		})
+	}
+}
+
 func TestRegistry_DuplicatePanics(t *testing.T) {
 	reg := tools.NewRegistry()
 	reg.Register(stubTool("mytool"))

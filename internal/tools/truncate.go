@@ -34,17 +34,41 @@ import (
 // maxBytes must be >= 4 (the length of "null") to guarantee the contract.
 // Values 0 < maxBytes < 4 are clamped to 4 internally.
 // Values <= 0 are treated as unlimited (no truncation applied).
+//
+// Callers that already hold serialized JSON should prefer TruncateRawForModel.
 func TruncateForModel(data any, maxBytes int) (json.RawMessage, bool) {
-	if maxBytes > 0 && maxBytes < 4 {
-		maxBytes = 4 // minimum to fit "null"
-	}
 	b, err := json.Marshal(data)
 	if err != nil {
 		return json.RawMessage(`null`), true // data unrepresentable; treat as truncated
 	}
-	if maxBytes <= 0 || len(b) <= maxBytes {
-		return json.RawMessage(b), false
+	return TruncateRawForModel(b, maxBytes)
+}
+
+// TruncateMarshaled caps output at maxBytes. When raw and marshalErr come from
+// json.Marshal(v), the pre-serialized path is used on success; on marshal
+// failure it falls back to TruncateForModel(v, maxBytes).
+func TruncateMarshaled(v any, raw []byte, marshalErr error, maxBytes int) (json.RawMessage, bool) {
+	if marshalErr != nil {
+		return TruncateForModel(v, maxBytes)
 	}
+	return TruncateRawForModel(raw, maxBytes)
+}
+
+// TruncateRawForModel caps pre-serialized JSON at maxBytes without an initial
+// marshal step. Behavior matches TruncateForModel for the same logical value.
+// raw is typically the []byte returned by json.Marshal. Empty input is
+// normalized to JSON null so Envelope.Data is always valid JSON.
+func TruncateRawForModel(raw []byte, maxBytes int) (json.RawMessage, bool) {
+	if maxBytes > 0 && maxBytes < 4 {
+		maxBytes = 4 // minimum to fit "null"
+	}
+	if len(raw) == 0 {
+		return json.RawMessage(`null`), false
+	}
+	if maxBytes <= 0 || len(raw) <= maxBytes {
+		return json.RawMessage(raw), false
+	}
+	b := raw
 
 	if len(b) > 0 && b[0] == '[' {
 		if trimmed, ok := truncateJSONArray(b, maxBytes); ok {
@@ -63,7 +87,7 @@ func TruncateForModel(data any, maxBytes int) (json.RawMessage, bool) {
 
 // truncateJSONArray drops trailing array items until the encoded form fits
 // within maxBytes. Uses binary search to reach a fitting length in O(log n)
-// marshal operations rather than O(n²). Returns (json, true) on success or
+// join operations rather than O(n²). Returns (json, true) on success or
 // (nil, false) if even the empty array can't fit.
 func truncateJSONArray(b []byte, maxBytes int) (json.RawMessage, bool) {
 	var items []json.RawMessage
@@ -76,19 +100,45 @@ func truncateJSONArray(b []byte, maxBytes int) (json.RawMessage, bool) {
 	lo, hi := 0, len(items)
 	for lo < hi {
 		mid := (lo + hi + 1) / 2 // ceiling to avoid infinite loop when lo+1 == hi
-		candidate, mErr := json.Marshal(items[:mid])
-		if mErr == nil && len(candidate) <= maxBytes {
+		candidate := joinJSONArray(items[:mid])
+		if len(candidate) <= maxBytes {
 			lo = mid
 		} else {
 			hi = mid - 1
 		}
 	}
 
-	candidate, mErr := json.Marshal(items[:lo])
-	if mErr == nil && len(candidate) <= maxBytes {
+	candidate := joinJSONArray(items[:lo])
+	if len(candidate) <= maxBytes {
 		return json.RawMessage(candidate), true
 	}
 	return nil, false
+}
+
+// joinJSONArray concatenates pre-serialized elements into a JSON array.
+// An empty or nil slice yields [] (a JSON empty array), not null.
+// For non-empty slices, output matches json.Marshal([]json.RawMessage(items)).
+func joinJSONArray(items []json.RawMessage) []byte {
+	if len(items) == 0 {
+		return []byte("[]")
+	}
+	size := 2
+	for i, item := range items {
+		if i > 0 {
+			size++
+		}
+		size += len(item)
+	}
+	buf := make([]byte, 0, size)
+	buf = append(buf, '[')
+	for i, item := range items {
+		if i > 0 {
+			buf = append(buf, ',')
+		}
+		buf = append(buf, item...)
+	}
+	buf = append(buf, ']')
+	return buf
 }
 
 // truncateJSONString trims the inner string content of a JSON-encoded string

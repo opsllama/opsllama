@@ -276,6 +276,30 @@ func TestListReleasesTool_Execute(t *testing.T) {
 		assert.Equal(t, "v1", res[1].AppVersion)
 	})
 
+	t.Run("Truncated", func(t *testing.T) {
+		store := newMemStore()
+		r1 := &helmrelease.Release{
+			Name:      "app-a",
+			Namespace: "default",
+			Version:   1,
+			Info:      &helmrelease.Info{Status: helmrelease.StatusDeployed},
+			Chart: &helmchart.Chart{
+				Metadata: &helmchart.Metadata{Name: "chart-a", Version: "1.0.0", AppVersion: "v1"},
+			},
+		}
+		require.NoError(t, store.Create(r1))
+		useStore(t, store)
+
+		deps := makeHelmDeps(nil)
+		deps.Limits.MaxToolBytes = 10
+		tool := helmtools.ListReleasesTool{}
+
+		env, err := tool.Execute(context.Background(), helmtools.ListReleasesArgs{Namespace: "default"}, deps)
+		require.NoError(t, err)
+		assert.True(t, env.Truncated)
+		assert.Contains(t, env.Summary, tools.OutputTruncatedSuffix)
+	})
+
 	t.Run("DefaultNamespaceFallback", func(t *testing.T) {
 		store := newMemStore()
 		useStore(t, store)

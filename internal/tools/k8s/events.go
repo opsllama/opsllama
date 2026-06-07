@@ -91,8 +91,9 @@ func (GetPodEventsTool) Execute(ctx context.Context, args any, deps tools.Deps) 
 	if evErr != nil {
 		return tools.TryMapKubeError(evErr)
 	}
-	data, truncated := tools.TruncateForModel(entries, deps.Limits.MaxToolBytes)
 	sum := fmt.Sprintf("%d event(s) for pod %s/%s (via %s)", len(entries), a.Namespace, a.Pod, source)
+	raw, err := json.Marshal(entries)
+	data, truncated := tools.TruncateMarshaled(entries, raw, err, deps.Limits.MaxToolBytes)
 	if truncated {
 		sum += truncatedSuffix
 	}
