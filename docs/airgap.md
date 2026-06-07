@@ -160,7 +160,7 @@ When **limited** outbound connectivity exists (e.g. a corporate forward proxy or
 
 ### `--proxy` flag (recommended)
 
-Use **`--proxy`** / `OPSLLAMA_PROXY` to set a single proxy URL for all opsllama outbound connections. It takes precedence over `HTTPS_PROXY` and applies to Datadog, New Relic, Prometheus, OTLP HTTP exporters, and AWS SDK calls.
+Use **`--proxy`** / `OPSLLAMA_PROXY` to set a proxy URL for outbound HTTP clients. It takes precedence over `HTTPS_PROXY` and applies to Datadog, New Relic, Prometheus, OTLP over HTTP (`http/protobuf`), and AWS SDK calls. It does **not** affect Kubernetes API traffic or OTLP over gRPC.
 
 Supported schemes: `http`, `https`, and `socks5`.
 
