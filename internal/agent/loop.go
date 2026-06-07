@@ -756,9 +756,9 @@ func (s *runState) executeToolCall(ctx context.Context, tc ollamaapi.ToolCall) t
 		// already recorded/counted by resolvePending; record the original tool
 		// execution (its own pending output) so it is not lost, then surface the
 		// report. The byte error is ignored: the report already supersedes it.
-		s.budget.ReleaseToolBytes(reserved)
 		origBytes, _ := json.Marshal(origEnv)
 		_ = s.budget.AddToolBytes(len(origBytes))
+		s.budget.ReleaseToolBytes(reserved)
 		setToolSpanAttrs(span, string(origEnv.Outcome), toolDur.Milliseconds())
 		s.am.recordToolCall(ctx, toolLabel, string(origEnv.Outcome), toolDur, len(origBytes))
 		s.am.setGauges(ctx, s.budget)
@@ -815,10 +815,10 @@ func (s *runState) finalizeToolCall(
 		recEnv = out.origEnv
 	}
 	recBytes, _ := json.Marshal(recEnv)
-	// Release the pre-execution reservation now that the actual output size is
-	// known and accounted via AddToolBytes.
-	s.budget.ReleaseToolBytes(out.reservedBytes)
+	// Record actual bytes before releasing the pre-execution reservation so
+	// parallel hinted tools keep seeing a conservative remaining budget.
 	toolBytesErr := s.budget.AddToolBytes(len(recBytes))
+	s.budget.ReleaseToolBytes(out.reservedBytes)
 	metricOutcome := string(recEnv.Outcome)
 	if out.fromCache && env.Outcome != tools.OutcomeBreakerOpen {
 		metricOutcome = toolOutcomeCacheHit
@@ -1463,11 +1463,12 @@ func (s *runState) resolvePending(
 		}
 		polled = true
 		// Record each internal poll like any other tool call so polling time,
-		// output bytes, and call counts are not hidden from telemetry. Release any
-		// pre-execution reservation now that the actual poll output is accounted.
-		s.budget.ReleaseToolBytes(pollReserved)
+		// output bytes, and call counts are not hidden from telemetry. Add bytes
+		// before releasing any pre-execution reservation so parallel hinted tools
+		// keep seeing a conservative remaining budget.
 		pollBytes, _ := json.Marshal(env)
 		pollBytesErr := s.budget.AddToolBytes(len(pollBytes))
+		s.budget.ReleaseToolBytes(pollReserved)
 		s.am.recordToolCall(ctx, "k8s_poll_operation", string(env.Outcome), pollDur, len(pollBytes))
 		s.am.setGauges(ctx, s.budget)
 		if pollBytesErr != nil {
