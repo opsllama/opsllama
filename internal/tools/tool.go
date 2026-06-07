@@ -62,8 +62,9 @@ type MetricTurnCoalescer interface {
 
 // ToolState holds mutable per-run cached state shared across tool calls in a
 // run. Pass as a pointer so mutations are visible to all tools that share the
-// same Deps. All field access must go through its methods so parallel tool
-// batches remain race-free.
+// same Deps. metricsAvailable is accessed only through its methods (mutex-
+// protected). MetricTurn is written once by the agent loop before parallel tool
+// execution and read-only during tool Execute.
 type ToolState struct {
 	mu               sync.Mutex
 	metricsAvailable *bool

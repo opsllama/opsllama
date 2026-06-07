@@ -136,6 +136,49 @@ func TestFetchForTurn_PartialMetricStatus(t *testing.T) {
 	assert.Equal(t, string(cwtypes.StatusCodeInternalError), series[1].StatusCode)
 }
 
+func TestFetchForTurn_MissingResultReturnsEmptySeries(t *testing.T) {
+	ts := time.Date(2026, 5, 31, 12, 0, 0, 0, time.UTC)
+	cw := &fakeCW{getOut: &cloudwatch.GetMetricDataOutput{
+		MetricDataResults: []cwtypes.MetricDataResult{{
+			Id: aws.String("connections"), Timestamps: []time.Time{ts}, Values: []float64{1},
+		}},
+	}}
+	deps := tools.Deps{
+		AWS:      &clients.AWSClients{CloudWatch: cw},
+		Breakers: guard.NewBreakers(),
+		State:    &tools.ToolState{},
+	}
+	reg := tools.NewRegistry()
+	reg.Register(rdstools.GetConnectionsMetricTool{})
+	raw := `{"db_instance_identifier":"prod-db","period":300}`
+	cwtools.BeginTurnBatch(deps)
+	cwtools.PrefetchTurnMetrics(context.Background(), deps, reg, []cwtools.ToolCallInput{
+		{Name: "rds_get_connections_metric", RawArgs: json.RawMessage(raw)},
+	})
+
+	specs := []cwtools.MetricSpec{{
+		ID: "connections", MetricName: "DatabaseConnections", Stat: "Average", Period: 300,
+		Dimensions: []cwtools.Dimension{{Name: "DBInstanceIdentifier", Value: "prod-db"}},
+	}, {
+		ID: "missing", MetricName: "ReadIOPS", Stat: "Average", Period: 300,
+		Dimensions: []cwtools.Dimension{{Name: "DBInstanceIdentifier", Value: "prod-db"}},
+	}}
+	series, total, env, err := cwtools.FetchForTurn(context.Background(), deps, cwtools.TurnMetricRequest{
+		GroupKey:  "rds:prod-db:300::",
+		Namespace: "AWS/RDS",
+		Specs:     specs,
+		Start:     ts.Add(-time.Hour),
+		End:       ts,
+	})
+	require.NoError(t, err)
+	require.Nil(t, env)
+	require.Len(t, series, 2)
+	assert.Equal(t, "connections", series[0].ID)
+	assert.Equal(t, "missing", series[1].ID)
+	assert.Empty(t, series[1].Points)
+	assert.Equal(t, 1, total)
+}
+
 func TestBeginTurnBatch_NilState(t *testing.T) {
 	cwtools.BeginTurnBatch(tools.Deps{})
 }

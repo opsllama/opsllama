@@ -162,7 +162,14 @@ func FetchForTurn(ctx context.Context, deps tools.Deps, req TurnMetricRequest) (
 		if s, ok := byID[spec.ID]; ok {
 			series = append(series, s)
 			total += len(s.Points)
+			continue
 		}
+		// Match mapSeries: always emit one series per spec even when CloudWatch
+		// omits a result entry for that query id.
+		series = append(series, MetricSeries{
+			ID:         spec.ID,
+			MetricName: spec.MetricName,
+		})
 	}
 	return series, total, nil, nil
 }
