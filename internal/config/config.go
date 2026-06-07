@@ -206,7 +206,7 @@ func Parse(v *viper.Viper) *Config {
 
 		Kubeconfig:  v.GetString("kubeconfig"),
 		KubeContext: v.GetString("context"),
-		ProxyURL:    v.GetString("proxy"),
+		ProxyURL:    strings.TrimSpace(v.GetString("proxy")),
 
 		EnableRolloutRestart: v.GetBool("enable-rollout-restart"),
 		EnableRolloutUndo:    v.GetBool("enable-rollout-undo"),
@@ -435,6 +435,7 @@ var regionRequiredFlags = []struct {
 }
 
 func (c *Config) validateProxy(errs *[]string) {
+	c.ProxyURL = strings.TrimSpace(c.ProxyURL)
 	if err := httpproxy.ValidateURL(c.ProxyURL); err != nil {
 		*errs = append(*errs, err.Error())
 	}

@@ -630,6 +630,14 @@ func TestLoad_SecretsFile_Valid(t *testing.T) {
 	assert.Equal(t, "xxx", cfg.DatadogHeaders)
 }
 
+func TestLoad_ProxyURL_WhitespaceOnlyTreatedAsEmpty(t *testing.T) {
+	v := newViper()
+	v.Set("proxy", "   ")
+	cfg, err := config.Load(v)
+	require.NoError(t, err)
+	assert.Empty(t, cfg.ProxyURL)
+}
+
 func TestLoad_SecretsFile_NotExist(t *testing.T) {
 	v := newViper()
 	v.Set("secrets-file", "/nonexistent/secrets.env")
