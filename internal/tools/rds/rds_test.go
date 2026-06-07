@@ -32,6 +32,7 @@ import (
 	"github.com/devops-thiago/opsllama/internal/clients"
 	"github.com/devops-thiago/opsllama/internal/guard"
 	"github.com/devops-thiago/opsllama/internal/tools"
+	cwtools "github.com/devops-thiago/opsllama/internal/tools/cloudwatch"
 	rdstools "github.com/devops-thiago/opsllama/internal/tools/rds"
 )
 
@@ -694,4 +695,22 @@ func TestMetric_Validate_ErrorBranches(t *testing.T) {
 		require.NotNil(t, failEnv, tool.Name())
 		assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 	}
+}
+
+func TestMetricBatchPlanner_InvalidWindowSkippedDuringPrefetch(t *testing.T) {
+	cw := &fakeCW{}
+	deps := tools.Deps{
+		AWS:      &clients.AWSClients{CloudWatch: cw},
+		Breakers: guard.NewBreakers(),
+		State:    &tools.ToolState{},
+	}
+	reg := tools.NewRegistry()
+	reg.Register(rdstools.GetConnectionsMetricTool{})
+
+	cwtools.BeginTurnBatch(deps)
+	cwtools.PrefetchTurnMetrics(context.Background(), deps, reg, []cwtools.ToolCallInput{{
+		Name:    "rds_get_connections_metric",
+		RawArgs: json.RawMessage(`{"db_instance_identifier":"prod-db","start_time":"not-a-date"}`),
+	}})
+	assert.Nil(t, cw.lastGetIn)
 }

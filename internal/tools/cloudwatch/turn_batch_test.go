@@ -17,6 +17,7 @@ package cloudwatch_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -30,6 +31,7 @@ import (
 	"github.com/devops-thiago/opsllama/internal/guard"
 	"github.com/devops-thiago/opsllama/internal/tools"
 	cwtools "github.com/devops-thiago/opsllama/internal/tools/cloudwatch"
+	ectools "github.com/devops-thiago/opsllama/internal/tools/elasticache"
 	rdstools "github.com/devops-thiago/opsllama/internal/tools/rds"
 )
 
@@ -132,4 +134,179 @@ func TestFetchForTurn_PartialMetricStatus(t *testing.T) {
 	require.Len(t, series, 2)
 	assert.Equal(t, string(cwtypes.StatusCodeComplete), series[0].StatusCode)
 	assert.Equal(t, string(cwtypes.StatusCodeInternalError), series[1].StatusCode)
+}
+
+func TestBeginTurnBatch_NilState(t *testing.T) {
+	cwtools.BeginTurnBatch(tools.Deps{})
+}
+
+func TestTurnBatchActive(t *testing.T) {
+	deps := tools.Deps{State: &tools.ToolState{}}
+	assert.False(t, cwtools.TurnBatchActive(deps))
+	cwtools.BeginTurnBatch(deps)
+	assert.True(t, cwtools.TurnBatchActive(deps))
+}
+
+func TestPrefetchTurnMetrics_NoOpWithoutBatchOrRegistry(t *testing.T) {
+	cw := &countingCW{}
+	deps := tools.Deps{AWS: &clients.AWSClients{CloudWatch: cw}, State: &tools.ToolState{}}
+	cwtools.PrefetchTurnMetrics(context.Background(), deps, nil, nil)
+	assert.Equal(t, 0, cw.calls)
+
+	cwtools.PrefetchTurnMetrics(context.Background(), tools.Deps{}, tools.NewRegistry(), nil)
+	assert.Equal(t, 0, cw.calls)
+}
+
+func TestPrefetchTurnMetrics_SkipsInvalidAndUnknownTools(t *testing.T) {
+	cw := &countingCW{fakeCW: fakeCW{getOut: &cloudwatch.GetMetricDataOutput{}}}
+	deps := tools.Deps{
+		AWS:      &clients.AWSClients{CloudWatch: cw},
+		Breakers: guard.NewBreakers(),
+		State:    &tools.ToolState{},
+	}
+	reg := tools.NewRegistry()
+	reg.Register(rdstools.GetConnectionsMetricTool{})
+
+	cwtools.BeginTurnBatch(deps)
+	cwtools.PrefetchTurnMetrics(context.Background(), deps, reg, []cwtools.ToolCallInput{
+		{Name: "unknown_tool", RawArgs: json.RawMessage(`{}`)},
+		{Name: "rds_get_connections_metric", RawArgs: json.RawMessage(`{"db_instance_identifier":""}`)},
+	})
+	assert.Equal(t, 0, cw.calls)
+}
+
+func TestFetchForTurn_FallbackWithoutBatch(t *testing.T) {
+	ts := time.Date(2026, 5, 31, 12, 0, 0, 0, time.UTC)
+	cw := &fakeCW{getOut: &cloudwatch.GetMetricDataOutput{
+		MetricDataResults: []cwtypes.MetricDataResult{{
+			Id: aws.String("connections"), Timestamps: []time.Time{ts}, Values: []float64{1},
+		}},
+	}}
+	deps := depsWithCW(cw, nil)
+	specs := []cwtools.MetricSpec{{
+		ID: "connections", MetricName: "DatabaseConnections", Stat: "Average", Period: 300,
+		Dimensions: []cwtools.Dimension{{Name: "DBInstanceIdentifier", Value: "db1"}},
+	}}
+	series, total, env, err := cwtools.FetchForTurn(context.Background(), deps, cwtools.TurnMetricRequest{
+		GroupKey: "missing", Namespace: "AWS/RDS", Specs: specs,
+		Start: ts.Add(-time.Hour), End: ts,
+	})
+	require.NoError(t, err)
+	require.Nil(t, env)
+	assert.Equal(t, 1, total)
+	require.Len(t, series, 1)
+}
+
+func TestFetchForTurn_GroupNotFoundFallback(t *testing.T) {
+	ts := time.Date(2026, 5, 31, 12, 0, 0, 0, time.UTC)
+	cw := &countingCW{fakeCW: fakeCW{getOut: &cloudwatch.GetMetricDataOutput{
+		MetricDataResults: []cwtypes.MetricDataResult{{
+			Id: aws.String("connections"), Timestamps: []time.Time{ts}, Values: []float64{1},
+		}},
+	}}}
+	deps := tools.Deps{
+		AWS:      &clients.AWSClients{CloudWatch: cw},
+		Breakers: guard.NewBreakers(),
+		State:    &tools.ToolState{},
+	}
+	cwtools.BeginTurnBatch(deps)
+	specs := []cwtools.MetricSpec{{
+		ID: "connections", MetricName: "DatabaseConnections", Stat: "Average", Period: 300,
+		Dimensions: []cwtools.Dimension{{Name: "DBInstanceIdentifier", Value: "db1"}},
+	}}
+	_, _, _, err := cwtools.FetchForTurn(context.Background(), deps, cwtools.TurnMetricRequest{
+		GroupKey: "rds:other:300::", Namespace: "AWS/RDS", Specs: specs,
+		Start: ts.Add(-time.Hour), End: ts,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 1, cw.calls)
+}
+
+func TestPrefetchTurnMetrics_GroupFetchEnvPropagates(t *testing.T) {
+	cw := &countingCW{}
+	deps := tools.Deps{
+		AWS:      &clients.AWSClients{CloudWatch: cw},
+		Breakers: guard.NewBreakers(),
+		State:    &tools.ToolState{},
+	}
+	reg := tools.NewRegistry()
+	reg.Register(rdstools.GetIOMetricsTool{})
+
+	raw := `{"db_instance_identifier":"prod-db","period":300,"start_time":"2026-05-29T00:00:00Z","end_time":"2026-05-31T00:00:00Z"}`
+	cwtools.BeginTurnBatch(deps)
+	cwtools.PrefetchTurnMetrics(context.Background(), deps, reg, []cwtools.ToolCallInput{
+		{Name: "rds_get_io_metrics", RawArgs: json.RawMessage(raw)},
+	})
+	assert.Equal(t, 0, cw.calls)
+
+	ioArgs, _ := rdstools.GetIOMetricsTool{}.Validate(json.RawMessage(raw))
+	env, err := rdstools.GetIOMetricsTool{}.Execute(context.Background(), ioArgs, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	assert.Equal(t, 0, cw.calls)
+}
+
+func TestPrefetchTurnMetrics_GroupFetchErrPropagates(t *testing.T) {
+	cw := &countingCW{fakeCW: fakeCW{getErr: errors.New("throttled")}}
+	deps := tools.Deps{
+		AWS:      &clients.AWSClients{CloudWatch: cw},
+		Breakers: guard.NewBreakers(),
+		State:    &tools.ToolState{},
+	}
+	reg := tools.NewRegistry()
+	reg.Register(rdstools.GetConnectionsMetricTool{})
+
+	raw := `{"db_instance_identifier":"prod-db","period":300}`
+	cwtools.BeginTurnBatch(deps)
+	cwtools.PrefetchTurnMetrics(context.Background(), deps, reg, []cwtools.ToolCallInput{
+		{Name: "rds_get_connections_metric", RawArgs: json.RawMessage(raw)},
+	})
+	assert.Equal(t, 1, cw.calls)
+
+	connArgs, _ := rdstools.GetConnectionsMetricTool{}.Validate(json.RawMessage(raw))
+	env, err := rdstools.GetConnectionsMetricTool{}.Execute(context.Background(), connArgs, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+}
+
+func TestPrefetchTurnMetrics_SingleGetMetricDataForElastiCache(t *testing.T) {
+	ts := time.Date(2026, 5, 31, 12, 0, 0, 0, time.UTC)
+	cw := &countingCW{fakeCW: fakeCW{getOut: &cloudwatch.GetMetricDataOutput{
+		MetricDataResults: []cwtypes.MetricDataResult{
+			{Id: aws.String("evictions_m0"), Timestamps: []time.Time{ts}, Values: []float64{1}},
+			{Id: aws.String("capacity_m0"), Timestamps: []time.Time{ts}, Values: []float64{2}},
+		},
+	}}}
+	deps := tools.Deps{
+		AWS:      &clients.AWSClients{CloudWatch: cw},
+		Breakers: guard.NewBreakers(),
+		Limits:   tools.Limits{MaxToolBytes: 64 * 1024},
+		State:    &tools.ToolState{},
+	}
+	reg := tools.NewRegistry()
+	reg.Register(ectools.GetEvictionsMetricTool{})
+	reg.Register(ectools.GetCapacityMetricsTool{})
+
+	raw := `{"cache_cluster_id":"prod-redis-001","period":60}`
+	cwtools.BeginTurnBatch(deps)
+	cwtools.PrefetchTurnMetrics(context.Background(), deps, reg, []cwtools.ToolCallInput{
+		{Name: "elasticache_get_evictions_metric", RawArgs: json.RawMessage(raw)},
+		{Name: "elasticache_get_capacity_metrics", RawArgs: json.RawMessage(raw)},
+	})
+	assert.Equal(t, 1, cw.calls)
+
+	evArgs, _ := ectools.GetEvictionsMetricTool{}.Validate(json.RawMessage(raw))
+	env, err := ectools.GetEvictionsMetricTool{}.Execute(context.Background(), evArgs, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.Equal(t, 1, cw.calls)
+}
+
+type fakeCoalescer struct{}
+
+func (fakeCoalescer) IsMetricTurnCoalescer() {}
+
+func TestTurnBatch_WrongCoalescerTypeIgnored(t *testing.T) {
+	deps := tools.Deps{State: &tools.ToolState{MetricTurn: fakeCoalescer{}}}
+	assert.False(t, cwtools.TurnBatchActive(deps))
 }
