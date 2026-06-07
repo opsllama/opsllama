@@ -61,4 +61,5 @@ func TestFields_IncludesOTelKeys(t *testing.T) {
 	assert.Contains(t, byKey, "otel-endpoint")
 	assert.Contains(t, byKey, "otel-insecure")
 	assert.Contains(t, byKey, "otel-headers")
+	assert.Contains(t, byKey, "proxy")
 }

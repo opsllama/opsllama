@@ -14,7 +14,13 @@
 
 package telemetry
 
-import "os"
+import (
+	"context"
+	"net"
+	"os"
+
+	"google.golang.org/grpc"
+)
 
 // SetChmodFileForTest overrides the log-file chmod implementation so tests can
 // exercise the chmod-failure fallback path. It returns a function that restores
@@ -32,4 +38,14 @@ func SetScrubFnForTest(fn func(string) string) func() {
 	prev := scrubFn
 	scrubFn = fn
 	return func() { scrubFn = prev }
+}
+
+// GRPCDialOptionsForTest exposes grpcDialOptions for unit tests.
+func GRPCDialOptionsForTest(proxyURL string) ([]grpc.DialOption, error) {
+	return grpcDialOptions(proxyURL)
+}
+
+// GRPCContextDialerForTest exposes grpcContextDialer for unit tests.
+func GRPCContextDialerForTest(proxyURL string) (func(context.Context, string) (net.Conn, error), error) {
+	return grpcContextDialer(proxyURL)
 }

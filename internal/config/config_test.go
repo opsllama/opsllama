@@ -114,6 +114,23 @@ func TestLoad_ValidationErrors(t *testing.T) {
 	}
 }
 
+func TestLoad_ValidProxyURLs(t *testing.T) {
+	for _, raw := range []string{
+		"http://proxy:3128",
+		"https://proxy:3128",
+		"socks5://proxy:1080",
+		"http://user:pass@proxy:3128",
+	} {
+		t.Run(raw, func(t *testing.T) {
+			v := newViper()
+			v.Set("proxy", raw)
+			cfg, err := config.Load(v)
+			require.NoError(t, err)
+			assert.Equal(t, raw, cfg.ProxyURL)
+		})
+	}
+}
+
 func TestLoad_ZeroBudgetFieldsSubstituteDefaults(t *testing.T) {
 	v := viper.New()
 	v.Set("max-iterations", 0)

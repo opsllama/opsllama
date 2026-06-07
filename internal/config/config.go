@@ -152,6 +152,7 @@ type Config struct {
 	LogFile       string
 	LogToolBodies bool
 	OTelProtocol  string
+	ProxyURL      string
 
 	ContextSummarizationThreshold float64
 	NoContextSummarization        bool
@@ -255,6 +256,7 @@ func Parse(v *viper.Viper) *Config {
 		LogFile:       v.GetString("log-file"),
 		LogToolBodies: v.GetBool("log-tool-bodies"),
 		OTelProtocol:  v.GetString("otel-protocol"),
+		ProxyURL:      v.GetString("proxy"),
 
 		ContextSummarizationThreshold: v.GetFloat64(contextSummarizationThresholdKey),
 		NoContextSummarization:        v.GetBool("no-context-summarization"),
@@ -331,6 +333,7 @@ func (c *Config) Validate() error {
 	c.validateDatadog(&errs)
 	c.validateNewRelic(&errs)
 	c.validateOTel(&errs)
+	c.validateProxy(&errs)
 	c.validateCapabilities(&errs)
 	c.validateWriteScope(&errs)
 	c.validateRegionRequired(&errs)
@@ -389,6 +392,22 @@ func (c *Config) validateOTel(errs *[]string) {
 		}
 	default:
 		*errs = append(*errs, fmt.Sprintf("otel-protocol: unrecognized value %q; must be grpc or http/protobuf", c.OTelProtocol))
+	}
+}
+
+func (c *Config) validateProxy(errs *[]string) {
+	raw := strings.TrimSpace(c.ProxyURL)
+	if raw == "" {
+		return
+	}
+	u, err := url.Parse(raw)
+	switch {
+	case err != nil:
+		*errs = append(*errs, fmt.Sprintf("invalid --proxy: %s", err))
+	case u.Scheme != "http" && u.Scheme != "https" && u.Scheme != "socks5":
+		*errs = append(*errs, fmt.Sprintf("--proxy must use http, https, or socks5 scheme (got %q)", u.Scheme))
+	case u.Host == "":
+		*errs = append(*errs, fmt.Sprintf("invalid --proxy: missing host (got %q)", raw))
 	}
 }
 

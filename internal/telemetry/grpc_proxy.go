@@ -1,0 +1,131 @@
+// Copyright 2026 Thiago Gonzaga
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package telemetry
+
+import (
+	"bufio"
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+
+	"golang.org/x/net/proxy"
+	"google.golang.org/grpc"
+)
+
+// grpcDialOptions returns gRPC dial options that route connections through
+// proxyURL. When proxyURL is empty, nil is returned so gRPC keeps its default
+// direct-connection dialer.
+func grpcDialOptions(proxyURL string) ([]grpc.DialOption, error) {
+	if proxyURL == "" {
+		return nil, nil
+	}
+	dialer, err := grpcContextDialer(proxyURL)
+	if err != nil {
+		return nil, err
+	}
+	return []grpc.DialOption{grpc.WithContextDialer(dialer)}, nil
+}
+
+func grpcContextDialer(proxyURL string) (func(context.Context, string) (net.Conn, error), error) {
+	u, err := url.Parse(proxyURL)
+	if err != nil {
+		return nil, fmt.Errorf("proxy URL: %w", err)
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "http", "https":
+		return httpProxyDialer(u), nil
+	case "socks5":
+		return socks5ProxyDialer(u)
+	default:
+		return nil, fmt.Errorf("proxy URL: unsupported scheme %q", u.Scheme)
+	}
+}
+
+func httpProxyDialer(u *url.URL) func(context.Context, string) (net.Conn, error) {
+	proxyAddr := u.Host
+	if _, _, err := net.SplitHostPort(proxyAddr); err != nil {
+		port := "80"
+		if u.Scheme == "https" {
+			port = "443"
+		}
+		proxyAddr = net.JoinHostPort(u.Hostname(), port)
+	}
+	var proxyAuth string
+	if u.User != nil {
+		pw, _ := u.User.Password()
+		proxyAuth = base64.StdEncoding.EncodeToString([]byte(u.User.Username() + ":" + pw))
+	}
+	return func(ctx context.Context, addr string) (net.Conn, error) {
+		var d net.Dialer
+		conn, err := d.DialContext(ctx, "tcp", proxyAddr)
+		if err != nil {
+			return nil, fmt.Errorf("proxy dial: %w", err)
+		}
+		connectReq := &http.Request{
+			Method: http.MethodConnect,
+			URL:    &url.URL{Opaque: "//" + addr},
+			Host:   addr,
+			Header: make(http.Header),
+		}
+		if proxyAuth != "" {
+			connectReq.Header.Set("Proxy-Authorization", "Basic "+proxyAuth)
+		}
+		if err := connectReq.Write(conn); err != nil {
+			_ = conn.Close()
+			return nil, fmt.Errorf("proxy CONNECT write: %w", err)
+		}
+		resp, err := http.ReadResponse(bufio.NewReader(conn), connectReq)
+		if err != nil {
+			_ = conn.Close()
+			return nil, fmt.Errorf("proxy CONNECT response: %w", err)
+		}
+		if resp.Body != nil {
+			_ = resp.Body.Close()
+		}
+		if resp.StatusCode != http.StatusOK {
+			_ = conn.Close()
+			return nil, fmt.Errorf("proxy CONNECT failed: %s", resp.Status)
+		}
+		return conn, nil
+	}
+}
+
+func socks5ProxyDialer(u *url.URL) (func(context.Context, string) (net.Conn, error), error) {
+	addr := u.Host
+	if _, _, err := net.SplitHostPort(addr); err != nil {
+		addr = net.JoinHostPort(u.Hostname(), "1080")
+	}
+	var auth *proxy.Auth
+	if u.User != nil {
+		pw, _ := u.User.Password()
+		auth = &proxy.Auth{User: u.User.Username(), Password: pw}
+	}
+	d, err := proxy.SOCKS5("tcp", addr, auth, proxy.Direct)
+	if err != nil {
+		return nil, fmt.Errorf("socks5 proxy: %w", err)
+	}
+	cd, ok := d.(proxy.ContextDialer)
+	if !ok {
+		return nil, errors.New("socks5 proxy: context dialer not supported")
+	}
+	return func(ctx context.Context, addr string) (net.Conn, error) {
+		return cd.DialContext(ctx, "tcp", addr)
+	}, nil
+}
