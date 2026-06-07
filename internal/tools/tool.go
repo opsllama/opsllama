@@ -39,34 +39,30 @@ import (
 	"github.com/devops-thiago/opsllama/internal/audit"
 	"github.com/devops-thiago/opsllama/internal/clients"
 	"github.com/devops-thiago/opsllama/internal/guard"
+	"github.com/devops-thiago/opsllama/internal/sanitize"
 )
 
-// MaxOutputHinter is optionally implemented by tools that declare a static output
-// category via MaxOutputHint() (e.g. OutputHintLogBytes or OutputHintTruncatedBytes).
-// EffectiveMaxOutputHint adjusts that value using runtime deps.Limits so the agent
-// loop can skip execution when the remaining byte budget is insufficient.
+// MaxOutputHinter is optionally implemented by tools that declare an output hint.
+// Return a positive byte bound for a fixed limit, or an OutputHintCategory* constant
+// for category-based tools whose bound depends on runtime deps.Limits.
+// EffectiveMaxOutputHint resolves the safe upper bound for pre-execution budget checks.
 type MaxOutputHinter interface {
 	MaxOutputHint() int
 }
 
 const (
-	envelopeOverheadBytes     = 4096
-	jsonEscapeOverheadFactor  = 6 // worst-case JSON string expansion (\u00xx per byte)
-	scrubRedactOverheadFactor = 2 // ScrubRedact may expand matched secrets to [REDACTED]
-	defaultMaxLogBytes        = 256 * 1024
-	truncateForModelMinBytes  = 4 // TruncateForModel clamps 0 < maxBytes < 4 to 4
+	envelopeOverheadBytes    = 4096
+	jsonEscapeOverheadFactor = 6 // worst-case JSON string expansion (\u00xx per byte)
+	defaultMaxLogBytes       = 256 * 1024
+	truncateForModelMinBytes = 4 // TruncateForModel clamps 0 < maxBytes < 4 to 4
 )
 
-// Conservative static category markers for marshaled Envelope sizes. Tools return
-// one of these from MaxOutputHint(); EffectiveMaxOutputHint maps them to the
-// effective bound using runtime deps.Limits (raising or lowering as needed).
+// Output-hint categories are negative so they cannot collide with concrete byte bounds.
 const (
-	// OutputHintLogBytes covers log fetchers at the default MaxLogBytes (256 KiB),
-	// including ScrubRedact expansion and JSON string escape overhead.
-	OutputHintLogBytes = jsonEscapeOverheadFactor*scrubRedactOverheadFactor*defaultMaxLogBytes + envelopeOverheadBytes
-	// OutputHintTruncatedBytes covers tools that TruncateForModel at MaxToolBytes.
-	// CLI sets MaxToolBytes to at least 64 KiB; envelope overhead is included.
-	OutputHintTruncatedBytes = 96 * 1024
+	// OutputHintCategoryLog marks tools capped by MaxLogBytes (log fetchers).
+	OutputHintCategoryLog = -1
+	// OutputHintCategoryTruncated marks tools that TruncateForModel at MaxToolBytes.
+	OutputHintCategoryTruncated = -2
 )
 
 func effectiveMaxLogBytes(maxLogBytes int) int {
@@ -78,7 +74,7 @@ func effectiveMaxLogBytes(maxLogBytes int) int {
 
 func logOutputHintBytes(maxLogBytes int) int {
 	b := effectiveMaxLogBytes(maxLogBytes)
-	return jsonEscapeOverheadFactor*scrubRedactOverheadFactor*b + envelopeOverheadBytes
+	return jsonEscapeOverheadFactor*sanitize.MaxExpandedLen(b) + envelopeOverheadBytes
 }
 
 func effectiveTruncateBytes(maxToolBytes int) int {
@@ -108,17 +104,17 @@ func MaxOutputHint(t Tool) int {
 }
 
 // EffectiveMaxOutputHint returns the safe upper bound on marshaled Envelope size
-// for t, incorporating runtime per-tool limits from deps when they exceed the
-// static hint. Returns 0 when the tool does not declare a hint.
+// for t, adjusting category hints using runtime deps.Limits (raising or lowering).
+// Returns 0 when the tool does not declare a hint or no safe bound exists.
 func EffectiveMaxOutputHint(t Tool, deps Deps) int {
 	hint := MaxOutputHint(t)
 	if hint == 0 {
 		return 0
 	}
 	switch hint {
-	case OutputHintLogBytes:
+	case OutputHintCategoryLog:
 		hint = logOutputHintBytes(deps.Limits.MaxLogBytes)
-	case OutputHintTruncatedBytes:
+	case OutputHintCategoryTruncated:
 		if hint = truncateOutputHintBytes(deps.Limits.MaxToolBytes); hint == 0 {
 			return 0
 		}

@@ -336,7 +336,7 @@ func (GetPodLogsTool) Name() string { return "k8s_get_pod_logs" }
 
 // MaxOutputHint returns the log-output category marker. EffectiveMaxOutputHint
 // applies runtime MaxLogBytes, ScrubRedact expansion, and JSON escape headroom.
-func (GetPodLogsTool) MaxOutputHint() int { return tools.OutputHintLogBytes }
+func (GetPodLogsTool) MaxOutputHint() int { return tools.OutputHintCategoryLog }
 
 // Description returns a short summary for the model.
 func (GetPodLogsTool) Description() string {

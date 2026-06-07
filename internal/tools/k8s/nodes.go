@@ -206,7 +206,7 @@ type DescribeNodeTool struct{}
 func (DescribeNodeTool) Name() string { return "k8s_describe_node" }
 
 // MaxOutputHint returns a safe upper bound on the marshaled Envelope size.
-func (DescribeNodeTool) MaxOutputHint() int { return tools.OutputHintTruncatedBytes }
+func (DescribeNodeTool) MaxOutputHint() int { return tools.OutputHintCategoryTruncated }
 
 // Description returns a short summary for the model.
 func (DescribeNodeTool) Description() string {

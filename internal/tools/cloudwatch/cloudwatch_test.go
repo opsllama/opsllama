@@ -101,7 +101,7 @@ func TestGetMetric_Metadata(t *testing.T) {
 	assert.Equal(t, "cloudwatch_get_metric", tool.Name())
 	assert.NotEmpty(t, tool.Description())
 	assert.NotEmpty(t, tool.Schema())
-	assert.Equal(t, tools.OutputHintTruncatedBytes, tool.MaxOutputHint())
+	assert.Equal(t, tools.OutputHintCategoryTruncated, tool.MaxOutputHint())
 }
 
 func TestGetMetric_Validate(t *testing.T) {

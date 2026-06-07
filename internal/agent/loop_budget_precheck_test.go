@@ -141,7 +141,7 @@ func TestExecuteTool_PreExecutionBudgetCheck(t *testing.T) {
 		executed := false
 		reg.Register(budgetPrecheckStub{
 			name: "oversized_hint_tool",
-			hint: tools.OutputHintLogBytes,
+			hint: tools.OutputHintCategoryLog,
 			execute: func(_ context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
 				executed = true
 				return tools.Envelope{Outcome: tools.OutcomeOK, Summary: "ran"}, nil
@@ -160,7 +160,7 @@ func TestExecuteTool_PreExecutionBudgetCheck(t *testing.T) {
 		executed := false
 		reg.Register(budgetPrecheckStub{
 			name: "log_tool",
-			hint: tools.OutputHintLogBytes,
+			hint: tools.OutputHintCategoryLog,
 			execute: func(_ context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
 				executed = true
 				return tools.Envelope{Outcome: tools.OutcomeOK, Summary: "should not run"}, nil

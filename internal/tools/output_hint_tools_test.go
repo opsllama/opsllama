@@ -25,7 +25,7 @@ import (
 )
 
 func TestAnnotatedTools_MaxOutputHint(t *testing.T) {
-	assert.Equal(t, tools.OutputHintLogBytes, tools.MaxOutputHint(k8stools.GetPodLogsTool{}))
-	assert.Equal(t, tools.OutputHintTruncatedBytes, tools.MaxOutputHint(k8stools.DescribeNodeTool{}))
-	assert.Equal(t, tools.OutputHintTruncatedBytes, tools.MaxOutputHint(cwtools.GetMetricTool{}))
+	assert.Equal(t, tools.OutputHintCategoryLog, tools.MaxOutputHint(k8stools.GetPodLogsTool{}))
+	assert.Equal(t, tools.OutputHintCategoryTruncated, tools.MaxOutputHint(k8stools.DescribeNodeTool{}))
+	assert.Equal(t, tools.OutputHintCategoryTruncated, tools.MaxOutputHint(cwtools.GetMetricTool{}))
 }

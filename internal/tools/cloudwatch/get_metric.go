@@ -75,7 +75,7 @@ type GetMetricTool struct{}
 func (GetMetricTool) Name() string { return "cloudwatch_get_metric" }
 
 // MaxOutputHint returns a safe upper bound on the marshaled Envelope size.
-func (GetMetricTool) MaxOutputHint() int { return tools.OutputHintTruncatedBytes }
+func (GetMetricTool) MaxOutputHint() int { return tools.OutputHintCategoryTruncated }
 
 // Description returns a short summary for the model.
 func (GetMetricTool) Description() string {

@@ -266,7 +266,7 @@ func TestGetPodRestartEvidence_WithContainer(t *testing.T) {
 // ─── k8s_get_pod_logs ─────────────────────────────────────────────────────────
 
 func TestGetPodLogs_MaxOutputHint(t *testing.T) {
-	assert.Equal(t, tools.OutputHintLogBytes, k8stools.GetPodLogsTool{}.MaxOutputHint())
+	assert.Equal(t, tools.OutputHintCategoryLog, k8stools.GetPodLogsTool{}.MaxOutputHint())
 }
 
 func TestGetPodLogs_Execute_PodNotFound(t *testing.T) {

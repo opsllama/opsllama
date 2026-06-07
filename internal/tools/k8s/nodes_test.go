@@ -280,7 +280,7 @@ func TestListNodes_Execute_Paginated(t *testing.T) {
 // ─── k8s_describe_node ───────────────────────────────────────────────────────
 
 func TestDescribeNode_MaxOutputHint(t *testing.T) {
-	assert.Equal(t, tools.OutputHintTruncatedBytes, k8stools.DescribeNodeTool{}.MaxOutputHint())
+	assert.Equal(t, tools.OutputHintCategoryTruncated, k8stools.DescribeNodeTool{}.MaxOutputHint())
 }
 
 func TestDescribeNode_Found(t *testing.T) {
