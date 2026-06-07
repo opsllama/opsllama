@@ -85,7 +85,7 @@ func (c *Client) Ping(ctx context.Context) error {
 	// /api/version or /api/tags — use List as a lightweight probe
 	_, err := c.api.List(ctx)
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrUnreachable, err)
+		return errwrap.WithSentinel(ErrUnreachable, fmt.Errorf("ollama: server unreachable: %w", err))
 	}
 	return nil
 }

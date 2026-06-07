@@ -37,3 +37,15 @@ func TestWithSentinel_NilErrReturnsSentinel(t *testing.T) {
 	sentinel := errors.New("sentinel")
 	require.Equal(t, sentinel, errwrap.WithSentinel(sentinel, nil))
 }
+
+func TestWithSentinel_UnwrapsUnderlying(t *testing.T) {
+	sentinel := errors.New("sentinel")
+	cause := errors.New("underlying")
+	inner := fmt.Errorf("outer: %w", cause)
+	wrapped := errwrap.WithSentinel(sentinel, inner)
+
+	require.ErrorIs(t, wrapped, sentinel)
+	require.ErrorIs(t, wrapped, cause)
+	require.NotErrorIs(t, wrapped, errors.New("unrelated"))
+	require.Equal(t, inner, errors.Unwrap(wrapped))
+}

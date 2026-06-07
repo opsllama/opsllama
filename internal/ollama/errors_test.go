@@ -17,6 +17,7 @@ package ollama_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -46,6 +47,8 @@ func TestPing_ErrUnreachable(t *testing.T) {
 	require.Error(t, err)
 	require.ErrorIs(t, err, ollama.ErrUnreachable)
 	assert.Contains(t, err.Error(), "ollama: server unreachable")
+	unwrapped := errors.Unwrap(err)
+	require.Error(t, unwrapped, "underlying List error must remain in the unwrap chain")
 }
 
 func TestCheckToolCapability_ErrModelNotFound(t *testing.T) {
@@ -94,6 +97,29 @@ func TestCheckToolCapability_ShowErrorWithoutModelNotFound(t *testing.T) {
 	require.Error(t, err)
 	require.NotErrorIs(t, err, ollama.ErrModelNotFound)
 	assert.Contains(t, err.Error(), `ollama: show model "test-model"`)
+}
+
+func TestCheckToolCapability_Generic404NotModelNotFound(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/version", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"version":"0.0.0-test"}`))
+	})
+	mux.HandleFunc("/api/show", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "404 page not found"})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	t.Setenv("OLLAMA_HOST", srv.URL)
+	client, err := ollama.New("test-model", ollama.Options{})
+	require.NoError(t, err)
+
+	err = client.CheckToolCapability(context.Background())
+	require.Error(t, err)
+	require.NotErrorIs(t, err, ollama.ErrModelNotFound)
 }
 
 func TestCheckToolCapability_ModelNotFoundMessageFallback(t *testing.T) {

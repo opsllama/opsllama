@@ -33,9 +33,16 @@ var (
 func isModelNotFound(err error) bool {
 	var apiErr ollamaapi.StatusError
 	if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound {
-		return true
+		return modelNotFoundMessage(apiErr.Error())
 	}
-	return strings.Contains(strings.ToLower(err.Error()), "not found")
+	return modelNotFoundMessage(err.Error())
+}
+
+// modelNotFoundMessage reports whether msg looks like an Ollama missing-model
+// response rather than a generic HTTP/route 404.
+func modelNotFoundMessage(msg string) bool {
+	lower := strings.ToLower(msg)
+	return strings.Contains(lower, "not found") && strings.Contains(lower, "model")
 }
 
 // errNoToolSupport reports missing tool-calling capability while preserving the
