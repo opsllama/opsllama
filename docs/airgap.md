@@ -112,13 +112,24 @@ These call AWS APIs. They work in a private VPC **with VPC endpoints** (or via V
 
 All AWS gates require `--region` and valid AWS credentials (instance role, IRSA, or static keys).
 
-### Tools that work fully offline (Kubernetes API only)
+### Baseline registry (no `--enable-*` flags)
 
-These talk to the Kubernetes API server only — no internet required beyond cluster access:
+These tools are always registered. They do not require SaaS APIs or `registry.ollama.ai` at runtime:
+
+| Category | Tools | Connectivity |
+|----------|-------|--------------|
+| Kubernetes | All `k8s_*` diagnostic tools | Kubernetes API |
+| Helm (read-only) | `helm_list_releases`, `helm_get_values`, `helm_get_manifest`, `helm_release_history` | Kubernetes API |
+| EKS metadata | `eks_list_clusters`, `eks_describe_cluster` | AWS EKS API (`--region` + credentials; VPC endpoints suffice — no public internet) |
+
+In a kubeconfig-only air-gapped run, `eks_*` tools are listed but return a missing-AWS-client message unless `--region` and credentials are configured.
+
+### Opt-in gates (Kubernetes API only)
+
+These require their `--enable-*` flag and talk to the Kubernetes API — no internet beyond cluster access:
 
 | Flag | Tools |
 |------|-------|
-| *(default, no flag)* | All `k8s_*` diagnostic tools |
 | `--enable-argocd` | `argo_list_apps`, `argo_get_app` (Argo CD CRDs in-cluster) |
 | `--enable-flux` | `flux_list_kustomizations`, `flux_list_helmreleases` |
 | `--enable-keda` | KEDA ScaledObject / ScaledJob tools |
@@ -138,7 +149,7 @@ opsllama "Why are pods crashing in namespace payments?" \
   --namespace payments
 ```
 
-No `--enable-*` flags — only Kubernetes diagnostic tools are registered.
+No `--enable-*` flags — the baseline registry (`k8s_*`, Helm read-only, and `eks_*`) is active. For kubeconfig-only runs, rely on `k8s_*` and Helm tools; configure `--region` and AWS credentials only when EKS metadata tools are needed.
 
 ---
 

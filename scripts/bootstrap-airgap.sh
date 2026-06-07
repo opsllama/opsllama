@@ -27,14 +27,30 @@ ARCHIVE_PATH="${OUTPUT_DIR%/}/${ARCHIVE_NAME}"
 
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
+# model_listed reports whether MODEL appears in ollama list. Untagged names
+# (e.g. llama3) match tagged entries (e.g. llama3:latest).
+model_listed() {
+  local model="$1" name
+  while IFS= read -r name; do
+    [[ "$name" == "$model" ]] && return 0
+    if [[ "$model" != *:* && "$name" == "${model}:"* ]]; then
+      return 0
+    fi
+  done < <(ollama list | awk 'NR > 1 { print $1 }')
+  return 1
+}
+
 command -v ollama >/dev/null 2>&1 || die "ollama not found on PATH; install from https://ollama.com"
 
-# Idempotent pull: ollama pull is a no-op when the model is already local.
-echo "==> pulling model: ${MODEL}"
-ollama pull "$MODEL"
+if model_listed "$MODEL"; then
+  echo "==> model already present; skipping pull: ${MODEL}"
+else
+  echo "==> pulling model: ${MODEL}"
+  ollama pull "$MODEL"
+fi
 
 echo "==> verifying model is available"
-if ! ollama list | awk 'NR > 1 { print $1 }' | grep -qxF "$MODEL"; then
+if ! model_listed "$MODEL"; then
   die "model ${MODEL} not found after pull; check ollama list output"
 fi
 ollama list
