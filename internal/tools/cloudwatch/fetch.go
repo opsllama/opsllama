@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"math"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -129,6 +130,9 @@ func FetchMetricsBulk(ctx context.Context, deps tools.Deps, specs []NamespacedMe
 	if venv := validateUniqueSpecIDs(flat); venv != nil {
 		return nil, 0, venv, nil
 	}
+	if venv := validateNamespacedSpecs(specs); venv != nil {
+		return nil, 0, venv, nil
+	}
 
 	res, ferr := withCloudWatchBreaker(deps, func() (any, error) {
 		return cw.GetMetricData(ctx, &cloudwatch.GetMetricDataInput{
@@ -190,6 +194,19 @@ func validateUniqueSpecIDs(specs []MetricSpec) *tools.Envelope {
 			}
 		}
 		seen[s.ID] = struct{}{}
+	}
+	return nil
+}
+
+// validateNamespacedSpecs rejects batches with missing CloudWatch namespaces.
+func validateNamespacedSpecs(specs []NamespacedMetricSpec) *tools.Envelope {
+	for _, s := range specs {
+		if strings.TrimSpace(s.Namespace) == "" {
+			return &tools.Envelope{
+				Outcome: tools.OutcomeInvalidArgs,
+				Summary: "CloudWatch namespace is required for each metric in a batched request",
+			}
+		}
 	}
 	return nil
 }

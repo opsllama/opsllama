@@ -362,6 +362,20 @@ func TestFetchMetricsBulk_DuplicateQueryIDRejected(t *testing.T) {
 	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 }
 
+func TestFetchMetricsBulk_EmptyNamespaceRejected(t *testing.T) {
+	ts := time.Date(2026, 5, 31, 12, 0, 0, 0, time.UTC)
+	cw := &countingCW{}
+	deps := depsWithCW(cw, nil)
+	specs := []cwtools.NamespacedMetricSpec{
+		{Namespace: "", MetricSpec: cwtools.MetricSpec{ID: "a", MetricName: "CPUUtilization", Stat: "Average", Period: 300, Dimensions: []cwtools.Dimension{{Name: "DBInstanceIdentifier", Value: "db1"}}}},
+	}
+	_, _, env, err := cwtools.FetchMetricsBulk(context.Background(), deps, specs, ts.Add(-time.Hour), ts)
+	require.NoError(t, err)
+	require.NotNil(t, env)
+	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	assert.Equal(t, 0, cw.calls)
+}
+
 func TestPrefetchTurnMetrics_DeduplicatesRepeatedToolCalls(t *testing.T) {
 	ts := time.Date(2026, 5, 31, 12, 0, 0, 0, time.UTC)
 	cw := &countingCW{fakeCW: fakeCW{getOut: &cloudwatch.GetMetricDataOutput{
