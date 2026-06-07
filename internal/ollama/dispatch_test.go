@@ -74,6 +74,26 @@ func TestAsyncToolDispatch_ShutdownClosesWorker(t *testing.T) {
 	require.NoError(t, dispatch.shutdown())
 }
 
+func TestAsyncToolDispatch_OnCompleteReturnsStoredErrorAfterCancel(t *testing.T) {
+	handlerErr := errors.New("handler failed")
+	ctx, cancel := context.WithCancel(context.Background())
+	hold := make(chan struct{})
+	dispatch := newAsyncToolDispatchSized(ctx, func(_ context.Context, _ ollamaapi.ToolCall) error {
+		<-hold
+		return handlerErr
+	}, 0)
+	tc := ollamaapi.ToolCall{Function: ollamaapi.ToolCallFunction{Name: "x"}}
+	tc.Function.Arguments.Set("k", "v")
+
+	require.NoError(t, dispatch.onComplete(tc))
+	cancel()
+	close(hold)
+	require.ErrorIs(t, dispatch.wait(), handlerErr)
+
+	err := dispatch.onComplete(tc)
+	require.ErrorIs(t, err, handlerErr)
+}
+
 func TestAsyncToolDispatch_OnCompleteAfterHandlerError(t *testing.T) {
 	handlerErr := errors.New("handler failed")
 	dispatch := newAsyncToolDispatch(context.Background(), func(_ context.Context, _ ollamaapi.ToolCall) error {

@@ -239,6 +239,23 @@ func (streamCancelTool) Execute(_ context.Context, _ any, _ tools.Deps) (tools.E
 	return tools.Envelope{}, context.Canceled
 }
 
+func TestIncrementalToolBatch_OnToolCallFlushPendingError(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(streamCancelTool{})
+	s := newBatchTestRunState(t, reg)
+	batch := newIncrementalToolBatch(s, context.Background())
+	tc1 := ollamaapi.ToolCall{Function: ollamaapi.ToolCallFunction{Index: 0, Name: "cancel_tool"}}
+	tc1.Function.Arguments.Set("x", 1)
+
+	require.NoError(t, batch.beginChunk())
+	require.NoError(t, batch.onToolCall(context.Background(), tc1))
+	require.NoError(t, batch.beginChunk())
+	err := batch.onToolCall(context.Background(), ollamaapi.ToolCall{
+		Function: ollamaapi.ToolCallFunction{Index: 1, Name: "cancel_tool"},
+	})
+	require.ErrorIs(t, err, context.Canceled)
+}
+
 func TestIncrementalToolBatch_FlushPendingError(t *testing.T) {
 	reg := tools.NewRegistry()
 	reg.Register(streamCancelTool{})

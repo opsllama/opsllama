@@ -245,6 +245,24 @@ func TestToolCallAccumulator_ResolveIndexAfterDispatched(t *testing.T) {
 	assert.Len(t, acc.assembled(), 2)
 }
 
+func TestToolCallAccumulator_MergeIntoNameMismatchAllocatesNewSlot(t *testing.T) {
+	var names []string
+	acc := newToolCallAccumulator(func(tc ollamaapi.ToolCall) error {
+		names = append(names, tc.Function.Name)
+		return nil
+	})
+	err := acc.ingest([]ollamaapi.ToolCall{
+		toolCallChunk(0, "tool_a", map[string]any{"a": 1}),
+		toolCallChunk(0, "tool_b", map[string]any{"b": 2}),
+	}, false)
+	require.NoError(t, err)
+	err = acc.ingest([]ollamaapi.ToolCall{
+		toolCallChunk(1, "tool_c", map[string]any{"c": 3}),
+	}, true)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"tool_a", "tool_b", "tool_c"}, names)
+}
+
 func TestToolCallAccumulator_MergeIntoSetsID(t *testing.T) {
 	acc := newToolCallAccumulator(nil)
 	tc := toolCallChunk(0, "echo", map[string]any{"k": "v"})

@@ -504,6 +504,35 @@ func TestProcessModelTurn_PreservesIncrementalOnMixedFinalReport(t *testing.T) {
 	require.GreaterOrEqual(t, len(s.msgs), 2)
 }
 
+func TestProcessModelTurn_DispatchedButNoMatchingExecutedCalls(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(streamTestEchoTool{})
+	reg.Register(FinalReportTool{})
+	s := newBatchTestRunState(t, reg)
+
+	batch := newIncrementalToolBatch(s, context.Background())
+	require.NoError(t, batch.beginChunk())
+	require.NoError(t, batch.beginChunk())
+	echoTC := ollamaapi.ToolCall{Function: ollamaapi.ToolCallFunction{Index: 0, Name: "echo"}}
+	echoTC.Function.Arguments.Set("x", 1)
+	require.NoError(t, batch.executeToolCall(echoTC))
+	s.pendingToolBatch = batch
+
+	finalTC := ollamaapi.ToolCall{Function: ollamaapi.ToolCallFunction{Name: finalReportTool}}
+	finalTC.Function.Arguments.Set("status", "no_findings")
+	finalTC.Function.Arguments.Set("summary", "ok")
+	finalTC.Function.Arguments.Set("next_action", "none")
+	finalTC.Function.Arguments.Set("confidence", "high")
+
+	_, done, err := s.processModelTurn(context.Background(), ollama.TurnResult{
+		Message: ollamaapi.Message{ToolCalls: []ollamaapi.ToolCall{finalTC}},
+	})
+	require.NoError(t, err)
+	assert.True(t, done)
+	assert.Nil(t, s.pendingToolBatch)
+	assert.False(t, s.incrementalToolResultsFlushed)
+}
+
 func TestProcessModelTurn_ClearsInvalidBatchOnFinalReport(t *testing.T) {
 	reg := tools.NewRegistry()
 	reg.Register(FinalReportTool{})
