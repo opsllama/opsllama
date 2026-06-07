@@ -82,12 +82,15 @@ echo "1. Transfer the archive (scp, USB, S3, etc.):"
 echo "     ${ARCHIVE_PATH}"
 echo ""
 echo "2. Stop Ollama if running, then extract:"
-echo "     mkdir -p ~/.ollama"
-echo "     tar -C ~/.ollama -xzf ${ARCHIVE_NAME}"
-if [[ "$MODELS_DIR" != "${HOME}/.ollama/models" ]]; then
-  echo ""
-  echo "   Custom models path on build machine: ${MODELS_DIR}"
-  echo "   Set OLLAMA_MODELS to the same path on the target, or extract there."
+if [[ "$MODELS_DIR" == "${HOME}/.ollama/models" ]]; then
+  echo "     mkdir -p ~/.ollama"
+  echo "     tar -C ~/.ollama -xzf ${ARCHIVE_NAME}"
+else
+  IMPORT_PARENT="$(dirname "$MODELS_DIR")"
+  echo "     mkdir -p ${IMPORT_PARENT}"
+  echo "     tar -C ${IMPORT_PARENT} -xzf ${ARCHIVE_NAME}"
+  echo "     export OLLAMA_MODELS=${MODELS_DIR}"
+  echo "     # (add OLLAMA_MODELS=${MODELS_DIR} to the Ollama service environment)"
 fi
 echo ""
 echo "3. Start Ollama and verify:"
