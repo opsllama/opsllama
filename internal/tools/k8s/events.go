@@ -91,10 +91,7 @@ func (GetPodEventsTool) Execute(ctx context.Context, args any, deps tools.Deps) 
 	if evErr != nil {
 		return tools.TryMapKubeError(evErr)
 	}
-	raw, marshalErr := json.Marshal(entries)
-	if marshalErr != nil {
-		return tools.Envelope{Outcome: tools.OutcomeError, Summary: "failed to marshal events", Error: marshalErr.Error()}, nil
-	}
+	raw, _ := json.Marshal(entries)
 	sum := fmt.Sprintf("%d event(s) for pod %s/%s (via %s)", len(entries), a.Namespace, a.Pod, source)
 	return okEnvelopeRaw(raw, sum, deps.Limits.MaxToolBytes), nil
 }

@@ -185,6 +185,19 @@ func TestTruncateForModel_FitsExactly(t *testing.T) {
 	assert.Equal(t, string(b), string(raw))
 }
 
+func TestTruncateForModel_Unrepresentable(t *testing.T) {
+	raw, truncated := tools.TruncateForModel(make(chan int), 100)
+	assert.True(t, truncated)
+	assert.Equal(t, `null`, string(raw))
+}
+
+func TestTruncateRawForModel_InvalidJSONArray(t *testing.T) {
+	invalid := json.RawMessage(`[not-valid-json-with-enough-bytes-to-exceed-the-limit]`)
+	raw, truncated := tools.TruncateRawForModel(invalid, 20)
+	assert.True(t, truncated)
+	assert.LessOrEqual(t, len(raw), 20)
+}
+
 func TestTruncateRawForModel_MatchesTruncateForModel(t *testing.T) {
 	cases := []struct {
 		name     string

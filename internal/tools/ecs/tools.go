@@ -924,10 +924,7 @@ func (GetServiceMetricsTool) Execute(ctx context.Context, args any, deps tools.D
 	series1 = append(series1, series2...)
 	total := total1 + total2
 
-	raw, marshalErr := json.Marshal(series1)
-	if marshalErr != nil {
-		return tools.Envelope{Outcome: tools.OutcomeError, Summary: "failed to marshal metrics", Error: marshalErr.Error()}, nil
-	}
+	raw, _ := json.Marshal(series1)
 	data, truncated := tools.TruncateRawForModel(raw, deps.Limits.MaxToolBytes)
 
 	sum := fmt.Sprintf("Service %s Metrics: returned %d data point(s) over the last 1 hour", serviceName, total)
