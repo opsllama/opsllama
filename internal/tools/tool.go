@@ -148,6 +148,8 @@ type Clocker interface {
 // RealClocker implements Clocker using the system clock.
 type RealClocker struct{}
 
+var _ Clocker = RealClocker{}
+
 // Now returns the current system time.
 func (RealClocker) Now() time.Time { return time.Now() }
 
