@@ -56,6 +56,10 @@ type asyncToolDispatch struct {
 }
 
 func newAsyncToolDispatch(parent context.Context, handler ToolCallHandler) *asyncToolDispatch {
+	return newAsyncToolDispatchSized(parent, handler, toolDispatchQueueSize)
+}
+
+func newAsyncToolDispatchSized(parent context.Context, handler ToolCallHandler, queueSize int) *asyncToolDispatch {
 	if handler == nil {
 		return &asyncToolDispatch{handler: nil}
 	}
@@ -64,7 +68,7 @@ func newAsyncToolDispatch(parent context.Context, handler ToolCallHandler) *asyn
 		ctx:     ctx,
 		cancel:  cancel,
 		handler: handler,
-		jobs:    make(chan ollamaapi.ToolCall, toolDispatchQueueSize),
+		jobs:    make(chan ollamaapi.ToolCall, queueSize),
 		done:    make(chan struct{}),
 	}
 	go d.worker()

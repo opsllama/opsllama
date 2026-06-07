@@ -19,6 +19,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -789,15 +791,71 @@ func TestLoop_MultiChunkIncrementalToolDispatch(t *testing.T) {
 	reg.Register(newEchoTool("echo"))
 	reg.Register(agent.FinalReportTool{})
 
-	report, err := runLoop(t, []testfakes.OllamaTurn{
-		{StreamParts: []testfakes.OllamaStreamPart{
-			{Content: "checking"},
-			{ToolCalls: []testfakes.OllamaToolCall{{Index: 0, Name: "echo", Arguments: map[string]any{}}}},
-			{ToolCalls: []testfakes.OllamaToolCall{{Index: 0, Name: "echo", Arguments: map[string]any{"msg": "hi"}}}},
-		}},
-		{ToolCalls: []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
-	}, reg, buildDeps(), minBudget())
+	var turn int
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/version", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"version":"0.0.0-test"}`))
+	})
+	mux.HandleFunc("/api/show", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"capabilities":["tools"]}`))
+	})
+	mux.HandleFunc("/api/chat", func(w http.ResponseWriter, _ *http.Request) {
+		flush := func() {
+			if fl, ok := w.(http.Flusher); ok {
+				fl.Flush()
+			}
+		}
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		switch turn {
+		case 0:
+			_, _ = w.Write([]byte(`{"model":"test-model","message":{"role":"assistant","content":"checking"}}` + "\n"))
+			flush()
+			_, _ = w.Write([]byte(`{"model":"test-model","message":{"role":"assistant","tool_calls":[{"function":{"index":0,"name":"echo","arguments":{}}}]}}` + "\n"))
+			flush()
+			_, _ = w.Write([]byte(`{"model":"test-model","message":{"role":"assistant","tool_calls":[{"function":{"index":0,"name":"echo","arguments":{"msg":"hi"}}}]}}` + "\n"))
+			flush()
+			_, _ = w.Write([]byte(`{"model":"test-model","done":true,"prompt_eval_count":5,"eval_count":3}` + "\n"))
+		default:
+			b, _ := json.Marshal(map[string]any{
+				"model": "test-model",
+				"message": map[string]any{
+					"role": "assistant",
+					"tool_calls": []map[string]any{{
+						"function": map[string]any{
+							"name":      "final_report",
+							"arguments": goodFinalReport(),
+						},
+					}},
+				},
+			})
+			_, _ = w.Write(b)
+			_, _ = w.Write([]byte("\n"))
+			done, _ := json.Marshal(map[string]any{
+				"model": "test-model", "done": true, "prompt_eval_count": 5, "eval_count": 3,
+			})
+			_, _ = w.Write(done)
+			_, _ = w.Write([]byte("\n"))
+		}
+		turn++
+		flush()
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	t.Setenv("OLLAMA_HOST", srv.URL)
 
+	client, err := ollama.New("test-model", ollama.Options{})
+	require.NoError(t, err)
+	deps := buildDeps()
+	logger, _ := testfakes.NewCaptureLogger()
+	deps.Logger = logger
+	report, err := agent.Run(context.Background(), agent.RunConfig{
+		Task:         "test task",
+		SystemPrompt: prompt.SystemPrompt,
+		Budget:       minBudget(),
+		Logger:       logger,
+	}, client, reg, deps)
 	require.NoError(t, err)
 	assert.Equal(t, agent.StatusNoFindings, report.Status)
 }

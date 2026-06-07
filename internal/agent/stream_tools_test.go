@@ -267,6 +267,22 @@ func TestIncrementalToolBatch_ExecutedCallsNegativeIndex(t *testing.T) {
 	assert.Len(t, batch.executedCalls(calls), 1)
 }
 
+func TestIncrementalToolBatch_OnToolCallSkipsWhenInvalidAfterSecondChunk(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(streamTestEchoTool{})
+	s := newBatchTestRunState(t, reg)
+	batch := newIncrementalToolBatch(s, context.Background())
+	require.NoError(t, batch.onToolCall(context.Background(), ollamaapi.ToolCall{
+		Function: ollamaapi.ToolCallFunction{Name: finalReportTool},
+	}))
+	require.NoError(t, batch.beginChunk())
+	require.NoError(t, batch.beginChunk())
+	tc := ollamaapi.ToolCall{Function: ollamaapi.ToolCallFunction{Index: 0, Name: "echo"}}
+	tc.Function.Arguments.Set("x", 1)
+	require.NoError(t, batch.onToolCall(context.Background(), tc))
+	assert.False(t, batch.dispatched)
+}
+
 func TestIncrementalToolBatch_ToolResultsSkipsMissingIndex(t *testing.T) {
 	batch := newIncrementalToolBatch(&runState{}, context.Background())
 	batch.mu.Lock()

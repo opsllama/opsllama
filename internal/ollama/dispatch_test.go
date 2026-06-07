@@ -103,6 +103,41 @@ func TestAsyncToolDispatch_DrainsQueueAfterHandlerError(t *testing.T) {
 	assert.Equal(t, int32(1), calls.Load())
 }
 
+func TestAsyncToolDispatch_OnCompleteAfterCancelWithFullQueue(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	started := make(chan struct{}, 1)
+	hold := make(chan struct{})
+	dispatch := newAsyncToolDispatchSized(ctx, func(_ context.Context, _ ollamaapi.ToolCall) error {
+		started <- struct{}{}
+		<-hold
+		return nil
+	}, 0)
+	tc := ollamaapi.ToolCall{Function: ollamaapi.ToolCallFunction{Name: "x"}}
+	tc.Function.Arguments.Set("k", "v")
+
+	require.NoError(t, dispatch.onComplete(tc))
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("handler must start")
+	}
+
+	errCh := make(chan error, 1)
+	go func() { errCh <- dispatch.onComplete(tc) }()
+	time.Sleep(20 * time.Millisecond)
+	cancel()
+
+	select {
+	case err := <-errCh:
+		require.Error(t, err)
+		assert.ErrorIs(t, err, context.Canceled)
+	case <-time.After(time.Second):
+		t.Fatal("blocked enqueue must return after cancel")
+	}
+	close(hold)
+	require.NoError(t, dispatch.shutdown())
+}
+
 func TestAsyncToolDispatch_ShutdownWaitsForWorker(t *testing.T) {
 	dispatch := newAsyncToolDispatch(context.Background(), func(_ context.Context, _ ollamaapi.ToolCall) error {
 		return nil

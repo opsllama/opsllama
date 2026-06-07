@@ -256,6 +256,55 @@ func TestToolCallAccumulator_MergeIntoSetsID(t *testing.T) {
 	assert.Equal(t, "call-1", assembled[0].ID)
 }
 
+func TestToolCallAccumulator_SkipDispatchMidStreamWithFinalReport(t *testing.T) {
+	var names []string
+	acc := newToolCallAccumulator(func(tc ollamaapi.ToolCall) error {
+		names = append(names, tc.Function.Name)
+		return nil
+	})
+	err := acc.ingest([]ollamaapi.ToolCall{
+		toolCallChunk(0, "echo", map[string]any{"x": 1}),
+		toolCallChunk(1, "final_report", map[string]any{"status": "ok"}),
+	}, false)
+	require.NoError(t, err)
+	assert.Empty(t, names)
+}
+
+func TestToolCallAccumulator_TryDispatchNilHandler(t *testing.T) {
+	acc := newToolCallAccumulator(nil)
+	err := acc.ingest([]ollamaapi.ToolCall{
+		toolCallChunk(0, "echo", map[string]any{"x": 1}),
+	}, true)
+	require.NoError(t, err)
+	assert.Len(t, acc.assembled(), 1)
+}
+
+func TestToolCallAccumulator_FlushRemainingHonorsSkipDispatch(t *testing.T) {
+	var names []string
+	acc := newToolCallAccumulator(func(tc ollamaapi.ToolCall) error {
+		names = append(names, tc.Function.Name)
+		return nil
+	})
+	err := acc.ingest([]ollamaapi.ToolCall{
+		toolCallChunk(0, "echo", map[string]any{"x": 1}),
+		toolCallChunk(1, "final_report", map[string]any{"status": "ok"}),
+	}, true)
+	require.NoError(t, err)
+	assert.Empty(t, names)
+}
+
+func TestToolCallAccumulator_DispatchUndispatchedSkipDispatch(t *testing.T) {
+	acc := newToolCallAccumulator(func(_ ollamaapi.ToolCall) error {
+		t.Fatal("must not dispatch when final_report present in chunk")
+		return nil
+	})
+	err := acc.ingest([]ollamaapi.ToolCall{
+		toolCallChunk(0, "ping", map[string]any{}),
+		toolCallChunk(1, "final_report", map[string]any{"status": "ok"}),
+	}, false)
+	require.NoError(t, err)
+}
+
 func TestToolCallAccumulator_WaitsForArgFragments(t *testing.T) {
 	var dispatched int
 	acc := newToolCallAccumulator(func(_ ollamaapi.ToolCall) error {

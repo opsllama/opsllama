@@ -173,20 +173,11 @@ func MinimalDeps(t *testing.T) tools.Deps {
 	}
 }
 
-// OllamaStreamPart is one NDJSON chunk in a multi-part streamed turn.
-type OllamaStreamPart struct {
-	Content   string
-	ToolCalls []OllamaToolCall
-}
-
 // OllamaTurn describes one fake model response.
 type OllamaTurn struct {
 	// ToolCalls is the list of tool calls the model should emit.
 	// If nil, the model emits a plain text message.
 	ToolCalls []OllamaToolCall
-	// StreamParts, when set, emits each part as a separate NDJSON chunk before
-	// the terminal done frame. Enables incremental tool-dispatch tests.
-	StreamParts []OllamaStreamPart
 	// Content is the text content (used when ToolCalls is nil).
 	Content string
 	// PromptTokens and EvalTokens are the usage counts to report.
@@ -196,7 +187,6 @@ type OllamaTurn struct {
 
 // OllamaToolCall describes a single tool call from the model.
 type OllamaToolCall struct {
-	Index     int
 	Name      string
 	Arguments map[string]any
 }
@@ -250,45 +240,31 @@ func NewFakeOllamaServer(t *testing.T, turns []OllamaTurn) *FakeOllamaServer {
 		f.mu.Unlock()
 
 		w.Header().Set(headerContentType, "application/x-ndjson")
-		flush := func() {
-			if fl, ok := w.(http.Flusher); ok {
-				fl.Flush()
-			}
+
+		msg := map[string]any{
+			"role":    "assistant",
+			"content": turn.Content,
 		}
-		writeChunk := func(content string, toolCalls []OllamaToolCall) {
-			msg := map[string]any{
-				"role":    "assistant",
-				"content": content,
-			}
-			if len(toolCalls) > 0 {
-				var tcs []map[string]any
-				for _, tc := range toolCalls {
-					fn := map[string]any{
+		if len(turn.ToolCalls) > 0 {
+			var tcs []map[string]any
+			for _, tc := range turn.ToolCalls {
+				tcs = append(tcs, map[string]any{
+					"function": map[string]any{
 						"name":      tc.Name,
 						"arguments": tc.Arguments,
-					}
-					fn["index"] = tc.Index
-					tcs = append(tcs, map[string]any{"function": fn})
-				}
-				msg["tool_calls"] = tcs
+					},
+				})
 			}
-			chunk := map[string]any{
-				"model":   "test-model",
-				"message": msg,
-			}
-			b, _ := json.Marshal(chunk)
-			_, _ = w.Write(b)
-			_, _ = w.Write([]byte("\n"))
-			flush()
+			msg["tool_calls"] = tcs
 		}
 
-		if len(turn.StreamParts) > 0 {
-			for _, part := range turn.StreamParts {
-				writeChunk(part.Content, part.ToolCalls)
-			}
-		} else {
-			writeChunk(turn.Content, turn.ToolCalls)
+		chunk := map[string]any{
+			"model":   "test-model",
+			"message": msg,
 		}
+		b, _ := json.Marshal(chunk)
+		_, _ = w.Write(b)
+		_, _ = w.Write([]byte("\n"))
 
 		done := map[string]any{
 			"model":             "test-model",
@@ -296,10 +272,9 @@ func NewFakeOllamaServer(t *testing.T, turns []OllamaTurn) *FakeOllamaServer {
 			"prompt_eval_count": turn.PromptTokens,
 			"eval_count":        turn.EvalTokens,
 		}
-		doneBytes, _ := json.Marshal(done)
-		_, _ = w.Write(doneBytes)
+		b, _ = json.Marshal(done)
+		_, _ = w.Write(b)
 		_, _ = w.Write([]byte("\n"))
-		flush()
 	})
 
 	f.Server = httptest.NewServer(mux)
