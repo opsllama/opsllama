@@ -21,24 +21,61 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/devops-thiago/opsllama/internal/guard"
+	"github.com/devops-thiago/opsllama/internal/httpproxy"
 )
 
 // httpStatusErrFmt is the shared format for the Envelope.Error field built from
 // an HTTP status code and (scrubbed, truncated) response body.
 const httpStatusErrFmt = "HTTP %d: %s"
 
-// noRedirectClient is shared across all tool HTTP calls so connections can be
-// reused via the default Transport's pool. Redirects are not followed to prevent
-// custom authentication headers from leaking to attacker-controlled targets.
-var noRedirectClient = &http.Client{
-	CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
-		// Never follow redirects; the provider APIs we target do not issue them
-		// in normal operation, and following them could leak auth headers.
-		return http.ErrUseLastResponse
-	},
+var (
+	httpClientMu     sync.RWMutex
+	noRedirectClient = defaultNoRedirectClient()
+)
+
+func defaultNoRedirectClient() *http.Client {
+	transport, err := httpproxy.NewTransport("")
+	if err != nil {
+		panic(fmt.Sprintf("httpproxy: default transport: %v", err))
+	}
+	return &http.Client{
+		Transport: transport,
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			// Never follow redirects; the provider APIs we target do not issue them
+			// in normal operation, and following them could leak auth headers.
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
+// ConfigureHTTPProxy rebuilds the shared tool HTTP client for proxyURL. When
+// proxyURL is empty the client falls back to http.ProxyFromEnvironment. Call
+// once per run before any outbound tool HTTP requests.
+func ConfigureHTTPProxy(proxyURL string) error {
+	transport, err := httpproxy.NewTransport(proxyURL)
+	if err != nil {
+		return err
+	}
+	client := &http.Client{
+		Transport: transport,
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	httpClientMu.Lock()
+	noRedirectClient = client
+	httpClientMu.Unlock()
+	return nil
+}
+
+func toolHTTPClient() *http.Client {
+	httpClientMu.RLock()
+	defer httpClientMu.RUnlock()
+	return noRedirectClient
 }
 
 // DoHTTPWithLimit performs an HTTP request, checks the response body size limit, and returns the body and status code.
@@ -54,7 +91,7 @@ func DoHTTPWithLimit(req *http.Request, maxToolBytes int, timeout time.Duration)
 	// #nosec G704 -- the request URL is built from an operator-configured provider
 	// endpoint (e.g. deps.DatadogURL), not from model or end-user input, and redirects
 	// are disabled above so auth headers cannot leak to an attacker-controlled target.
-	resp, err := noRedirectClient.Do(req)
+	resp, err := toolHTTPClient().Do(req)
 	if err != nil {
 		return nil, 0, err
 	}

@@ -38,6 +38,7 @@ import (
 	"github.com/devops-thiago/opsllama/internal/clients"
 	"github.com/devops-thiago/opsllama/internal/config"
 	"github.com/devops-thiago/opsllama/internal/guard"
+	"github.com/devops-thiago/opsllama/internal/httpproxy"
 	"github.com/devops-thiago/opsllama/internal/instructions"
 	"github.com/devops-thiago/opsllama/internal/jobs"
 	"github.com/devops-thiago/opsllama/internal/ollama"
@@ -127,6 +128,7 @@ func registerFlags(root *cobra.Command) {
 		{"workload", "", "Workload name"},
 		{"pod", "", "Pod name"},
 		{"selector", "", "Label selector"},
+		{"proxy", "", "HTTP/HTTPS/SOCKS5 proxy URL for all outbound connections; takes precedence over HTTPS_PROXY"},
 		{"prometheus-url", "", "Prometheus base URL, e.g. http://prometheus.monitoring.svc:9090 (required with --enable-prometheus)"},
 		{"datadog-url", "https://api.datadoghq.com", "Datadog API base URL"},
 		{"datadog-headers", "", "Comma-separated key=value headers for Datadog API authentication (e.g. \"DD-API-KEY=xxx,DD-APPLICATION-KEY=yyy\")"},
@@ -238,6 +240,10 @@ func initRunContext(
 	ctx context.Context, cfg *config.Config, runID string,
 	instr *instructions.File, tel telemetry.Providers, logger *slog.Logger,
 ) (*runContext, error) {
+	if err := tools.ConfigureHTTPProxy(cfg.ProxyURL); err != nil {
+		return nil, fmt.Errorf("proxy: %w", err)
+	}
+
 	ollamaClient, err := newOllamaClient(ctx, cfg, logger)
 	if err != nil {
 		return nil, err
@@ -255,7 +261,7 @@ func initRunContext(
 	// provide one. newAWSClients builds the full client set, so all AWS provider
 	// tools get the clients they share.
 	if (cfg.EnableCloudWatch || cfg.EnableRDS || cfg.EnableSQS || cfg.EnableElastiCache || cfg.EnableEC2 || cfg.EnableECS || cfg.EnableOpenSearch || cfg.EnableMSK || cfg.EnableLambda) && awsClients == nil {
-		awsClients, err = newAWSClients(ctx, cfg.Profile, cfg.Region)
+		awsClients, err = newAWSClients(ctx, cfg.Profile, cfg.Region, cfg.ProxyURL)
 		if err != nil {
 			return nil, fmt.Errorf("aws: %w", err)
 		}
@@ -320,6 +326,7 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 		Insecure:     v.GetBool("otel-insecure"),
 		Protocol:     cfg.OTelProtocol,
 		Headers:      telemetry.ParseHeaders(v.GetString("otel-headers")),
+		ProxyURL:     cfg.ProxyURL,
 		SampleRatio:  &sampleRatio,
 	})
 	defer func() {
@@ -537,7 +544,15 @@ func buildDeps(
 
 	var promAPI prometheusv1.API
 	if cfg.EnablePrometheus && cfg.PrometheusURL != "" {
-		pc, err := promapi.NewClient(promapi.Config{Address: cfg.PrometheusURL})
+		promCfg := promapi.Config{Address: cfg.PrometheusURL}
+		if cfg.ProxyURL != "" {
+			client, err := httpproxy.NewClient(cfg.ProxyURL)
+			if err != nil {
+				return tools.Deps{}, fmt.Errorf("prometheus: proxy client: %w", err)
+			}
+			promCfg.Client = client
+		}
+		pc, err := promapi.NewClient(promCfg)
 		if err != nil {
 			return tools.Deps{}, fmt.Errorf("prometheus: failed to build client: %w", err)
 		}

@@ -66,7 +66,7 @@ func isolateAWSConfig(t *testing.T) {
 func TestNewAWSClients_WithRegion_Succeeds(t *testing.T) {
 	isolateAWSConfig(t)
 	// With an explicit region the config loads successfully (credentials not required for client construction).
-	c, err := clients.NewAWSClients(context.Background(), "", "us-east-1")
+	c, err := clients.NewAWSClients(context.Background(), "", "us-east-1", "")
 	require.NoError(t, err)
 	assert.NotNil(t, c)
 	assert.NotNil(t, c.EKS)
@@ -101,7 +101,7 @@ func TestNewAWSClients_OtelMiddleware_Attached(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	c, err := clients.NewAWSClients(context.Background(), "", "us-east-1")
+	c, err := clients.NewAWSClients(context.Background(), "", "us-east-1", "")
 	require.NoError(t, err)
 
 	// Build an EKS client from the loaded config (which carries the appended
@@ -143,7 +143,7 @@ func TestNewAWSClients_EmptyRegion_ReturnsError(t *testing.T) {
 	t.Setenv("AWS_CONFIG_FILE", blankConfig)
 	// The EC2 metadata endpoint is unreachable in test environments;
 	// if the SDK still finds a region from another source, skip the assertion.
-	_, err := clients.NewAWSClients(context.Background(), "", "")
+	_, err := clients.NewAWSClients(context.Background(), "", "", "")
 	if err != nil {
 		assert.Contains(t, err.Error(), "region")
 	}
@@ -304,7 +304,7 @@ func TestNewKubeClientsFromEKS_InvalidBase64CA_ReturnsError(t *testing.T) {
 
 func TestAWSClients_CanceledContext_ReturnsError(t *testing.T) {
 	isolateAWSConfig(t)
-	c, err := clients.NewAWSClients(context.Background(), "", "us-east-1")
+	c, err := clients.NewAWSClients(context.Background(), "", "us-east-1", "")
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -430,7 +430,7 @@ func TestAWSClients_ListClusters_DescribeCluster_Mocked(t *testing.T) {
 
 func TestNewAWSClients_WithProfile_Success(t *testing.T) {
 	isolateAWSConfig(t)
-	_, err := clients.NewAWSClients(context.Background(), "default", "us-east-1")
+	_, err := clients.NewAWSClients(context.Background(), "default", "us-east-1", "")
 	require.NoError(t, err)
 }
 
@@ -442,7 +442,7 @@ func TestNewKubeClientsFromEKS_NilAWSClients_ReturnsError(t *testing.T) {
 
 func TestNewKubeClientsFromEKS_Success(t *testing.T) {
 	isolateAWSConfig(t)
-	c, err := clients.NewAWSClients(context.Background(), "", "us-east-1")
+	c, err := clients.NewAWSClients(context.Background(), "", "us-east-1", "")
 	require.NoError(t, err)
 
 	endpoint := "https://test.example.com"

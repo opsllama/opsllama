@@ -26,6 +26,7 @@ import (
 	"github.com/spf13/viper"
 
 	"github.com/devops-thiago/opsllama/internal/guard"
+	"github.com/devops-thiago/opsllama/internal/httpproxy"
 	"github.com/devops-thiago/opsllama/internal/telemetry"
 )
 
@@ -102,6 +103,7 @@ type Config struct {
 
 	Kubeconfig  string
 	KubeContext string
+	ProxyURL    string
 
 	EnableRolloutRestart bool
 	EnableRolloutUndo    bool
@@ -204,6 +206,7 @@ func Parse(v *viper.Viper) *Config {
 
 		Kubeconfig:  v.GetString("kubeconfig"),
 		KubeContext: v.GetString("context"),
+		ProxyURL:    v.GetString("proxy"),
 
 		EnableRolloutRestart: v.GetBool("enable-rollout-restart"),
 		EnableRolloutUndo:    v.GetBool("enable-rollout-undo"),
@@ -331,6 +334,7 @@ func (c *Config) Validate() error {
 	c.validateCapabilities(&errs)
 	c.validateWriteScope(&errs)
 	c.validateRegionRequired(&errs)
+	c.validateProxy(&errs)
 
 	if math.IsNaN(c.ContextSummarizationThreshold) || math.IsInf(c.ContextSummarizationThreshold, 0) || c.ContextSummarizationThreshold <= 0 || c.ContextSummarizationThreshold > 1 {
 		errs = append(errs, "context-summarization-threshold must be greater than 0.0 and less than or equal to 1.0")
@@ -428,6 +432,12 @@ var regionRequiredFlags = []struct {
 	{func(c *Config) bool { return c.EnableOpenSearch }, "enable-opensearch"},
 	{func(c *Config) bool { return c.EnableMSK }, "enable-msk"},
 	{func(c *Config) bool { return c.EnableLambda }, "enable-lambda"},
+}
+
+func (c *Config) validateProxy(errs *[]string) {
+	if err := httpproxy.ValidateURL(c.ProxyURL); err != nil {
+		*errs = append(*errs, err.Error())
+	}
 }
 
 func (c *Config) validateRegionRequired(errs *[]string) {

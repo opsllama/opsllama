@@ -64,7 +64,7 @@ func stubNewAWSClients(t *testing.T, stub *stubEKS) {
 	t.Helper()
 	orig := newAWSClients
 	t.Cleanup(func() { newAWSClients = orig })
-	newAWSClients = func(_ context.Context, _, _ string) (*clients.AWSClients, error) {
+	newAWSClients = func(_ context.Context, _, _, _ string) (*clients.AWSClients, error) {
 		return &clients.AWSClients{EKS: stub}, nil
 	}
 }

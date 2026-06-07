@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
@@ -37,6 +38,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/rds"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
 	"go.opentelemetry.io/contrib/instrumentation/github.com/aws/aws-sdk-go-v2/otelaws"
+
+	"github.com/devops-thiago/opsllama/internal/httpproxy"
 )
 
 // EKSAPI is the subset of the EKS client used by AWSClients. Declaring it as an
@@ -189,8 +192,9 @@ type AWSClients struct {
 
 // NewAWSClients loads AWS config from the shared credential chain and
 // constructs the EKS client. Profile and region may be empty strings
-// to use SDK defaults.
-func NewAWSClients(ctx context.Context, profile, region string) (*AWSClients, error) {
+// to use SDK defaults. When proxyURL is set it takes precedence over
+// HTTPS_PROXY for AWS SDK HTTP calls.
+func NewAWSClients(ctx context.Context, profile, region, proxyURL string) (*AWSClients, error) {
 	var opts []func(*config.LoadOptions) error
 
 	if profile != "" {
@@ -198,6 +202,13 @@ func NewAWSClients(ctx context.Context, profile, region string) (*AWSClients, er
 	}
 	if region != "" {
 		opts = append(opts, config.WithRegion(region))
+	}
+	if proxyURL != "" {
+		transport, err := httpproxy.NewTransport(proxyURL)
+		if err != nil {
+			return nil, fmt.Errorf("aws: proxy transport: %w", err)
+		}
+		opts = append(opts, config.WithHTTPClient(&http.Client{Transport: transport}))
 	}
 
 	cfg, err := config.LoadDefaultConfig(ctx, opts...)

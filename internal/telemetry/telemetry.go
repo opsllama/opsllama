@@ -42,6 +42,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/devops-thiago/opsllama/internal/build"
+	"github.com/devops-thiago/opsllama/internal/httpproxy"
 	"github.com/devops-thiago/opsllama/internal/sanitize"
 )
 
@@ -61,6 +62,7 @@ type Config struct {
 	Insecure       bool
 	Protocol       string
 	Headers        map[string]string
+	ProxyURL       string
 	SampleRatio    *float64
 	// Writer overrides the default stderr output for the local slog handler.
 	// When LogFile is also set, Writer replaces stderr in the multi-writer
@@ -289,6 +291,11 @@ func buildTracerProvider(
 		if len(cfg.Headers) > 0 {
 			opts = append(opts, otlptracehttp.WithHeaders(cfg.Headers))
 		}
+		opts, err = appendOTLPTraceHTTPProxy(opts, cfg.ProxyURL)
+		if err != nil {
+			logger.Warn("otel: invalid proxy URL; traces disabled", "error", err)
+			return otel.GetTracerProvider(), nil
+		}
 		exp, err = otlptracehttp.New(ctx, opts...)
 	} else {
 		opts := []otlptracegrpc.Option{otlptracegrpc.WithEndpoint(cfg.OTelEndpoint)}
@@ -329,6 +336,11 @@ func buildMeterProvider(
 		}
 		if len(cfg.Headers) > 0 {
 			opts = append(opts, otlpmetrichttp.WithHeaders(cfg.Headers))
+		}
+		opts, err = appendOTLPMetricHTTPProxy(opts, cfg.ProxyURL)
+		if err != nil {
+			logger.Warn("otel: invalid proxy URL; metrics disabled", "error", err)
+			return otel.GetMeterProvider(), nil
 		}
 		exp, err = otlpmetrichttp.New(ctx, opts...)
 	} else {
@@ -388,6 +400,11 @@ func buildLogProvider(
 		}
 		if len(cfg.Headers) > 0 {
 			opts = append(opts, otlploghttp.WithHeaders(cfg.Headers))
+		}
+		opts, err = appendOTLPLogHTTPProxy(opts, cfg.ProxyURL)
+		if err != nil {
+			logger.Warn("otel: invalid proxy URL; OTel logs disabled", "error", err)
+			return nil, nil
 		}
 		exp, err = otlploghttp.New(ctx, opts...)
 	} else {
@@ -564,4 +581,49 @@ func scrubAttr(a slog.Attr) slog.Attr {
 		Key:   a.Key,
 		Value: scrubVal(resolved),
 	}
+}
+
+func appendOTLPTraceHTTPProxy(opts []otlptracehttp.Option, proxyURL string) ([]otlptracehttp.Option, error) {
+	if strings.TrimSpace(proxyURL) == "" {
+		return opts, nil
+	}
+	pf, err := httpproxy.ProxyFunc(proxyURL)
+	if err == nil {
+		return append(opts, otlptracehttp.WithProxy(pf)), nil
+	}
+	client, cerr := httpproxy.NewClient(proxyURL)
+	if cerr != nil {
+		return nil, err
+	}
+	return append(opts, otlptracehttp.WithHTTPClient(client)), nil
+}
+
+func appendOTLPMetricHTTPProxy(opts []otlpmetrichttp.Option, proxyURL string) ([]otlpmetrichttp.Option, error) {
+	if strings.TrimSpace(proxyURL) == "" {
+		return opts, nil
+	}
+	pf, err := httpproxy.ProxyFunc(proxyURL)
+	if err == nil {
+		return append(opts, otlpmetrichttp.WithProxy(pf)), nil
+	}
+	client, cerr := httpproxy.NewClient(proxyURL)
+	if cerr != nil {
+		return nil, err
+	}
+	return append(opts, otlpmetrichttp.WithHTTPClient(client)), nil
+}
+
+func appendOTLPLogHTTPProxy(opts []otlploghttp.Option, proxyURL string) ([]otlploghttp.Option, error) {
+	if strings.TrimSpace(proxyURL) == "" {
+		return opts, nil
+	}
+	pf, err := httpproxy.ProxyFunc(proxyURL)
+	if err == nil {
+		return append(opts, otlploghttp.WithProxy(pf)), nil
+	}
+	client, cerr := httpproxy.NewClient(proxyURL)
+	if cerr != nil {
+		return nil, err
+	}
+	return append(opts, otlploghttp.WithHTTPClient(client)), nil
 }
