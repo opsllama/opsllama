@@ -974,7 +974,7 @@ func executeTool(ctx context.Context, name string, raw json.RawMessage, reg *too
 			return tools.Envelope{
 				Outcome: tools.OutcomeBudgetExhausted,
 				Summary: fmt.Sprintf(
-					"skipped %q: need %d bytes, have %d",
+					"skipped %q: output may reach %d bytes, %d remaining",
 					name, hint, remaining,
 				),
 				Retryable: false,

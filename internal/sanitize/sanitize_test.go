@@ -2,6 +2,7 @@ package sanitize_test
 
 import (
 	"encoding/json"
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -44,6 +45,16 @@ func TestMaxJSONStringMarshaledLen(t *testing.T) {
 		require.NoError(t, err)
 		assert.LessOrEqual(t, len(marshaled), sanitize.MaxJSONStringMarshaledLen(len(payload)), "payload=%q", payload)
 	}
+}
+
+func TestMaxJSONStringMarshaledLen_overflow(t *testing.T) {
+	assert.Equal(t, math.MaxInt, sanitize.MaxJSONStringMarshaledLen(math.MaxInt))
+	assert.Positive(t, sanitize.MaxJSONStringMarshaledLen((math.MaxInt-2)/6))
+}
+
+func TestMaxExpandedLen_overflow(t *testing.T) {
+	assert.Equal(t, math.MaxInt, sanitize.MaxExpandedLen(math.MaxInt))
+	assert.Positive(t, sanitize.MaxExpandedLen(math.MaxInt/2))
 }
 
 func TestMaxExpandedLen(t *testing.T) {

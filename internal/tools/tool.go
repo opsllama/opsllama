@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"math"
 	"strings"
 	"sync"
 	"time"
@@ -43,9 +44,10 @@ import (
 )
 
 // MaxOutputHinter is optionally implemented by tools that declare an output hint.
-// Return a positive byte bound for a fixed limit, or an OutputHintCategory* constant
-// for category-based tools whose bound depends on runtime deps.Limits.
-// EffectiveMaxOutputHint resolves the safe upper bound for pre-execution budget checks.
+// Return a positive byte upper bound on len(json.Marshal(Envelope{...})) for a fixed
+// limit, or an OutputHintCategory* constant for category-based tools whose bound
+// depends on runtime deps.Limits. EffectiveMaxOutputHint resolves the safe upper
+// bound used for pre-execution budget checks.
 type MaxOutputHinter interface {
 	MaxOutputHint() int
 }
@@ -75,7 +77,14 @@ func logOutputHintBytes(maxLogBytes int) int {
 	b := effectiveMaxLogBytes(maxLogBytes)
 	scrubbed := sanitize.MaxExpandedLen(b)
 	// Data stores json.Marshal(scrubbedText); outer envelope embeds Data verbatim.
-	return sanitize.MaxJSONStringMarshaledLen(scrubbed) + envelopeOverheadBytes
+	return safeAdd(sanitize.MaxJSONStringMarshaledLen(scrubbed), envelopeOverheadBytes)
+}
+
+func safeAdd(a, b int) int {
+	if a > math.MaxInt-b {
+		return math.MaxInt
+	}
+	return a + b
 }
 
 func effectiveTruncateBytes(maxToolBytes int) int {
@@ -118,6 +127,10 @@ func EffectiveMaxOutputHint(t Tool, deps Deps) int {
 		hint = logOutputHintBytes(deps.Limits.MaxLogBytes)
 	case OutputHintCategoryTruncated:
 		if hint = truncateOutputHintBytes(deps.Limits.MaxToolBytes); hint == 0 {
+			return 0
+		}
+	default:
+		if hint < 0 {
 			return 0
 		}
 	}

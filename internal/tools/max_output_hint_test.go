@@ -133,6 +133,10 @@ func TestEffectiveMaxOutputHint(t *testing.T) {
 		assert.Equal(t, 50*1024, got)
 	})
 
+	t.Run("unknown negative hint treated as unset", func(t *testing.T) {
+		assert.Equal(t, 0, tools.EffectiveMaxOutputHint(hintTool{hint: -99}, tools.Deps{}))
+	})
+
 	t.Run("numeric hint equal to old truncated marker is not remapped", func(t *testing.T) {
 		const legacyMarker = 96 * 1024
 		deps := tools.Deps{Limits: tools.Limits{MaxToolBytes: 32 * 1024}}

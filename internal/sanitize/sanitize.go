@@ -1,7 +1,10 @@
 // Package sanitize provides text sanitation functions.
 package sanitize
 
-import "regexp"
+import (
+	"math"
+	"regexp"
+)
 
 var scrubPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)(AKIA[0-9A-Z]{16})`),
@@ -19,7 +22,11 @@ func MaxJSONStringMarshaledLen(maxLen int) int {
 	if maxLen <= 0 {
 		return 0
 	}
-	return 2 + 6*maxLen
+	const jsonMarshalFactor = 6
+	if maxLen > (math.MaxInt-2)/jsonMarshalFactor {
+		return math.MaxInt
+	}
+	return 2 + jsonMarshalFactor*maxLen
 }
 
 // MaxExpandedLen returns a safe upper bound on len(ScrubRedact(s)) when len(s) <= maxLen.
@@ -33,7 +40,14 @@ func MaxExpandedLen(maxLen int) int {
 	perMatchGain := len(scrubRedactedMarker) - minSecretLen
 	const minMatchLen = 7 // e.g. "token=a"
 	maxMatches := maxLen / minMatchLen
-	return maxLen + perMatchGain*maxMatches
+	if maxMatches > math.MaxInt/perMatchGain {
+		return math.MaxInt
+	}
+	gain := perMatchGain * maxMatches
+	if maxLen > math.MaxInt-gain {
+		return math.MaxInt
+	}
+	return maxLen + gain
 }
 
 // ScrubRedact removes secrets and tokens from text.
