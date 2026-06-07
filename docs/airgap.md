@@ -1,6 +1,6 @@
 # Air-gapped deployment
 
-opsllama is designed to run with a **local Ollama server** (`localhost:11434` by default). The Ollama client makes local HTTP calls only — it does not reach the public internet. The Ollama **server**, however, must have models available on disk before opsllama can run. Pulling a model (`ollama pull qwen3.6:35b`) contacts `registry.ollama.ai` and requires outbound internet access.
+opsllama is designed to run with a **local Ollama server** (`http://localhost:11434` by default). The Ollama client makes local HTTP calls only — it does not reach the public internet. The Ollama **server**, however, must have models available on disk before opsllama can run. Pulling a model (`ollama pull qwen3.6:35b`) contacts `registry.ollama.ai` and requires outbound internet access.
 
 This guide covers two common air-gapped scenarios:
 
@@ -212,7 +212,7 @@ Set `--proxy` (or `HTTPS_PROXY` as a fallback) before starting opsllama so OTLP 
 
 | Component | Internet required? | Notes |
 |-----------|-------------------|-------|
-| Ollama client (opsllama → Ollama) | No | Local HTTP to `--ollama-host` (default `localhost:11434`) |
+| Ollama client (opsllama → Ollama) | No | Local HTTP to `--ollama-host` (default `http://localhost:11434`) |
 | Ollama server (model pull) | Yes, at install time | Pre-pull or transfer models; no pull needed at runtime |
 | Kubernetes API | No | Requires network path to API server (VPN, bastion, or in-VPC) |
 | AWS APIs | No* | *Requires AWS network path (VPC endpoints or VPN), not public internet |
