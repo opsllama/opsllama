@@ -56,14 +56,15 @@ Transfer the archive to the air-gapped target using any available channel:
 ### Import on the target machine
 
 1. Stop the Ollama service if it is running.
-2. Extract the archive into the Ollama models directory:
+2. Extract the archive into the Ollama models directory (match the build machine's `OLLAMA_MODELS` layout):
 
 ```bash
-mkdir -p ~/.ollama
-tar -C ~/.ollama -xzf ollama-models.tar.gz
+OLLAMA_MODELS_DIR="${OLLAMA_MODELS:-${HOME}/.ollama/models}"
+mkdir -p "$(dirname "$OLLAMA_MODELS_DIR")"
+tar -C "$(dirname "$OLLAMA_MODELS_DIR")" -xzf ollama-models.tar.gz
 ```
 
-If you use a custom models path, set `OLLAMA_MODELS` to match the build machine layout.
+If the build machine used a custom path, set `OLLAMA_MODELS` on the target to the same value (for example `export OLLAMA_MODELS=/data/ollama/models`) and add it to the Ollama service environment.
 
 3. Start Ollama and confirm the model is present:
 
@@ -181,7 +182,7 @@ export HTTP_PROXY=http://proxy.corp.example:8080
 export NO_PROXY=localhost,127.0.0.1,.svc,.cluster.local
 ```
 
-`NO_PROXY` ensures local services (Ollama at `localhost:11434`, in-cluster Prometheus) bypass the proxy even when `--proxy` or `HTTPS_PROXY` is set.
+`NO_PROXY` ensures local services (Ollama at `localhost:11434`, in-cluster Prometheus) bypass the proxy when you rely on `HTTPS_PROXY` / `HTTP_PROXY`. **`--proxy` does not honor `NO_PROXY`** — it routes all outbound HTTP through the configured proxy URL.
 
 ---
 
@@ -252,8 +253,9 @@ Run these steps on the air-gapped target before relying on opsllama in productio
    - [ ] Traces appear in the collector (check collector logs or backend)
 
 7. **Proxy** (if used)
-   - [ ] `--proxy` set, or `HTTPS_PROXY` / `NO_PROXY` exported
-   - [ ] External API test succeeds through the proxy; local Ollama bypasses the proxy via `NO_PROXY`
+   - [ ] `--proxy` set, or `HTTPS_PROXY` exported with `NO_PROXY` for local/in-cluster endpoints
+   - [ ] External API test succeeds through the proxy
+   - [ ] When using env-var proxying (`HTTPS_PROXY`), confirm Ollama (`localhost:11434`) and in-cluster endpoints are listed in `NO_PROXY`; when using `--proxy`, confirm those endpoints remain reachable (they are not auto-bypassed)
 
 ---
 
