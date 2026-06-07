@@ -33,6 +33,7 @@ import (
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
 	"go.opentelemetry.io/otel/metric"
+	noopmetric "go.opentelemetry.io/otel/metric/noop"
 	"go.opentelemetry.io/otel/propagation"
 	sdklog "go.opentelemetry.io/otel/sdk/log"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
@@ -40,6 +41,7 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	semconv "go.opentelemetry.io/otel/semconv/v1.26.0"
 	"go.opentelemetry.io/otel/trace"
+	nooptrace "go.opentelemetry.io/otel/trace/noop"
 
 	"github.com/devops-thiago/opsllama/internal/build"
 	"github.com/devops-thiago/opsllama/internal/httpproxy"
@@ -276,6 +278,18 @@ func noopProviders(serviceName string, logger *slog.Logger) Providers {
 	}
 }
 
+func disabledTracerProvider() trace.TracerProvider {
+	tp := nooptrace.NewTracerProvider()
+	otel.SetTracerProvider(tp)
+	return tp
+}
+
+func disabledMeterProvider() metric.MeterProvider {
+	mp := noopmetric.NewMeterProvider()
+	otel.SetMeterProvider(mp)
+	return mp
+}
+
 func buildTracerProvider(
 	ctx context.Context, cfg Config, res *resource.Resource, logger *slog.Logger,
 ) (trace.TracerProvider, []func(context.Context) error) {
@@ -294,7 +308,7 @@ func buildTracerProvider(
 		opts, err = appendOTLPTraceHTTPProxy(opts, cfg.ProxyURL)
 		if err != nil {
 			logger.Warn("otel: invalid proxy URL; traces disabled", "error", err)
-			return otel.GetTracerProvider(), nil
+			return disabledTracerProvider(), nil
 		}
 		exp, err = otlptracehttp.New(ctx, opts...)
 	} else {
@@ -305,11 +319,17 @@ func buildTracerProvider(
 		if len(cfg.Headers) > 0 {
 			opts = append(opts, otlptracegrpc.WithHeaders(cfg.Headers))
 		}
+		if dialOpts, dialErr := grpcDialOptions(cfg.ProxyURL); dialErr != nil {
+			logger.Warn("otel: invalid proxy URL; traces disabled", "error", dialErr)
+			return disabledTracerProvider(), nil
+		} else if len(dialOpts) > 0 {
+			opts = append(opts, otlptracegrpc.WithDialOption(dialOpts...))
+		}
 		exp, err = otlptracegrpc.New(ctx, opts...)
 	}
 	if err != nil {
 		logger.Warn("otel: failed to create trace exporter; traces disabled", "error", err)
-		return otel.GetTracerProvider(), nil
+		return disabledTracerProvider(), nil
 	}
 	sampler := sdktrace.ParentBased(sdktrace.TraceIDRatioBased(*cfg.SampleRatio))
 	sdkTP := sdktrace.NewTracerProvider(
@@ -340,7 +360,7 @@ func buildMeterProvider(
 		opts, err = appendOTLPMetricHTTPProxy(opts, cfg.ProxyURL)
 		if err != nil {
 			logger.Warn("otel: invalid proxy URL; metrics disabled", "error", err)
-			return otel.GetMeterProvider(), nil
+			return disabledMeterProvider(), nil
 		}
 		exp, err = otlpmetrichttp.New(ctx, opts...)
 	} else {
@@ -351,11 +371,17 @@ func buildMeterProvider(
 		if len(cfg.Headers) > 0 {
 			opts = append(opts, otlpmetricgrpc.WithHeaders(cfg.Headers))
 		}
+		if dialOpts, dialErr := grpcDialOptions(cfg.ProxyURL); dialErr != nil {
+			logger.Warn("otel: invalid proxy URL; metrics disabled", "error", dialErr)
+			return disabledMeterProvider(), nil
+		} else if len(dialOpts) > 0 {
+			opts = append(opts, otlpmetricgrpc.WithDialOption(dialOpts...))
+		}
 		exp, err = otlpmetricgrpc.New(ctx, opts...)
 	}
 	if err != nil {
 		logger.Warn("otel: failed to create metric exporter; metrics disabled", "error", err)
-		return otel.GetMeterProvider(), nil
+		return disabledMeterProvider(), nil
 	}
 	sdkMP := sdkmetric.NewMeterProvider(
 		sdkmetric.WithReader(sdkmetric.NewPeriodicReader(exp)),
@@ -414,6 +440,12 @@ func buildLogProvider(
 		}
 		if len(cfg.Headers) > 0 {
 			opts = append(opts, otlploggrpc.WithHeaders(cfg.Headers))
+		}
+		if dialOpts, dialErr := grpcDialOptions(cfg.ProxyURL); dialErr != nil {
+			logger.Warn("otel: invalid proxy URL; OTel logs disabled", "error", dialErr)
+			return nil, nil
+		} else if len(dialOpts) > 0 {
+			opts = append(opts, otlploggrpc.WithDialOption(dialOpts...))
 		}
 		exp, err = otlploggrpc.New(ctx, opts...)
 	}

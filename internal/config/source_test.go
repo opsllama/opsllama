@@ -108,6 +108,7 @@ func TestIsSecret(t *testing.T) {
 	assert.True(t, config.IsSecret("datadog-headers"))
 	assert.True(t, config.IsSecret("newrelic-headers"))
 	assert.True(t, config.IsSecret("otel-headers"))
+	assert.True(t, config.IsSecret("proxy"))
 	assert.False(t, config.IsSecret("model"))
 }
 

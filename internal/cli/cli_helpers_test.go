@@ -411,6 +411,45 @@ func TestNonZeroFloat64Ptr_NonZeroReturnsPointer(t *testing.T) {
 
 // ─── runAsk & newOllamaClient Integration ──────────────────────────────────────
 
+func TestRunAsk_WithProxyFlag(t *testing.T) {
+	turns := []testfakes.OllamaTurn{
+		{
+			ToolCalls: []testfakes.OllamaToolCall{
+				{
+					Name: "final_report",
+					Arguments: map[string]any{
+						"status":      "no_findings",
+						"summary":     "All checks passed.",
+						"next_action": "none",
+						"confidence":  "high",
+					},
+				},
+			},
+		},
+	}
+	fakeSrv := testfakes.NewFakeOllamaServer(t, turns)
+
+	dir := t.TempDir()
+	kf := filepath.Join(dir, "kubeconfig")
+	require.NoError(t, os.WriteFile(kf, []byte(validKubeconfigYAML), 0o600))
+
+	v := viper.New()
+	config.SetDefaults(v)
+	v.Set("ollama-host", fakeSrv.URL)
+	v.Set("kubeconfig", kf)
+	v.Set("model", "test-model")
+	v.Set("max-iterations", 3)
+	v.Set("proxy", "http://127.0.0.1:9")
+	v.Set("otel-endpoint", "127.0.0.1:4317")
+	v.Set("otel-insecure", true)
+
+	cmd := NewRootCmd()
+	cmd.SetOut(io.Discard)
+
+	err := runAsk(cmd, v, "Check cluster health")
+	require.NoError(t, err)
+}
+
 func TestRunAsk_Success(t *testing.T) {
 	// 1. Setup Fake Ollama Server
 	turns := []testfakes.OllamaTurn{

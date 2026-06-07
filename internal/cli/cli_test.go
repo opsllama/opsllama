@@ -304,7 +304,7 @@ func TestRootCmd_HasRequiredFlags(t *testing.T) {
 		"enable-rollout-restart", "enable-rollout-undo", "enable-argocd", "enable-flux", "enable-keda", "enable-helm-rollback", "enable-helm-rollback-delete-stale",
 		"instructions",
 		"json", "audit-file", "log-format", "log-level", "log-file", "log-tool-bodies",
-		"otel-endpoint", "otel-insecure", "otel-protocol", "otel-headers", "otel-sample-ratio",
+		"otel-endpoint", "otel-insecure", "otel-protocol", "otel-headers", "otel-sample-ratio", "proxy",
 		"max-iterations", "max-tool-calls", "max-repeated-calls", "max-duration",
 		"max-tool-bytes", "max-context-tokens",
 		"context-summarization-threshold", "no-context-summarization",

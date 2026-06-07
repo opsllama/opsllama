@@ -101,6 +101,7 @@ func TestLoad_ValidationErrors(t *testing.T) {
 		{name: "invalid_proxy_scheme", key: "proxy", value: "ftp://proxy:21", errSubstr: "proxy"},
 		{name: "invalid_proxy_malformed", key: "proxy", value: "://bad", errSubstr: "proxy"},
 		{name: "invalid_proxy_missing_host", key: "proxy", value: "http://", errSubstr: "missing host"},
+		{name: "invalid_proxy_parse", key: "proxy", value: "http://%zz", errSubstr: "invalid --proxy"},
 	}
 
 	for _, tt := range tests {
@@ -112,6 +113,31 @@ func TestLoad_ValidationErrors(t *testing.T) {
 			assert.Contains(t, err.Error(), tt.errSubstr)
 		})
 	}
+}
+
+func TestLoad_ValidProxyURLs(t *testing.T) {
+	for _, raw := range []string{
+		"http://proxy:3128",
+		"https://proxy:3128",
+		"socks5://proxy:1080",
+		"http://user:pass@proxy:3128",
+	} {
+		t.Run(raw, func(t *testing.T) {
+			v := newViper()
+			v.Set("proxy", raw)
+			cfg, err := config.Load(v)
+			require.NoError(t, err)
+			assert.Equal(t, raw, cfg.ProxyURL)
+		})
+	}
+}
+
+func TestLoad_ProxyURLWhitespaceNormalized(t *testing.T) {
+	v := newViper()
+	v.Set("proxy", "  http://proxy:3128  ")
+	cfg, err := config.Load(v)
+	require.NoError(t, err)
+	assert.Equal(t, "http://proxy:3128", cfg.ProxyURL)
 }
 
 func TestLoad_ZeroBudgetFieldsSubstituteDefaults(t *testing.T) {
