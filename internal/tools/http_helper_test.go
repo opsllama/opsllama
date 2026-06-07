@@ -217,6 +217,40 @@ func TestMapExecutionError_GenericError(t *testing.T) {
 	assert.True(t, env.Retryable)
 }
 
+func TestConfigureHTTPProxy_HTTP(t *testing.T) {
+	require.NoError(t, tools.ConfigureHTTPProxy("http://127.0.0.1:9"))
+	t.Cleanup(func() { _ = tools.ConfigureHTTPProxy("") })
+}
+
+func TestConfigureHTTPProxy_SOCKS5(t *testing.T) {
+	require.NoError(t, tools.ConfigureHTTPProxy("socks5://127.0.0.1:1080"))
+	t.Cleanup(func() { _ = tools.ConfigureHTTPProxy("") })
+}
+
+func TestDoHTTPWithLimit_Direct(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer ts.Close()
+
+	require.NoError(t, tools.ConfigureHTTPProxy(""))
+	t.Cleanup(func() { _ = tools.ConfigureHTTPProxy("") })
+
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, ts.URL, nil)
+	require.NoError(t, err)
+
+	body, code, err := tools.DoHTTPWithLimit(req, 1024, 10*time.Second)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, code)
+	assert.Equal(t, "ok", string(body))
+}
+
+func TestConfigureHTTPProxy_InvalidURL(t *testing.T) {
+	err := tools.ConfigureHTTPProxy("://bad")
+	require.Error(t, err)
+}
+
 func TestDoHTTPWithLimit_ReadError(t *testing.T) {
 	// A custom chunked test server that abruptly closes the connection to simulate an io.ReadAll error.
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

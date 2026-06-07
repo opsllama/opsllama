@@ -593,7 +593,7 @@ func appendOTLPTraceHTTPProxy(opts []otlptracehttp.Option, proxyURL string) ([]o
 	}
 	client, cerr := httpproxy.NewClient(proxyURL)
 	if cerr != nil {
-		return nil, err
+		return nil, cerr
 	}
 	return append(opts, otlptracehttp.WithHTTPClient(client)), nil
 }
@@ -608,7 +608,7 @@ func appendOTLPMetricHTTPProxy(opts []otlpmetrichttp.Option, proxyURL string) ([
 	}
 	client, cerr := httpproxy.NewClient(proxyURL)
 	if cerr != nil {
-		return nil, err
+		return nil, cerr
 	}
 	return append(opts, otlpmetrichttp.WithHTTPClient(client)), nil
 }
@@ -623,7 +623,7 @@ func appendOTLPLogHTTPProxy(opts []otlploghttp.Option, proxyURL string) ([]otlpl
 	}
 	client, cerr := httpproxy.NewClient(proxyURL)
 	if cerr != nil {
-		return nil, err
+		return nil, cerr
 	}
 	return append(opts, otlploghttp.WithHTTPClient(client)), nil
 }

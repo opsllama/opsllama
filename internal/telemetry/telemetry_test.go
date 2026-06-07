@@ -343,6 +343,54 @@ func TestSetup_OTelLogs_LoggerWith(t *testing.T) {
 	assert.Contains(t, out, "msg_key")
 }
 
+func TestSetup_OTelHTTP_WithHTTPProxy(t *testing.T) {
+	p := telemetry.Setup(context.Background(), telemetry.Config{
+		ServiceName:  "test",
+		OTelEndpoint: "localhost:19999",
+		Protocol:     "http/protobuf",
+		Insecure:     true,
+		ProxyURL:     "http://127.0.0.1:9",
+	})
+	assert.NotNil(t, p.Logger)
+	assert.NotNil(t, p.Tracer)
+	assert.NotNil(t, p.Meter)
+	ctx, cancel := context.WithTimeout(context.Background(), 0)
+	defer cancel()
+	p.Shutdown(ctx)
+}
+
+func TestSetup_OTelHTTP_WithSOCKS5Proxy(t *testing.T) {
+	p := telemetry.Setup(context.Background(), telemetry.Config{
+		ServiceName:  "test",
+		OTelEndpoint: "localhost:19999",
+		Protocol:     "http/protobuf",
+		Insecure:     true,
+		ProxyURL:     "socks5://127.0.0.1:1080",
+	})
+	assert.NotNil(t, p.Logger)
+	assert.NotNil(t, p.Tracer)
+	assert.NotNil(t, p.Meter)
+	ctx, cancel := context.WithTimeout(context.Background(), 0)
+	defer cancel()
+	p.Shutdown(ctx)
+}
+
+func TestSetup_OTelHTTP_WithInvalidProxy(t *testing.T) {
+	p := telemetry.Setup(context.Background(), telemetry.Config{
+		ServiceName:  "test",
+		OTelEndpoint: "localhost:19999",
+		Protocol:     "http/protobuf",
+		Insecure:     true,
+		ProxyURL:     "ftp://proxy:21",
+	})
+	assert.NotNil(t, p.Logger)
+	assert.NotNil(t, p.Tracer)
+	assert.NotNil(t, p.Meter)
+	ctx, cancel := context.WithTimeout(context.Background(), 0)
+	defer cancel()
+	p.Shutdown(ctx)
+}
+
 func TestSetup_OTelLogs_InsecureHTTP(t *testing.T) {
 	// Smoke test: verifies the logger is usable with insecure HTTP/protobuf
 	// and headers configured. Header propagation to the exporter is not

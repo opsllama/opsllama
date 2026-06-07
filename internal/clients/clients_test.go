@@ -63,6 +63,20 @@ func isolateAWSConfig(t *testing.T) {
 
 // ─── NewAWSClients ────────────────────────────────────────────────────────────
 
+func TestNewAWSClients_WithProxy_Succeeds(t *testing.T) {
+	isolateAWSConfig(t)
+	c, err := clients.NewAWSClients(context.Background(), "", "us-east-1", "http://127.0.0.1:9")
+	require.NoError(t, err)
+	assert.NotNil(t, c)
+}
+
+func TestNewAWSClients_WithInvalidProxy_Fails(t *testing.T) {
+	isolateAWSConfig(t)
+	_, err := clients.NewAWSClients(context.Background(), "", "us-east-1", "://bad")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "proxy transport")
+}
+
 func TestNewAWSClients_WithRegion_Succeeds(t *testing.T) {
 	isolateAWSConfig(t)
 	// With an explicit region the config loads successfully (credentials not required for client construction).
