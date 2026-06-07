@@ -17,6 +17,7 @@ package tools_test
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -119,6 +120,12 @@ func TestEffectiveMaxOutputHint(t *testing.T) {
 		deps := tools.Deps{Limits: tools.Limits{MaxLogBytes: 128 * 1024}}
 		got := tools.EffectiveMaxOutputHint(hintTool{hint: tools.OutputHintCategoryLog}, deps)
 		assert.Equal(t, logHint(128*1024), got)
+	})
+
+	t.Run("truncated hint clamps overflow to MaxInt", func(t *testing.T) {
+		deps := tools.Deps{Limits: tools.Limits{MaxToolBytes: math.MaxInt}}
+		got := tools.EffectiveMaxOutputHint(hintTool{hint: tools.OutputHintCategoryTruncated}, deps)
+		assert.Equal(t, math.MaxInt, got)
 	})
 
 	t.Run("truncated hint clamps tiny MaxToolBytes to TruncateForModel minimum", func(t *testing.T) {

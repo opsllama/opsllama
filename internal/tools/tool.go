@@ -102,7 +102,7 @@ func truncateOutputHintBytes(maxToolBytes int) int {
 	if b == 0 {
 		return 0
 	}
-	return b + envelopeOverheadBytes
+	return safeAdd(b, envelopeOverheadBytes)
 }
 
 // MaxOutputHint returns the static declared upper bound for t, or 0 when unset.
