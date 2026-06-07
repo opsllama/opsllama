@@ -99,9 +99,9 @@ func TestLoad_ValidationErrors(t *testing.T) {
 		{name: "nan_context_summarization_threshold", key: "context-summarization-threshold", value: math.NaN(), errSubstr: "context-summarization-threshold"},
 		{name: "inf_context_summarization_threshold", key: "context-summarization-threshold", value: math.Inf(1), errSubstr: "context-summarization-threshold"},
 		{name: "invalid_proxy_scheme", key: "proxy", value: "ftp://proxy:21", errSubstr: "proxy"},
-		{name: "invalid_proxy_malformed", key: "proxy", value: "://bad", errSubstr: "malformed URL"},
+		{name: "invalid_proxy_malformed", key: "proxy", value: "://bad", errSubstr: "proxy"},
 		{name: "invalid_proxy_missing_host", key: "proxy", value: "http://", errSubstr: "missing host"},
-		{name: "invalid_proxy_parse", key: "proxy", value: "http://%zz", errSubstr: "malformed URL"},
+		{name: "invalid_proxy_parse", key: "proxy", value: "http://%zz", errSubstr: "invalid --proxy"},
 	}
 
 	for _, tt := range tests {

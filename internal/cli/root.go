@@ -177,7 +177,6 @@ func registerFlags(root *cobra.Command) {
 	f.String("otel-protocol", "grpc", `OTLP export protocol: "grpc" (default) or "http/protobuf"`)
 	f.String("otel-headers", "", `Comma-separated key=value headers sent with every OTLP request (e.g. "x-api-key=abc,x-dataset=prod")`)
 	f.Float64("otel-sample-ratio", 1.0, "Fraction of traces to sample (0.0 = never, 1.0 = always; default 1.0)")
-	f.String("proxy", "", "Forward proxy URL for OTLP gRPC exporters (http://, https://, or socks5://)")
 	f.String("secrets-file", "", "Path to a 0600-restricted file containing KEY=VALUE secrets")
 
 	f.Int("max-iterations", 0, "Max agent loop iterations (0 = default)")
