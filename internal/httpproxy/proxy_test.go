@@ -16,6 +16,7 @@ package httpproxy_test
 
 import (
 	"context"
+	"net/http"
 	"testing"
 	"time"
 
@@ -152,4 +153,20 @@ func TestNewTransport_UnsupportedScheme(t *testing.T) {
 func TestNewClient_InvalidURL(t *testing.T) {
 	_, err := httpproxy.NewClient("://bad")
 	require.Error(t, err)
+}
+
+type nonTransportRoundTripper struct{}
+
+func (nonTransportRoundTripper) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, nil
+}
+
+func TestNewTransport_UnexpectedDefaultTransport(t *testing.T) {
+	old := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = old })
+	http.DefaultTransport = nonTransportRoundTripper{}
+
+	_, err := httpproxy.NewTransport("")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "unexpected DefaultTransport")
 }

@@ -81,10 +81,7 @@ func NewTransport(proxyURL string) (*http.Transport, error) {
 		}
 		transport.Proxy = nil
 		transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-			if cd, ok := dialer.(proxy.ContextDialer); ok {
-				return cd.DialContext(ctx, network, addr)
-			}
-			return dialer.Dial(network, addr)
+			return dialContext(dialer, ctx, network, addr)
 		}
 	default:
 		return nil, fmt.Errorf("httpproxy: unsupported scheme %q (want http, https, or socks5)", u.Scheme)
@@ -113,6 +110,13 @@ func ProxyFunc(proxyURL string) (func(*http.Request) (*url.URL, error), error) {
 	default:
 		return nil, fmt.Errorf("httpproxy: unsupported scheme %q (want http, https, or socks5)", u.Scheme)
 	}
+}
+
+func dialContext(dialer proxy.Dialer, ctx context.Context, network, addr string) (net.Conn, error) {
+	if cd, ok := dialer.(proxy.ContextDialer); ok {
+		return cd.DialContext(ctx, network, addr)
+	}
+	return dialer.Dial(network, addr)
 }
 
 // NewClient returns an http.Client using NewTransport(proxyURL).
