@@ -29,6 +29,27 @@ opsllama "Why are pods in the 'payments' namespace failing?" --cluster prod-east
 
 ---
 
+## Air-gapped deployment
+
+opsllama talks to a **local Ollama server** by default (`http://localhost:11434`). The Ollama client needs no internet at runtime, but models must be present on disk before you run. Use a build machine with outbound access to run `ollama pull` (contacts `registry.ollama.ai`). On the air-gapped target, install the Ollama binary separately (internal package repo, copied installer, or USB) and import the transferred models.
+
+For offline or restricted networks (VPN-only AWS, private VPC without an internet gateway):
+
+1. **Pre-pull** models on a build machine with internet (or VPN) access.
+2. **Transfer** the Ollama models directory (`~/.ollama/models`) via `scp`, USB, or internal storage.
+3. **Disable** SaaS integrations (`--enable-datadog`, `--enable-newrelic`) unless you have a proxy path to them (via `--proxy` or `HTTPS_PROXY`).
+4. Use **`--otel-protocol http/protobuf`** (not gRPC) when exporting OTLP through an HTTP forward proxy; set **`--proxy`** (or `HTTPS_PROXY`) so OTLP HTTP traffic routes correctly.
+
+Automate packaging with:
+
+```bash
+./scripts/bootstrap-airgap.sh qwen3.6:35b ./models-export
+```
+
+Full guidance — both VPN and inside-AWS scenarios, tool flags, proxy configuration, and a validation checklist — is in **[docs/airgap.md](docs/airgap.md)**.
+
+---
+
 ## Configuration
 
 ### 1. Model & Ollama
@@ -49,6 +70,7 @@ opsllama needs a standard kubeconfig or EKS credentials.
 | `--context` | `OPSLLAMA_CONTEXT` | current context |
 | `--namespace` | `OPSLLAMA_NAMESPACE` | (all) |
 | `--write-namespaces` | `OPSLLAMA_WRITE_NAMESPACES` | — (comma-separated; union with `--namespace`; required for gated write tools when `--namespace` is unset) |
+| `--proxy` | `OPSLLAMA_PROXY` | — (HTTP/HTTPS/SOCKS5 URL for outbound HTTP — tools, AWS SDK, OTLP HTTP; not K8s API or OTLP gRPC; takes precedence over `HTTPS_PROXY`) |
 
 ### 3. AWS Credentials (for EKS/metrics/logs)
 Required when using `--cluster` or enabling AWS-specific tools (CloudWatch, RDS, SQS, EC2, ECS, DynamoDB).
