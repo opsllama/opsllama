@@ -83,25 +83,25 @@ func EffectiveMaxOutputHint(t Tool, deps Deps) int {
 	switch hint {
 	case OutputHintLogBytes:
 		if deps.Limits.MaxLogBytes > 0 {
-			if cap := jsonEscapeOverheadFactor*deps.Limits.MaxLogBytes + envelopeOverheadBytes; cap > hint {
-				hint = cap
+			if hintCap := jsonEscapeOverheadFactor*deps.Limits.MaxLogBytes + envelopeOverheadBytes; hintCap > hint {
+				hint = hintCap
 			}
 		}
 	case OutputHintTruncatedBytes:
 		if deps.Limits.MaxToolBytes > 0 {
-			if cap := deps.Limits.MaxToolBytes + envelopeOverheadBytes; cap > hint {
-				hint = cap
+			if hintCap := deps.Limits.MaxToolBytes + envelopeOverheadBytes; hintCap > hint {
+				hint = hintCap
 			}
 		}
 	default:
 		if deps.Limits.MaxToolBytes > 0 {
-			if cap := deps.Limits.MaxToolBytes + envelopeOverheadBytes; cap > hint {
-				hint = cap
+			if hintCap := deps.Limits.MaxToolBytes + envelopeOverheadBytes; hintCap > hint {
+				hint = hintCap
 			}
 		}
 		if deps.Limits.MaxLogBytes > 0 {
-			if cap := jsonEscapeOverheadFactor*deps.Limits.MaxLogBytes + envelopeOverheadBytes; cap > hint {
-				hint = cap
+			if hintCap := jsonEscapeOverheadFactor*deps.Limits.MaxLogBytes + envelopeOverheadBytes; hintCap > hint {
+				hint = hintCap
 			}
 		}
 	}

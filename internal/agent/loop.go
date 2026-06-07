@@ -980,7 +980,7 @@ func executeTool(ctx context.Context, name string, raw json.RawMessage, reg *too
 			return tools.Envelope{
 				Outcome: tools.OutcomeBudgetExhausted,
 				Summary: fmt.Sprintf(
-					"skipped %q: remaining tool output budget (%d bytes) is less than the declared max output (%d bytes)",
+					"skipped %q: remaining tool output budget (%d bytes) is less than the effective max output (%d bytes)",
 					name, remaining, checkHint,
 				),
 				Retryable: false,
