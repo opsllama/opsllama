@@ -63,7 +63,7 @@ func connectViaEKS(ctx context.Context, cfg *config.Config, logger *slog.Logger)
 		clusters = []string{cfg.Cluster}
 	}
 	logger.Info("connecting via EKS", "clusters", clusters, "region", cfg.Region)
-	awsClients, err := newAWSClients(ctx, cfg.Profile, cfg.Region)
+	awsClients, err := newAWSClients(ctx, cfg.Profile, cfg.Region, cfg.ProxyURL)
 	if err != nil {
 		return nil, nil, err
 	}

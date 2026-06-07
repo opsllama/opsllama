@@ -20,6 +20,8 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -64,7 +66,7 @@ func stubNewAWSClients(t *testing.T, stub *stubEKS) {
 	t.Helper()
 	orig := newAWSClients
 	t.Cleanup(func() { newAWSClients = orig })
-	newAWSClients = func(_ context.Context, _, _ string) (*clients.AWSClients, error) {
+	newAWSClients = func(_ context.Context, _, _, _ string) (*clients.AWSClients, error) {
 		return &clients.AWSClients{EKS: stub}, nil
 	}
 }
@@ -303,6 +305,47 @@ func TestBuildDeps_ReturnsPopulatedDeps(t *testing.T) {
 	assert.Equal(t, "run-abc", deps.RunID)
 }
 
+func TestBuildDeps_PrometheusWithProxy(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	def := guard.DefaultBudget()
+	cfg := &config.Config{
+		Cluster:          "test-cluster",
+		EnablePrometheus: true,
+		PrometheusURL:    srv.URL,
+		ProxyURL:         "http://127.0.0.1:9",
+		Budget:           def,
+	}
+	allClusters := map[string]*clients.KubeClients{"test-cluster": {}}
+	tel := telemetry.Setup(context.Background(), telemetry.Config{ServiceName: "test"})
+	defer tel.Shutdown(context.Background())
+
+	deps, err := buildDeps(cfg, "run-proxy", allClusters, nil, audit.Nop{}, tel, nil)
+	require.NoError(t, err)
+	assert.NotNil(t, deps.Prometheus)
+}
+
+func TestBuildDeps_PrometheusWithInvalidProxy(t *testing.T) {
+	def := guard.DefaultBudget()
+	cfg := &config.Config{
+		Cluster:          "test-cluster",
+		EnablePrometheus: true,
+		PrometheusURL:    "http://prometheus:9090",
+		ProxyURL:         "://bad",
+		Budget:           def,
+	}
+	allClusters := map[string]*clients.KubeClients{"test-cluster": {}}
+	tel := telemetry.Setup(context.Background(), telemetry.Config{ServiceName: "test"})
+	defer tel.Shutdown(context.Background())
+
+	_, err := buildDeps(cfg, "run-proxy", allClusters, nil, audit.Nop{}, tel, nil)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "prometheus: proxy client")
+}
+
 func TestBuildDeps_MultiCluster(t *testing.T) {
 	def := guard.DefaultBudget()
 	cfg := &config.Config{
@@ -494,6 +537,23 @@ func TestInitRunContext_BuildDepsErrorResourceCleanup(t *testing.T) {
 	_, err := initRunContext(context.Background(), cfg, "test-run", nil, tel, slog.Default())
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "prometheus: failed to build client")
+}
+
+func TestInitRunContext_InvalidProxyError(t *testing.T) {
+	fakeSrv := testfakes.NewFakeOllamaServer(t, nil)
+	t.Setenv("OLLAMA_HOST", fakeSrv.URL)
+
+	cfg := &config.Config{
+		Model:      "test-model",
+		OllamaHost: fakeSrv.URL,
+		ProxyURL:   "://bad",
+	}
+	tel := telemetry.Setup(context.Background(), telemetry.Config{ServiceName: "test"})
+	defer tel.Shutdown(context.Background())
+
+	_, err := initRunContext(context.Background(), cfg, "test-run", nil, tel, slog.Default())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "proxy:")
 }
 
 func TestInitRunContext_ConnectKubernetesError(t *testing.T) {

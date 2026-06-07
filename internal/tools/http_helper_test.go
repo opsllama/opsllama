@@ -30,6 +30,17 @@ import (
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
+func isolateProxyEnv(t *testing.T) {
+	t.Helper()
+	for _, key := range []string{
+		"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY",
+		"http_proxy", "https_proxy", "all_proxy",
+	} {
+		t.Setenv(key, "")
+	}
+	t.Setenv("NO_PROXY", "127.0.0.1,localhost")
+}
+
 // ── DoHTTPWithLimit ───────────────────────────────────────────────────────────
 
 func TestDoHTTPWithLimit_Success(t *testing.T) {
@@ -215,6 +226,48 @@ func TestMapExecutionError_GenericError(t *testing.T) {
 	assert.Equal(t, tools.OutcomeError, env.Outcome)
 	assert.Equal(t, "op failed", env.Summary)
 	assert.True(t, env.Retryable)
+}
+
+func TestConfigureHTTPProxy_HTTP(t *testing.T) {
+	require.NoError(t, tools.ConfigureHTTPProxy("http://127.0.0.1:9"))
+	t.Cleanup(func() { _ = tools.ConfigureHTTPProxy("") })
+}
+
+func TestConfigureHTTPProxy_SOCKS5(t *testing.T) {
+	require.NoError(t, tools.ConfigureHTTPProxy("socks5://127.0.0.1:1080"))
+	t.Cleanup(func() { _ = tools.ConfigureHTTPProxy("") })
+}
+
+func TestDoHTTPWithLimit_Direct(t *testing.T) {
+	isolateProxyEnv(t)
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer ts.Close()
+
+	require.NoError(t, tools.ConfigureHTTPProxy(""))
+	t.Cleanup(func() { _ = tools.ConfigureHTTPProxy("") })
+
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, ts.URL, nil)
+	require.NoError(t, err)
+
+	body, code, err := tools.DoHTTPWithLimit(req, 1024, 10*time.Second)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, code)
+	assert.Equal(t, "ok", string(body))
+}
+
+func TestConfigureHTTPProxy_InvalidURL(t *testing.T) {
+	err := tools.ConfigureHTTPProxy("://bad")
+	require.Error(t, err)
+}
+
+func TestConfigureHTTPProxy_SwapClosesPreviousTransport(t *testing.T) {
+	require.NoError(t, tools.ConfigureHTTPProxy("http://127.0.0.1:9"))
+	require.NoError(t, tools.ConfigureHTTPProxy(""))
+	t.Cleanup(func() { _ = tools.ConfigureHTTPProxy("") })
 }
 
 func TestDoHTTPWithLimit_ReadError(t *testing.T) {

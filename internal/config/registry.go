@@ -50,6 +50,7 @@ var secretKeys = map[string]bool{
 	"datadog-headers":  true,
 	"newrelic-headers": true,
 	"otel-headers":     true,
+	"proxy":            true,
 }
 
 // IsSecret reports whether a config key's value should be redacted on display.
@@ -99,6 +100,7 @@ var baseFields = []Field{
 	{"workload", KindString, "", groupTarget, "Workload name"},
 	{"pod", KindString, "", groupTarget, "Pod name"},
 	{"selector", KindString, "", groupTarget, "Label selector"},
+	{"proxy", KindString, "", groupTarget, "HTTP/HTTPS/SOCKS5 proxy URL for all outbound connections; takes precedence over HTTPS_PROXY"},
 
 	// Capabilities
 	{"enable-rollout-restart", KindBool, false, groupCapabilities, "Enable the k8s_rollout_restart and k8s_watch_rollout_status tools (off by default)"},

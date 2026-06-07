@@ -46,7 +46,7 @@ func TestInitRunContext_ECSStandalone_BuildsClient(t *testing.T) {
 	orig := newAWSClients
 	t.Cleanup(func() { newAWSClients = orig })
 	var called bool
-	newAWSClients = func(_ context.Context, _, _ string) (*clients.AWSClients, error) {
+	newAWSClients = func(_ context.Context, _, _, _ string) (*clients.AWSClients, error) {
 		called = true
 		return &clients.AWSClients{}, nil
 	}
@@ -82,7 +82,7 @@ func TestInitRunContext_ECSStandalone_Error(t *testing.T) {
 
 	orig := newAWSClients
 	t.Cleanup(func() { newAWSClients = orig })
-	newAWSClients = func(_ context.Context, _, _ string) (*clients.AWSClients, error) {
+	newAWSClients = func(_ context.Context, _, _, _ string) (*clients.AWSClients, error) {
 		return nil, errors.New("no credentials")
 	}
 
@@ -116,7 +116,7 @@ func TestInitRunContext_AWSStandalone_BothEnabledError(t *testing.T) {
 
 	orig := newAWSClients
 	t.Cleanup(func() { newAWSClients = orig })
-	newAWSClients = func(_ context.Context, _, _ string) (*clients.AWSClients, error) {
+	newAWSClients = func(_ context.Context, _, _, _ string) (*clients.AWSClients, error) {
 		return nil, errors.New("no credentials")
 	}
 
