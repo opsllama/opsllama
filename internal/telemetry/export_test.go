@@ -16,6 +16,7 @@ package telemetry
 
 import (
 	"context"
+	"crypto/tls"
 	"net"
 	"os"
 
@@ -38,6 +39,13 @@ func SetScrubFnForTest(fn func(string) string) func() {
 	prev := scrubFn
 	scrubFn = fn
 	return func() { scrubFn = prev }
+}
+
+// SetProxyTLSConfigForTest overrides proxyTLSConfig for HTTPS proxy tests.
+func SetProxyTLSConfigForTest(fn func(hostname string) *tls.Config) func() {
+	prev := proxyTLSConfig
+	proxyTLSConfig = fn
+	return func() { proxyTLSConfig = prev }
 }
 
 // GRPCDialOptionsForTest exposes grpcDialOptions for unit tests.

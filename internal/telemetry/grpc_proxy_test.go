@@ -12,13 +12,20 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package telemetry_test
+package telemetry
 
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/base64"
+	"encoding/pem"
 	"io"
+	"math/big"
 	"net"
 	"net/http"
 	"strconv"
@@ -30,18 +37,16 @@ import (
 	"github.com/stretchr/testify/require"
 	coltracepb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
 	"google.golang.org/grpc"
-
-	"github.com/devops-thiago/opsllama/internal/telemetry"
 )
 
 func TestGRPCDialOptions_EmptyProxy(t *testing.T) {
-	opts, err := telemetry.GRPCDialOptionsForTest("")
+	opts, err := grpcDialOptions("")
 	require.NoError(t, err)
 	assert.Nil(t, opts)
 }
 
 func TestGRPCDialOptions_InvalidScheme(t *testing.T) {
-	_, err := telemetry.GRPCDialOptionsForTest("ftp://proxy:21")
+	_, err := grpcDialOptions("ftp://proxy:21")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unsupported scheme")
 }
@@ -55,7 +60,7 @@ func TestGRPCContextDialer_HTTPProxy_CONNECT(t *testing.T) {
 	proxyURL, proxyLn := startHTTPConnectProxy(t, "", "")
 	t.Cleanup(func() { _ = proxyLn.Close() })
 
-	dialer, err := telemetry.GRPCContextDialerForTest(proxyURL)
+	dialer, err := grpcContextDialer(proxyURL)
 	require.NoError(t, err)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -83,7 +88,7 @@ func TestGRPCContextDialer_HTTPProxy_Auth(t *testing.T) {
 	proxyURL, proxyLn := startHTTPConnectProxy(t, user, pass)
 	t.Cleanup(func() { _ = proxyLn.Close() })
 
-	dialer, err := telemetry.GRPCContextDialerForTest("http://" + user + ":" + pass + "@" + strings.TrimPrefix(proxyURL, "http://"))
+	dialer, err := grpcContextDialer("http://" + user + ":" + pass + "@" + strings.TrimPrefix(proxyURL, "http://"))
 	require.NoError(t, err)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -101,7 +106,7 @@ func TestGRPCContextDialer_HTTPProxy_AuthRejected(t *testing.T) {
 	proxyURL, proxyLn := startHTTPConnectProxy(t, "user", "pass")
 	t.Cleanup(func() { _ = proxyLn.Close() })
 
-	dialer, err := telemetry.GRPCContextDialerForTest(proxyURL)
+	dialer, err := grpcContextDialer(proxyURL)
 	require.NoError(t, err)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -109,6 +114,39 @@ func TestGRPCContextDialer_HTTPProxy_AuthRejected(t *testing.T) {
 	_, err = dialer(ctx, echoLn.Addr().String())
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "407")
+}
+
+func TestGRPCContextDialer_HTTPSProxy_CONNECT(t *testing.T) {
+	ca, serverCert := generateLoopbackCertChain(t)
+	t.Cleanup(SetProxyTLSConfigForTest(func(hostname string) *tls.Config {
+		pool := x509.NewCertPool()
+		pool.AddCert(ca)
+		return &tls.Config{RootCAs: pool, ServerName: hostname}
+	}))
+
+	echoLn, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = echoLn.Close() })
+	go acceptEcho(t, echoLn)
+
+	proxyURL, proxyLn := startHTTPSConnectProxyWithCert(t, serverCert, "", "")
+	t.Cleanup(func() { _ = proxyLn.Close() })
+
+	dialer, err := grpcContextDialer(proxyURL)
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, err := dialer(ctx, echoLn.Addr().String())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+
+	_, err = conn.Write([]byte("tls"))
+	require.NoError(t, err)
+	buf := make([]byte, 3)
+	_, err = io.ReadFull(conn, buf)
+	require.NoError(t, err)
+	assert.Equal(t, "tls", string(buf))
 }
 
 func TestGRPCContextDialer_SOCKS5(t *testing.T) {
@@ -120,7 +158,7 @@ func TestGRPCContextDialer_SOCKS5(t *testing.T) {
 	proxyURL, proxyLn := startSOCKS5Proxy(t)
 	t.Cleanup(func() { _ = proxyLn.Close() })
 
-	dialer, err := telemetry.GRPCContextDialerForTest(proxyURL)
+	dialer, err := grpcContextDialer(proxyURL)
 	require.NoError(t, err)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -137,6 +175,12 @@ func TestGRPCContextDialer_SOCKS5(t *testing.T) {
 	assert.Equal(t, "sock", string(buf))
 }
 
+func TestGRPCContextDialer_SOCKS5WithAuth(t *testing.T) {
+	dialer, err := grpcContextDialer("socks5://user:pass@127.0.0.1:19999")
+	require.NoError(t, err)
+	require.NotNil(t, dialer)
+}
+
 func TestSetup_OTelGrpc_ThroughHTTPProxy(t *testing.T) {
 	exportCh := make(chan struct{}, 1)
 	collectorLn, err := net.Listen("tcp", "127.0.0.1:0")
@@ -151,7 +195,7 @@ func TestSetup_OTelGrpc_ThroughHTTPProxy(t *testing.T) {
 	proxyURL, proxyLn := startHTTPConnectProxy(t, "", "")
 	t.Cleanup(func() { _ = proxyLn.Close() })
 
-	p := telemetry.Setup(context.Background(), telemetry.Config{
+	p := Setup(context.Background(), Config{
 		ServiceName:  "proxy-test",
 		OTelEndpoint: collectorLn.Addr().String(),
 		Insecure:     true,
@@ -171,6 +215,19 @@ func TestSetup_OTelGrpc_ThroughHTTPProxy(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for trace export through HTTP CONNECT proxy")
 	}
+}
+
+func TestSetup_InvalidProxyURLDisablesOTel(t *testing.T) {
+	var buf strings.Builder
+	p := Setup(context.Background(), Config{
+		ServiceName:  "proxy-invalid",
+		OTelEndpoint: "127.0.0.1:4317",
+		Insecure:     true,
+		ProxyURL:     "ftp://proxy:21",
+		Writer:       &buf,
+	})
+	require.NotNil(t, p.Tracer)
+	assert.Contains(t, buf.String(), "invalid proxy URL")
 }
 
 func acceptEcho(t *testing.T, ln net.Listener) {
@@ -206,6 +263,58 @@ func startHTTPConnectProxy(t *testing.T, user, pass string) (proxyURL string, ln
 		}
 	}()
 	return "http://" + ln.Addr().String(), ln
+}
+
+func startHTTPSConnectProxyWithCert(t *testing.T, cert tls.Certificate, user, pass string) (proxyURL string, ln net.Listener) {
+	t.Helper()
+	ln, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{cert}})
+	require.NoError(t, err)
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go handleHTTPConnect(conn, user, pass)
+		}
+	}()
+	return "https://" + ln.Addr().String(), ln
+}
+
+func generateLoopbackCertChain(t *testing.T) (ca *x509.Certificate, serverCert tls.Certificate) {
+	t.Helper()
+	caKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	caTemplate := x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "test-ca"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(time.Hour),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+	}
+	caDER, err := x509.CreateCertificate(rand.Reader, &caTemplate, &caTemplate, &caKey.PublicKey, caKey)
+	require.NoError(t, err)
+	ca, err = x509.ParseCertificate(caDER)
+	require.NoError(t, err)
+
+	serverKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	serverTemplate := x509.Certificate{
+		SerialNumber: big.NewInt(2),
+		Subject:      pkix.Name{CommonName: "127.0.0.1"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+		IPAddresses:  []net.IP{net.ParseIP("127.0.0.1")},
+	}
+	serverDER, err := x509.CreateCertificate(rand.Reader, &serverTemplate, ca, &serverKey.PublicKey, caKey)
+	require.NoError(t, err)
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: serverDER})
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(serverKey)})
+	serverCert, err = tls.X509KeyPair(certPEM, keyPEM)
+	require.NoError(t, err)
+	return ca, serverCert
 }
 
 func handleHTTPConnect(conn net.Conn, user, pass string) {

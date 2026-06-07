@@ -17,6 +17,7 @@ package telemetry
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -28,6 +29,12 @@ import (
 	"golang.org/x/net/proxy"
 	"google.golang.org/grpc"
 )
+
+// proxyTLSConfig builds the TLS client config for HTTPS forward proxies.
+// Tests may override it via SetProxyTLSConfigForTest.
+var proxyTLSConfig = func(hostname string) *tls.Config {
+	return &tls.Config{ServerName: hostname}
+}
 
 // grpcDialOptions returns gRPC dial options that route connections through
 // proxyURL. When proxyURL is empty, nil is returned so gRPC keeps its default
@@ -73,8 +80,16 @@ func httpProxyDialer(u *url.URL) func(context.Context, string) (net.Conn, error)
 		proxyAuth = base64.StdEncoding.EncodeToString([]byte(u.User.Username() + ":" + pw))
 	}
 	return func(ctx context.Context, addr string) (net.Conn, error) {
-		var d net.Dialer
-		conn, err := d.DialContext(ctx, "tcp", proxyAddr)
+		var conn net.Conn
+		var err error
+		if u.Scheme == "https" {
+			var d tls.Dialer
+			d.Config = proxyTLSConfig(u.Hostname())
+			conn, err = d.DialContext(ctx, "tcp", proxyAddr)
+		} else {
+			var d net.Dialer
+			conn, err = d.DialContext(ctx, "tcp", proxyAddr)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("proxy dial: %w", err)
 		}

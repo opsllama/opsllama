@@ -408,6 +408,8 @@ func (c *Config) validateProxy(errs *[]string) {
 		*errs = append(*errs, fmt.Sprintf("--proxy must use http, https, or socks5 scheme (got %q)", u.Scheme))
 	case u.Host == "":
 		*errs = append(*errs, fmt.Sprintf("invalid --proxy: missing host (got %q)", raw))
+	default:
+		c.ProxyURL = raw
 	}
 }
 

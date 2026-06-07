@@ -131,6 +131,14 @@ func TestLoad_ValidProxyURLs(t *testing.T) {
 	}
 }
 
+func TestLoad_ProxyURLWhitespaceNormalized(t *testing.T) {
+	v := newViper()
+	v.Set("proxy", "  http://proxy:3128  ")
+	cfg, err := config.Load(v)
+	require.NoError(t, err)
+	assert.Equal(t, "http://proxy:3128", cfg.ProxyURL)
+}
+
 func TestLoad_ZeroBudgetFieldsSubstituteDefaults(t *testing.T) {
 	v := viper.New()
 	v.Set("max-iterations", 0)
