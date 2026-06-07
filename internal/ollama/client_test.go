@@ -409,14 +409,24 @@ func TestChatWithOptions_IncrementalToolDispatch(t *testing.T) {
 		_, _ = w.Write([]byte(`{"version": "0.0.0-test"}`))
 	})
 	mux.HandleFunc("/api/chat", func(w http.ResponseWriter, _ *http.Request) {
+		flush := func() {
+			if fl, ok := w.(http.Flusher); ok {
+				fl.Flush()
+			}
+		}
 		w.Header().Set("Content-Type", "application/x-ndjson")
 		_, _ = w.Write([]byte(`{"model":"test-model","message":{"role":"assistant","tool_calls":[{"function":{"index":0,"name":"slow_tool","arguments":{}}}]}}` + "\n"))
+		flush()
 		_, _ = w.Write([]byte(`{"model":"test-model","message":{"role":"assistant","tool_calls":[{"function":{"index":0,"name":"slow_tool","arguments":{"namespace":"default"}}}]}}` + "\n"))
+		flush()
 		select {
 		case <-dispatched:
 		case <-time.After(2 * time.Second):
+			http.Error(w, "incremental dispatch did not occur", http.StatusInternalServerError)
+			return
 		}
 		_, _ = w.Write([]byte(`{"model":"test-model","done":true,"prompt_eval_count":5,"eval_count":3}` + "\n"))
+		flush()
 		close(releaseDone)
 	})
 	srv := httptest.NewServer(mux)

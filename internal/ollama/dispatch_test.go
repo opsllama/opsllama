@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -83,6 +84,23 @@ func TestAsyncToolDispatch_OnCompleteAfterHandlerError(t *testing.T) {
 	err := dispatch.onComplete(tc)
 	require.Error(t, err)
 	assert.ErrorIs(t, err, handlerErr)
+}
+
+func TestAsyncToolDispatch_DrainsQueueAfterHandlerError(t *testing.T) {
+	var calls atomic.Int32
+	handlerErr := errors.New("boom")
+	dispatch := newAsyncToolDispatch(context.Background(), func(_ context.Context, _ ollamaapi.ToolCall) error {
+		calls.Add(1)
+		return handlerErr
+	})
+	tc := ollamaapi.ToolCall{Function: ollamaapi.ToolCallFunction{Name: "x"}}
+	tc.Function.Arguments.Set("k", "v")
+	require.NoError(t, dispatch.onComplete(tc))
+	require.NoError(t, dispatch.onComplete(tc))
+	require.NoError(t, dispatch.onComplete(tc))
+	err := dispatch.wait()
+	require.ErrorIs(t, err, handlerErr)
+	assert.Equal(t, int32(1), calls.Load())
 }
 
 func TestAsyncToolDispatch_OnCompleteDoesNotBlock(t *testing.T) {

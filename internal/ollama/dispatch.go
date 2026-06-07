@@ -74,6 +74,12 @@ func newAsyncToolDispatch(parent context.Context, handler ToolCallHandler) *asyn
 func (d *asyncToolDispatch) worker() {
 	defer close(d.done)
 	for tc := range d.jobs {
+		d.mu.Lock()
+		stopped := d.err != nil
+		d.mu.Unlock()
+		if stopped || d.ctx.Err() != nil {
+			continue
+		}
 		if err := d.handler(d.ctx, tc); err != nil {
 			d.mu.Lock()
 			if d.err == nil {
