@@ -16,13 +16,16 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
 
+	ollamaapi "github.com/ollama/ollama/api"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/metric"
@@ -32,6 +35,8 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
+	"github.com/devops-thiago/opsllama/internal/guard"
+	"github.com/devops-thiago/opsllama/internal/ollama"
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
@@ -402,4 +407,68 @@ func TestCloseUnfinalizedToolSpans_EndsOpenSpan(t *testing.T) {
 	spans := exp.GetSpans()
 	require.Len(t, spans, 1)
 	assert.False(t, spans[0].EndTime.IsZero())
+}
+
+type batchTestTool struct {
+	name string
+}
+
+func (batchTestTool) Description() string     { return "batch test tool" }
+func (batchTestTool) Schema() json.RawMessage { return json.RawMessage(`{}`) }
+func (t batchTestTool) Name() string          { return t.name }
+func (batchTestTool) Validate(json.RawMessage) (any, *tools.Envelope) {
+	return json.RawMessage(`{}`), nil
+}
+func (batchTestTool) Execute(_ context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
+	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: "ok"}, nil
+}
+
+func newBatchTestRunState(t *testing.T, reg *tools.Registry) *runState {
+	t.Helper()
+	am, err := newAgentMetrics(noop.NewMeterProvider().Meter("test"), "test-model")
+	require.NoError(t, err)
+	logger := slog.New(slog.DiscardHandler)
+	return &runState{
+		cfg:    RunConfig{Budget: guard.DefaultBudget(), Logger: logger},
+		reg:    reg,
+		deps:   tools.Deps{Logger: logger},
+		budget: guard.NewBudget(guard.DefaultBudget()),
+		logger: logger,
+		am:     am,
+	}
+}
+
+func TestExecuteToolBatch_EmptyCalls(t *testing.T) {
+	reg := tools.NewRegistry()
+	s := newBatchTestRunState(t, reg)
+
+	_, done, err := s.executeToolBatch(context.Background(), ollama.TurnResult{
+		Message: ollamaapi.Message{Role: "assistant", ToolCalls: nil},
+	})
+	require.NoError(t, err)
+	assert.False(t, done)
+}
+
+func TestExecuteToolBatch_GWaitNonContextError(t *testing.T) {
+	boom := errors.New("boom")
+	reg := tools.NewRegistry()
+	reg.Register(batchTestTool{name: "tool_a"})
+	reg.Register(batchTestTool{name: "tool_b"})
+	s := newBatchTestRunState(t, reg)
+
+	toolExecTestHook = func(callIndex int, out *toolExecOutcome) {
+		if callIndex == 1 {
+			out.err = boom
+		}
+	}
+	t.Cleanup(func() { toolExecTestHook = nil })
+
+	_, done, err := s.executeToolBatch(context.Background(), ollama.TurnResult{
+		Message: ollamaapi.Message{Role: "assistant", ToolCalls: []ollamaapi.ToolCall{
+			{Function: ollamaapi.ToolCallFunction{Name: "tool_a"}},
+			{Function: ollamaapi.ToolCallFunction{Name: "tool_b"}},
+		}},
+	})
+	require.ErrorIs(t, err, boom)
+	assert.True(t, done)
 }

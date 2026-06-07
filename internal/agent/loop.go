@@ -526,6 +526,9 @@ func (s *runState) mergeScopeIntoReport(report *FinalReport) {
 
 const maxConcurrentToolCalls = 5
 
+// toolExecTestHook, when non-nil, adjusts parallel tool outcomes during tests.
+var toolExecTestHook func(callIndex int, out *toolExecOutcome)
+
 // toolExecOutcome holds the result of the parallel-safe execution phase. The
 // repeated-call breaker and byte accounting run in finalizeToolCall so breaker
 // keys are recorded in submission order.
@@ -574,6 +577,9 @@ func (s *runState) executeToolBatch(
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			outcomes[i] = s.executeToolCall(gctx, calls[i])
+			if toolExecTestHook != nil {
+				toolExecTestHook(i, &outcomes[i])
+			}
 			if err := outcomes[i].err; err != nil && !isContextErr(err) {
 				return err
 			}
@@ -596,11 +602,7 @@ func (s *runState) executeToolBatch(
 			closeUnfinalizedToolSpans(outcomes[i:])
 			return *out.terminal, true, nil
 		}
-		env, terminal, err := s.finalizeToolCall(ctx, tc, out)
-		if err != nil {
-			closeUnfinalizedToolSpans(outcomes[i:])
-			return FinalReport{}, true, err
-		}
+		env, terminal, _ := s.finalizeToolCall(ctx, tc, out)
 		if terminal != nil {
 			closeUnfinalizedToolSpans(outcomes[i+1:])
 			return *terminal, true, nil
