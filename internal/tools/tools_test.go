@@ -341,6 +341,45 @@ func TestForCluster_SeparatesState(t *testing.T) {
 	assert.NotSame(t, shared, got.State, "ForCluster must not share State with the original")
 }
 
+func TestToolState_NilReceiver(t *testing.T) {
+	var s *tools.ToolState
+	avail, ok := s.CachedMetricsAvailable()
+	assert.False(t, avail)
+	assert.False(t, ok)
+	s.SetMetricsAvailable(true)
+}
+
+func TestToolState_CacheRoundTrip(t *testing.T) {
+	s := &tools.ToolState{}
+	_, ok := s.CachedMetricsAvailable()
+	assert.False(t, ok)
+
+	s.SetMetricsAvailable(true)
+	avail, ok := s.CachedMetricsAvailable()
+	require.True(t, ok)
+	assert.True(t, avail)
+
+	s.SetMetricsAvailable(false)
+	avail, ok = s.CachedMetricsAvailable()
+	require.True(t, ok)
+	assert.False(t, avail)
+}
+
+func TestToolState_ConcurrentAccess(t *testing.T) {
+	s := &tools.ToolState{}
+	done := make(chan struct{})
+	go func() {
+		for range 50 {
+			s.SetMetricsAvailable(true)
+		}
+		close(done)
+	}()
+	for range 50 {
+		_, _ = s.CachedMetricsAvailable()
+	}
+	<-done
+}
+
 func TestDeps_ParseAuditParams(t *testing.T) {
 	ctx := context.Background()
 	deps := tools.Deps{

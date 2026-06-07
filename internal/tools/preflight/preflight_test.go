@@ -77,9 +77,9 @@ func TestTargetPreflight_Execute_WithMetrics(t *testing.T) {
 	assert.Contains(t, env.Summary, "kubeconfig")
 
 	// Metrics availability must be propagated to state.
-	require.NotNil(t, state.MetricsAvailable)
-	// fake returns no error → MetricsAvailable=true
-	assert.True(t, *state.MetricsAvailable)
+	avail, ok := state.CachedMetricsAvailable()
+	require.True(t, ok)
+	assert.True(t, avail)
 }
 
 func TestTargetPreflight_Execute_NoMetricsClient(t *testing.T) {

@@ -30,6 +30,8 @@ import (
 
 	ollamaapi "github.com/ollama/ollama/api"
 
+	"golang.org/x/sync/errgroup"
+
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
@@ -522,20 +524,82 @@ func (s *runState) mergeScopeIntoReport(report *FinalReport) {
 	}
 }
 
+const maxConcurrentToolCalls = 5
+
+// toolExecTestHook, when non-nil, adjusts parallel tool outcomes during tests.
+var toolExecTestHook func(callIndex int, out *toolExecOutcome)
+
+// toolExecOutcome holds the result of the parallel-safe execution phase. The
+// repeated-call breaker and byte accounting run in finalizeToolCall so breaker
+// keys are recorded in submission order.
+type toolExecOutcome struct {
+	env       tools.Envelope
+	origEnv   tools.Envelope
+	polled    bool
+	toolLabel string
+	rawArgs   json.RawMessage
+	toolDur   time.Duration
+	span      trace.Span
+	terminal  *FinalReport
+	err       error
+}
+
 func (s *runState) executeToolBatch(
 	ctx context.Context,
 	turn ollama.TurnResult,
 ) (FinalReport, bool, error) {
-	var toolResults []ollama.ToolResult
-	for _, tc := range turn.Message.ToolCalls {
-		env, terminal, err := s.runOneToolCall(ctx, tc)
+	calls := turn.Message.ToolCalls
+	if len(calls) == 0 {
+		s.msgs = ollama.AppendAssistantAndToolResults(s.msgs, turn.Message, nil, false, s.cfg.EnableThinking)
+		return FinalReport{}, false, nil
+	}
+
+	if len(calls) == 1 {
+		env, terminal, err := s.runOneToolCall(ctx, calls[0])
 		if err != nil {
 			return FinalReport{}, true, err
 		}
 		if terminal != nil {
 			return *terminal, true, nil
 		}
-		toolResults = append(toolResults, ollama.ToolResult{Envelope: env})
+		s.msgs = ollama.AppendAssistantAndToolResults(
+			s.msgs, turn.Message, []ollama.ToolResult{{Envelope: env}}, false, s.cfg.EnableThinking,
+		)
+		return FinalReport{}, false, nil
+	}
+
+	outcomes := make([]toolExecOutcome, len(calls))
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(maxConcurrentToolCalls)
+	for i := range calls {
+		i := i
+		g.Go(func() error {
+			outcomes[i] = s.executeToolCall(gctx, calls[i])
+			if toolExecTestHook != nil {
+				toolExecTestHook(i, &outcomes[i])
+			}
+			return outcomes[i].err
+		})
+	}
+	_ = g.Wait()
+
+	toolResults := make([]ollama.ToolResult, len(calls))
+	for i, tc := range calls {
+		out := outcomes[i]
+		if out.err != nil {
+			closeUnfinalizedToolSpans(outcomes[i:])
+			return FinalReport{}, true, firstToolBatchError(outcomes[i:], out.err)
+		}
+		if out.terminal != nil {
+			closeUnfinalizedToolSpans(outcomes[i:])
+			return *out.terminal, true, nil
+		}
+		env, terminal, _ := s.finalizeToolCall(ctx, tc, out)
+		if terminal != nil {
+			closeUnfinalizedToolSpans(outcomes[i+1:])
+			return *terminal, true, nil
+		}
+		toolResults[i] = ollama.ToolResult{Envelope: env}
 	}
 	s.msgs = ollama.AppendAssistantAndToolResults(s.msgs, turn.Message, toolResults, false, s.cfg.EnableThinking)
 	return FinalReport{}, false, nil
@@ -559,6 +623,17 @@ func (s *runState) runOneToolCall(
 	ctx context.Context,
 	tc ollamaapi.ToolCall,
 ) (tools.Envelope, *FinalReport, error) {
+	out := s.executeToolCall(ctx, tc)
+	if out.err != nil {
+		return tools.Envelope{}, nil, out.err
+	}
+	if out.terminal != nil {
+		return tools.Envelope{}, out.terminal, nil
+	}
+	return s.finalizeToolCall(ctx, tc, out)
+}
+
+func (s *runState) executeToolCall(ctx context.Context, tc ollamaapi.ToolCall) toolExecOutcome {
 	toolLabel := tc.Function.Name
 	rawName := runeHead(toolLabel, 128)
 	if _, ok := s.reg.Lookup(toolLabel); !ok {
@@ -568,7 +643,6 @@ func (s *runState) runOneToolCall(
 	var span trace.Span
 	if s.deps.Tracer != nil {
 		ctx, span = s.deps.Tracer.Start(ctx, "tool_call."+toolLabel)
-		defer span.End()
 		span.SetAttributes(
 			attribute.String("tool.name", toolLabel),
 			attribute.String("tool.raw_name", tools.ScrubRedact(rawName)),
@@ -579,7 +653,8 @@ func (s *runState) runOneToolCall(
 		s.am.addBudgetExhausted(ctx, "tool_calls")
 		r := forceReport(StatusBudgetExhausted, err.Error(), s.scope)
 		setToolSpanAttrs(span, "budget_exhausted", 0)
-		return tools.Envelope{}, &r, nil
+		endToolSpan(span)
+		return toolExecOutcome{span: span, terminal: &r}
 	}
 
 	rawArgs := rawArgsFor(tc)
@@ -595,7 +670,8 @@ func (s *runState) runOneToolCall(
 	toolDur := time.Since(toolStart)
 	if execErr != nil {
 		setToolSpanAttrs(span, string(tools.OutcomeError), toolDur.Milliseconds())
-		return tools.Envelope{}, nil, execErr
+		endToolSpan(span)
+		return toolExecOutcome{span: span, toolDur: toolDur, err: execErr}
 	}
 
 	// Auto-poll: resolve async pending results when both OperationID and a
@@ -612,7 +688,8 @@ func (s *runState) runOneToolCall(
 	var polled bool
 	env, pollReport, polled, execErr = s.resolvePending(ctx, env)
 	if execErr != nil {
-		return tools.Envelope{}, nil, execErr
+		endToolSpan(span)
+		return toolExecOutcome{span: span, toolDur: toolDur, err: execErr}
 	}
 	if pollReport != nil {
 		// Auto-poll hit a terminal budget condition. The polls that ran were
@@ -624,7 +701,8 @@ func (s *runState) runOneToolCall(
 		setToolSpanAttrs(span, string(origEnv.Outcome), toolDur.Milliseconds())
 		s.am.recordToolCall(ctx, toolLabel, string(origEnv.Outcome), toolDur, len(origBytes))
 		s.am.setGauges(ctx, s.budget)
-		return tools.Envelope{}, pollReport, nil
+		endToolSpan(span)
+		return toolExecOutcome{span: span, toolDur: toolDur, terminal: pollReport}
 	}
 
 	if s.cfg.LogToolBodies && s.logger.Enabled(ctx, slog.LevelDebug) {
@@ -637,9 +715,27 @@ func (s *runState) runOneToolCall(
 		)
 	}
 
+	return toolExecOutcome{
+		env:       env,
+		origEnv:   origEnv,
+		polled:    polled,
+		toolLabel: toolLabel,
+		rawArgs:   rawArgs,
+		toolDur:   toolDur,
+		span:      span,
+	}
+}
+
+func (s *runState) finalizeToolCall(
+	ctx context.Context,
+	tc ollamaapi.ToolCall,
+	out toolExecOutcome,
+) (tools.Envelope, *FinalReport, error) {
+	env := out.env
 	preBreakerOutcome := env.Outcome
-	env = applyRepeatedCallBreaker(env, tc, rawArgs, s.cfg, s.deps, s.budget)
-	setToolSpanAttrs(span, string(env.Outcome), toolDur.Milliseconds())
+	env = applyRepeatedCallBreaker(env, tc, out.rawArgs, s.cfg, s.deps, s.budget)
+	setToolSpanAttrs(out.span, string(env.Outcome), out.toolDur.Milliseconds())
+	defer endToolSpan(out.span)
 
 	if env.Outcome == tools.OutcomeBreakerOpen {
 		kind := "repeated-call"
@@ -655,12 +751,12 @@ func (s *runState) runOneToolCall(
 	// the final bytes. Without polling, origEnv == env and this is the normal
 	// single tool-call accounting.
 	recEnv := env
-	if polled {
-		recEnv = origEnv
+	if out.polled {
+		recEnv = out.origEnv
 	}
 	recBytes, _ := json.Marshal(recEnv)
 	toolBytesErr := s.budget.AddToolBytes(len(recBytes))
-	s.am.recordToolCall(ctx, toolLabel, string(recEnv.Outcome), toolDur, len(recBytes))
+	s.am.recordToolCall(ctx, out.toolLabel, string(recEnv.Outcome), out.toolDur, len(recBytes))
 	s.am.setGauges(ctx, s.budget)
 	if toolBytesErr != nil {
 		s.am.addBudgetExhausted(ctx, "tool_bytes")
@@ -680,6 +776,44 @@ func (s *runState) runOneToolCall(
 		"iteration", s.budget.IterationCount(),
 	)
 	return env, nil, nil
+}
+
+func endToolSpan(span trace.Span) {
+	if span != nil {
+		span.End()
+	}
+}
+
+func isContextErr(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+}
+
+// firstToolBatchError returns the earliest tool error in submission order,
+// preferring a concrete failure over context-cancellation noise from errgroup.
+func firstToolBatchError(outcomes []toolExecOutcome, waitErr error) error {
+	for _, out := range outcomes {
+		if out.err != nil && !isContextErr(out.err) {
+			return out.err
+		}
+	}
+	for _, out := range outcomes {
+		if out.err != nil {
+			return out.err
+		}
+	}
+	return waitErr
+}
+
+// closeUnfinalizedToolSpans ends spans for tools that finished execution but
+// were not finalized because the batch returned early.
+func closeUnfinalizedToolSpans(outcomes []toolExecOutcome) {
+	for _, out := range outcomes {
+		if out.err != nil || out.terminal != nil || out.span == nil {
+			continue
+		}
+		setToolSpanAttrs(out.span, string(out.env.Outcome), out.toolDur.Milliseconds())
+		endToolSpan(out.span)
+	}
 }
 
 func applyRepeatedCallBreaker(

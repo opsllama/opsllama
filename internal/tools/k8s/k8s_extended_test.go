@@ -62,14 +62,19 @@ func makeFailingMetricsDeps(kube *k8sfake.Clientset, resource string, err error)
 	mfake.PrependReactor("list", resource, func(_ k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, err
 	})
-	avail := true
 	return tools.Deps{
 		Kube:    kube,
 		Metrics: mfake,
 		Limits:  tools.Limits{MaxToolBytes: 1024 * 1024},
 		Clock:   tools.RealClocker{},
-		State:   &tools.ToolState{MetricsAvailable: &avail},
+		State:   toolStateWithMetrics(true),
 	}
+}
+
+func toolStateWithMetrics(v bool) *tools.ToolState {
+	s := &tools.ToolState{}
+	s.SetMetricsAvailable(v)
+	return s
 }
 
 // ─── k8s_get_pod_events ───────────────────────────────────────────────────────
@@ -564,14 +569,13 @@ func TestTopNodes_MetricsAvailable_EmptyList(t *testing.T) {
 
 func TestTopNodes_CachedMetricsAvailableFalse(t *testing.T) {
 	kube := k8sfake.NewSimpleClientset()
-	avail := false
 	deps := tools.Deps{
 		Kube:    kube,
 		Metrics: metricsfake.NewSimpleClientset(),
 		Target:  tools.Target{Cluster: "x", Namespace: "default"},
 		Limits:  tools.Limits{MaxToolBytes: 1024 * 1024},
 		Clock:   tools.RealClocker{},
-		State:   &tools.ToolState{MetricsAvailable: &avail},
+		State:   toolStateWithMetrics(false),
 	}
 	tool := k8stools.TopNodesTool{}
 	args, _ := tool.Validate(nil)
@@ -1595,7 +1599,7 @@ func TestTopNodes_WithNodeMetrics(t *testing.T) {
 		Metrics: mfake,
 		Limits:  tools.Limits{MaxToolBytes: 1024 * 1024},
 		Clock:   tools.RealClocker{},
-		State:   &tools.ToolState{MetricsAvailable: &avail},
+		State:   toolStateWithMetrics(avail),
 	}
 	tool := k8stools.TopNodesTool{}
 	args, _ := tool.Validate(nil)
@@ -1659,7 +1663,7 @@ func TestTopPods_WithContainerMetrics(t *testing.T) {
 		Target:  tools.Target{Namespace: "default"},
 		Limits:  tools.Limits{MaxToolBytes: 1024 * 1024},
 		Clock:   tools.RealClocker{},
-		State:   &tools.ToolState{MetricsAvailable: &avail},
+		State:   toolStateWithMetrics(avail),
 	}
 	tool := k8stools.TopPodsTool{}
 	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))

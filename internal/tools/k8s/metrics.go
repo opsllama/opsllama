@@ -50,17 +50,17 @@ func metricsAvailable(ctx context.Context, deps tools.Deps) (bool, error) {
 	if deps.Metrics == nil {
 		return false, nil
 	}
-	if deps.State != nil && deps.State.MetricsAvailable != nil {
-		return *deps.State.MetricsAvailable, nil
+	if deps.State != nil {
+		if avail, ok := deps.State.CachedMetricsAvailable(); ok {
+			return avail, nil
+		}
 	}
 	_, err := deps.Metrics.MetricsV1beta1().NodeMetricses().List(ctx, metav1.ListOptions{Limit: 1})
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return false, err
 	}
 	v := err == nil
-	if deps.State != nil {
-		deps.State.MetricsAvailable = &v
-	}
+	deps.State.SetMetricsAvailable(v)
 	return v, nil
 }
 
