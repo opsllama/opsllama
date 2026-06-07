@@ -31,10 +31,18 @@ func TestScrubRedact(t *testing.T) {
 
 func TestMaxJSONStringMarshaledLen(t *testing.T) {
 	assert.Equal(t, 0, sanitize.MaxJSONStringMarshaledLen(0))
-	for _, payload := range []string{"plain log line", "line one\nline two"} {
+	for _, payload := range []string{
+		"plain log line",
+		"line one\nline two",
+		"<script>",
+		"&",
+		"\x01",
+		"\u2028",
+		"\u2029",
+	} {
 		marshaled, err := json.Marshal(payload)
 		require.NoError(t, err)
-		assert.LessOrEqual(t, len(marshaled), sanitize.MaxJSONStringMarshaledLen(len(payload)))
+		assert.LessOrEqual(t, len(marshaled), sanitize.MaxJSONStringMarshaledLen(len(payload)), "payload=%q", payload)
 	}
 }
 

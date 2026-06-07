@@ -167,7 +167,7 @@ func TestExecuteTool_PreExecutionBudgetCheck(t *testing.T) {
 				return tools.Envelope{Outcome: tools.OutcomeOK, Summary: "ran"}, nil
 			},
 		})
-		const maxLogBytes = 64 * 1024
+		const maxLogBytes = 16 * 1024
 		budget := guard.NewBudget(guard.DefaultBudget())
 		deps := tools.Deps{Limits: tools.Limits{MaxLogBytes: maxLogBytes, MaxToolBytes: 64 * 1024}}
 		hint := tools.EffectiveMaxOutputHint(budgetPrecheckStub{name: "log_tool", hint: tools.OutputHintCategoryLog}, deps)
