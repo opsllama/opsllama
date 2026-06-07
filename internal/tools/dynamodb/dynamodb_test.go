@@ -266,9 +266,23 @@ func TestGetThrottleMetrics_Execute_OK(t *testing.T) {
 	assert.NotEmpty(t, got["read_throttle_events"])
 	assert.NotEmpty(t, got["write_throttle_events"])
 	assert.NotEmpty(t, got["throttled_requests"])
+}
+
+func TestGetThrottleMetrics_Execute_FieldShape(t *testing.T) {
+	cw := singleResultCW("ReadThrottleEvents", 5.0)
+
+	tool := ddbtools.GetThrottleMetricsTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"table_name":"my-table","period":60}`))
+	env, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
+	require.NoError(t, err)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+
+	var got map[string]any
+	require.NoError(t, json.Unmarshal(env.Data, &got))
 
 	// Each per-stat field keeps the legacy one-element-array shape with the
-	// series ID normalized to "m1", so batching does not alter the payload.
+	// series ID normalized to "m1" and the expected metric_name, so batching
+	// does not alter the payload or reorder the spec-to-field mapping.
 	assertLegacyMetricField(t, got["read_throttle_events"], "ReadThrottleEvents", "5")
 	assertLegacyMetricField(t, got["write_throttle_events"], "WriteThrottleEvents", "5")
 	assertLegacyMetricField(t, got["throttled_requests"], "ThrottledRequests", "5")
