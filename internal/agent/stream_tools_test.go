@@ -40,6 +40,20 @@ func TestIncrementalToolBatch_QueuesPendingOnSingleChunk(t *testing.T) {
 	assert.False(t, batch.isUsable())
 }
 
+func TestIncrementalToolBatch_BeginChunkDoesNotExecutePending(t *testing.T) {
+	batch := newIncrementalToolBatch(&runState{}, context.Background())
+	tc := ollamaapi.ToolCall{Function: ollamaapi.ToolCallFunction{Index: 0, Name: "echo"}}
+
+	require.NoError(t, batch.beginChunk())
+	require.NoError(t, batch.onToolCall(context.Background(), tc))
+	require.NoError(t, batch.beginChunk())
+
+	batch.mu.Lock()
+	assert.Len(t, batch.pending, 1)
+	assert.False(t, batch.dispatched)
+	batch.mu.Unlock()
+}
+
 func TestIncrementalToolBatch_IsUsableRequiresMultipleChunks(t *testing.T) {
 	batch := newIncrementalToolBatch(&runState{}, context.Background())
 	batch.mu.Lock()

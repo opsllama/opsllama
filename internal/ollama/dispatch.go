@@ -16,12 +16,15 @@ package ollama
 
 import (
 	"context"
+	"errors"
+	"io"
 	"strings"
 	"sync"
 
 	ollamaapi "github.com/ollama/ollama/api"
-	"golang.org/x/sync/errgroup"
 )
+
+const toolDispatchQueueSize = 64
 
 // ToolCallHandler is invoked for each complete tool call detected during a
 // streaming chat response. Chat waits for all handlers before returning.
@@ -44,21 +47,40 @@ type ChatOptions struct {
 type asyncToolDispatch struct {
 	ctx     context.Context
 	cancel  context.CancelFunc
-	g       *errgroup.Group
 	handler ToolCallHandler
+	jobs    chan ollamaapi.ToolCall
+	done    chan struct{}
 	mu      sync.Mutex
 	err     error
 }
 
 func newAsyncToolDispatch(parent context.Context, handler ToolCallHandler) *asyncToolDispatch {
+	if handler == nil {
+		return &asyncToolDispatch{handler: nil}
+	}
 	ctx, cancel := context.WithCancel(parent)
-	g, gctx := errgroup.WithContext(ctx)
-	g.SetLimit(1)
-	return &asyncToolDispatch{
-		ctx:     gctx,
+	d := &asyncToolDispatch{
+		ctx:     ctx,
 		cancel:  cancel,
-		g:       g,
 		handler: handler,
+		jobs:    make(chan ollamaapi.ToolCall, toolDispatchQueueSize),
+		done:    make(chan struct{}),
+	}
+	go d.worker()
+	return d
+}
+
+func (d *asyncToolDispatch) worker() {
+	defer close(d.done)
+	for tc := range d.jobs {
+		if err := d.handler(d.ctx, tc); err != nil {
+			d.mu.Lock()
+			if d.err == nil {
+				d.err = err
+			}
+			d.cancel()
+			d.mu.Unlock()
+		}
 	}
 }
 
@@ -74,43 +96,47 @@ func (d *asyncToolDispatch) onComplete(tc ollamaapi.ToolCall) error {
 	}
 	d.mu.Unlock()
 
-	d.g.Go(func() error {
-		err := d.handler(d.ctx, tc)
-		if err != nil {
-			d.mu.Lock()
-			if d.err == nil {
-				d.err = err
-				d.cancel()
-			}
-			d.mu.Unlock()
+	select {
+	case d.jobs <- tc:
+		return nil
+	case <-d.ctx.Done():
+		d.mu.Lock()
+		err := d.err
+		if err == nil {
+			err = d.ctx.Err()
 		}
+		d.mu.Unlock()
 		return err
-	})
-	return nil
+	}
 }
 
 func (d *asyncToolDispatch) wait() error {
-	err := d.g.Wait()
+	if d.handler == nil || d.jobs == nil {
+		return nil
+	}
+	close(d.jobs)
+	<-d.done
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if err != nil {
-		d.err = err
-	}
-	return err
+	return d.err
 }
 
 func (d *asyncToolDispatch) abort() {
-	d.cancel()
+	if d.cancel != nil {
+		d.cancel()
+	}
 }
 
 func shouldNonStreamFallback(err error) bool {
 	if err == nil {
 		return false
 	}
+	if errors.Is(err, io.EOF) {
+		return true
+	}
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "unexpected end of json") ||
 		strings.Contains(msg, "invalid character") ||
 		strings.Contains(msg, "not valid json") ||
-		strings.Contains(msg, "eof") ||
-		strings.Contains(msg, "stream")
+		strings.Contains(msg, "eof")
 }

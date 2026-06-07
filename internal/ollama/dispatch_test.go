@@ -17,7 +17,9 @@ package ollama
 import (
 	"context"
 	"errors"
+	"io"
 	"testing"
+	"time"
 
 	ollamaapi "github.com/ollama/ollama/api"
 	"github.com/stretchr/testify/assert"
@@ -27,7 +29,9 @@ import (
 func TestShouldNonStreamFallback(t *testing.T) {
 	assert.True(t, shouldNonStreamFallback(errors.New("not valid json")))
 	assert.True(t, shouldNonStreamFallback(errors.New("unexpected end of JSON input")))
+	assert.True(t, shouldNonStreamFallback(io.EOF))
 	assert.False(t, shouldNonStreamFallback(errors.New("model overloaded")))
+	assert.False(t, shouldNonStreamFallback(errors.New("upstream stream reset")))
 }
 
 func TestAsyncToolDispatch_WaitsForHandlers(t *testing.T) {
@@ -55,5 +59,27 @@ func TestAsyncToolDispatch_PropagatesHandlerError(t *testing.T) {
 func TestAsyncToolDispatch_NilHandler(t *testing.T) {
 	dispatch := newAsyncToolDispatch(context.Background(), nil)
 	require.NoError(t, dispatch.onComplete(ollamaapi.ToolCall{}))
+	require.NoError(t, dispatch.wait())
+}
+
+func TestAsyncToolDispatch_OnCompleteDoesNotBlock(t *testing.T) {
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	dispatch := newAsyncToolDispatch(context.Background(), func(_ context.Context, _ ollamaapi.ToolCall) error {
+		started <- struct{}{}
+		<-release
+		return nil
+	})
+	tc := ollamaapi.ToolCall{Function: ollamaapi.ToolCallFunction{Name: "x"}}
+	tc.Function.Arguments.Set("k", "v")
+
+	require.NoError(t, dispatch.onComplete(tc))
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("worker must start first handler")
+	}
+	require.NoError(t, dispatch.onComplete(tc), "enqueue must not block while handler runs")
+	close(release)
 	require.NoError(t, dispatch.wait())
 }

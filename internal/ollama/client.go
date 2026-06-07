@@ -192,6 +192,7 @@ func (c *Client) chatStream(
 	}
 
 	var assembled ollamaapi.Message
+	var content strings.Builder
 	var usage TokenUsage
 	var accumulator *toolCallAccumulator
 	if dispatch != nil {
@@ -202,7 +203,7 @@ func (c *Client) chatStream(
 		if r.Message.Role != "" {
 			assembled.Role = r.Message.Role
 		}
-		assembled.Content += r.Message.Content
+		content.WriteString(r.Message.Content)
 
 		if accumulator != nil {
 			if len(r.Message.ToolCalls) > 0 {
@@ -237,6 +238,9 @@ func (c *Client) chatStream(
 	if err != nil {
 		if dispatch != nil {
 			dispatch.abort()
+			if waitErr := dispatch.wait(); waitErr != nil {
+				return TurnResult{}, fmt.Errorf("ollama: tool dispatch: %w", waitErr)
+			}
 		}
 		return TurnResult{}, fmt.Errorf("ollama: chat: %w", err)
 	}
@@ -247,6 +251,7 @@ func (c *Client) chatStream(
 		}
 	}
 
+	assembled.Content = content.String()
 	if !thinkingOn {
 		assembled = stripThinking(assembled)
 	}
