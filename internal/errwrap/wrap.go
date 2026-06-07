@@ -18,7 +18,8 @@ package errwrap
 
 import "errors"
 
-// WithSentinel preserves err's message while exposing sentinel via errors.Is.
+// WithSentinel attaches sentinel to err so errors.Is reports the sentinel while
+// preserving err's message text. When err is nil, sentinel is returned directly.
 func WithSentinel(sentinel, err error) error {
 	if err == nil {
 		return sentinel
