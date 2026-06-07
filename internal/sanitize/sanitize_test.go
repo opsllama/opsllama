@@ -1,9 +1,11 @@
 package sanitize_test
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/sanitize"
 )
@@ -24,6 +26,15 @@ func TestScrubRedact(t *testing.T) {
 	for _, c := range cases {
 		got := sanitize.ScrubRedact(c.input)
 		assert.Equal(t, c.expected, got)
+	}
+}
+
+func TestMaxJSONStringMarshaledLen(t *testing.T) {
+	assert.Equal(t, 0, sanitize.MaxJSONStringMarshaledLen(0))
+	for _, payload := range []string{"plain log line", "line one\nline two"} {
+		marshaled, err := json.Marshal(payload)
+		require.NoError(t, err)
+		assert.LessOrEqual(t, len(marshaled), sanitize.MaxJSONStringMarshaledLen(len(payload)))
 	}
 }
 

@@ -39,6 +39,7 @@ import (
 	"github.com/devops-thiago/opsllama/internal/audit"
 	"github.com/devops-thiago/opsllama/internal/clients"
 	"github.com/devops-thiago/opsllama/internal/guard"
+	"github.com/devops-thiago/opsllama/internal/sanitize"
 )
 
 // MaxOutputHinter is optionally implemented by tools that declare an output hint.
@@ -71,10 +72,10 @@ func effectiveMaxLogBytes(maxLogBytes int) int {
 }
 
 func logOutputHintBytes(maxLogBytes int) int {
-	// Log tools read at most MaxLogBytes, pre-marshal scrubbed text into
-	// Envelope.Data, then marshal the envelope once (Data is embedded without
-	// re-escaping). Budget counts len(json.Marshal(envelope)), which is O(b).
-	return effectiveMaxLogBytes(maxLogBytes) + envelopeOverheadBytes
+	b := effectiveMaxLogBytes(maxLogBytes)
+	scrubbed := sanitize.MaxExpandedLen(b)
+	// Data stores json.Marshal(scrubbedText); outer envelope embeds Data verbatim.
+	return sanitize.MaxJSONStringMarshaledLen(scrubbed) + envelopeOverheadBytes
 }
 
 func effectiveTruncateBytes(maxToolBytes int) int {

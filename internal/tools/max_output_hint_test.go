@@ -21,6 +21,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
+	"github.com/devops-thiago/opsllama/internal/sanitize"
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
@@ -52,7 +53,8 @@ func logHint(maxLogBytes int) int {
 	if b <= 0 {
 		b = 256 * 1024
 	}
-	return b + 4096
+	scrubbed := sanitize.MaxExpandedLen(b)
+	return sanitize.MaxJSONStringMarshaledLen(scrubbed) + 4096
 }
 
 func TestMaxOutputHint(t *testing.T) {
@@ -80,6 +82,12 @@ func TestEffectiveMaxOutputHint(t *testing.T) {
 		deps := tools.Deps{Limits: tools.Limits{MaxLogBytes: 400 * 1024}}
 		got := tools.EffectiveMaxOutputHint(hintTool{hint: tools.OutputHintCategoryLog}, deps)
 		assert.Equal(t, logHint(400*1024), got)
+	})
+
+	t.Run("log hint exceeds read bound for scrub expansion", func(t *testing.T) {
+		deps := tools.Deps{Limits: tools.Limits{MaxLogBytes: 256 * 1024}}
+		got := tools.EffectiveMaxOutputHint(hintTool{hint: tools.OutputHintCategoryLog}, deps)
+		assert.Greater(t, got, 256*1024+4096)
 	})
 
 	t.Run("log hint ignores MaxToolBytes", func(t *testing.T) {

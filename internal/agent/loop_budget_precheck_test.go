@@ -156,7 +156,7 @@ func TestExecuteTool_PreExecutionBudgetCheck(t *testing.T) {
 		assert.True(t, executed)
 	})
 
-	t.Run("default budget allows log tool at run start", func(t *testing.T) {
+	t.Run("default budget allows log tool when hint fits", func(t *testing.T) {
 		reg := tools.NewRegistry()
 		executed := false
 		reg.Register(budgetPrecheckStub{
@@ -167,8 +167,11 @@ func TestExecuteTool_PreExecutionBudgetCheck(t *testing.T) {
 				return tools.Envelope{Outcome: tools.OutcomeOK, Summary: "ran"}, nil
 			},
 		})
+		const maxLogBytes = 64 * 1024
 		budget := guard.NewBudget(guard.DefaultBudget())
-		deps := tools.Deps{Limits: tools.Limits{MaxLogBytes: 256 * 1024, MaxToolBytes: 64 * 1024}}
+		deps := tools.Deps{Limits: tools.Limits{MaxLogBytes: maxLogBytes, MaxToolBytes: 64 * 1024}}
+		hint := tools.EffectiveMaxOutputHint(budgetPrecheckStub{name: "log_tool", hint: tools.OutputHintCategoryLog}, deps)
+		require.LessOrEqual(t, hint, budget.ToolBytesRemaining())
 
 		env, err := executeTool(ctx, "log_tool", json.RawMessage(`{}`), reg, deps, budget)
 		require.NoError(t, err)
@@ -176,7 +179,7 @@ func TestExecuteTool_PreExecutionBudgetCheck(t *testing.T) {
 		assert.True(t, executed)
 	})
 
-	t.Run("executes when hint exceeds total budget but remaining is sufficient", func(t *testing.T) {
+	t.Run("executes when remaining budget covers log hint", func(t *testing.T) {
 		reg := tools.NewRegistry()
 		executed := false
 		reg.Register(budgetPrecheckStub{
@@ -187,8 +190,9 @@ func TestExecuteTool_PreExecutionBudgetCheck(t *testing.T) {
 				return tools.Envelope{Outcome: tools.OutcomeOK, Summary: "ran"}, nil
 			},
 		})
-		budget := guard.NewBudget(guard.BudgetConfig{MaxToolBytes: 512 * 1024})
 		deps := tools.Deps{Limits: tools.Limits{MaxLogBytes: 256 * 1024, MaxToolBytes: 64 * 1024}}
+		hint := tools.EffectiveMaxOutputHint(budgetPrecheckStub{name: "oversized_hint_tool", hint: tools.OutputHintCategoryLog}, deps)
+		budget := guard.NewBudget(guard.BudgetConfig{MaxToolBytes: hint + 1024})
 
 		env, err := executeTool(ctx, "oversized_hint_tool", json.RawMessage(`{}`), reg, deps, budget)
 		require.NoError(t, err)

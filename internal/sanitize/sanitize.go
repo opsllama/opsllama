@@ -12,6 +12,16 @@ var scrubPatterns = []*regexp.Regexp{
 
 const scrubRedactedMarker = "[REDACTED]"
 
+// MaxJSONStringMarshaledLen returns a safe upper bound on len(json.Marshal(s)) when
+// len(s) <= maxLen. Log lines may include escaped newlines (\n → two bytes) and
+// quotes; allow up to doubling plus quotes.
+func MaxJSONStringMarshaledLen(maxLen int) int {
+	if maxLen <= 0 {
+		return 0
+	}
+	return 2*maxLen + 2
+}
+
 // MaxExpandedLen returns a safe upper bound on len(ScrubRedact(s)) when len(s) <= maxLen.
 func MaxExpandedLen(maxLen int) int {
 	if maxLen <= 0 {
