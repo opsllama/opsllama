@@ -17,6 +17,7 @@ package cloudwatch
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"time"
 
 	"github.com/devops-thiago/opsllama/internal/tools"
@@ -63,7 +64,7 @@ type turnBatchGroup struct {
 	end      time.Time
 	allSpecs []NamespacedMetricSpec
 	flat     []MetricSpec
-	specIDs  map[string]struct{}
+	specByID map[string]NamespacedMetricSpec
 	series   []MetricSeries
 	total    int
 	fetchEnv *tools.Envelope
@@ -192,24 +193,45 @@ func mergeContribution(batch *MetricTurnBatch, c BatchContribution) {
 		group = &turnBatchGroup{start: c.Start, end: c.End}
 		batch.groups[c.GroupKey] = group
 	}
+	if group.fetchEnv != nil {
+		return
+	}
 	for _, s := range c.Specs {
-		if group.specIDs == nil {
-			group.specIDs = make(map[string]struct{})
+		nsSpec := NamespacedMetricSpec{Namespace: c.Namespace, MetricSpec: s}
+		if group.specByID == nil {
+			group.specByID = make(map[string]NamespacedMetricSpec)
 		}
-		if _, dup := group.specIDs[s.ID]; dup {
+		if existing, dup := group.specByID[s.ID]; dup {
+			if !namespacedSpecEqual(existing, nsSpec) {
+				group.fetchEnv = &tools.Envelope{
+					Outcome: tools.OutcomeInvalidArgs,
+					Summary: fmt.Sprintf("duplicate CloudWatch query id %q with conflicting metric definitions in batched turn request", s.ID),
+				}
+				return
+			}
 			continue
 		}
-		group.specIDs[s.ID] = struct{}{}
-		group.allSpecs = append(group.allSpecs, NamespacedMetricSpec{
-			Namespace:  c.Namespace,
-			MetricSpec: s,
-		})
+		group.specByID[s.ID] = nsSpec
+		group.allSpecs = append(group.allSpecs, nsSpec)
 		group.flat = append(group.flat, s)
 	}
 }
 
+func namespacedSpecEqual(a, b NamespacedMetricSpec) bool {
+	if a.Namespace != b.Namespace || a.ID != b.ID || a.MetricName != b.MetricName ||
+		a.Stat != b.Stat || a.Period != b.Period || len(a.Dimensions) != len(b.Dimensions) {
+		return false
+	}
+	for i := range a.Dimensions {
+		if a.Dimensions[i].Name != b.Dimensions[i].Name || a.Dimensions[i].Value != b.Dimensions[i].Value {
+			return false
+		}
+	}
+	return true
+}
+
 func fetchTurnGroup(ctx context.Context, deps tools.Deps, group *turnBatchGroup) {
-	if len(group.allSpecs) == 0 {
+	if len(group.allSpecs) == 0 || group.fetchEnv != nil {
 		return
 	}
 	series, total, env, err := FetchMetricsBulk(ctx, deps, group.allSpecs, group.start, group.end)
