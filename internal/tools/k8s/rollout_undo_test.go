@@ -243,6 +243,8 @@ func TestRolloutUndo_Deployment_SpecificRevisionNotFound(t *testing.T) {
 	assert.Equal(t, tools.OutcomeError, env.Outcome)
 	assert.Contains(t, env.Error, "revision 5 not found")
 	assert.Contains(t, env.Summary, "revision 5 not found")
+	assert.Equal(t, env.Summary, env.Error)
+	assert.False(t, env.Retryable)
 }
 
 func TestRolloutUndo_Deployment_NotFound(t *testing.T) {
@@ -268,6 +270,8 @@ func TestRolloutUndo_Deployment_NoHistory(t *testing.T) {
 	assert.Equal(t, tools.OutcomeError, env.Outcome)
 	assert.Contains(t, env.Error, "no previous revision")
 	assert.Contains(t, env.Summary, "no previous revision")
+	assert.Equal(t, env.Summary, env.Error)
+	assert.False(t, env.Retryable)
 }
 
 func TestRolloutUndo_Deployment_RBACDenied(t *testing.T) {
@@ -445,6 +449,8 @@ func TestRolloutUndo_ControllerRevision_ErrorCases(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tools.OutcomeError, env.Outcome)
 			assert.Contains(t, env.Error, tc.wantError)
+			assert.Contains(t, env.Summary, tc.wantError)
+			assert.False(t, env.Retryable)
 		})
 	}
 }
@@ -576,6 +582,9 @@ func TestRolloutUndo_Deployment_RSListError(t *testing.T) {
 	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	assert.Contains(t, env.Summary, "etcd unavailable")
+	assert.Equal(t, env.Summary, env.Error)
+	assert.False(t, env.Retryable)
 }
 
 func TestRolloutUndo_Deployment_SkipsWrongOwnerAndBadAnnotation(t *testing.T) {
@@ -684,6 +693,9 @@ func TestRolloutUndo_DaemonSet_CRListError(t *testing.T) {
 	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	assert.Contains(t, env.Summary, "etcd unavailable")
+	assert.Equal(t, env.Summary, env.Error)
+	assert.False(t, env.Retryable)
 }
 
 func TestRolloutUndo_BreakerOpen(t *testing.T) {
@@ -799,6 +811,91 @@ func TestRolloutUndo_LabelStripping_ControllerRevision(t *testing.T) {
 	assert.NotContains(t, template.Labels, "pod-template-hash")
 }
 
+// TestRolloutUndo_Execute_ErrorBranches verifies Execute classifies undo failures
+// per the non-StatusError branch (descriptive summaries) and the StatusError
+// branch routed through TryMapKubeError (transient errors marked retryable).
+func TestRolloutUndo_Execute_ErrorBranches(t *testing.T) {
+	tests := []struct {
+		name        string
+		setup       func(t *testing.T) (*k8sfake.Clientset, string)
+		wantSummary string
+		wantRetry   bool
+	}{
+		{
+			name: "domain_error_no_previous_revision",
+			setup: func(t *testing.T) (*k8sfake.Clientset, string) {
+				dep := makeDeployment("dep-uid-exec-branch", "web", "web")
+				rs := makeRS("dep-uid-exec-branch", "web-only", "web", "1")
+				return k8sfake.NewSimpleClientset(dep, rs),
+					`{"namespace":"default","kind":"Deployment","name":"web"}`
+			},
+			wantSummary: "no previous revision",
+			wantRetry:   false,
+		},
+		{
+			name: "domain_error_revision_not_found",
+			setup: func(t *testing.T) (*k8sfake.Clientset, string) {
+				dep := makeDeployment("dep-uid-exec-rev", "api", "api")
+				rs := makeRS("dep-uid-exec-rev", "api-rs1", "api", "1")
+				return k8sfake.NewSimpleClientset(dep, rs),
+					`{"namespace":"default","kind":"Deployment","name":"api","revision":5}`
+			},
+			wantSummary: "revision 5 not found",
+			wantRetry:   false,
+		},
+		{
+			name: "transient_status_error",
+			setup: func(t *testing.T) (*k8sfake.Clientset, string) {
+				dep := makeDeployment("dep-uid-exec-transient", "web", "web")
+				rs1 := makeRS("dep-uid-exec-transient", "web-rs1", "web", "1")
+				rs2 := makeRS("dep-uid-exec-transient", "web-rs2", "web", "2")
+				kube := k8sfake.NewSimpleClientset(dep, rs1, rs2)
+				kube.PrependReactor("patch", "deployments", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+					return true, nil, k8serrors.NewServerTimeout(
+						schema.GroupResource{Group: "apps", Resource: "deployments"}, "web", 5,
+					)
+				})
+				return kube, `{"namespace":"default","kind":"Deployment","name":"web"}`
+			},
+			wantSummary: "transient error",
+			wantRetry:   true,
+		},
+		{
+			name: "non_status_error_preserves_message",
+			setup: func(t *testing.T) (*k8sfake.Clientset, string) {
+				dep := makeDeployment("dep-uid-exec-generic", "web", "web")
+				rs1 := makeRS("dep-uid-exec-generic", "web-rs1", "web", "1")
+				rs2 := makeRS("dep-uid-exec-generic", "web-rs2", "web", "2")
+				kube := k8sfake.NewSimpleClientset(dep, rs1, rs2)
+				kube.PrependReactor("patch", "deployments", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+					return true, nil, errors.New("custom patch error message")
+				})
+				return kube, `{"namespace":"default","kind":"Deployment","name":"web"}`
+			},
+			wantSummary: "custom patch error message",
+			wantRetry:   false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			kube, argsJSON := tc.setup(t)
+			tool := k8stools.RolloutUndoTool{}
+			args, failEnv := tool.Validate(json.RawMessage(argsJSON))
+			require.Nil(t, failEnv)
+
+			env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
+			require.NoError(t, err)
+			assert.Equal(t, tools.OutcomeError, env.Outcome)
+			assert.Contains(t, env.Summary, tc.wantSummary)
+			assert.Equal(t, tc.wantRetry, env.Retryable)
+			if !tc.wantRetry {
+				assert.Equal(t, env.Summary, env.Error)
+			}
+		})
+	}
+}
+
 func TestRolloutUndo_Deployment_PatchTransientError(t *testing.T) {
 	dep := makeDeployment("dep-uid-patch-transient", "web", "web")
 	rs1 := makeRS("dep-uid-patch-transient", "web-rs1", "web", "1")
@@ -839,4 +936,33 @@ func TestRolloutUndo_Deployment_PatchGenericError(t *testing.T) {
 	assert.Equal(t, tools.OutcomeError, env.Outcome)
 	assert.False(t, env.Retryable)
 	assert.Equal(t, "custom patch error message", env.Summary)
+	assert.Equal(t, env.Summary, env.Error)
+}
+
+func TestRolloutUndo_DaemonSet_PatchTransientError(t *testing.T) {
+	uid := k8stypes.UID("ds-uid-patch-transient")
+	ds := &appsv1.DaemonSet{
+		ObjectMeta: metav1.ObjectMeta{Name: "agent", Namespace: "default", UID: uid},
+		Spec:       appsv1.DaemonSetSpec{Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "agent"}}},
+	}
+	cr1 := makeCR(uid, "agent-cr1", 1, crData(t, corev1.PodTemplateSpec{}))
+	cr1.Labels = map[string]string{"app": "agent"}
+	cr2 := makeCR(uid, "agent-cr2", 2, crData(t, corev1.PodTemplateSpec{}))
+	cr2.Labels = map[string]string{"app": "agent"}
+
+	kube := k8sfake.NewSimpleClientset(ds, cr1, cr2)
+	kube.PrependReactor("patch", "daemonsets", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, k8serrors.NewServerTimeout(
+			schema.GroupResource{Group: "apps", Resource: "daemonsets"}, "agent", 5,
+		)
+	})
+
+	tool := k8stools.RolloutUndoTool{}
+	args, _ := tool.Validate(json.RawMessage(`{"namespace":"default","kind":"DaemonSet","name":"agent"}`))
+
+	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	assert.Equal(t, "transient error", env.Summary)
+	assert.True(t, env.Retryable)
 }
