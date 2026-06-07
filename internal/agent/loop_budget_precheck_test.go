@@ -156,6 +156,26 @@ func TestExecuteTool_PreExecutionBudgetCheck(t *testing.T) {
 		assert.True(t, executed)
 	})
 
+	t.Run("default budget allows log tool at run start", func(t *testing.T) {
+		reg := tools.NewRegistry()
+		executed := false
+		reg.Register(budgetPrecheckStub{
+			name: "log_tool",
+			hint: tools.OutputHintCategoryLog,
+			execute: func(_ context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
+				executed = true
+				return tools.Envelope{Outcome: tools.OutcomeOK, Summary: "ran"}, nil
+			},
+		})
+		budget := guard.NewBudget(guard.DefaultBudget())
+		deps := tools.Deps{Limits: tools.Limits{MaxLogBytes: 256 * 1024, MaxToolBytes: 64 * 1024}}
+
+		env, err := executeTool(ctx, "log_tool", json.RawMessage(`{}`), reg, deps, budget)
+		require.NoError(t, err)
+		assert.Equal(t, tools.OutcomeOK, env.Outcome)
+		assert.True(t, executed)
+	})
+
 	t.Run("executes when hint exceeds total budget but remaining is sufficient", func(t *testing.T) {
 		reg := tools.NewRegistry()
 		executed := false
@@ -167,8 +187,8 @@ func TestExecuteTool_PreExecutionBudgetCheck(t *testing.T) {
 				return tools.Envelope{Outcome: tools.OutcomeOK, Summary: "ran"}, nil
 			},
 		})
-		budget := guard.NewBudget(guard.BudgetConfig{MaxToolBytes: 4 * 1024 * 1024})
-		deps := tools.Deps{Limits: tools.Limits{MaxLogBytes: 32 * 1024, MaxToolBytes: 64 * 1024}}
+		budget := guard.NewBudget(guard.BudgetConfig{MaxToolBytes: 512 * 1024})
+		deps := tools.Deps{Limits: tools.Limits{MaxLogBytes: 256 * 1024, MaxToolBytes: 64 * 1024}}
 
 		env, err := executeTool(ctx, "oversized_hint_tool", json.RawMessage(`{}`), reg, deps, budget)
 		require.NoError(t, err)

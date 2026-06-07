@@ -21,7 +21,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/devops-thiago/opsllama/internal/sanitize"
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
@@ -53,7 +52,7 @@ func logHint(maxLogBytes int) int {
 	if b <= 0 {
 		b = 256 * 1024
 	}
-	return 6*sanitize.MaxExpandedLen(b) + 4096
+	return b + 4096
 }
 
 func TestMaxOutputHint(t *testing.T) {
