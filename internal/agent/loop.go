@@ -970,20 +970,21 @@ func executeTool(ctx context.Context, name string, raw json.RawMessage, reg *too
 	}
 
 	if hint := tools.EffectiveMaxOutputHint(t, deps); hint > 0 && budget != nil {
-		// Only pre-skip when the hint fits within the run's total byte budget.
-		// Hints above the total cap cannot be satisfied pre-execution anyway;
-		// fall back to post-hoc AddToolBytes accounting (authoritative).
-		if limit := budget.MaxToolBytesLimit(); hint <= limit {
-			if remaining := budget.ToolBytesRemaining(); remaining < hint {
-				return tools.Envelope{
-					Outcome: tools.OutcomeBudgetExhausted,
-					Summary: fmt.Sprintf(
-						"skipped %q: remaining tool output budget (%d bytes) is less than the declared max output (%d bytes)",
-						name, remaining, hint,
-					),
-					Retryable: false,
-				}, nil
-			}
+		checkHint := hint
+		if limit := budget.MaxToolBytesLimit(); checkHint > limit {
+			// Declared safe bound may exceed the run's total cap; compare against
+			// the cap so expensive tools are still skippable when nearly exhausted.
+			checkHint = limit
+		}
+		if remaining := budget.ToolBytesRemaining(); remaining < checkHint {
+			return tools.Envelope{
+				Outcome: tools.OutcomeBudgetExhausted,
+				Summary: fmt.Sprintf(
+					"skipped %q: remaining tool output budget (%d bytes) is less than the declared max output (%d bytes)",
+					name, remaining, checkHint,
+				),
+				Retryable: false,
+			}, nil
 		}
 	}
 

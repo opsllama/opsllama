@@ -48,14 +48,17 @@ type MaxOutputHinter interface {
 	MaxOutputHint() int
 }
 
-const envelopeOverheadBytes = 4096
+const (
+	envelopeOverheadBytes    = 4096
+	jsonEscapeOverheadFactor = 6 // worst-case JSON string expansion (\u00xx per byte)
+)
 
 // Conservative static upper bounds on marshaled Envelope sizes. EffectiveMaxOutputHint
 // may raise these using runtime deps.Limits caps so hints never underestimate.
 const (
 	// OutputHintLogBytes covers log fetchers capped at the default MaxLogBytes (256 KiB).
-	// Log content is JSON-marshaled as a string where escaping can roughly double size.
-	OutputHintLogBytes = 2*256*1024 + envelopeOverheadBytes
+	// Log content is JSON-marshaled as a string; control/HTML runes can expand to \u00xx.
+	OutputHintLogBytes = jsonEscapeOverheadFactor*256*1024 + envelopeOverheadBytes
 	// OutputHintTruncatedBytes covers tools that TruncateForModel at MaxToolBytes.
 	// CLI sets MaxToolBytes to at least 64 KiB; envelope overhead is included.
 	OutputHintTruncatedBytes = 96 * 1024
@@ -80,7 +83,7 @@ func EffectiveMaxOutputHint(t Tool, deps Deps) int {
 	switch hint {
 	case OutputHintLogBytes:
 		if deps.Limits.MaxLogBytes > 0 {
-			if cap := 2*deps.Limits.MaxLogBytes + envelopeOverheadBytes; cap > hint {
+			if cap := jsonEscapeOverheadFactor*deps.Limits.MaxLogBytes + envelopeOverheadBytes; cap > hint {
 				hint = cap
 			}
 		}
@@ -97,7 +100,7 @@ func EffectiveMaxOutputHint(t Tool, deps Deps) int {
 			}
 		}
 		if deps.Limits.MaxLogBytes > 0 {
-			if cap := 2*deps.Limits.MaxLogBytes + envelopeOverheadBytes; cap > hint {
+			if cap := jsonEscapeOverheadFactor*deps.Limits.MaxLogBytes + envelopeOverheadBytes; cap > hint {
 				hint = cap
 			}
 		}
