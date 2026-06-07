@@ -23,6 +23,7 @@ import (
 	ollamaapi "github.com/ollama/ollama/api"
 	ollamamodel "github.com/ollama/ollama/types/model"
 
+	"github.com/devops-thiago/opsllama/internal/errwrap"
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
@@ -84,7 +85,7 @@ func (c *Client) Ping(ctx context.Context) error {
 	// /api/version or /api/tags — use List as a lightweight probe
 	_, err := c.api.List(ctx)
 	if err != nil {
-		return fmt.Errorf("ollama: server unreachable: %w", err)
+		return errwrap.WithSentinel(ErrUnreachable, fmt.Errorf("ollama: server unreachable: %w", err))
 	}
 	return nil
 }
@@ -93,14 +94,18 @@ func (c *Client) Ping(ctx context.Context) error {
 func (c *Client) CheckToolCapability(ctx context.Context) error {
 	resp, err := c.api.Show(ctx, &ollamaapi.ShowRequest{Model: c.model})
 	if err != nil {
-		return fmt.Errorf("ollama: show model %q: %w", c.model, err)
+		showErr := fmt.Errorf("ollama: show model %q: %w", c.model, err)
+		if isModelNotFound(err) {
+			return errwrap.WithSentinel(ErrModelNotFound, showErr)
+		}
+		return showErr
 	}
 	for _, cap := range resp.Capabilities {
 		if cap == ollamamodel.CapabilityTools {
 			return nil
 		}
 	}
-	return fmt.Errorf("ollama: model %q does not support tool calling (capabilities: %v)", c.model, resp.Capabilities)
+	return &errNoToolSupport{model: c.model, caps: resp.Capabilities}
 }
 
 // Chat sends a streaming chat request and returns the assembled message + usage.
