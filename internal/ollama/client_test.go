@@ -20,7 +20,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	ollamaapi "github.com/ollama/ollama/api"
 	"github.com/stretchr/testify/assert"
@@ -395,6 +397,128 @@ func TestChat_WithToolRegistry(t *testing.T) {
 	msgs := []ollamaapi.Message{{Role: "user", Content: "test"}}
 	_, err := client.Chat(context.Background(), msgs, reg, false)
 	require.NoError(t, err)
+}
+
+func TestChatWithOptions_IncrementalToolDispatch(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/version", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"version": "0.0.0-test"}`))
+	})
+	mux.HandleFunc("/api/chat", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		_, _ = w.Write([]byte(`{"model":"test-model","message":{"role":"assistant","tool_calls":[{"function":{"index":0,"name":"slow_tool","arguments":{}}}]}}` + "\n"))
+		time.Sleep(50 * time.Millisecond)
+		_, _ = w.Write([]byte(`{"model":"test-model","message":{"role":"assistant","tool_calls":[{"function":{"index":0,"arguments":{"namespace":"default"}}}]}}` + "\n"))
+		_, _ = w.Write([]byte(`{"model":"test-model","done":true,"prompt_eval_count":5,"eval_count":3}` + "\n"))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	t.Setenv("OLLAMA_HOST", srv.URL)
+	client, err := ollama.New("test-model", ollama.Options{})
+	require.NoError(t, err)
+
+	var dispatched atomic.Bool
+	dispatchDone := make(chan struct{})
+	_, err = client.ChatWithOptions(
+		context.Background(),
+		[]ollamaapi.Message{{Role: "user", Content: "go"}},
+		tools.NewRegistry(),
+		false,
+		ollama.ChatOptions{
+			OnToolCall: func(_ context.Context, tc ollamaapi.ToolCall) error {
+				dispatched.Store(true)
+				close(dispatchDone)
+				assert.Equal(t, "slow_tool", tc.Function.Name)
+				v, ok := tc.Function.Arguments.Get("namespace")
+				require.True(t, ok)
+				assert.Equal(t, "default", v)
+				return nil
+			},
+		},
+	)
+	require.NoError(t, err)
+	assert.True(t, dispatched.Load(), "tool call must dispatch before Chat returns")
+	select {
+	case <-dispatchDone:
+	default:
+		t.Fatal("dispatch channel should be closed")
+	}
+}
+
+func TestChatWithOptions_NonStreamingFallback(t *testing.T) {
+	mux := http.NewServeMux()
+	var streamAttempts atomic.Int32
+	mux.HandleFunc("/api/version", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"version": "0.0.0-test"}`))
+	})
+	mux.HandleFunc("/api/chat", func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode request body: %v", err)
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		stream, _ := body["stream"].(bool)
+		if stream {
+			streamAttempts.Add(1)
+			w.Header().Set("Content-Type", "application/x-ndjson")
+			_, _ = w.Write([]byte(`not valid json` + "\n"))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"model": "test-model",
+			"message": map[string]any{
+				"role":    "assistant",
+				"content": "fallback ok",
+			},
+			"done":              true,
+			"prompt_eval_count": 2,
+			"eval_count":        1,
+		})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	t.Setenv("OLLAMA_HOST", srv.URL)
+	client, err := ollama.New("test-model", ollama.Options{})
+	require.NoError(t, err)
+
+	result, err := client.ChatWithOptions(
+		context.Background(),
+		[]ollamaapi.Message{{Role: "user", Content: "go"}},
+		nil,
+		false,
+		ollama.ChatOptions{},
+	)
+	require.NoError(t, err)
+	assert.Equal(t, "fallback ok", result.Message.Content)
+	assert.Equal(t, int32(1), streamAttempts.Load())
+}
+
+func TestChatWithOptions_DispatchErrorAborts(t *testing.T) {
+	turns := []testfakes.OllamaTurn{
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "fail_tool", Arguments: map[string]any{}}}},
+	}
+	client := newTestClient(t, turns)
+	reg := tools.NewRegistry()
+
+	_, err := client.ChatWithOptions(
+		context.Background(),
+		[]ollamaapi.Message{{Role: "user", Content: "go"}},
+		reg,
+		false,
+		ollama.ChatOptions{
+			OnToolCall: func(_ context.Context, _ ollamaapi.ToolCall) error {
+				return context.Canceled
+			},
+		},
+	)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "tool dispatch")
 }
 
 // ─── stub tool ────────────────────────────────────────────────────────────────

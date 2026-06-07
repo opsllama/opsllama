@@ -112,11 +112,33 @@ func (c *Client) CheckToolCapability(ctx context.Context) error {
 // It strips thinking content from the returned message for tool-driven turns
 // (isFinalTurn=false) unless EnableThinkingAllTurns is set.
 func (c *Client) Chat(ctx context.Context, msgs []ollamaapi.Message, reg *tools.Registry, isFinalTurn bool) (TurnResult, error) {
+	return c.ChatWithOptions(ctx, msgs, reg, isFinalTurn, ChatOptions{})
+}
+
+// ChatWithOptions sends a chat request and returns the assembled message + usage.
+// When opts.OnToolCall is set, each complete tool call is dispatched from the
+// streaming callback before Chat returns. On stream parse failures the client
+// retries once with a non-streaming request.
+func (c *Client) ChatWithOptions(
+	ctx context.Context,
+	msgs []ollamaapi.Message,
+	reg *tools.Registry,
+	isFinalTurn bool,
+	opts ChatOptions,
+) (TurnResult, error) {
+	result, err := c.chatStream(ctx, msgs, reg, isFinalTurn, opts)
+	if err != nil && shouldNonStreamFallback(err) {
+		result, err = c.chatNonStream(ctx, msgs, reg, isFinalTurn, opts)
+	}
+	return result, err
+}
+
+func (c *Client) buildChatRequest(msgs []ollamaapi.Message, reg *tools.Registry, isFinalTurn bool, stream bool) *ollamaapi.ChatRequest {
 	req := &ollamaapi.ChatRequest{
 		Model:    c.model,
 		Messages: msgs,
 		Tools:    buildTools(reg),
-		Stream:   boolPtr(true),
+		Stream:   boolPtr(stream),
 	}
 
 	thinkingOn := isFinalTurn || c.opts.EnableThinkingAllTurns
@@ -145,6 +167,98 @@ func (c *Client) Chat(ctx context.Context, msgs []ollamaapi.Message, reg *tools.
 	if len(opts) > 0 {
 		req.Options = opts
 	}
+	return req
+}
+
+func (c *Client) chatStream(
+	ctx context.Context,
+	msgs []ollamaapi.Message,
+	reg *tools.Registry,
+	isFinalTurn bool,
+	opts ChatOptions,
+) (TurnResult, error) {
+	thinkingOn := isFinalTurn || c.opts.EnableThinkingAllTurns
+	req := c.buildChatRequest(msgs, reg, isFinalTurn, true)
+
+	streamCtx, streamCancel := context.WithCancel(ctx)
+	defer streamCancel()
+
+	var dispatch *asyncToolDispatch
+	if opts.OnToolCall != nil {
+		dispatch = newAsyncToolDispatch(streamCtx, opts.OnToolCall)
+		defer dispatch.abort()
+	}
+
+	var assembled ollamaapi.Message
+	var usage TokenUsage
+	var accumulator *toolCallAccumulator
+	if dispatch != nil {
+		accumulator = newToolCallAccumulator(dispatch.onComplete)
+	}
+
+	err := c.api.Chat(streamCtx, req, func(r ollamaapi.ChatResponse) error {
+		if r.Message.Role != "" {
+			assembled.Role = r.Message.Role
+		}
+		assembled.Content += r.Message.Content
+
+		if accumulator != nil && len(r.Message.ToolCalls) > 0 {
+			if err := accumulator.ingest(r.Message.ToolCalls, r.Done); err != nil {
+				streamCancel()
+				return err
+			}
+		} else {
+			assembled.ToolCalls = append(assembled.ToolCalls, r.Message.ToolCalls...)
+		}
+
+		if r.Done {
+			usage.PromptEvalCount = r.PromptEvalCount
+			usage.EvalCount = r.EvalCount
+			if accumulator != nil {
+				if err := accumulator.ingest(nil, true); err != nil {
+					streamCancel()
+					return err
+				}
+				assembled.ToolCalls = accumulator.assembled()
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		if dispatch != nil {
+			dispatch.abort()
+		}
+		return TurnResult{}, fmt.Errorf("ollama: chat: %w", err)
+	}
+
+	if dispatch != nil {
+		if waitErr := dispatch.wait(); waitErr != nil {
+			return TurnResult{}, fmt.Errorf("ollama: tool dispatch: %w", waitErr)
+		}
+	}
+
+	if !thinkingOn {
+		assembled = stripThinking(assembled)
+	}
+
+	return TurnResult{Message: assembled, Usage: usage}, nil
+}
+
+func (c *Client) chatNonStream(
+	ctx context.Context,
+	msgs []ollamaapi.Message,
+	reg *tools.Registry,
+	isFinalTurn bool,
+	opts ChatOptions,
+) (TurnResult, error) {
+	thinkingOn := isFinalTurn || c.opts.EnableThinkingAllTurns
+	req := c.buildChatRequest(msgs, reg, isFinalTurn, false)
+
+	var dispatch *asyncToolDispatch
+	if opts.OnToolCall != nil {
+		dispatch = newAsyncToolDispatch(ctx, opts.OnToolCall)
+		defer dispatch.abort()
+	}
 
 	var assembled ollamaapi.Message
 	var usage TokenUsage
@@ -162,7 +276,22 @@ func (c *Client) Chat(ctx context.Context, msgs []ollamaapi.Message, reg *tools.
 		return nil
 	})
 	if err != nil {
-		return TurnResult{}, fmt.Errorf("ollama: chat: %w", err)
+		if dispatch != nil {
+			dispatch.abort()
+		}
+		return TurnResult{}, fmt.Errorf("ollama: chat (non-streaming): %w", err)
+	}
+
+	if dispatch != nil && len(assembled.ToolCalls) > 0 {
+		accumulator := newToolCallAccumulator(dispatch.onComplete)
+		if err := accumulator.ingest(assembled.ToolCalls, true); err != nil {
+			dispatch.abort()
+			return TurnResult{}, fmt.Errorf("ollama: tool dispatch: %w", err)
+		}
+		if waitErr := dispatch.wait(); waitErr != nil {
+			return TurnResult{}, fmt.Errorf("ollama: tool dispatch: %w", waitErr)
+		}
+		assembled.ToolCalls = accumulator.assembled()
 	}
 
 	if !thinkingOn {

@@ -82,6 +82,8 @@ type runState struct {
 	finalNotAloneRetried bool
 	finalSchemaRetried   bool
 	needsFinalTurn       bool
+
+	pendingToolBatch *incrementalToolBatch
 }
 
 // Run executes the bounded SRE agent loop and returns the final report.
@@ -290,6 +292,7 @@ func (s *runState) callModel(ctx context.Context) (ollama.TurnResult, *FinalRepo
 	isFinalTurn := s.needsFinalTurn
 	s.needsFinalTurn = false
 
+	toolCtx := ctx
 	var span trace.Span
 	if s.deps.Tracer != nil {
 		ctx, span = s.deps.Tracer.Start(ctx, "llm_call")
@@ -300,7 +303,15 @@ func (s *runState) callModel(ctx context.Context) (ollama.TurnResult, *FinalRepo
 		)
 	}
 
-	turn, err := s.chatWithTiming(ctx, s.msgs, isFinalTurn)
+	s.pendingToolBatch = nil
+	var chatOpts ollama.ChatOptions
+	if !isFinalTurn && s.reg.Len() > 0 {
+		batch := newIncrementalToolBatch(s, toolCtx)
+		s.pendingToolBatch = batch
+		chatOpts.OnToolCall = batch.onToolCall
+	}
+
+	turn, err := s.chatWithTimingOpts(ctx, s.msgs, isFinalTurn, chatOpts)
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return ollama.TurnResult{}, nil, err
@@ -331,6 +342,12 @@ func (s *runState) callModel(ctx context.Context) (ollama.TurnResult, *FinalRepo
 		"prompt_tokens", turn.Usage.PromptEvalCount,
 		"eval_tokens", turn.Usage.EvalCount,
 	)
+	if batch := s.pendingToolBatch; batch != nil {
+		if terminal := batch.terminalReport(); terminal != nil {
+			return turn, terminal, nil
+		}
+	}
+
 	s.lastLLMMsgCount = len(s.msgs)
 	return turn, nil, nil
 }
@@ -553,6 +570,12 @@ func (s *runState) executeToolBatch(
 	ctx context.Context,
 	turn ollama.TurnResult,
 ) (FinalReport, bool, error) {
+	if batch := s.pendingToolBatch; batch != nil && batch.wasDispatched() {
+		s.pendingToolBatch = nil
+		s.msgs = ollama.AppendAssistantAndToolResults(s.msgs, turn.Message, batch.toolResults(), false, s.cfg.EnableThinking)
+		return FinalReport{}, false, nil
+	}
+
 	calls := turn.Message.ToolCalls
 	if len(calls) == 0 {
 		s.msgs = ollama.AppendAssistantAndToolResults(s.msgs, turn.Message, nil, false, s.cfg.EnableThinking)
@@ -1383,8 +1406,17 @@ func (s *runState) chatWithTiming(
 	msgs []ollamaapi.Message,
 	isFinalTurn bool,
 ) (ollama.TurnResult, error) {
+	return s.chatWithTimingOpts(ctx, msgs, isFinalTurn, ollama.ChatOptions{})
+}
+
+func (s *runState) chatWithTimingOpts(
+	ctx context.Context,
+	msgs []ollamaapi.Message,
+	isFinalTurn bool,
+	opts ollama.ChatOptions,
+) (ollama.TurnResult, error) {
 	llmStart := time.Now()
-	turn, err := s.client.Chat(ctx, msgs, s.reg, isFinalTurn)
+	turn, err := s.client.ChatWithOptions(ctx, msgs, s.reg, isFinalTurn, opts)
 	llmDur := time.Since(llmStart)
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {

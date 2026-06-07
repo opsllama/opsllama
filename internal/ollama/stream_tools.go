@@ -1,0 +1,155 @@
+// Copyright 2026 Thiago Gonzaga
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package ollama
+
+import (
+	"encoding/json"
+
+	ollamaapi "github.com/ollama/ollama/api"
+)
+
+// toolCallAccumulator reassembles tool calls that may arrive across multiple
+// stream chunks, keyed by function.index.
+type toolCallAccumulator struct {
+	slots      []ollamaapi.ToolCall
+	dispatched []bool
+	onComplete func(ollamaapi.ToolCall) error
+}
+
+func newToolCallAccumulator(onComplete func(ollamaapi.ToolCall) error) *toolCallAccumulator {
+	return &toolCallAccumulator{onComplete: onComplete}
+}
+
+func (a *toolCallAccumulator) ingest(chunks []ollamaapi.ToolCall, streamDone bool) error {
+	for _, chunk := range chunks {
+		idx := a.resolveIndex(chunk)
+		a.ensureSlot(idx)
+		a.mergeInto(idx, chunk)
+
+		if isCompleteToolCall(a.slots[idx]) {
+			if err := a.tryDispatch(idx); err != nil {
+				return err
+			}
+		}
+	}
+	if streamDone {
+		return a.flushRemaining()
+	}
+	return nil
+}
+
+func (a *toolCallAccumulator) resolveIndex(chunk ollamaapi.ToolCall) int {
+	idx := chunk.Function.Index
+	if idx < 0 {
+		return len(a.slots)
+	}
+	if idx < len(a.dispatched) && a.dispatched[idx] {
+		return len(a.slots)
+	}
+	if idx < len(a.slots) {
+		existing := a.slots[idx]
+		if existing.Function.Name != "" && chunk.Function.Name != "" {
+			if existing.Function.Name != chunk.Function.Name {
+				return len(a.slots)
+			}
+			// Two standalone zero-arg calls may both use index 0.
+			if existing.Function.Arguments.Len() == 0 && chunk.Function.Arguments.Len() == 0 {
+				return len(a.slots)
+			}
+		}
+	}
+	return idx
+}
+
+func (a *toolCallAccumulator) ensureSlot(idx int) {
+	for len(a.slots) <= idx {
+		a.slots = append(a.slots, ollamaapi.ToolCall{})
+		a.dispatched = append(a.dispatched, false)
+	}
+}
+
+func (a *toolCallAccumulator) mergeInto(idx int, chunk ollamaapi.ToolCall) {
+	slot := &a.slots[idx]
+	if chunk.ID != "" {
+		slot.ID = chunk.ID
+	}
+	if chunk.Function.Name != "" {
+		slot.Function.Name = chunk.Function.Name
+	}
+	slot.Function.Index = idx
+	mergeToolArguments(&slot.Function.Arguments, chunk.Function.Arguments)
+}
+
+func mergeToolArguments(dst *ollamaapi.ToolCallFunctionArguments, src ollamaapi.ToolCallFunctionArguments) {
+	for k, v := range src.All() {
+		dst.Set(k, v)
+	}
+}
+
+func isCompleteToolCall(tc ollamaapi.ToolCall) bool {
+	if tc.Function.Name == "" {
+		return false
+	}
+	b, err := json.Marshal(tc.Function.Arguments)
+	if err != nil || !json.Valid(b) {
+		return false
+	}
+	// An empty argument object may be an in-flight chunk; wait for keys or stream end.
+	return tc.Function.Arguments.Len() > 0
+}
+
+func (a *toolCallAccumulator) tryDispatch(idx int) error {
+	if a.dispatched[idx] {
+		return nil
+	}
+	tc := a.slots[idx]
+	if !isCompleteToolCall(tc) {
+		return nil
+	}
+	a.dispatched[idx] = true
+	if a.onComplete != nil {
+		return a.onComplete(tc)
+	}
+	return nil
+}
+
+func (a *toolCallAccumulator) flushRemaining() error {
+	for i := range a.slots {
+		if a.dispatched[i] {
+			continue
+		}
+		tc := a.slots[i]
+		if tc.Function.Name == "" {
+			continue
+		}
+		a.dispatched[i] = true
+		if a.onComplete != nil {
+			if err := a.onComplete(tc); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (a *toolCallAccumulator) assembled() []ollamaapi.ToolCall {
+	out := make([]ollamaapi.ToolCall, 0, len(a.slots))
+	for _, tc := range a.slots {
+		if tc.Function.Name != "" {
+			out = append(out, tc)
+		}
+	}
+	return out
+}
