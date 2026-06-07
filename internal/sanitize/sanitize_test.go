@@ -28,6 +28,8 @@ func TestScrubRedact(t *testing.T) {
 
 func TestMaxExpandedLen(t *testing.T) {
 	assert.Equal(t, 0, sanitize.MaxExpandedLen(0))
-	// Reviewer example: "token=a" (7 bytes) expands to 17 bytes after scrub.
-	assert.GreaterOrEqual(t, sanitize.MaxExpandedLen(7), len(sanitize.ScrubRedact("token=a")))
+	// "token=a" (7 bytes) expands to "token=[REDACTED]" (16 bytes) after scrub.
+	expanded := sanitize.ScrubRedact("token=a")
+	assert.Len(t, expanded, 16)
+	assert.GreaterOrEqual(t, sanitize.MaxExpandedLen(7), len(expanded))
 }

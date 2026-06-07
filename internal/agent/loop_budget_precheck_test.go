@@ -148,14 +148,36 @@ func TestExecuteTool_PreExecutionBudgetCheck(t *testing.T) {
 			},
 		})
 		budget := guard.NewBudget(guard.BudgetConfig{MaxToolBytes: 512 * 1024})
+		deps := tools.Deps{Limits: tools.Limits{MaxLogBytes: 256 * 1024, MaxToolBytes: 64 * 1024}}
 
-		env, err := executeTool(ctx, "oversized_hint_tool", json.RawMessage(`{}`), reg, tools.Deps{}, budget)
+		env, err := executeTool(ctx, "oversized_hint_tool", json.RawMessage(`{}`), reg, deps, budget)
 		require.NoError(t, err)
 		assert.Equal(t, tools.OutcomeOK, env.Outcome)
 		assert.True(t, executed)
 	})
 
-	t.Run("skips log tool when remaining budget is below total cap", func(t *testing.T) {
+	t.Run("executes log tool after partial budget use when remaining exceeds hint", func(t *testing.T) {
+		reg := tools.NewRegistry()
+		executed := false
+		reg.Register(budgetPrecheckStub{
+			name: "log_tool",
+			hint: tools.OutputHintCategoryLog,
+			execute: func(_ context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
+				executed = true
+				return tools.Envelope{Outcome: tools.OutcomeOK, Summary: "ran"}, nil
+			},
+		})
+		budget := guard.NewBudget(guard.BudgetConfig{MaxToolBytes: 512 * 1024})
+		deps := tools.Deps{Limits: tools.Limits{MaxLogBytes: 256 * 1024, MaxToolBytes: 64 * 1024}}
+		require.NoError(t, budget.AddToolBytes(100*1024))
+
+		env, err := executeTool(ctx, "log_tool", json.RawMessage(`{}`), reg, deps, budget)
+		require.NoError(t, err)
+		assert.Equal(t, tools.OutcomeOK, env.Outcome)
+		assert.True(t, executed)
+	})
+
+	t.Run("skips log tool when remaining budget is below per-tool hint", func(t *testing.T) {
 		reg := tools.NewRegistry()
 		executed := false
 		reg.Register(budgetPrecheckStub{
@@ -167,9 +189,10 @@ func TestExecuteTool_PreExecutionBudgetCheck(t *testing.T) {
 			},
 		})
 		budget := guard.NewBudget(guard.BudgetConfig{MaxToolBytes: 512 * 1024})
-		require.NoError(t, budget.AddToolBytes(512*1024-1000))
+		deps := tools.Deps{Limits: tools.Limits{MaxLogBytes: 256 * 1024, MaxToolBytes: 64 * 1024}}
+		require.NoError(t, budget.AddToolBytes(512*1024-50*1024))
 
-		env, err := executeTool(ctx, "log_tool", json.RawMessage(`{}`), reg, tools.Deps{}, budget)
+		env, err := executeTool(ctx, "log_tool", json.RawMessage(`{}`), reg, deps, budget)
 		require.NoError(t, err)
 		assert.Equal(t, tools.OutcomeBudgetExhausted, env.Outcome)
 		assert.False(t, executed)

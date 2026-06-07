@@ -10,14 +10,17 @@ var scrubPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`[A-Za-z0-9\-_]{10,}\.[A-Za-z0-9\-_]{10,}\.[A-Za-z0-9\-_]{10,}`),
 }
 
+const scrubRedactedMarker = "[REDACTED]"
+
 // MaxExpandedLen returns a safe upper bound on len(ScrubRedact(s)) when len(s) <= maxLen.
 func MaxExpandedLen(maxLen int) int {
 	if maxLen <= 0 {
 		return 0
 	}
-	// Pattern 2 (key/value) can keep a ~20-byte prefix and replace a 1-byte secret.
-	const maxPrefixKeep = 20
-	perMatchGain := maxPrefixKeep + len("[REDACTED]") - 1
+	// Prefix bytes are preserved from the original match; net gain per match is only
+	// len("[REDACTED]") - secretLen (max 9 bytes when secretLen=1).
+	const minSecretLen = 1
+	perMatchGain := len(scrubRedactedMarker) - minSecretLen
 	const minMatchLen = 7 // e.g. "token=a"
 	maxMatches := maxLen / minMatchLen
 	return maxLen + perMatchGain*maxMatches
@@ -29,9 +32,9 @@ func ScrubRedact(text string) string {
 		text = re.ReplaceAllStringFunc(text, func(match string) string {
 			subs := re.FindStringSubmatchIndex(match)
 			if len(subs) >= 6 && subs[4] >= 0 {
-				return match[:subs[4]-subs[0]] + "[REDACTED]"
+				return match[:subs[4]-subs[0]] + scrubRedactedMarker
 			}
-			return "[REDACTED]"
+			return scrubRedactedMarker
 		})
 	}
 	return text

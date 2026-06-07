@@ -72,9 +72,15 @@ func effectiveMaxLogBytes(maxLogBytes int) int {
 	return maxLogBytes
 }
 
-func logOutputHintBytes(maxLogBytes int) int {
+func logOutputHintBytes(maxLogBytes, maxToolBytes int) int {
 	b := effectiveMaxLogBytes(maxLogBytes)
-	return jsonEscapeOverheadFactor*sanitize.MaxExpandedLen(b) + envelopeOverheadBytes
+	hint := jsonEscapeOverheadFactor*sanitize.MaxExpandedLen(b) + envelopeOverheadBytes
+	if maxToolBytes > 0 {
+		if cap := truncateOutputHintBytes(maxToolBytes); cap > 0 && cap < hint {
+			hint = cap
+		}
+	}
+	return hint
 }
 
 func effectiveTruncateBytes(maxToolBytes int) int {
@@ -113,7 +119,7 @@ func EffectiveMaxOutputHint(t Tool, deps Deps) int {
 	}
 	switch hint {
 	case OutputHintCategoryLog:
-		hint = logOutputHintBytes(deps.Limits.MaxLogBytes)
+		hint = logOutputHintBytes(deps.Limits.MaxLogBytes, deps.Limits.MaxToolBytes)
 	case OutputHintCategoryTruncated:
 		if hint = truncateOutputHintBytes(deps.Limits.MaxToolBytes); hint == 0 {
 			return 0
@@ -125,7 +131,7 @@ func EffectiveMaxOutputHint(t Tool, deps Deps) int {
 			}
 		}
 		if deps.Limits.MaxLogBytes > 0 {
-			if hintCap := logOutputHintBytes(deps.Limits.MaxLogBytes); hintCap > hint {
+			if hintCap := logOutputHintBytes(deps.Limits.MaxLogBytes, deps.Limits.MaxToolBytes); hintCap > hint {
 				hint = hintCap
 			}
 		}
