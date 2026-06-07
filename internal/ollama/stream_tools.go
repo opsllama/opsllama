@@ -80,7 +80,15 @@ func (a *toolCallAccumulator) resolveIndex(chunk ollamaapi.ToolCall) int {
 		return len(a.slots)
 	}
 	if idx < len(a.dispatched) && a.dispatched[idx] {
-		return len(a.slots)
+		// A named fragment at an already-dispatched index is a distinct call
+		// reusing the index, so it needs a fresh slot. Arg-only fragments
+		// (Name=="") are trailing arguments of the dispatched call and must
+		// merge back into its existing slot; routing them to a new nameless
+		// slot would drop them in assembled()/flushRemaining.
+		if chunk.Function.Name != "" {
+			return len(a.slots)
+		}
+		return idx
 	}
 	if idx < len(a.slots) {
 		existing := a.slots[idx]

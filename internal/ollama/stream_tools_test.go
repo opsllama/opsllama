@@ -360,6 +360,38 @@ func TestToolCallAccumulator_ResolveIndexOverMax(t *testing.T) {
 	require.Len(t, acc.assembled(), 1)
 }
 
+func TestToolCallAccumulator_ArgOnlyFragmentAfterDispatchMergesIntoSlot(t *testing.T) {
+	var dispatched int
+	acc := newToolCallAccumulator(func(_ ollamaapi.ToolCall) error {
+		dispatched++
+		return nil
+	})
+	// First fragment is complete (name + args) and dispatches immediately.
+	err := acc.ingest([]ollamaapi.ToolCall{
+		toolCallChunk(0, "list_pods", map[string]any{"namespace": "prod"}),
+	}, false)
+	require.NoError(t, err)
+	assert.Equal(t, 1, dispatched)
+
+	// A trailing arg-only fragment for the same index must merge into the
+	// already-dispatched slot, not a phantom nameless slot.
+	err = acc.ingest([]ollamaapi.ToolCall{
+		toolCallChunk(0, "", map[string]any{"limit": 5}),
+	}, true)
+	require.NoError(t, err)
+	assert.Equal(t, 1, dispatched, "trailing arg fragment must not re-dispatch")
+
+	assembled := acc.assembled()
+	require.Len(t, assembled, 1)
+	assert.Equal(t, "list_pods", assembled[0].Function.Name)
+	ns, ok := assembled[0].Function.Arguments.Get("namespace")
+	require.True(t, ok)
+	assert.Equal(t, "prod", ns)
+	limit, ok := assembled[0].Function.Arguments.Get("limit")
+	require.True(t, ok)
+	assert.Equal(t, 5, limit)
+}
+
 func TestToolCallAccumulator_ReassemblesHighIndexAcrossChunks(t *testing.T) {
 	acc := newToolCallAccumulator(nil)
 	err := acc.ingest([]ollamaapi.ToolCall{
