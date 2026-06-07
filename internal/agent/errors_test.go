@@ -25,7 +25,7 @@ import (
 	"github.com/devops-thiago/opsllama/internal/agent"
 	"github.com/devops-thiago/opsllama/internal/ollama"
 	"github.com/devops-thiago/opsllama/internal/prompt"
-	"github.com/devops-thiago/opsllama/internal/testutil"
+	"github.com/devops-thiago/opsllama/internal/testfakes"
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
@@ -34,25 +34,25 @@ func TestSummarization_ErrSummarizationFailed(t *testing.T) {
 	reg.Register(newEchoTool("echo"))
 	reg.Register(agent.FinalReportTool{})
 
-	turns := []testutil.OllamaTurn{
+	turns := []testfakes.OllamaTurn{
 		{
-			ToolCalls:    []testutil.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"arg": "first"}}},
+			ToolCalls:    []testfakes.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"arg": "first"}}},
 			PromptTokens: 200,
 			EvalTokens:   100,
 		},
 		{
-			ToolCalls:    []testutil.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"arg": "second"}}},
+			ToolCalls:    []testfakes.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"arg": "second"}}},
 			PromptTokens: 600,
 			EvalTokens:   100,
 		},
 	}
 
-	srv := testutil.NewFakeOllamaServer(t, turns)
+	srv := testfakes.NewFakeOllamaServer(t, turns)
 	t.Setenv("OLLAMA_HOST", srv.URL)
 	client, err := ollama.New("test-model", ollama.Options{})
 	require.NoError(t, err)
 
-	logger, captureH := testutil.NewCaptureLogger()
+	logger, captureH := testfakes.NewCaptureLogger()
 	deps := buildDeps()
 	deps.Logger = logger
 
@@ -87,31 +87,31 @@ func TestSummarization_ErrSummarizationEmpty(t *testing.T) {
 	reg.Register(newEchoTool("echo"))
 	reg.Register(agent.FinalReportTool{})
 
-	turns := []testutil.OllamaTurn{
+	turns := []testfakes.OllamaTurn{
 		{
-			ToolCalls:    []testutil.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"arg": "first"}}},
+			ToolCalls:    []testfakes.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"arg": "first"}}},
 			PromptTokens: 200,
 			EvalTokens:   100,
 		},
 		{
-			ToolCalls:    []testutil.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"arg": "second"}}},
+			ToolCalls:    []testfakes.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"arg": "second"}}},
 			PromptTokens: 600,
 			EvalTokens:   100,
 		},
 		{Content: "   ", PromptTokens: 100, EvalTokens: 50},
 		{
-			ToolCalls:    []testutil.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}},
+			ToolCalls:    []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}},
 			PromptTokens: 100,
 			EvalTokens:   50,
 		},
 	}
 
-	srv := testutil.NewFakeOllamaServer(t, turns)
+	srv := testfakes.NewFakeOllamaServer(t, turns)
 	t.Setenv("OLLAMA_HOST", srv.URL)
 	client, err := ollama.New("test-model", ollama.Options{})
 	require.NoError(t, err)
 
-	logger, captureH := testutil.NewCaptureLogger()
+	logger, captureH := testfakes.NewCaptureLogger()
 	deps := buildDeps()
 	deps.Logger = logger
 
