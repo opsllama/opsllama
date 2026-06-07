@@ -574,25 +574,35 @@ func (s *runState) executeToolBatch(
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			outcomes[i] = s.executeToolCall(gctx, calls[i])
-			return outcomes[i].err
+			if err := outcomes[i].err; err != nil && !isContextErr(err) {
+				return err
+			}
+			return nil
 		})
 	}
-	_ = g.Wait()
+	if err := g.Wait(); err != nil {
+		closeUnfinalizedToolSpans(outcomes)
+		return FinalReport{}, true, firstToolBatchError(outcomes, err)
+	}
 
 	toolResults := make([]ollama.ToolResult, len(calls))
 	for i, tc := range calls {
 		out := outcomes[i]
 		if out.err != nil {
-			return FinalReport{}, true, out.err
+			closeUnfinalizedToolSpans(outcomes[i:])
+			return FinalReport{}, true, firstToolBatchError(outcomes[i:], out.err)
 		}
 		if out.terminal != nil {
+			closeUnfinalizedToolSpans(outcomes[i:])
 			return *out.terminal, true, nil
 		}
 		env, terminal, err := s.finalizeToolCall(ctx, tc, out)
 		if err != nil {
+			closeUnfinalizedToolSpans(outcomes[i:])
 			return FinalReport{}, true, err
 		}
 		if terminal != nil {
+			closeUnfinalizedToolSpans(outcomes[i+1:])
 			return *terminal, true, nil
 		}
 		toolResults[i] = ollama.ToolResult{Envelope: env}
@@ -777,6 +787,38 @@ func (s *runState) finalizeToolCall(
 func endToolSpan(span trace.Span) {
 	if span != nil {
 		span.End()
+	}
+}
+
+func isContextErr(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+}
+
+// firstToolBatchError returns the earliest tool error in submission order,
+// preferring a concrete failure over context-cancellation noise from errgroup.
+func firstToolBatchError(outcomes []toolExecOutcome, waitErr error) error {
+	for _, out := range outcomes {
+		if out.err != nil && !isContextErr(out.err) {
+			return out.err
+		}
+	}
+	for _, out := range outcomes {
+		if out.err != nil {
+			return out.err
+		}
+	}
+	return waitErr
+}
+
+// closeUnfinalizedToolSpans ends spans for tools that finished execution but
+// were not finalized because the batch returned early.
+func closeUnfinalizedToolSpans(outcomes []toolExecOutcome) {
+	for _, out := range outcomes {
+		if out.err != nil || out.terminal != nil || out.span == nil {
+			continue
+		}
+		setToolSpanAttrs(out.span, string(out.env.Outcome), out.toolDur.Milliseconds())
+		endToolSpan(out.span)
 	}
 }
 

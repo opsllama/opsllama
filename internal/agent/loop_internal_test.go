@@ -16,6 +16,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -28,6 +29,8 @@ import (
 	"go.opentelemetry.io/otel/metric/noop"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
@@ -343,4 +346,60 @@ func TestMetrics_ExpectedInstrumentNames(t *testing.T) {
 	for _, want := range expected {
 		assert.True(t, names[want], "expected metric %q to be emitted", want)
 	}
+}
+
+func TestFirstToolBatchError_PrefersConcreteFailure(t *testing.T) {
+	boom := errors.New("boom")
+	outcomes := []toolExecOutcome{
+		{err: context.Canceled},
+		{err: boom},
+		{err: context.Canceled},
+	}
+	assert.Equal(t, boom, firstToolBatchError(outcomes, context.Canceled))
+}
+
+func TestFirstToolBatchError_FallsBackToSubmissionOrder(t *testing.T) {
+	first := context.Canceled
+	second := context.DeadlineExceeded
+	outcomes := []toolExecOutcome{
+		{err: first},
+		{err: second},
+	}
+	assert.Equal(t, first, firstToolBatchError(outcomes, context.Canceled))
+}
+
+func TestFirstToolBatchError_UsesWaitErrWhenNoOutcomes(t *testing.T) {
+	waitErr := errors.New("wait")
+	assert.Equal(t, waitErr, firstToolBatchError(nil, waitErr))
+}
+
+func TestIsContextErr(t *testing.T) {
+	assert.True(t, isContextErr(context.Canceled))
+	assert.True(t, isContextErr(context.DeadlineExceeded))
+	assert.False(t, isContextErr(errors.New("boom")))
+}
+
+func TestCloseUnfinalizedToolSpans_SkipsErroredTerminalAndNil(t *testing.T) {
+	closeUnfinalizedToolSpans([]toolExecOutcome{
+		{err: errors.New("x")},
+		{terminal: &FinalReport{}},
+		{span: nil},
+	})
+}
+
+func TestCloseUnfinalizedToolSpans_EndsOpenSpan(t *testing.T) {
+	exp := tracetest.NewInMemoryExporter()
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exp))
+	tr := tp.Tracer("test")
+	_, span := tr.Start(context.Background(), "tool")
+
+	closeUnfinalizedToolSpans([]toolExecOutcome{{
+		env:     tools.Envelope{Outcome: tools.OutcomeOK},
+		toolDur: 5 * time.Millisecond,
+		span:    span,
+	}})
+
+	spans := exp.GetSpans()
+	require.Len(t, spans, 1)
+	assert.False(t, spans[0].EndTime.IsZero())
 }

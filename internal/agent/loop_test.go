@@ -737,3 +737,49 @@ func TestLoop_ParallelToolBatch_PreservesOrder(t *testing.T) {
 	require.Len(t, summaries, 3)
 	assert.Equal(t, []string{"result-0", "result-1", "result-2"}, summaries)
 }
+
+// TestLoop_ParallelToolBatch_ContextErrorAborts verifies a context error from
+// one tool in a multi-tool batch aborts the run instead of continuing.
+func TestLoop_ParallelToolBatch_ContextErrorAborts(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(slowStubTool("slow_ok", 200*time.Millisecond, "ok"))
+	reg.Register(stubTool{
+		name: "ctx_fail",
+		execute: func(_ context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
+			return tools.Envelope{}, context.Canceled
+		},
+	})
+	reg.Register(agent.FinalReportTool{})
+
+	_, err := runLoop(t, []testfakes.OllamaTurn{
+		{ToolCalls: []testfakes.OllamaToolCall{
+			{Name: "slow_ok", Arguments: map[string]any{}},
+			{Name: "ctx_fail", Arguments: map[string]any{}},
+		}},
+	}, reg, buildDeps(), minBudget())
+	require.Error(t, err)
+	assert.ErrorIs(t, err, context.Canceled)
+}
+
+// TestLoop_ParallelToolBatch_BudgetExhausted verifies concurrent tool starts
+// still respect the tool-call budget atomically.
+func TestLoop_ParallelToolBatch_BudgetExhausted(t *testing.T) {
+	reg := tools.NewRegistry()
+	for i := range 3 {
+		reg.Register(newEchoTool(fmt.Sprintf("echo_%d", i)))
+	}
+	reg.Register(agent.FinalReportTool{})
+
+	budget := minBudget()
+	budget.MaxToolCalls = 2
+
+	report, err := runLoop(t, []testfakes.OllamaTurn{
+		{ToolCalls: []testfakes.OllamaToolCall{
+			{Name: "echo_0", Arguments: map[string]any{}},
+			{Name: "echo_1", Arguments: map[string]any{}},
+			{Name: "echo_2", Arguments: map[string]any{}},
+		}},
+	}, reg, buildDeps(), budget)
+	require.NoError(t, err)
+	assert.Equal(t, agent.StatusBudgetExhausted, report.Status)
+}
