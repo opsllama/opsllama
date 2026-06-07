@@ -26,6 +26,20 @@ import (
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
+func TestIncrementalToolBatch_QueuesPendingOnSingleChunk(t *testing.T) {
+	batch := newIncrementalToolBatch(&runState{}, context.Background())
+	tc := ollamaapi.ToolCall{Function: ollamaapi.ToolCallFunction{Index: 0, Name: "echo"}}
+
+	require.NoError(t, batch.beginChunk())
+	require.NoError(t, batch.onToolCall(context.Background(), tc))
+
+	batch.mu.Lock()
+	assert.Len(t, batch.pending, 1)
+	assert.False(t, batch.dispatched)
+	batch.mu.Unlock()
+	assert.False(t, batch.isUsable())
+}
+
 func TestIncrementalToolBatch_IsUsableRequiresMultipleChunks(t *testing.T) {
 	batch := newIncrementalToolBatch(&runState{}, context.Background())
 	batch.mu.Lock()
