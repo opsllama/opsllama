@@ -194,10 +194,11 @@ func (c *Client) chatStream(
 	var assembled ollamaapi.Message
 	var content strings.Builder
 	var usage TokenUsage
-	var accumulator *toolCallAccumulator
+	var onComplete func(ollamaapi.ToolCall) error
 	if dispatch != nil {
-		accumulator = newToolCallAccumulator(dispatch.onComplete)
+		onComplete = dispatch.onComplete
 	}
+	accumulator := newToolCallAccumulator(onComplete)
 
 	err := c.api.Chat(streamCtx, req, func(r ollamaapi.ChatResponse) error {
 		if opts.OnStreamChunk != nil && streamChunkCountsTowardHook(r) {
@@ -211,28 +212,22 @@ func (c *Client) chatStream(
 		}
 		content.WriteString(r.Message.Content)
 
-		if accumulator != nil {
-			if len(r.Message.ToolCalls) > 0 {
-				if err := accumulator.ingest(r.Message.ToolCalls, r.Done); err != nil {
-					streamCancel()
-					return err
-				}
-			} else if r.Done {
-				if err := accumulator.ingest(nil, true); err != nil {
-					streamCancel()
-					return err
-				}
+		if len(r.Message.ToolCalls) > 0 {
+			if err := accumulator.ingest(r.Message.ToolCalls, r.Done); err != nil {
+				streamCancel()
+				return err
 			}
-		} else {
-			assembled.ToolCalls = append(assembled.ToolCalls, r.Message.ToolCalls...)
+		} else if r.Done {
+			if err := accumulator.ingest(nil, true); err != nil {
+				streamCancel()
+				return err
+			}
 		}
 
 		if r.Done {
 			usage.PromptEvalCount = r.PromptEvalCount
 			usage.EvalCount = r.EvalCount
-			if accumulator != nil {
-				assembled.ToolCalls = accumulator.assembled()
-			}
+			assembled.ToolCalls = accumulator.assembled()
 		}
 		return nil
 	})

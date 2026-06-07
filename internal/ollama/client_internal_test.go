@@ -192,7 +192,7 @@ func TestChatWithOptions_FallbackToNonStream(t *testing.T) {
 	assert.Equal(t, "fallback ok", result.Message.Content)
 }
 
-func TestChatStream_WithoutHandlerAppendsToolCalls(t *testing.T) {
+func TestChatStream_WithoutHandlerReassemblesToolCalls(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/version", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -220,6 +220,40 @@ func TestChatStream_WithoutHandlerAppendsToolCalls(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, result.Message.ToolCalls, 1)
 	assert.Equal(t, "echo", result.Message.ToolCalls[0].Function.Name)
+}
+
+func TestChatStream_WithoutHandlerReassemblesMultiChunkToolCalls(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/version", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"version": "0.0.0-test"}`))
+	})
+	mux.HandleFunc("/api/chat", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		_, _ = w.Write([]byte(`{"model":"test-model","message":{"role":"assistant","tool_calls":[{"function":{"index":0,"name":"echo"}}]}}` + "\n"))
+		_, _ = w.Write([]byte(`{"model":"test-model","message":{"role":"assistant","tool_calls":[{"function":{"index":0,"arguments":{"k":"v"}}}]}}` + "\n"))
+		_, _ = w.Write([]byte(`{"model":"test-model","done":true,"prompt_eval_count":1,"eval_count":1}` + "\n"))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	t.Setenv("OLLAMA_HOST", srv.URL)
+
+	client, err := New("test-model", Options{})
+	require.NoError(t, err)
+
+	result, err := client.chatStream(
+		context.Background(),
+		[]ollamaapi.Message{{Role: "user", Content: "go"}},
+		tools.NewRegistry(),
+		true,
+		ChatOptions{},
+	)
+	require.NoError(t, err)
+	require.Len(t, result.Message.ToolCalls, 1)
+	assert.Equal(t, "echo", result.Message.ToolCalls[0].Function.Name)
+	v, ok := result.Message.ToolCalls[0].Function.Arguments.Get("k")
+	require.True(t, ok)
+	assert.Equal(t, "v", v)
 }
 
 func TestChatNonStream_IngestError(t *testing.T) {
