@@ -17,9 +17,12 @@ package agent_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
@@ -636,4 +639,101 @@ func TestLoop_ToolExecutedSummaryTruncation(t *testing.T) {
 		}
 	}
 	assert.True(t, found, "expected 'tool executed' log entry for long_summary_tool")
+}
+
+func slowStubTool(name string, delay time.Duration, summary string) stubTool {
+	return stubTool{
+		name: name,
+		execute: func(ctx context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
+			select {
+			case <-time.After(delay):
+				return tools.Envelope{Outcome: tools.OutcomeOK, Summary: summary}, nil
+			case <-ctx.Done():
+				return tools.Envelope{}, ctx.Err()
+			}
+		},
+	}
+}
+
+// TestLoop_ParallelToolBatch verifies independent tool calls in one turn run
+// concurrently rather than sequentially.
+func TestLoop_ParallelToolBatch(t *testing.T) {
+	const (
+		toolCount = 3
+		toolDelay = 150 * time.Millisecond
+	)
+	reg := tools.NewRegistry()
+	for i := range toolCount {
+		reg.Register(slowStubTool(fmt.Sprintf("slow_%d", i), toolDelay, fmt.Sprintf("done-%d", i)))
+	}
+	reg.Register(agent.FinalReportTool{})
+
+	toolCalls := make([]testfakes.OllamaToolCall, toolCount)
+	for i := range toolCount {
+		toolCalls[i] = testfakes.OllamaToolCall{Name: fmt.Sprintf("slow_%d", i), Arguments: map[string]any{}}
+	}
+
+	start := time.Now()
+	report, err := runLoop(t, []testfakes.OllamaTurn{
+		{ToolCalls: toolCalls},
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
+	}, reg, buildDeps(), minBudget())
+	elapsed := time.Since(start)
+
+	require.NoError(t, err)
+	assert.Equal(t, agent.StatusNoFindings, report.Status)
+	sequentialBudget := time.Duration(toolCount) * toolDelay
+	assert.Less(t, elapsed, sequentialBudget,
+		"parallel batch should finish faster than sequential (%s vs budget %s)", elapsed, sequentialBudget)
+}
+
+// TestLoop_ParallelToolBatch_PreservesOrder verifies tool results are recorded
+// in the same order as the model's tool_calls list.
+func TestLoop_ParallelToolBatch_PreservesOrder(t *testing.T) {
+	var running atomic.Int32
+	reg := tools.NewRegistry()
+	for i := range 3 {
+		idx := i
+		reg.Register(stubTool{
+			name: fmt.Sprintf("order_%d", idx),
+			execute: func(ctx context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
+				running.Add(1)
+				defer running.Add(-1)
+				// Stagger completion so later-index tools finish first.
+				delay := time.Duration(3-idx) * 50 * time.Millisecond
+				select {
+				case <-time.After(delay):
+					return tools.Envelope{
+						Outcome: tools.OutcomeOK,
+						Summary: fmt.Sprintf("result-%d", idx),
+						Data:    json.RawMessage(fmt.Sprintf(`{"idx":%d}`, idx)),
+					}, nil
+				case <-ctx.Done():
+					return tools.Envelope{}, ctx.Err()
+				}
+			},
+		})
+	}
+	reg.Register(agent.FinalReportTool{})
+
+	toolCalls := []testfakes.OllamaToolCall{
+		{Name: "order_0", Arguments: map[string]any{}},
+		{Name: "order_1", Arguments: map[string]any{}},
+		{Name: "order_2", Arguments: map[string]any{}},
+	}
+
+	_, capture, err := runLoopCapture(t, []testfakes.OllamaTurn{
+		{ToolCalls: toolCalls},
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
+	}, reg, buildDeps(), minBudget())
+	require.NoError(t, err)
+
+	var summaries []string
+	for _, rec := range capture.Records() {
+		if rec.Message == "tool executed" && strings.HasPrefix(rec.Attrs["tool_name"].(string), "order_") {
+			summaries = append(summaries, rec.Attrs["summary"].(string))
+		}
+	}
+	require.Len(t, summaries, 3)
+	assert.Equal(t, []string{"result-0", "result-1", "result-2"}, summaries)
 }
