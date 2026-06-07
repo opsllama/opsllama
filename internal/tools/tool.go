@@ -50,21 +50,54 @@ type MaxOutputHinter interface {
 }
 
 const (
-	envelopeOverheadBytes    = 4096
-	jsonEscapeOverheadFactor = 6 // worst-case JSON string expansion (\u00xx per byte)
+	envelopeOverheadBytes     = 4096
+	jsonEscapeOverheadFactor  = 6 // worst-case JSON string expansion (\u00xx per byte)
+	scrubRedactOverheadFactor = 2 // ScrubRedact may expand matched secrets to [REDACTED]
+	defaultMaxLogBytes        = 256 * 1024
+	truncateForModelMinBytes  = 4 // TruncateForModel clamps 0 < maxBytes < 4 to 4
 )
 
 // Conservative static category markers for marshaled Envelope sizes. Tools return
 // one of these from MaxOutputHint(); EffectiveMaxOutputHint maps them to the
 // effective bound using runtime deps.Limits (raising or lowering as needed).
 const (
-	// OutputHintLogBytes covers log fetchers capped at the default MaxLogBytes (256 KiB).
-	// Log content is JSON-marshaled as a string; control/HTML runes can expand to \u00xx.
-	OutputHintLogBytes = jsonEscapeOverheadFactor*256*1024 + envelopeOverheadBytes
+	// OutputHintLogBytes covers log fetchers at the default MaxLogBytes (256 KiB),
+	// including ScrubRedact expansion and JSON string escape overhead.
+	OutputHintLogBytes = jsonEscapeOverheadFactor*scrubRedactOverheadFactor*defaultMaxLogBytes + envelopeOverheadBytes
 	// OutputHintTruncatedBytes covers tools that TruncateForModel at MaxToolBytes.
 	// CLI sets MaxToolBytes to at least 64 KiB; envelope overhead is included.
 	OutputHintTruncatedBytes = 96 * 1024
 )
+
+func effectiveMaxLogBytes(maxLogBytes int) int {
+	if maxLogBytes <= 0 {
+		return defaultMaxLogBytes
+	}
+	return maxLogBytes
+}
+
+func logOutputHintBytes(maxLogBytes int) int {
+	b := effectiveMaxLogBytes(maxLogBytes)
+	return jsonEscapeOverheadFactor*scrubRedactOverheadFactor*b + envelopeOverheadBytes
+}
+
+func effectiveTruncateBytes(maxToolBytes int) int {
+	if maxToolBytes <= 0 {
+		return 0
+	}
+	if maxToolBytes < truncateForModelMinBytes {
+		return truncateForModelMinBytes
+	}
+	return maxToolBytes
+}
+
+func truncateOutputHintBytes(maxToolBytes int) int {
+	b := effectiveTruncateBytes(maxToolBytes)
+	if b == 0 {
+		return 0
+	}
+	return b + envelopeOverheadBytes
+}
 
 // MaxOutputHint returns the static declared upper bound for t, or 0 when unset.
 func MaxOutputHint(t Tool) int {
@@ -84,23 +117,19 @@ func EffectiveMaxOutputHint(t Tool, deps Deps) int {
 	}
 	switch hint {
 	case OutputHintLogBytes:
-		if deps.Limits.MaxLogBytes > 0 {
-			hint = jsonEscapeOverheadFactor*deps.Limits.MaxLogBytes + envelopeOverheadBytes
-		}
+		hint = logOutputHintBytes(deps.Limits.MaxLogBytes)
 	case OutputHintTruncatedBytes:
-		if deps.Limits.MaxToolBytes <= 0 {
-			// TruncateForModel treats maxBytes<=0 as unlimited; no safe static bound.
+		if hint = truncateOutputHintBytes(deps.Limits.MaxToolBytes); hint == 0 {
 			return 0
 		}
-		hint = deps.Limits.MaxToolBytes + envelopeOverheadBytes
 	default:
 		if deps.Limits.MaxToolBytes > 0 {
-			if hintCap := deps.Limits.MaxToolBytes + envelopeOverheadBytes; hintCap > hint {
+			if hintCap := truncateOutputHintBytes(deps.Limits.MaxToolBytes); hintCap > hint {
 				hint = hintCap
 			}
 		}
 		if deps.Limits.MaxLogBytes > 0 {
-			if hintCap := jsonEscapeOverheadFactor*deps.Limits.MaxLogBytes + envelopeOverheadBytes; hintCap > hint {
+			if hintCap := logOutputHintBytes(deps.Limits.MaxLogBytes); hintCap > hint {
 				hint = hintCap
 			}
 		}

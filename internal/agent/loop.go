@@ -978,21 +978,12 @@ func executeTool(ctx context.Context, name string, raw json.RawMessage, reg *too
 			checkHint = limit
 		}
 		if remaining := budget.ToolBytesRemaining(); remaining < checkHint {
-			var summary string
-			if checkHint < hint {
-				summary = fmt.Sprintf(
-					"skipped %q: remaining tool output budget (%d bytes) is less than min(effective output hint %d bytes, run cap %d bytes) (%d bytes)",
-					name, remaining, hint, limit, checkHint,
-				)
-			} else {
-				summary = fmt.Sprintf(
-					"skipped %q: remaining tool output budget (%d bytes) is less than the effective output hint (%d bytes)",
-					name, remaining, checkHint,
-				)
-			}
 			return tools.Envelope{
-				Outcome:   tools.OutcomeBudgetExhausted,
-				Summary:   summary,
+				Outcome: tools.OutcomeBudgetExhausted,
+				Summary: fmt.Sprintf(
+					"skipped %q: need %d bytes, have %d",
+					name, checkHint, remaining,
+				),
 				Retryable: false,
 			}, nil
 		}

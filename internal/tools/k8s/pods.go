@@ -334,7 +334,8 @@ type GetPodLogsTool struct{}
 // Name returns the tool identifier.
 func (GetPodLogsTool) Name() string { return "k8s_get_pod_logs" }
 
-// MaxOutputHint returns a safe upper bound on the marshaled Envelope size.
+// MaxOutputHint returns the log-output category marker. EffectiveMaxOutputHint
+// applies runtime MaxLogBytes, ScrubRedact expansion, and JSON escape headroom.
 func (GetPodLogsTool) MaxOutputHint() int { return tools.OutputHintLogBytes }
 
 // Description returns a short summary for the model.
