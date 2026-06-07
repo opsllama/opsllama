@@ -570,12 +570,10 @@ func (s *runState) executeToolBatch(
 
 	outcomes := make([]toolExecOutcome, len(calls))
 	g, gctx := errgroup.WithContext(ctx)
-	sem := make(chan struct{}, maxConcurrentToolCalls)
+	g.SetLimit(maxConcurrentToolCalls)
 	for i := range calls {
 		i := i
 		g.Go(func() error {
-			sem <- struct{}{}
-			defer func() { <-sem }()
 			outcomes[i] = s.executeToolCall(gctx, calls[i])
 			if toolExecTestHook != nil {
 				toolExecTestHook(i, &outcomes[i])
@@ -586,10 +584,7 @@ func (s *runState) executeToolBatch(
 			return nil
 		})
 	}
-	if err := g.Wait(); err != nil {
-		closeUnfinalizedToolSpans(outcomes)
-		return FinalReport{}, true, firstToolBatchError(outcomes, err)
-	}
+	_ = g.Wait()
 
 	toolResults := make([]ollama.ToolResult, len(calls))
 	for i, tc := range calls {
