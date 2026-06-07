@@ -155,6 +155,21 @@ func TestIncrementalToolBatch_ToolResultsMatchToolCalls(t *testing.T) {
 	assert.Equal(t, "sparse", results[1].Envelope.Summary)
 }
 
+func TestIncrementalToolBatch_ExecutedCalls(t *testing.T) {
+	batch := newIncrementalToolBatch(&runState{}, context.Background())
+	batch.mu.Lock()
+	batch.byIndex = map[int]incrementalToolOutcome{
+		0: {envelope: tools.Envelope{Outcome: tools.OutcomeOK}},
+	}
+	batch.mu.Unlock()
+
+	calls := []ollamaapi.ToolCall{
+		{Function: ollamaapi.ToolCallFunction{Index: 0, Name: "echo"}},
+		{Function: ollamaapi.ToolCallFunction{Index: 1, Name: finalReportTool}},
+	}
+	assert.Len(t, batch.executedCalls(calls), 1)
+}
+
 func TestIncrementalToolBatch_TerminalReport(t *testing.T) {
 	report := forceReport(StatusBudgetExhausted, "done", Scope{})
 	batch := newIncrementalToolBatch(&runState{}, context.Background())

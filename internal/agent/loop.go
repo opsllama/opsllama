@@ -83,7 +83,8 @@ type runState struct {
 	finalSchemaRetried   bool
 	needsFinalTurn       bool
 
-	pendingToolBatch *incrementalToolBatch
+	pendingToolBatch              *incrementalToolBatch
+	incrementalToolResultsFlushed bool
 }
 
 // Run executes the bounded SRE agent loop and returns the final report.
@@ -232,6 +233,16 @@ func (s *runState) processModelTurn(
 	turn ollama.TurnResult,
 ) (FinalReport, bool, error) {
 	if hasFinalReportCall(turn.Message.ToolCalls) {
+		if batch := s.pendingToolBatch; batch != nil && batch.hasDispatchedOutcomes() {
+			if calls := batch.executedCalls(turn.Message.ToolCalls); len(calls) > 0 {
+				assistant := turn.Message
+				assistant.ToolCalls = calls
+				s.msgs = ollama.AppendAssistantAndToolResults(
+					s.msgs, assistant, batch.toolResults(calls), false, s.cfg.EnableThinking,
+				)
+				s.incrementalToolResultsFlushed = true
+			}
+		}
 		s.pendingToolBatch = nil
 	}
 
@@ -308,6 +319,7 @@ func (s *runState) callModel(ctx context.Context) (ollama.TurnResult, *FinalRepo
 	}
 
 	s.pendingToolBatch = nil
+	s.incrementalToolResultsFlushed = false
 	var chatOpts ollama.ChatOptions
 	if !isFinalTurn && s.reg.Len() > 0 {
 		batch := newIncrementalToolBatch(s, toolCtx)
@@ -469,6 +481,18 @@ func hasFinalReportCall(calls []ollamaapi.ToolCall) bool {
 	return false
 }
 
+func assistantMessageWithOnlyFinalReport(msg ollamaapi.Message) ollamaapi.Message {
+	out := msg
+	var onlyFinal []ollamaapi.ToolCall
+	for _, tc := range msg.ToolCalls {
+		if tc.Function.Name == finalReportTool {
+			onlyFinal = append(onlyFinal, tc)
+		}
+	}
+	out.ToolCalls = onlyFinal
+	return out
+}
+
 func (s *runState) handleFinalReport(
 	ctx context.Context, turn ollama.TurnResult,
 ) (FinalReport, bool) {
@@ -504,7 +528,11 @@ func (s *runState) retryFinalNotAlone(
 	}
 	s.finalNotAloneRetried = true
 	s.logger.WarnContext(ctx, "final_report must be alone; retrying", "iteration", s.budget.IterationCount())
-	s.msgs = append(s.msgs, turn.Message, ollamaapi.Message{
+	appendMsg := turn.Message
+	if s.incrementalToolResultsFlushed {
+		appendMsg = assistantMessageWithOnlyFinalReport(turn.Message)
+	}
+	s.msgs = append(s.msgs, appendMsg, ollamaapi.Message{
 		Role:    "user",
 		Content: "final_report must be the only tool call in the turn. Please retry with only final_report.",
 	})

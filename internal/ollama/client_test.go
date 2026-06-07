@@ -411,7 +411,7 @@ func TestChatWithOptions_IncrementalToolDispatch(t *testing.T) {
 	mux.HandleFunc("/api/chat", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/x-ndjson")
 		_, _ = w.Write([]byte(`{"model":"test-model","message":{"role":"assistant","tool_calls":[{"function":{"index":0,"name":"slow_tool","arguments":{}}}]}}` + "\n"))
-		_, _ = w.Write([]byte(`{"model":"test-model","message":{"role":"assistant","tool_calls":[{"function":{"index":0,"arguments":{"namespace":"default"}}}]}}` + "\n"))
+		_, _ = w.Write([]byte(`{"model":"test-model","message":{"role":"assistant","tool_calls":[{"function":{"index":0,"name":"slow_tool","arguments":{"namespace":"default"}}}]}}` + "\n"))
 		select {
 		case <-dispatched:
 		case <-time.After(2 * time.Second):
@@ -559,6 +559,41 @@ func TestChatWithOptions_DispatchErrorAborts(t *testing.T) {
 	)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "tool dispatch")
+}
+
+func TestChatWithOptions_OnStreamChunkWithoutToolHandler(t *testing.T) {
+	var chunks atomic.Int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/version", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"version": "0.0.0-test"}`))
+	})
+	mux.HandleFunc("/api/chat", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		_, _ = w.Write([]byte(`{"model":"test-model","message":{"role":"assistant","content":"hi"}}` + "\n"))
+		_, _ = w.Write([]byte(`{"model":"test-model","done":true,"prompt_eval_count":1,"eval_count":1}` + "\n"))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	t.Setenv("OLLAMA_HOST", srv.URL)
+	client, err := ollama.New("test-model", ollama.Options{})
+	require.NoError(t, err)
+
+	_, err = client.ChatWithOptions(
+		context.Background(),
+		[]ollamaapi.Message{{Role: "user", Content: "go"}},
+		nil,
+		false,
+		ollama.ChatOptions{
+			OnStreamChunk: func() error {
+				chunks.Add(1)
+				return nil
+			},
+		},
+	)
+	require.NoError(t, err)
+	assert.Equal(t, int32(1), chunks.Load())
 }
 
 // ─── stub tool ────────────────────────────────────────────────────────────────

@@ -200,7 +200,7 @@ func (c *Client) chatStream(
 	}
 
 	err := c.api.Chat(streamCtx, req, func(r ollamaapi.ChatResponse) error {
-		if accumulator != nil && opts.OnStreamChunk != nil && streamChunkCountsTowardHook(r) {
+		if opts.OnStreamChunk != nil && streamChunkCountsTowardHook(r) {
 			if err := opts.OnStreamChunk(); err != nil {
 				return err
 			}

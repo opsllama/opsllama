@@ -37,11 +37,17 @@ func newToolCallAccumulator(onComplete func(ollamaapi.ToolCall) error) *toolCall
 func (a *toolCallAccumulator) ingest(chunks []ollamaapi.ToolCall, streamDone bool) error {
 	skipDispatch := hasFinalReportInChunks(chunks) && len(chunks) > 1
 	for _, chunk := range chunks {
+		priorLen := len(a.slots)
 		idx := a.resolveIndex(chunk)
+		if idx == priorLen && priorLen > 0 {
+			if err := a.dispatchUndispatchedBeforeIndex(priorLen, skipDispatch); err != nil {
+				return err
+			}
+		}
 		a.ensureSlot(idx)
 		a.mergeInto(idx, chunk)
 
-		if !skipDispatch && isCompleteToolCall(a.slots[idx]) {
+		if !skipDispatch && shouldDispatchAfterChunk(a.slots[idx], chunk) {
 			if err := a.tryDispatch(idx); err != nil {
 				return err
 			}
@@ -111,16 +117,38 @@ func mergeToolArguments(dst *ollamaapi.ToolCallFunctionArguments, src ollamaapi.
 	}
 }
 
-func isCompleteToolCall(tc ollamaapi.ToolCall) bool {
+func hasValidToolCallJSON(tc ollamaapi.ToolCall) bool {
 	if tc.Function.Name == "" {
 		return false
 	}
 	b, err := json.Marshal(tc.Function.Arguments)
-	if err != nil || !json.Valid(b) {
+	return err == nil && json.Valid(b)
+}
+
+// shouldDispatchAfterChunk reports whether a merged tool call is ready for
+// mid-stream dispatch after applying chunk. Named empty-arg headers wait for
+// arg-only follow-up fragments; zero-arg tools dispatch when a later index
+// starts or at stream end.
+func shouldDispatchAfterChunk(merged ollamaapi.ToolCall, chunk ollamaapi.ToolCall) bool {
+	if !hasValidToolCallJSON(merged) || merged.Function.Name == "final_report" {
 		return false
 	}
-	// An empty argument object may be an in-flight chunk; wait for keys or stream end.
-	return tc.Function.Arguments.Len() > 0
+	if chunk.Function.Name == "" {
+		return false
+	}
+	return chunk.Function.Arguments.Len() > 0
+}
+
+func (a *toolCallAccumulator) dispatchUndispatchedBeforeIndex(until int, skipDispatch bool) error {
+	if skipDispatch {
+		return nil
+	}
+	for i := 0; i < until; i++ {
+		if err := a.tryDispatch(i); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (a *toolCallAccumulator) tryDispatch(idx int) error {
@@ -128,7 +156,7 @@ func (a *toolCallAccumulator) tryDispatch(idx int) error {
 		return nil
 	}
 	tc := a.slots[idx]
-	if tc.Function.Name == "final_report" || !isCompleteToolCall(tc) {
+	if tc.Function.Name == "final_report" || !hasValidToolCallJSON(tc) {
 		return nil
 	}
 	a.dispatched[idx] = true
@@ -148,6 +176,9 @@ func (a *toolCallAccumulator) flushRemaining(skipDispatch bool) error {
 		}
 		tc := a.slots[i]
 		if tc.Function.Name == "" || tc.Function.Name == "final_report" {
+			continue
+		}
+		if !hasValidToolCallJSON(tc) {
 			continue
 		}
 		a.dispatched[i] = true

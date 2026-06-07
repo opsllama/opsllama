@@ -176,8 +176,64 @@ func TestToolCallAccumulator_LargeIndexAppendsAtEnd(t *testing.T) {
 	assert.Equal(t, "far_tool", assembled[0].Function.Name)
 }
 
-func TestIsCompleteToolCall(t *testing.T) {
-	assert.False(t, isCompleteToolCall(toolCallChunk(0, "", map[string]any{"a": 1})))
-	assert.False(t, isCompleteToolCall(toolCallChunk(0, "fn", map[string]any{})))
-	assert.True(t, isCompleteToolCall(toolCallChunk(0, "fn", map[string]any{"a": 1})))
+func TestHasValidToolCallJSON(t *testing.T) {
+	assert.False(t, hasValidToolCallJSON(toolCallChunk(0, "", map[string]any{"a": 1})))
+	assert.True(t, hasValidToolCallJSON(toolCallChunk(0, "fn", map[string]any{})))
+	assert.True(t, hasValidToolCallJSON(toolCallChunk(0, "fn", map[string]any{"a": 1})))
+}
+
+func TestShouldDispatchAfterChunk(t *testing.T) {
+	merged := toolCallChunk(0, "slow_tool", map[string]any{"namespace": "default"})
+	assert.True(t, shouldDispatchAfterChunk(
+		merged,
+		toolCallChunk(0, "slow_tool", map[string]any{"namespace": "default"}),
+	))
+	assert.False(t, shouldDispatchAfterChunk(
+		merged,
+		toolCallChunk(0, "", map[string]any{"namespace": "default"}),
+	))
+	assert.False(t, shouldDispatchAfterChunk(
+		toolCallChunk(0, "slow_tool", map[string]any{}),
+		toolCallChunk(0, "slow_tool", map[string]any{}),
+	))
+}
+
+func TestToolCallAccumulator_DispatchesZeroArgOnNextIndex(t *testing.T) {
+	var names []string
+	acc := newToolCallAccumulator(func(tc ollamaapi.ToolCall) error {
+		names = append(names, tc.Function.Name)
+		return nil
+	})
+	err := acc.ingest([]ollamaapi.ToolCall{
+		toolCallChunk(0, "ping", map[string]any{}),
+		toolCallChunk(1, "echo", map[string]any{"x": 1}),
+	}, false)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"ping", "echo"}, names)
+}
+
+func TestToolCallAccumulator_WaitsForArgFragments(t *testing.T) {
+	var dispatched int
+	acc := newToolCallAccumulator(func(_ ollamaapi.ToolCall) error {
+		dispatched++
+		return nil
+	})
+	err := acc.ingest([]ollamaapi.ToolCall{
+		toolCallChunk(0, "list_pods", map[string]any{}),
+	}, false)
+	require.NoError(t, err)
+	assert.Equal(t, 0, dispatched)
+	err = acc.ingest([]ollamaapi.ToolCall{
+		toolCallChunk(0, "", map[string]any{"namespace": "default"}),
+	}, false)
+	require.NoError(t, err)
+	assert.Equal(t, 0, dispatched)
+	err = acc.ingest([]ollamaapi.ToolCall{
+		toolCallChunk(0, "", map[string]any{"limit": 5}),
+	}, true)
+	require.NoError(t, err)
+	assert.Equal(t, 1, dispatched)
+	v, ok := acc.assembled()[0].Function.Arguments.Get("limit")
+	require.True(t, ok)
+	assert.Equal(t, 5, v)
 }

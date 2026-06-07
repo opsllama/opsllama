@@ -129,6 +129,31 @@ func (b *incrementalToolBatch) executeToolCall(tc ollamaapi.ToolCall) error {
 	return nil
 }
 
+func (b *incrementalToolBatch) hasDispatchedOutcomes() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.dispatched && len(b.byIndex) > 0 && !b.invalid
+}
+
+func (b *incrementalToolBatch) executedCalls(calls []ollamaapi.ToolCall) []ollamaapi.ToolCall {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := make([]ollamaapi.ToolCall, 0, len(calls))
+	for _, tc := range calls {
+		if tc.Function.Name == finalReportTool {
+			continue
+		}
+		idx := tc.Function.Index
+		if idx < 0 {
+			idx = 0
+		}
+		if _, ok := b.byIndex[idx]; ok {
+			out = append(out, tc)
+		}
+	}
+	return out
+}
+
 func (b *incrementalToolBatch) isUsable() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
