@@ -41,9 +41,10 @@ import (
 	"github.com/devops-thiago/opsllama/internal/guard"
 )
 
-// MaxOutputHinter is optionally implemented by tools that declare a safe upper
-// bound on their marshaled Envelope size. The agent loop uses this hint to skip
-// execution when the remaining byte budget is insufficient.
+// MaxOutputHinter is optionally implemented by tools that declare a static output
+// category via MaxOutputHint() (e.g. OutputHintLogBytes or OutputHintTruncatedBytes).
+// EffectiveMaxOutputHint adjusts that value using runtime deps.Limits so the agent
+// loop can skip execution when the remaining byte budget is insufficient.
 type MaxOutputHinter interface {
 	MaxOutputHint() int
 }
@@ -53,8 +54,9 @@ const (
 	jsonEscapeOverheadFactor = 6 // worst-case JSON string expansion (\u00xx per byte)
 )
 
-// Conservative static upper bounds on marshaled Envelope sizes. EffectiveMaxOutputHint
-// may raise these using runtime deps.Limits caps so hints never underestimate.
+// Conservative static category markers for marshaled Envelope sizes. Tools return
+// one of these from MaxOutputHint(); EffectiveMaxOutputHint maps them to the
+// effective bound using runtime deps.Limits (raising or lowering as needed).
 const (
 	// OutputHintLogBytes covers log fetchers capped at the default MaxLogBytes (256 KiB).
 	// Log content is JSON-marshaled as a string; control/HTML runes can expand to \u00xx.
@@ -83,15 +85,11 @@ func EffectiveMaxOutputHint(t Tool, deps Deps) int {
 	switch hint {
 	case OutputHintLogBytes:
 		if deps.Limits.MaxLogBytes > 0 {
-			if hintCap := jsonEscapeOverheadFactor*deps.Limits.MaxLogBytes + envelopeOverheadBytes; hintCap > hint {
-				hint = hintCap
-			}
+			hint = jsonEscapeOverheadFactor*deps.Limits.MaxLogBytes + envelopeOverheadBytes
 		}
 	case OutputHintTruncatedBytes:
 		if deps.Limits.MaxToolBytes > 0 {
-			if hintCap := deps.Limits.MaxToolBytes + envelopeOverheadBytes; hintCap > hint {
-				hint = hintCap
-			}
+			hint = deps.Limits.MaxToolBytes + envelopeOverheadBytes
 		}
 	default:
 		if deps.Limits.MaxToolBytes > 0 {
