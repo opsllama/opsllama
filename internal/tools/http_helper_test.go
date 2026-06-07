@@ -30,6 +30,17 @@ import (
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
+func isolateProxyEnv(t *testing.T) {
+	t.Helper()
+	for _, key := range []string{
+		"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY",
+		"http_proxy", "https_proxy", "all_proxy",
+	} {
+		t.Setenv(key, "")
+	}
+	t.Setenv("NO_PROXY", "127.0.0.1,localhost")
+}
+
 // ── DoHTTPWithLimit ───────────────────────────────────────────────────────────
 
 func TestDoHTTPWithLimit_Success(t *testing.T) {
@@ -228,6 +239,8 @@ func TestConfigureHTTPProxy_SOCKS5(t *testing.T) {
 }
 
 func TestDoHTTPWithLimit_Direct(t *testing.T) {
+	isolateProxyEnv(t)
+
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))
