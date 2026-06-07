@@ -15,12 +15,8 @@
 package telemetry
 
 import (
-	"context"
 	"crypto/tls"
-	"net"
 	"os"
-
-	"google.golang.org/grpc"
 )
 
 // SetChmodFileForTest overrides the log-file chmod implementation so tests can
@@ -46,14 +42,4 @@ func SetProxyTLSConfigForTest(fn func(hostname string) *tls.Config) func() {
 	prev := proxyTLSConfig
 	proxyTLSConfig = fn
 	return func() { proxyTLSConfig = prev }
-}
-
-// GRPCDialOptionsForTest exposes grpcDialOptions for unit tests.
-func GRPCDialOptionsForTest(proxyURL string) ([]grpc.DialOption, error) {
-	return grpcDialOptions(proxyURL)
-}
-
-// GRPCContextDialerForTest exposes grpcContextDialer for unit tests.
-func GRPCContextDialerForTest(proxyURL string) (func(context.Context, string) (net.Conn, error), error) {
-	return grpcContextDialer(proxyURL)
 }
