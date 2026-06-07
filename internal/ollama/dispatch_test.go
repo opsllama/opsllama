@@ -89,6 +89,33 @@ func TestAsyncToolDispatch_OnCompleteAfterHandlerError(t *testing.T) {
 	assert.ErrorIs(t, err, handlerErr)
 }
 
+func TestAsyncToolDispatch_WorkerSkipsJobsAfterCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	var calls atomic.Int32
+	hold := make(chan struct{})
+	started := make(chan struct{}, 1)
+	dispatch := newAsyncToolDispatchSized(ctx, func(_ context.Context, _ ollamaapi.ToolCall) error {
+		calls.Add(1)
+		started <- struct{}{}
+		<-hold
+		return nil
+	}, 1)
+	tc := ollamaapi.ToolCall{Function: ollamaapi.ToolCallFunction{Name: "x"}}
+	tc.Function.Arguments.Set("k", "v")
+
+	require.NoError(t, dispatch.onComplete(tc))
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("handler must start")
+	}
+	require.NoError(t, dispatch.onComplete(tc))
+	cancel()
+	close(hold)
+	require.NoError(t, dispatch.shutdown())
+	assert.Equal(t, int32(1), calls.Load())
+}
+
 func TestAsyncToolDispatch_DrainsQueueAfterHandlerError(t *testing.T) {
 	var calls atomic.Int32
 	handlerErr := errors.New("boom")

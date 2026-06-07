@@ -293,6 +293,40 @@ func TestToolCallAccumulator_FlushRemainingHonorsSkipDispatch(t *testing.T) {
 	assert.Empty(t, names)
 }
 
+func TestToolCallAccumulator_ResolveIndexOverMax(t *testing.T) {
+	acc := newToolCallAccumulator(nil)
+	err := acc.ingest([]ollamaapi.ToolCall{
+		toolCallChunk(99, "far_tool", map[string]any{"k": "v"}),
+	}, true)
+	require.NoError(t, err)
+	require.Len(t, acc.assembled(), 1)
+}
+
+func TestToolCallAccumulator_ResolveIndexZeroArgCollision(t *testing.T) {
+	var names []string
+	acc := newToolCallAccumulator(func(tc ollamaapi.ToolCall) error {
+		names = append(names, tc.Function.Name)
+		return nil
+	})
+	err := acc.ingest([]ollamaapi.ToolCall{
+		toolCallChunk(0, "ping", map[string]any{}),
+		toolCallChunk(0, "pong", map[string]any{}),
+	}, true)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"ping", "pong"}, names)
+	assert.Len(t, acc.assembled(), 2)
+}
+
+func TestToolCallAccumulator_FlushRemainingDispatchError(t *testing.T) {
+	acc := newToolCallAccumulator(func(_ ollamaapi.ToolCall) error {
+		return context.Canceled
+	})
+	err := acc.ingest([]ollamaapi.ToolCall{
+		toolCallChunk(0, "echo", map[string]any{"x": 1}),
+	}, true)
+	require.ErrorIs(t, err, context.Canceled)
+}
+
 func TestToolCallAccumulator_DispatchUndispatchedSkipDispatch(t *testing.T) {
 	acc := newToolCallAccumulator(func(_ ollamaapi.ToolCall) error {
 		t.Fatal("must not dispatch when final_report present in chunk")

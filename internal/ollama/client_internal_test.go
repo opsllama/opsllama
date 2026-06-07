@@ -88,6 +88,70 @@ func TestChatNonStream_DispatchesTools(t *testing.T) {
 	require.Len(t, result.Message.ToolCalls, 1)
 }
 
+func TestChatStream_DoneChunkFlushesZeroArgTool(t *testing.T) {
+	var dispatched atomic.Int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/version", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"version": "0.0.0-test"}`))
+	})
+	mux.HandleFunc("/api/chat", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		_, _ = w.Write([]byte(`{"model":"test-model","message":{"role":"assistant","tool_calls":[{"function":{"index":0,"name":"ping","arguments":{}}}]}}` + "\n"))
+		_, _ = w.Write([]byte(`{"model":"test-model","done":true,"prompt_eval_count":1,"eval_count":1}` + "\n"))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	t.Setenv("OLLAMA_HOST", srv.URL)
+
+	client, err := New("test-model", Options{})
+	require.NoError(t, err)
+
+	_, err = client.chatStream(
+		context.Background(),
+		[]ollamaapi.Message{{Role: "user", Content: "go"}},
+		tools.NewRegistry(),
+		false,
+		ChatOptions{
+			OnToolCall: func(_ context.Context, tc ollamaapi.ToolCall) error {
+				if tc.Function.Name == "ping" {
+					dispatched.Add(1)
+				}
+				return nil
+			},
+		},
+	)
+	require.NoError(t, err)
+	assert.Equal(t, int32(1), dispatched.Load())
+}
+
+func TestChatNonStream_ChatError(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/version", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"version": "0.0.0-test"}`))
+	})
+	mux.HandleFunc("/api/chat", func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "boom", http.StatusInternalServerError)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	t.Setenv("OLLAMA_HOST", srv.URL)
+
+	client, err := New("test-model", Options{})
+	require.NoError(t, err)
+
+	_, err = client.chatNonStream(
+		context.Background(),
+		[]ollamaapi.Message{{Role: "user", Content: "go"}},
+		nil,
+		false,
+		ChatOptions{},
+	)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "non-streaming")
+}
+
 func TestChatStream_StreamHookErrorWithToolHandler(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/version", func(w http.ResponseWriter, _ *http.Request) {

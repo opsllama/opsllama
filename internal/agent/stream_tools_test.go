@@ -267,6 +267,37 @@ func TestIncrementalToolBatch_ExecutedCallsNegativeIndex(t *testing.T) {
 	assert.Len(t, batch.executedCalls(calls), 1)
 }
 
+func TestIncrementalToolBatch_ExecuteToolCallSetsTerminal(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(streamTestEchoTool{})
+	s := newBatchTestRunState(t, reg)
+	cfg := guard.DefaultBudget()
+	cfg.MaxToolCalls = 1
+	s.budget = guard.NewBudget(cfg)
+	batch := newIncrementalToolBatch(s, context.Background())
+	tc1 := ollamaapi.ToolCall{Function: ollamaapi.ToolCallFunction{Index: 0, Name: "echo"}}
+	tc1.Function.Arguments.Set("x", 1)
+	tc2 := ollamaapi.ToolCall{Function: ollamaapi.ToolCallFunction{Index: 1, Name: "echo"}}
+	tc2.Function.Arguments.Set("y", 2)
+	require.NoError(t, batch.executeToolCall(tc1))
+	require.NoError(t, batch.executeToolCall(tc2))
+	assert.NotNil(t, batch.terminalReport())
+}
+
+func TestIncrementalToolBatch_ExecuteToolCallNegativeIndex(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(streamTestEchoTool{})
+	s := newBatchTestRunState(t, reg)
+	batch := newIncrementalToolBatch(s, context.Background())
+	tc := ollamaapi.ToolCall{Function: ollamaapi.ToolCallFunction{Index: -1, Name: "echo"}}
+	tc.Function.Arguments.Set("x", 1)
+	require.NoError(t, batch.executeToolCall(tc))
+	batch.mu.Lock()
+	_, ok := batch.byIndex[0]
+	batch.mu.Unlock()
+	assert.True(t, ok)
+}
+
 func TestIncrementalToolBatch_OnToolCallSkipsWhenInvalidAfterSecondChunk(t *testing.T) {
 	reg := tools.NewRegistry()
 	reg.Register(streamTestEchoTool{})
