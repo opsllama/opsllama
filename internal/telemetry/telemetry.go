@@ -33,6 +33,7 @@ import (
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
 	"go.opentelemetry.io/otel/metric"
+	noopmetric "go.opentelemetry.io/otel/metric/noop"
 	"go.opentelemetry.io/otel/propagation"
 	sdklog "go.opentelemetry.io/otel/sdk/log"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
@@ -40,6 +41,7 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	semconv "go.opentelemetry.io/otel/semconv/v1.26.0"
 	"go.opentelemetry.io/otel/trace"
+	nooptrace "go.opentelemetry.io/otel/trace/noop"
 
 	"github.com/devops-thiago/opsllama/internal/build"
 	"github.com/devops-thiago/opsllama/internal/httpproxy"
@@ -277,13 +279,13 @@ func noopProviders(serviceName string, logger *slog.Logger) Providers {
 }
 
 func disabledTracerProvider() trace.TracerProvider {
-	tp := sdktrace.NewTracerProvider()
+	tp := nooptrace.NewTracerProvider()
 	otel.SetTracerProvider(tp)
 	return tp
 }
 
 func disabledMeterProvider() metric.MeterProvider {
-	mp := sdkmetric.NewMeterProvider()
+	mp := noopmetric.NewMeterProvider()
 	otel.SetMeterProvider(mp)
 	return mp
 }
