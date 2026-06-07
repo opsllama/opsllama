@@ -178,3 +178,109 @@ func TestIncrementalToolBatch_TerminalReport(t *testing.T) {
 	batch.mu.Unlock()
 	assert.Equal(t, &report, batch.terminalReport())
 }
+
+func TestIncrementalToolBatch_HasDispatchedOutcomes(t *testing.T) {
+	batch := newIncrementalToolBatch(&runState{}, context.Background())
+	assert.False(t, batch.hasDispatchedOutcomes())
+
+	batch.mu.Lock()
+	batch.dispatched = true
+	batch.byIndex = map[int]incrementalToolOutcome{0: {}}
+	batch.mu.Unlock()
+	assert.True(t, batch.hasDispatchedOutcomes())
+
+	batch.mu.Lock()
+	batch.invalid = true
+	batch.mu.Unlock()
+	assert.False(t, batch.hasDispatchedOutcomes())
+}
+
+func TestIncrementalToolBatch_InvalidSkipsLaterTools(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(streamTestEchoTool{})
+	s := newBatchTestRunState(t, reg)
+	batch := newIncrementalToolBatch(s, context.Background())
+	require.NoError(t, batch.onToolCall(context.Background(), ollamaapi.ToolCall{
+		Function: ollamaapi.ToolCallFunction{Name: finalReportTool},
+	}))
+	require.NoError(t, batch.beginChunk())
+	require.NoError(t, batch.beginChunk())
+	tc := ollamaapi.ToolCall{Function: ollamaapi.ToolCallFunction{Index: 0, Name: "echo"}}
+	tc.Function.Arguments.Set("x", 1)
+	require.NoError(t, batch.onToolCall(context.Background(), tc))
+	assert.False(t, batch.isUsable())
+}
+
+func TestIncrementalToolBatch_ToolCtxCancelled(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(streamTestEchoTool{})
+	s := newBatchTestRunState(t, reg)
+	toolCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	batch := newIncrementalToolBatch(s, toolCtx)
+	require.NoError(t, batch.beginChunk())
+	require.NoError(t, batch.beginChunk())
+	tc := ollamaapi.ToolCall{Function: ollamaapi.ToolCallFunction{Index: 0, Name: "echo"}}
+	tc.Function.Arguments.Set("x", 1)
+	err := batch.onToolCall(context.Background(), tc)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, context.Canceled)
+}
+
+type streamCancelTool struct{}
+
+func (streamCancelTool) Name() string            { return "cancel_tool" }
+func (streamCancelTool) Description() string     { return "cancels" }
+func (streamCancelTool) Schema() json.RawMessage { return json.RawMessage(`{}`) }
+func (streamCancelTool) Validate(json.RawMessage) (any, *tools.Envelope) {
+	return json.RawMessage(`{}`), nil
+}
+func (streamCancelTool) Execute(_ context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
+	return tools.Envelope{}, context.Canceled
+}
+
+func TestIncrementalToolBatch_FlushPendingError(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(streamCancelTool{})
+	s := newBatchTestRunState(t, reg)
+	batch := newIncrementalToolBatch(s, context.Background())
+	tc := ollamaapi.ToolCall{Function: ollamaapi.ToolCallFunction{Index: 0, Name: "cancel_tool"}}
+	tc.Function.Arguments.Set("x", 1)
+	batch.pending = []ollamaapi.ToolCall{tc}
+
+	err := batch.flushPending()
+	require.Error(t, err)
+	assert.ErrorIs(t, err, context.Canceled)
+}
+
+func TestIncrementalToolBatch_ExecutedCallsNegativeIndex(t *testing.T) {
+	batch := newIncrementalToolBatch(&runState{}, context.Background())
+	batch.mu.Lock()
+	batch.byIndex = map[int]incrementalToolOutcome{
+		0: {envelope: tools.Envelope{Outcome: tools.OutcomeOK}},
+	}
+	batch.mu.Unlock()
+
+	calls := []ollamaapi.ToolCall{
+		{Function: ollamaapi.ToolCallFunction{Index: -1, Name: "echo"}},
+	}
+	assert.Len(t, batch.executedCalls(calls), 1)
+}
+
+func TestIncrementalToolBatch_ToolResultsSkipsMissingIndex(t *testing.T) {
+	batch := newIncrementalToolBatch(&runState{}, context.Background())
+	batch.mu.Lock()
+	batch.byIndex = map[int]incrementalToolOutcome{
+		0: {envelope: tools.Envelope{Outcome: tools.OutcomeOK, Summary: "hit"}},
+	}
+	batch.mu.Unlock()
+
+	calls := []ollamaapi.ToolCall{
+		{Function: ollamaapi.ToolCallFunction{Index: 0, Name: "echo"}},
+		{Function: ollamaapi.ToolCallFunction{Index: 9, Name: "missing"}},
+		{Function: ollamaapi.ToolCallFunction{Index: 1, Name: finalReportTool}},
+	}
+	results := batch.toolResults(calls)
+	require.Len(t, results, 1)
+	assert.Equal(t, "hit", results[0].Envelope.Summary)
+}

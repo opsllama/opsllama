@@ -1,0 +1,133 @@
+// Copyright 2026 Thiago Gonzaga
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package ollama
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+
+	ollamaapi "github.com/ollama/ollama/api"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/devops-thiago/opsllama/internal/tools"
+)
+
+func TestChatNonStream_DispatchesTools(t *testing.T) {
+	var dispatched atomic.Int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/version", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"version": "0.0.0-test"}`))
+	})
+	mux.HandleFunc("/api/chat", func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode body: %v", err)
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if stream, ok := body["stream"].(bool); !ok || stream {
+			t.Errorf("expected non-stream request, got %#v", body["stream"])
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"model": "test-model",
+			"message": map[string]any{
+				"role": "assistant",
+				"tool_calls": []map[string]any{{
+					"function": map[string]any{
+						"name":      "echo",
+						"arguments": map[string]any{"k": "v"},
+					},
+				}},
+			},
+			"done":              true,
+			"prompt_eval_count": 3,
+			"eval_count":        2,
+		})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	t.Setenv("OLLAMA_HOST", srv.URL)
+
+	client, err := New("test-model", Options{})
+	require.NoError(t, err)
+
+	result, err := client.chatNonStream(
+		context.Background(),
+		[]ollamaapi.Message{{Role: "user", Content: "go"}},
+		tools.NewRegistry(),
+		false,
+		ChatOptions{
+			OnToolCall: func(_ context.Context, tc ollamaapi.ToolCall) error {
+				assert.Equal(t, "echo", tc.Function.Name)
+				dispatched.Add(1)
+				return nil
+			},
+		},
+	)
+	require.NoError(t, err)
+	assert.Equal(t, int32(1), dispatched.Load())
+	require.Len(t, result.Message.ToolCalls, 1)
+}
+
+func TestChatNonStream_DispatchWaitError(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/version", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"version": "0.0.0-test"}`))
+	})
+	mux.HandleFunc("/api/chat", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"model": "test-model",
+			"message": map[string]any{
+				"role": "assistant",
+				"tool_calls": []map[string]any{{
+					"function": map[string]any{
+						"name":      "echo",
+						"arguments": map[string]any{},
+					},
+				}},
+			},
+			"done": true,
+		})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	t.Setenv("OLLAMA_HOST", srv.URL)
+
+	client, err := New("test-model", Options{})
+	require.NoError(t, err)
+
+	_, err = client.chatNonStream(
+		context.Background(),
+		[]ollamaapi.Message{{Role: "user", Content: "go"}},
+		nil,
+		false,
+		ChatOptions{
+			OnToolCall: func(_ context.Context, _ ollamaapi.ToolCall) error {
+				return context.Canceled
+			},
+		},
+	)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "tool dispatch")
+}

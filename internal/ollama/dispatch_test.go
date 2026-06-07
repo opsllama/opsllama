@@ -103,6 +103,16 @@ func TestAsyncToolDispatch_DrainsQueueAfterHandlerError(t *testing.T) {
 	assert.Equal(t, int32(1), calls.Load())
 }
 
+func TestAsyncToolDispatch_ShutdownWaitsForWorker(t *testing.T) {
+	dispatch := newAsyncToolDispatch(context.Background(), func(_ context.Context, _ ollamaapi.ToolCall) error {
+		return nil
+	})
+	tc := ollamaapi.ToolCall{Function: ollamaapi.ToolCallFunction{Name: "x"}}
+	tc.Function.Arguments.Set("k", "v")
+	require.NoError(t, dispatch.onComplete(tc))
+	require.NoError(t, dispatch.shutdown())
+}
+
 func TestAsyncToolDispatch_OnCompleteDoesNotBlock(t *testing.T) {
 	started := make(chan struct{}, 1)
 	release := make(chan struct{})

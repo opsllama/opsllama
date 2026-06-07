@@ -606,6 +606,35 @@ func TestChatWithOptions_OnStreamChunkWithoutToolHandler(t *testing.T) {
 	assert.Equal(t, int32(1), chunks.Load())
 }
 
+func TestChatWithOptions_StreamHookErrorAborts(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/version", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"version": "0.0.0-test"}`))
+	})
+	mux.HandleFunc("/api/chat", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		_, _ = w.Write([]byte(`{"model":"test-model","message":{"role":"assistant","content":"hi"}}` + "\n"))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	t.Setenv("OLLAMA_HOST", srv.URL)
+	client, err := ollama.New("test-model", ollama.Options{})
+	require.NoError(t, err)
+
+	_, err = client.ChatWithOptions(
+		context.Background(),
+		[]ollamaapi.Message{{Role: "user", Content: "go"}},
+		nil,
+		false,
+		ollama.ChatOptions{
+			OnStreamChunk: func() error { return context.Canceled },
+		},
+	)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "chat")
+}
+
 // ─── stub tool ────────────────────────────────────────────────────────────────
 
 type stubtool struct{ name string }

@@ -783,3 +783,21 @@ func TestLoop_ParallelToolBatch_BudgetExhausted(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, agent.StatusBudgetExhausted, report.Status)
 }
+
+func TestLoop_MultiChunkIncrementalToolDispatch(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(newEchoTool("echo"))
+	reg.Register(agent.FinalReportTool{})
+
+	report, err := runLoop(t, []testfakes.OllamaTurn{
+		{StreamParts: []testfakes.OllamaStreamPart{
+			{Content: "checking"},
+			{ToolCalls: []testfakes.OllamaToolCall{{Index: 0, Name: "echo", Arguments: map[string]any{}}}},
+			{ToolCalls: []testfakes.OllamaToolCall{{Index: 0, Name: "echo", Arguments: map[string]any{"msg": "hi"}}}},
+		}},
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
+	}, reg, buildDeps(), minBudget())
+
+	require.NoError(t, err)
+	assert.Equal(t, agent.StatusNoFindings, report.Status)
+}

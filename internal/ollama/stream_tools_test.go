@@ -212,6 +212,50 @@ func TestToolCallAccumulator_DispatchesZeroArgOnNextIndex(t *testing.T) {
 	assert.Equal(t, []string{"ping", "echo"}, names)
 }
 
+func TestToolCallAccumulator_FlushRemainingSkipsNameless(t *testing.T) {
+	var names []string
+	acc := newToolCallAccumulator(func(tc ollamaapi.ToolCall) error {
+		names = append(names, tc.Function.Name)
+		return nil
+	})
+	err := acc.ingest([]ollamaapi.ToolCall{
+		toolCallChunk(0, "", map[string]any{"only": "args"}),
+		toolCallChunk(1, "echo", map[string]any{"x": 1}),
+	}, true)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"echo"}, names)
+}
+
+func TestToolCallAccumulator_ResolveIndexAfterDispatched(t *testing.T) {
+	var count int
+	acc := newToolCallAccumulator(func(_ ollamaapi.ToolCall) error {
+		count++
+		return nil
+	})
+	err := acc.ingest([]ollamaapi.ToolCall{
+		toolCallChunk(0, "tool_a", map[string]any{"a": 1}),
+	}, false)
+	require.NoError(t, err)
+	require.Equal(t, 1, count)
+	err = acc.ingest([]ollamaapi.ToolCall{
+		toolCallChunk(0, "tool_a", map[string]any{"b": 2}),
+	}, true)
+	require.NoError(t, err)
+	assert.Equal(t, 2, count)
+	assert.Len(t, acc.assembled(), 2)
+}
+
+func TestToolCallAccumulator_MergeIntoSetsID(t *testing.T) {
+	acc := newToolCallAccumulator(nil)
+	tc := toolCallChunk(0, "echo", map[string]any{"k": "v"})
+	tc.ID = "call-1"
+	err := acc.ingest([]ollamaapi.ToolCall{tc}, true)
+	require.NoError(t, err)
+	assembled := acc.assembled()
+	require.Len(t, assembled, 1)
+	assert.Equal(t, "call-1", assembled[0].ID)
+}
+
 func TestToolCallAccumulator_WaitsForArgFragments(t *testing.T) {
 	var dispatched int
 	acc := newToolCallAccumulator(func(_ ollamaapi.ToolCall) error {
