@@ -145,6 +145,21 @@ func (b *Budget) ToolBytesUsed() int {
 	return b.ToolBytes
 }
 
+// ToolBytesRemaining returns bytes left before MaxToolBytes is exceeded.
+// Returns math.MaxInt when no limit is configured.
+func (b *Budget) ToolBytesRemaining() int {
+	if b.cfg.MaxToolBytes <= 0 {
+		return math.MaxInt
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	remaining := b.cfg.MaxToolBytes - b.ToolBytes
+	if remaining < 0 {
+		return 0
+	}
+	return remaining
+}
+
 // AddTokens accumulates context token estimates.
 func (b *Budget) AddTokens(prompt, eval int) error {
 	b.mu.Lock()

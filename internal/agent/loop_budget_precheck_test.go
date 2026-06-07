@@ -1,0 +1,138 @@
+// Copyright 2026 Thiago Gonzaga
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/devops-thiago/opsllama/internal/guard"
+	"github.com/devops-thiago/opsllama/internal/tools"
+)
+
+type budgetPrecheckStub struct {
+	name     string
+	hint     int
+	validate func(json.RawMessage) (any, *tools.Envelope)
+	execute  func(context.Context, any, tools.Deps) (tools.Envelope, error)
+}
+
+func (s budgetPrecheckStub) Name() string            { return s.name }
+func (s budgetPrecheckStub) Description() string     { return s.name }
+func (s budgetPrecheckStub) Schema() json.RawMessage { return json.RawMessage(`{}`) }
+func (s budgetPrecheckStub) Validate(raw json.RawMessage) (any, *tools.Envelope) {
+	if s.validate != nil {
+		return s.validate(raw)
+	}
+	return raw, nil
+}
+func (s budgetPrecheckStub) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
+	if s.execute == nil {
+		return tools.Envelope{Outcome: tools.OutcomeOK, Summary: "done"}, nil
+	}
+	return s.execute(ctx, args, deps)
+}
+func (s budgetPrecheckStub) MaxOutputHint() int { return s.hint }
+
+func TestExecuteTool_PreExecutionBudgetCheck(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("skips expensive tool when budget insufficient", func(t *testing.T) {
+		reg := tools.NewRegistry()
+		executed := false
+		reg.Register(budgetPrecheckStub{
+			name: "expensive_tool",
+			hint: 50,
+			execute: func(_ context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
+				executed = true
+				return tools.Envelope{Outcome: tools.OutcomeOK, Summary: "should not run"}, nil
+			},
+		})
+		budget := guard.NewBudget(guard.BudgetConfig{MaxToolBytes: 100})
+		require.NoError(t, budget.AddToolBytes(60))
+
+		env, err := executeTool(ctx, "expensive_tool", json.RawMessage(`{}`), reg, tools.Deps{}, budget)
+		require.NoError(t, err)
+		assert.Equal(t, tools.OutcomeBudgetExhausted, env.Outcome)
+		assert.Contains(t, env.Summary, "skipped")
+		assert.False(t, executed)
+	})
+
+	t.Run("executes when budget is sufficient", func(t *testing.T) {
+		reg := tools.NewRegistry()
+		executed := false
+		reg.Register(budgetPrecheckStub{
+			name: "affordable_tool",
+			hint: 20,
+			execute: func(_ context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
+				executed = true
+				return tools.Envelope{Outcome: tools.OutcomeOK, Summary: "ran"}, nil
+			},
+		})
+		budget := guard.NewBudget(guard.BudgetConfig{MaxToolBytes: 100})
+		require.NoError(t, budget.AddToolBytes(60))
+
+		env, err := executeTool(ctx, "affordable_tool", json.RawMessage(`{}`), reg, tools.Deps{}, budget)
+		require.NoError(t, err)
+		assert.Equal(t, tools.OutcomeOK, env.Outcome)
+		assert.True(t, executed)
+	})
+
+	t.Run("tools without hint are unaffected", func(t *testing.T) {
+		reg := tools.NewRegistry()
+		executed := false
+		reg.Register(budgetPrecheckStub{
+			name: "plain_tool",
+			execute: func(_ context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
+				executed = true
+				return tools.Envelope{Outcome: tools.OutcomeOK, Summary: "ran"}, nil
+			},
+		})
+		budget := guard.NewBudget(guard.BudgetConfig{MaxToolBytes: 10})
+		require.NoError(t, budget.AddToolBytes(9))
+
+		env, err := executeTool(ctx, "plain_tool", json.RawMessage(`{}`), reg, tools.Deps{}, budget)
+		require.NoError(t, err)
+		assert.Equal(t, tools.OutcomeOK, env.Outcome)
+		assert.True(t, executed)
+	})
+
+	t.Run("validation errors still run before budget check", func(t *testing.T) {
+		reg := tools.NewRegistry()
+		executed := false
+		reg.Register(budgetPrecheckStub{
+			name: "invalid_tool",
+			hint: 1000,
+			validate: func(_ json.RawMessage) (any, *tools.Envelope) {
+				return nil, &tools.Envelope{Outcome: tools.OutcomeInvalidArgs, Summary: "bad args"}
+			},
+			execute: func(_ context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
+				executed = true
+				return tools.Envelope{}, errors.New("should not run")
+			},
+		})
+		budget := guard.NewBudget(guard.BudgetConfig{MaxToolBytes: 10})
+
+		env, err := executeTool(ctx, "invalid_tool", json.RawMessage(`{}`), reg, tools.Deps{}, budget)
+		require.NoError(t, err)
+		assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+		assert.False(t, executed)
+	})
+}

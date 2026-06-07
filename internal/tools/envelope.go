@@ -21,13 +21,14 @@ type Outcome string
 
 // Outcome values for tool results.
 const (
-	OutcomeOK          Outcome = "ok"
-	OutcomePending     Outcome = "pending"
-	OutcomeInvalidArgs Outcome = "invalid_args"
-	OutcomeBlocked     Outcome = "blocked"
-	OutcomeNotFound    Outcome = "not_found"
-	OutcomeBreakerOpen Outcome = "breaker_open"
-	OutcomeError       Outcome = "error"
+	OutcomeOK              Outcome = "ok"
+	OutcomePending         Outcome = "pending"
+	OutcomeInvalidArgs     Outcome = "invalid_args"
+	OutcomeBlocked         Outcome = "blocked"
+	OutcomeNotFound        Outcome = "not_found"
+	OutcomeBreakerOpen     Outcome = "breaker_open"
+	OutcomeBudgetExhausted Outcome = "budget_exhausted"
+	OutcomeError           Outcome = "error"
 )
 
 // OutputTruncatedSuffix is a common suffix appended to tool summaries when Data is truncated.

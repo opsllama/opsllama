@@ -1,0 +1,61 @@
+// Copyright 2026 Thiago Gonzaga
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package tools_test
+
+import (
+	"context"
+	"encoding/json"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+
+	"github.com/devops-thiago/opsllama/internal/tools"
+)
+
+type hintTool struct {
+	hint int
+}
+
+func (hintTool) Name() string                                    { return "hint_tool" }
+func (hintTool) Description() string                             { return "hint_tool" }
+func (hintTool) Schema() json.RawMessage                         { return json.RawMessage(`{}`) }
+func (hintTool) Validate(json.RawMessage) (any, *tools.Envelope) { return struct{}{}, nil }
+func (hintTool) Execute(context.Context, any, tools.Deps) (tools.Envelope, error) {
+	return tools.Envelope{}, nil
+}
+func (t hintTool) MaxOutputHint() int { return t.hint }
+
+func TestMaxOutputHint(t *testing.T) {
+	assert.Equal(t, 0, tools.MaxOutputHint(hintTool{}))
+	assert.Equal(t, 64*1024, tools.MaxOutputHint(hintTool{hint: 64 * 1024}))
+}
+
+func TestEffectiveMaxOutputHint(t *testing.T) {
+	t.Run("returns zero without hint", func(t *testing.T) {
+		assert.Equal(t, 0, tools.EffectiveMaxOutputHint(hintTool{}, tools.Deps{}))
+	})
+
+	t.Run("raises hint using MaxToolBytes", func(t *testing.T) {
+		deps := tools.Deps{Limits: tools.Limits{MaxToolBytes: 200 * 1024}}
+		got := tools.EffectiveMaxOutputHint(hintTool{hint: tools.OutputHintTruncatedBytes}, deps)
+		assert.Equal(t, 200*1024+4096, got)
+	})
+
+	t.Run("raises hint using MaxLogBytes", func(t *testing.T) {
+		deps := tools.Deps{Limits: tools.Limits{MaxLogBytes: 400 * 1024}}
+		got := tools.EffectiveMaxOutputHint(hintTool{hint: tools.OutputHintLogBytes}, deps)
+		assert.Equal(t, 400*1024+400*1024/4+4096, got)
+	})
+}

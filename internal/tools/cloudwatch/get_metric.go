@@ -74,6 +74,9 @@ type GetMetricTool struct{}
 // Name returns the tool identifier.
 func (GetMetricTool) Name() string { return "cloudwatch_get_metric" }
 
+// MaxOutputHint returns a safe upper bound on the marshaled Envelope size.
+func (GetMetricTool) MaxOutputHint() int { return tools.OutputHintTruncatedBytes }
+
 // Description returns a short summary for the model.
 func (GetMetricTool) Description() string {
 	return "Read a bounded CloudWatch metric timeseries via GetMetricData. Requires namespace, metric_name, dimensions, statistic, and period (seconds). Time range defaults to the last 1h and is hard-capped at 7d; the number of datapoints (range/period) is capped at 1440. Read-only. Requires --enable-cloudwatch."

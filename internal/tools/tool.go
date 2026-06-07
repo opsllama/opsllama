@@ -41,6 +41,55 @@ import (
 	"github.com/devops-thiago/opsllama/internal/guard"
 )
 
+// MaxOutputHinter is optionally implemented by tools that declare a safe upper
+// bound on their marshaled Envelope size. The agent loop uses this hint to skip
+// execution when the remaining byte budget is insufficient.
+type MaxOutputHinter interface {
+	MaxOutputHint() int
+}
+
+// Conservative static upper bounds on marshaled Envelope sizes. EffectiveMaxOutputHint
+// may raise these using runtime deps.Limits caps so hints never underestimate.
+const (
+	// OutputHintLogBytes covers log fetchers capped at the default MaxLogBytes (256 KiB)
+	// plus JSON envelope overhead.
+	OutputHintLogBytes = 320 * 1024
+	// OutputHintTruncatedBytes covers tools that TruncateForModel at MaxToolBytes.
+	// CLI sets MaxToolBytes to at least 64 KiB; envelope overhead is included.
+	OutputHintTruncatedBytes = 96 * 1024
+)
+
+const envelopeOverheadBytes = 4096
+
+// MaxOutputHint returns the static declared upper bound for t, or 0 when unset.
+func MaxOutputHint(t Tool) int {
+	if h, ok := t.(MaxOutputHinter); ok {
+		return h.MaxOutputHint()
+	}
+	return 0
+}
+
+// EffectiveMaxOutputHint returns the safe upper bound on marshaled Envelope size
+// for t, incorporating runtime per-tool limits from deps when they exceed the
+// static hint. Returns 0 when the tool does not declare a hint.
+func EffectiveMaxOutputHint(t Tool, deps Deps) int {
+	hint := MaxOutputHint(t)
+	if hint == 0 {
+		return 0
+	}
+	if deps.Limits.MaxToolBytes > 0 {
+		if cap := deps.Limits.MaxToolBytes + envelopeOverheadBytes; cap > hint {
+			hint = cap
+		}
+	}
+	if deps.Limits.MaxLogBytes > 0 {
+		if cap := deps.Limits.MaxLogBytes + deps.Limits.MaxLogBytes/4 + envelopeOverheadBytes; cap > hint {
+			hint = cap
+		}
+	}
+	return hint
+}
+
 // Tool is the interface every mapped tool must implement.
 // Validate must return either (parsedArgs, nil) or (nil, *Envelope).
 // Returning (nil, nil) is a programming error; the harness surfaces an

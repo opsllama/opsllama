@@ -52,6 +52,26 @@ func TestBudget_ToolBytes(t *testing.T) {
 	assert.Contains(t, err.Error(), "max tool output bytes")
 }
 
+func TestBudget_ToolBytesRemaining(t *testing.T) {
+	t.Run("counts down as bytes are added", func(t *testing.T) {
+		b := guard.NewBudget(guard.BudgetConfig{MaxToolBytes: 100})
+		assert.Equal(t, 100, b.ToolBytesRemaining())
+		require.NoError(t, b.AddToolBytes(30))
+		assert.Equal(t, 70, b.ToolBytesRemaining())
+	})
+
+	t.Run("clamps to zero when exhausted", func(t *testing.T) {
+		b := guard.NewBudget(guard.BudgetConfig{MaxToolBytes: 10})
+		_ = b.AddToolBytes(12)
+		assert.Equal(t, 0, b.ToolBytesRemaining())
+	})
+
+	t.Run("returns math.MaxInt when uncapped", func(t *testing.T) {
+		b := guard.NewBudget(guard.BudgetConfig{})
+		assert.Equal(t, math.MaxInt, b.ToolBytesRemaining())
+	})
+}
+
 func TestBudget_WallClock(t *testing.T) {
 	b := guard.NewBudget(guard.BudgetConfig{MaxWallClock: 1 * time.Millisecond})
 	time.Sleep(5 * time.Millisecond)
@@ -174,6 +194,7 @@ func TestBudget_ConcurrentAccess(t *testing.T) {
 				_ = b.IterationCount()
 				_ = b.ActiveContext()
 				_ = b.ToolBytesUsed()
+				_ = b.ToolBytesRemaining()
 				_ = b.IterationsRemaining()
 				_ = b.ContextTokensRemaining()
 				b.SetActiveContextSize(i)

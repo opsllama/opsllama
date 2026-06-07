@@ -334,6 +334,9 @@ type GetPodLogsTool struct{}
 // Name returns the tool identifier.
 func (GetPodLogsTool) Name() string { return "k8s_get_pod_logs" }
 
+// MaxOutputHint returns a safe upper bound on the marshaled Envelope size.
+func (GetPodLogsTool) MaxOutputHint() int { return tools.OutputHintLogBytes }
+
 // Description returns a short summary for the model.
 func (GetPodLogsTool) Description() string {
 	return "Fetch bounded pod logs. Optionally set tail_lines (default 100) or since_seconds. Set previous=true to get logs from a restarted container."

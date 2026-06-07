@@ -724,7 +724,7 @@ func (s *runState) executeToolCall(ctx context.Context, tc ollamaapi.ToolCall) t
 		}
 	}
 
-	env, execErr := executeTool(ctx, tc.Function.Name, rawArgs, s.reg, s.deps)
+	env, execErr := executeTool(ctx, tc.Function.Name, rawArgs, s.reg, s.deps, s.budget)
 	toolDur := time.Since(toolStart)
 	if execErr != nil {
 		setToolSpanAttrs(span, string(tools.OutcomeError), toolDur.Milliseconds())
@@ -927,7 +927,7 @@ func (s *runState) updateScopeFromTool(tc ollamaapi.ToolCall, env tools.Envelope
 	}
 }
 
-func executeTool(ctx context.Context, name string, raw json.RawMessage, reg *tools.Registry, deps tools.Deps) (tools.Envelope, error) {
+func executeTool(ctx context.Context, name string, raw json.RawMessage, reg *tools.Registry, deps tools.Deps, budget *guard.Budget) (tools.Envelope, error) {
 	t, ok := reg.Lookup(name)
 	if !ok {
 		return tools.Envelope{
@@ -967,6 +967,19 @@ func executeTool(ctx context.Context, name string, raw json.RawMessage, reg *too
 			Summary:   fmt.Sprintf("tool %q Validate returned (nil, nil) — this is a bug", name),
 			Retryable: false,
 		}, nil
+	}
+
+	if hint := tools.EffectiveMaxOutputHint(t, deps); hint > 0 && budget != nil {
+		if remaining := budget.ToolBytesRemaining(); remaining < hint {
+			return tools.Envelope{
+				Outcome: tools.OutcomeBudgetExhausted,
+				Summary: fmt.Sprintf(
+					"skipped %q: remaining tool output budget (%d bytes) is less than the declared max output (%d bytes)",
+					name, remaining, hint,
+				),
+				Retryable: false,
+			}, nil
+		}
 	}
 
 	var env tools.Envelope
@@ -1428,7 +1441,7 @@ func (s *runState) resolvePending(
 		}
 		var execErr error
 		pollStart := time.Now()
-		env, execErr = executeTool(ctx, "k8s_poll_operation", pollArgs, s.reg, s.deps)
+		env, execErr = executeTool(ctx, "k8s_poll_operation", pollArgs, s.reg, s.deps, s.budget)
 		pollDur := time.Since(pollStart)
 		if execErr != nil {
 			return tools.Envelope{}, nil, polled, execErr
