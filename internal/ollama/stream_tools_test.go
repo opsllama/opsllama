@@ -360,10 +360,13 @@ func TestToolCallAccumulator_ResolveIndexOverMax(t *testing.T) {
 	require.Len(t, acc.assembled(), 1)
 }
 
-func TestToolCallAccumulator_ArgOnlyFragmentAfterDispatchMergesIntoSlot(t *testing.T) {
-	var dispatched int
-	acc := newToolCallAccumulator(func(_ ollamaapi.ToolCall) error {
-		dispatched++
+func TestToolCallAccumulator_ArgOnlyFragmentAfterDispatchIsIgnored(t *testing.T) {
+	var dispatchedArgs map[string]any
+	acc := newToolCallAccumulator(func(tc ollamaapi.ToolCall) error {
+		dispatchedArgs = make(map[string]any)
+		for k, v := range tc.Function.Arguments.All() {
+			dispatchedArgs[k] = v
+		}
 		return nil
 	})
 	// First fragment is complete (name + args) and dispatches immediately.
@@ -371,15 +374,16 @@ func TestToolCallAccumulator_ArgOnlyFragmentAfterDispatchMergesIntoSlot(t *testi
 		toolCallChunk(0, "list_pods", map[string]any{"namespace": "prod"}),
 	}, false)
 	require.NoError(t, err)
-	assert.Equal(t, 1, dispatched)
+	require.Equal(t, "prod", dispatchedArgs["namespace"])
+	_, hasLimit := dispatchedArgs["limit"]
+	assert.False(t, hasLimit)
 
-	// A trailing arg-only fragment for the same index must merge into the
-	// already-dispatched slot, not a phantom nameless slot.
+	// Trailing arg-only fragments after dispatch must be ignored so assembled()
+	// stays aligned with what onComplete executed.
 	err = acc.ingest([]ollamaapi.ToolCall{
 		toolCallChunk(0, "", map[string]any{"limit": 5}),
 	}, true)
 	require.NoError(t, err)
-	assert.Equal(t, 1, dispatched, "trailing arg fragment must not re-dispatch")
 
 	assembled := acc.assembled()
 	require.Len(t, assembled, 1)
@@ -387,9 +391,8 @@ func TestToolCallAccumulator_ArgOnlyFragmentAfterDispatchMergesIntoSlot(t *testi
 	ns, ok := assembled[0].Function.Arguments.Get("namespace")
 	require.True(t, ok)
 	assert.Equal(t, "prod", ns)
-	limit, ok := assembled[0].Function.Arguments.Get("limit")
-	require.True(t, ok)
-	assert.Equal(t, 5, limit)
+	_, ok = assembled[0].Function.Arguments.Get("limit")
+	assert.False(t, ok)
 }
 
 func TestToolCallAccumulator_ReassemblesHighIndexAcrossChunks(t *testing.T) {

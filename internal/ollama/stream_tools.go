@@ -18,11 +18,13 @@ import (
 	"encoding/json"
 
 	ollamaapi "github.com/ollama/ollama/api"
+
+	"github.com/devops-thiago/opsllama/internal/guard"
 )
 
-// maxToolCallStreamIndex matches guard.DefaultBudget().MaxToolCalls so streamed
+// maxToolCallStreamIndex tracks guard.DefaultBudget().MaxToolCalls so streamed
 // tool-call indices remain reassemblable for a full turn.
-const maxToolCallStreamIndex = 60
+var maxToolCallStreamIndex = guard.DefaultBudget().MaxToolCalls
 
 // toolCallAccumulator reassembles tool calls that may arrive across multiple
 // stream chunks, keyed by function.index.
@@ -43,6 +45,9 @@ func (a *toolCallAccumulator) ingest(chunks []ollamaapi.ToolCall, streamDone boo
 	}
 	skipDispatch := a.skipAllDispatch
 	for _, chunk := range chunks {
+		if a.ignorePostDispatchArgFragment(chunk) {
+			continue
+		}
 		priorLen := len(a.slots)
 		idx := a.resolveIndex(chunk)
 		if idx == priorLen && priorLen > 0 {
@@ -74,21 +79,26 @@ func hasFinalReportInChunks(chunks []ollamaapi.ToolCall) bool {
 	return false
 }
 
+func (a *toolCallAccumulator) ignorePostDispatchArgFragment(chunk ollamaapi.ToolCall) bool {
+	idx := chunk.Function.Index
+	if idx < 0 || idx > maxToolCallStreamIndex {
+		return false
+	}
+	if idx >= len(a.dispatched) || !a.dispatched[idx] {
+		return false
+	}
+	// Trailing arg-only fragments after dispatch were already executed via
+	// onComplete; merging them would make assembled() diverge from what ran.
+	return chunk.Function.Name == ""
+}
+
 func (a *toolCallAccumulator) resolveIndex(chunk ollamaapi.ToolCall) int {
 	idx := chunk.Function.Index
 	if idx < 0 || idx > maxToolCallStreamIndex {
 		return len(a.slots)
 	}
 	if idx < len(a.dispatched) && a.dispatched[idx] {
-		// A named fragment at an already-dispatched index is a distinct call
-		// reusing the index, so it needs a fresh slot. Arg-only fragments
-		// (Name=="") are trailing arguments of the dispatched call and must
-		// merge back into its existing slot; routing them to a new nameless
-		// slot would drop them in assembled()/flushRemaining.
-		if chunk.Function.Name != "" {
-			return len(a.slots)
-		}
-		return idx
+		return len(a.slots)
 	}
 	if idx < len(a.slots) {
 		existing := a.slots[idx]

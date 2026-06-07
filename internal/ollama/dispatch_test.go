@@ -31,11 +31,12 @@ func TestShouldNonStreamFallback(t *testing.T) {
 	assert.True(t, shouldNonStreamFallback(errors.New("not valid json")))
 	assert.True(t, shouldNonStreamFallback(errors.New("unexpected end of JSON input")))
 	assert.True(t, shouldNonStreamFallback(errors.New("invalid character 'x' looking for beginning of value")))
-	assert.True(t, shouldNonStreamFallback(errors.New("stream ended with eof")))
 	assert.True(t, shouldNonStreamFallback(io.EOF))
 	assert.False(t, shouldNonStreamFallback(nil))
 	assert.False(t, shouldNonStreamFallback(errors.New("model overloaded")))
 	assert.False(t, shouldNonStreamFallback(errors.New("upstream stream reset")))
+	assert.False(t, shouldNonStreamFallback(errors.New("stream ended with eof")))
+	assert.False(t, shouldNonStreamFallback(errors.New("geocoding failed: eof in response")))
 }
 
 func TestAsyncToolDispatch_WaitsForHandlers(t *testing.T) {

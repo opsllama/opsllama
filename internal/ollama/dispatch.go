@@ -156,6 +156,5 @@ func shouldNonStreamFallback(err error) bool {
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "unexpected end of json") ||
 		strings.Contains(msg, "invalid character") ||
-		strings.Contains(msg, "not valid json") ||
-		strings.Contains(msg, "eof")
+		strings.Contains(msg, "not valid json")
 }
