@@ -2,8 +2,12 @@
 # bootstrap-airgap.sh — package Ollama models for air-gapped transfer
 #
 # Usage: ./scripts/bootstrap-airgap.sh [model-name] [output-dir]
-#   model-name  Model to pull and package (default: qwen3.6:35b)
+#   model-name  Model to pull and verify before export (default: qwen3.6:35b)
 #   output-dir  Directory for the tar archive (default: ./models-export/)
+#
+# The archive contains the entire Ollama models directory (~/.ollama/models),
+# not just the named model. Other models already on disk are included too.
+# The model-name argument only controls which model is pulled and verified.
 #
 # The script is idempotent: re-running with the same model skips the pull when
 # the model is already present and overwrites the previous archive.
@@ -64,7 +68,8 @@ mkdir -p "$OUTPUT_DIR"
 PARENT_DIR="$(cd "$(dirname "$MODELS_DIR")" && pwd)"
 DIR_NAME="$(basename "$MODELS_DIR")"
 
-echo "==> exporting ${MODELS_DIR} to ${ARCHIVE_PATH}"
+echo "==> exporting entire models directory (${MODELS_DIR}) to ${ARCHIVE_PATH}"
+echo "    (includes all models on disk, not only ${MODEL})"
 tar -C "$PARENT_DIR" -czf "$ARCHIVE_PATH" "$DIR_NAME"
 
 echo ""

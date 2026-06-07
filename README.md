@@ -31,7 +31,7 @@ opsllama "Why are pods in the 'payments' namespace failing?" --cluster prod-east
 
 ## Air-gapped deployment
 
-opsllama talks to a **local Ollama server** by default (`localhost:11434`). The Ollama client needs no internet, but models must be present on disk before you run — `ollama pull` reaches `registry.ollama.ai` and requires outbound access at install time.
+opsllama talks to a **local Ollama server** by default (`localhost:11434`). The Ollama client needs no internet, but models must be present on disk before you run. Fetching models with `ollama pull` contacts `registry.ollama.ai` and requires outbound access (installing the Ollama binary itself does not).
 
 For offline or restricted networks (VPN-only AWS, private VPC without an internet gateway):
 
