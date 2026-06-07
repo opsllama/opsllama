@@ -27,7 +27,6 @@ fi
 MODEL_SAFE="${MODEL//:/-}"
 MODEL_SAFE="${MODEL_SAFE//\//-}"
 ARCHIVE_NAME="ollama-models-${MODEL_SAFE}.tar.gz"
-ARCHIVE_PATH="${OUTPUT_DIR%/}/${ARCHIVE_NAME}"
 
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
@@ -63,10 +62,19 @@ if [[ ! -d "$MODELS_DIR" ]]; then
   die "models directory not found: ${MODELS_DIR}"
 fi
 
+MODELS_DIR_ABS="$(cd "$MODELS_DIR" && pwd)"
 mkdir -p "$OUTPUT_DIR"
+OUTPUT_DIR_ABS="$(cd "$OUTPUT_DIR" && pwd)"
+ARCHIVE_PATH="${OUTPUT_DIR_ABS}/${ARCHIVE_NAME}"
 
-PARENT_DIR="$(cd "$(dirname "$MODELS_DIR")" && pwd)"
-DIR_NAME="$(basename "$MODELS_DIR")"
+case "${OUTPUT_DIR_ABS}/" in
+"${MODELS_DIR_ABS}/"*)
+  die "output-dir must not be inside models directory (${MODELS_DIR_ABS})"
+  ;;
+esac
+
+PARENT_DIR="$(dirname "$MODELS_DIR_ABS")"
+DIR_NAME="$(basename "$MODELS_DIR_ABS")"
 
 echo "==> exporting entire models directory (${MODELS_DIR}) to ${ARCHIVE_PATH}"
 echo "    (includes all models on disk, not only ${MODEL})"
