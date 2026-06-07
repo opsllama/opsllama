@@ -33,13 +33,16 @@ die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 # model_listed reports whether MODEL appears in ollama list. Untagged names
 # (e.g. llama3) match tagged entries (e.g. llama3:latest).
 model_listed() {
-  local model="$1" name
+  local model="$1" name list_output
+  if ! list_output="$(ollama list 2>&1)"; then
+    die "ollama list failed; is the Ollama server running? ${list_output}"
+  fi
   while IFS= read -r name; do
     [[ "$name" == "$model" ]] && return 0
     if [[ "$model" != *:* && "$name" == "${model}:"* ]]; then
       return 0
     fi
-  done < <(ollama list | awk 'NR > 1 { print $1 }')
+  done < <(printf '%s\n' "$list_output" | awk 'NR > 1 { print $1 }')
   return 1
 }
 
@@ -62,9 +65,9 @@ if [[ ! -d "$MODELS_DIR" ]]; then
   die "models directory not found: ${MODELS_DIR}"
 fi
 
-MODELS_DIR_ABS="$(cd "$MODELS_DIR" && pwd)"
+MODELS_DIR_ABS="$(cd -P "$MODELS_DIR" && pwd -P)"
 mkdir -p "$OUTPUT_DIR"
-OUTPUT_DIR_ABS="$(cd "$OUTPUT_DIR" && pwd)"
+OUTPUT_DIR_ABS="$(cd -P "$OUTPUT_DIR" && pwd -P)"
 ARCHIVE_PATH="${OUTPUT_DIR_ABS}/${ARCHIVE_NAME}"
 
 case "${OUTPUT_DIR_ABS}/" in

@@ -123,7 +123,7 @@ These tools are always registered. They do not require SaaS APIs or `registry.ol
 | Helm (read-only) | `helm_list_releases`, `helm_get_values`, `helm_get_manifest`, `helm_release_history` | Kubernetes API |
 | EKS metadata | `eks_list_clusters`, `eks_describe_cluster` | AWS EKS API (requires `--cluster` or an AWS `--enable-*` gate; `--region` + credentials; VPC endpoints suffice — no public internet) |
 
-In a kubeconfig-only air-gapped run, `eks_*` tools are registered but return a missing-AWS-client message because AWS clients are only built for `--cluster` (EKS mode) or when an AWS provider gate (e.g. `--enable-cloudwatch`) is enabled — setting `--region` and credentials alone is not enough.
+On the kubeconfig path without any AWS provider gate, `eks_*` tools return a missing-AWS-client message. AWS clients are built for `--cluster` (EKS mode) or when any AWS provider gate is enabled (e.g. `--enable-cloudwatch`); in the latter case `eks_*` works on kubeconfig runs too. Setting `--region` and credentials alone does not build AWS clients.
 
 ### Opt-in gates (Kubernetes API only)
 
@@ -255,7 +255,8 @@ Run these steps on the air-gapped target before relying on opsllama in productio
 7. **Proxy** (if used)
    - [ ] `--proxy` set, or `HTTPS_PROXY` exported with `NO_PROXY` for local/in-cluster endpoints
    - [ ] External API test succeeds through the proxy
-   - [ ] When using env-var proxying (`HTTPS_PROXY`), confirm Ollama (`localhost:11434`) and in-cluster endpoints are listed in `NO_PROXY`; when using `--proxy`, confirm those endpoints remain reachable (they are not auto-bypassed)
+   - [ ] When using env-var proxying (`HTTPS_PROXY`), confirm Ollama (`localhost:11434`) and in-cluster endpoints are listed in `NO_PROXY`
+   - [ ] When using `--proxy`, confirm external HTTP APIs route correctly; `--proxy` does not affect the Ollama client (local `localhost:11434` calls are unchanged)
 
 ---
 
