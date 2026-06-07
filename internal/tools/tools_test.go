@@ -191,6 +191,23 @@ func TestTruncateForModel_Unrepresentable(t *testing.T) {
 	assert.Equal(t, `null`, string(raw))
 }
 
+func TestTruncateMarshaled_MarshalErrorFallsBack(t *testing.T) {
+	ch := make(chan int)
+	data, truncated := tools.TruncateMarshaled(ch, nil, errors.New("marshal failed"), 100)
+	assert.True(t, truncated)
+	assert.Equal(t, `null`, string(data))
+}
+
+func TestTruncateMarshaled_UsesRawPath(t *testing.T) {
+	v := []string{"a", "b", "c"}
+	raw, err := json.Marshal(v)
+	require.NoError(t, err)
+	fromMarshaled, truncM := tools.TruncateMarshaled(v, raw, err, 0)
+	fromAny, truncA := tools.TruncateForModel(v, 0)
+	assert.Equal(t, truncA, truncM)
+	assert.Equal(t, string(fromAny), string(fromMarshaled))
+}
+
 func TestTruncateRawForModel_EmptyRaw(t *testing.T) {
 	for _, raw := range [][]byte{nil, {}} {
 		out, truncated := tools.TruncateRawForModel(raw, 0)

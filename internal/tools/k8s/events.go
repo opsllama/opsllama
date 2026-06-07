@@ -93,10 +93,11 @@ func (GetPodEventsTool) Execute(ctx context.Context, args any, deps tools.Deps) 
 	}
 	sum := fmt.Sprintf("%d event(s) for pod %s/%s (via %s)", len(entries), a.Namespace, a.Pod, source)
 	raw, err := json.Marshal(entries)
-	if err != nil {
-		return okEnvelope(entries, sum, deps.Limits.MaxToolBytes), nil
+	data, truncated := tools.TruncateMarshaled(entries, raw, err, deps.Limits.MaxToolBytes)
+	if truncated {
+		sum += truncatedSuffix
 	}
-	return okEnvelopeRaw(raw, sum, deps.Limits.MaxToolBytes), nil
+	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
 }
 
 // getPodEvents tries events.k8s.io/v1 first, falls back to core v1.

@@ -44,6 +44,16 @@ func TruncateForModel(data any, maxBytes int) (json.RawMessage, bool) {
 	return TruncateRawForModel(b, maxBytes)
 }
 
+// TruncateMarshaled caps output at maxBytes. When raw and marshalErr come from
+// json.Marshal(v), the pre-serialized path is used on success; on marshal
+// failure it falls back to TruncateForModel(v, maxBytes).
+func TruncateMarshaled(v any, raw []byte, marshalErr error, maxBytes int) (json.RawMessage, bool) {
+	if marshalErr != nil {
+		return TruncateForModel(v, maxBytes)
+	}
+	return TruncateRawForModel(raw, maxBytes)
+}
+
 // TruncateRawForModel caps pre-serialized JSON at maxBytes without an initial
 // marshal step. Behavior matches TruncateForModel for the same logical value.
 // raw is typically the []byte returned by json.Marshal. Empty input is

@@ -924,13 +924,8 @@ func (GetServiceMetricsTool) Execute(ctx context.Context, args any, deps tools.D
 	series1 = append(series1, series2...)
 	total := total1 + total2
 
-	var data json.RawMessage
-	var truncated bool
-	if raw, err := json.Marshal(series1); err != nil {
-		data, truncated = tools.TruncateForModel(series1, deps.Limits.MaxToolBytes)
-	} else {
-		data, truncated = tools.TruncateRawForModel(raw, deps.Limits.MaxToolBytes)
-	}
+	raw, err := json.Marshal(series1)
+	data, truncated := tools.TruncateMarshaled(series1, raw, err, deps.Limits.MaxToolBytes)
 
 	sum := fmt.Sprintf("Service %s Metrics: returned %d data point(s) over the last 1 hour", serviceName, total)
 	if truncated {
