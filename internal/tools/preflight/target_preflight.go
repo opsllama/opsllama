@@ -141,9 +141,7 @@ func probeMetricsAvailability(ctx context.Context, deps tools.Deps) (bool, error
 		return false, err
 	}
 	available := err == nil
-	if deps.State != nil {
-		deps.State.MetricsAvailable = &available
-	}
+	deps.State.SetMetricsAvailable(available)
 	return available, nil
 }
 

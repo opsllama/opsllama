@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	prometheusv1 "github.com/prometheus/client_golang/api/prometheus/v1"
@@ -52,18 +53,42 @@ type Tool interface {
 	Execute(ctx context.Context, args any, deps Deps) (Envelope, error)
 }
 
-// ToolState holds mutable per-run cached state that must survive across
-// sequential tool calls within the same agent run. Pass as a pointer so
-// mutations are visible to all tools that share the same Deps.
+// ToolState holds mutable per-run cached state shared across tool calls in a
+// run. Pass as a pointer so mutations are visible to all tools that share the
+// same Deps. All field access must go through its methods so parallel tool
+// batches remain race-free.
 type ToolState struct {
-	// MetricsAvailable caches the metrics-server discovery probe result.
-	// Nil means uncached; pointer to false means unavailable for this run.
-	MetricsAvailable *bool
+	mu               sync.Mutex
+	metricsAvailable *bool
+}
+
+// CachedMetricsAvailable returns the cached metrics-server probe result and
+// whether a value has been stored. ok is false when uncached.
+func (s *ToolState) CachedMetricsAvailable() (available bool, ok bool) {
+	if s == nil {
+		return false, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.metricsAvailable == nil {
+		return false, false
+	}
+	return *s.metricsAvailable, true
+}
+
+// SetMetricsAvailable records the metrics-server probe result for this run.
+func (s *ToolState) SetMetricsAvailable(v bool) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.metricsAvailable = &v
 }
 
 // Deps is the dependency bundle passed to every tool Execute call.
-// Clients are read-only safe to share across goroutines; State is
-// written only sequentially by the agent loop.
+// Clients are read-only safe to share across goroutines; State methods are
+// safe under parallel tool execution within a batch.
 type Deps struct {
 	Kube    kubernetes.Interface
 	Metrics metricsv1beta1.Interface

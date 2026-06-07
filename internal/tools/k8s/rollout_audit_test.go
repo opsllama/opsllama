@@ -111,6 +111,7 @@ func TestMetricsAvailability_CachedInState(t *testing.T) {
 	require.NoError(t, err1)
 	require.NoError(t, err2)
 
-	require.NotNil(t, state.MetricsAvailable, "MetricsAvailable should be cached in State after first call")
-	assert.True(t, *state.MetricsAvailable, "fake metrics client should probe as available")
+	avail, ok := state.CachedMetricsAvailable()
+	require.True(t, ok, "MetricsAvailable should be cached in State after first call")
+	assert.True(t, avail, "fake metrics client should probe as available")
 }

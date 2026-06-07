@@ -578,10 +578,7 @@ func (s *runState) executeToolBatch(
 			if toolExecTestHook != nil {
 				toolExecTestHook(i, &outcomes[i])
 			}
-			if err := outcomes[i].err; err != nil && !isContextErr(err) {
-				return err
-			}
-			return nil
+			return outcomes[i].err
 		})
 	}
 	_ = g.Wait()
