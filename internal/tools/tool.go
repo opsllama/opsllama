@@ -48,18 +48,18 @@ type MaxOutputHinter interface {
 	MaxOutputHint() int
 }
 
+const envelopeOverheadBytes = 4096
+
 // Conservative static upper bounds on marshaled Envelope sizes. EffectiveMaxOutputHint
 // may raise these using runtime deps.Limits caps so hints never underestimate.
 const (
-	// OutputHintLogBytes covers log fetchers capped at the default MaxLogBytes (256 KiB)
-	// plus JSON envelope overhead.
-	OutputHintLogBytes = 320 * 1024
+	// OutputHintLogBytes covers log fetchers capped at the default MaxLogBytes (256 KiB).
+	// Log content is JSON-marshaled as a string where escaping can roughly double size.
+	OutputHintLogBytes = 2*256*1024 + envelopeOverheadBytes
 	// OutputHintTruncatedBytes covers tools that TruncateForModel at MaxToolBytes.
 	// CLI sets MaxToolBytes to at least 64 KiB; envelope overhead is included.
 	OutputHintTruncatedBytes = 96 * 1024
 )
-
-const envelopeOverheadBytes = 4096
 
 // MaxOutputHint returns the static declared upper bound for t, or 0 when unset.
 func MaxOutputHint(t Tool) int {
@@ -77,14 +77,29 @@ func EffectiveMaxOutputHint(t Tool, deps Deps) int {
 	if hint == 0 {
 		return 0
 	}
-	if deps.Limits.MaxToolBytes > 0 {
-		if cap := deps.Limits.MaxToolBytes + envelopeOverheadBytes; cap > hint {
-			hint = cap
+	switch hint {
+	case OutputHintLogBytes:
+		if deps.Limits.MaxLogBytes > 0 {
+			if cap := 2*deps.Limits.MaxLogBytes + envelopeOverheadBytes; cap > hint {
+				hint = cap
+			}
 		}
-	}
-	if deps.Limits.MaxLogBytes > 0 {
-		if cap := deps.Limits.MaxLogBytes + deps.Limits.MaxLogBytes/4 + envelopeOverheadBytes; cap > hint {
-			hint = cap
+	case OutputHintTruncatedBytes:
+		if deps.Limits.MaxToolBytes > 0 {
+			if cap := deps.Limits.MaxToolBytes + envelopeOverheadBytes; cap > hint {
+				hint = cap
+			}
+		}
+	default:
+		if deps.Limits.MaxToolBytes > 0 {
+			if cap := deps.Limits.MaxToolBytes + envelopeOverheadBytes; cap > hint {
+				hint = cap
+			}
+		}
+		if deps.Limits.MaxLogBytes > 0 {
+			if cap := 2*deps.Limits.MaxLogBytes + envelopeOverheadBytes; cap > hint {
+				hint = cap
+			}
 		}
 	}
 	return hint

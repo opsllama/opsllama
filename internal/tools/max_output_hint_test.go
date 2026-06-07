@@ -53,24 +53,30 @@ func TestMaxOutputHint(t *testing.T) {
 }
 
 func TestEffectiveMaxOutputHint(t *testing.T) {
-	t.Run("returns zero without hint", func(t *testing.T) {
-		assert.Equal(t, 0, tools.EffectiveMaxOutputHint(hintTool{}, tools.Deps{}))
+	t.Run("returns zero when tool does not implement MaxOutputHinter", func(t *testing.T) {
+		assert.Equal(t, 0, tools.EffectiveMaxOutputHint(plainTool{}, tools.Deps{}))
 	})
 
-	t.Run("raises hint using MaxToolBytes", func(t *testing.T) {
+	t.Run("raises truncated hint using MaxToolBytes", func(t *testing.T) {
 		deps := tools.Deps{Limits: tools.Limits{MaxToolBytes: 200 * 1024}}
 		got := tools.EffectiveMaxOutputHint(hintTool{hint: tools.OutputHintTruncatedBytes}, deps)
 		assert.Equal(t, 200*1024+4096, got)
 	})
 
-	t.Run("raises hint using MaxLogBytes", func(t *testing.T) {
+	t.Run("raises log hint using MaxLogBytes", func(t *testing.T) {
 		deps := tools.Deps{Limits: tools.Limits{MaxLogBytes: 400 * 1024}}
 		got := tools.EffectiveMaxOutputHint(hintTool{hint: tools.OutputHintLogBytes}, deps)
-		assert.Equal(t, 400*1024+400*1024/4+4096, got)
+		assert.Equal(t, 2*400*1024+4096, got)
 	})
 
-	t.Run("keeps static hint when runtime limits are below it", func(t *testing.T) {
+	t.Run("keeps static truncated hint when runtime limits are below it", func(t *testing.T) {
 		deps := tools.Deps{Limits: tools.Limits{MaxToolBytes: 32 * 1024, MaxLogBytes: 64 * 1024}}
+		got := tools.EffectiveMaxOutputHint(hintTool{hint: tools.OutputHintTruncatedBytes}, deps)
+		assert.Equal(t, tools.OutputHintTruncatedBytes, got)
+	})
+
+	t.Run("MaxLogBytes does not inflate truncated hint", func(t *testing.T) {
+		deps := tools.Deps{Limits: tools.Limits{MaxLogBytes: 256 * 1024}}
 		got := tools.EffectiveMaxOutputHint(hintTool{hint: tools.OutputHintTruncatedBytes}, deps)
 		assert.Equal(t, tools.OutputHintTruncatedBytes, got)
 	})

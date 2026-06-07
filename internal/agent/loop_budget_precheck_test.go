@@ -51,6 +51,28 @@ func (s budgetPrecheckStub) Execute(ctx context.Context, args any, deps tools.De
 }
 func (s budgetPrecheckStub) MaxOutputHint() int { return s.hint }
 
+type budgetPrecheckNoHintStub struct {
+	name     string
+	validate func(json.RawMessage) (any, *tools.Envelope)
+	execute  func(context.Context, any, tools.Deps) (tools.Envelope, error)
+}
+
+func (s budgetPrecheckNoHintStub) Name() string            { return s.name }
+func (s budgetPrecheckNoHintStub) Description() string     { return s.name }
+func (s budgetPrecheckNoHintStub) Schema() json.RawMessage { return json.RawMessage(`{}`) }
+func (s budgetPrecheckNoHintStub) Validate(raw json.RawMessage) (any, *tools.Envelope) {
+	if s.validate != nil {
+		return s.validate(raw)
+	}
+	return raw, nil
+}
+func (s budgetPrecheckNoHintStub) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
+	if s.execute == nil {
+		return tools.Envelope{Outcome: tools.OutcomeOK, Summary: "done"}, nil
+	}
+	return s.execute(ctx, args, deps)
+}
+
 func TestExecuteTool_PreExecutionBudgetCheck(t *testing.T) {
 	ctx := context.Background()
 
@@ -95,10 +117,10 @@ func TestExecuteTool_PreExecutionBudgetCheck(t *testing.T) {
 		assert.True(t, executed)
 	})
 
-	t.Run("tools without hint are unaffected", func(t *testing.T) {
+	t.Run("tools without MaxOutputHinter are unaffected", func(t *testing.T) {
 		reg := tools.NewRegistry()
 		executed := false
-		reg.Register(budgetPrecheckStub{
+		reg.Register(budgetPrecheckNoHintStub{
 			name: "plain_tool",
 			execute: func(_ context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
 				executed = true
