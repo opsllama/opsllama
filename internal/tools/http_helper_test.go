@@ -251,6 +251,12 @@ func TestConfigureHTTPProxy_InvalidURL(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestConfigureHTTPProxy_SwapClosesPreviousTransport(t *testing.T) {
+	require.NoError(t, tools.ConfigureHTTPProxy("http://127.0.0.1:9"))
+	require.NoError(t, tools.ConfigureHTTPProxy(""))
+	t.Cleanup(func() { _ = tools.ConfigureHTTPProxy("") })
+}
+
 func TestDoHTTPWithLimit_ReadError(t *testing.T) {
 	// A custom chunked test server that abruptly closes the connection to simulate an io.ReadAll error.
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

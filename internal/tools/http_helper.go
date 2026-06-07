@@ -40,8 +40,12 @@ var (
 func defaultNoRedirectClient() *http.Client {
 	transport, err := httpproxy.NewTransport("")
 	if err != nil {
-		panic(fmt.Sprintf("httpproxy: default transport: %v", err))
+		return newNoRedirectClient(http.DefaultTransport)
 	}
+	return newNoRedirectClient(transport)
+}
+
+func newNoRedirectClient(transport http.RoundTripper) *http.Client {
 	return &http.Client{
 		Transport: transport,
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
@@ -49,6 +53,15 @@ func defaultNoRedirectClient() *http.Client {
 			// in normal operation, and following them could leak auth headers.
 			return http.ErrUseLastResponse
 		},
+	}
+}
+
+func closeIdleConnections(client *http.Client) {
+	if client == nil || client.Transport == nil {
+		return
+	}
+	if tr, ok := client.Transport.(*http.Transport); ok {
+		tr.CloseIdleConnections()
 	}
 }
 
@@ -60,15 +73,12 @@ func ConfigureHTTPProxy(proxyURL string) error {
 	if err != nil {
 		return err
 	}
-	client := &http.Client{
-		Transport: transport,
-		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
+	client := newNoRedirectClient(transport)
 	httpClientMu.Lock()
+	old := noRedirectClient
 	noRedirectClient = client
 	httpClientMu.Unlock()
+	closeIdleConnections(old)
 	return nil
 }
 
