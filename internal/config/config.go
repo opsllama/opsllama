@@ -401,13 +401,16 @@ func (c *Config) validateProxy(errs *[]string) {
 		return
 	}
 	u, err := url.Parse(raw)
+	if err != nil {
+		*errs = append(*errs, "invalid --proxy: malformed URL")
+		return
+	}
+	scheme := strings.ToLower(u.Scheme)
 	switch {
-	case err != nil:
-		*errs = append(*errs, fmt.Sprintf("invalid --proxy: %s", err))
-	case u.Scheme != "http" && u.Scheme != "https" && u.Scheme != "socks5":
-		*errs = append(*errs, fmt.Sprintf("--proxy must use http, https, or socks5 scheme (got %q)", u.Scheme))
-	case u.Host == "":
-		*errs = append(*errs, fmt.Sprintf("invalid --proxy: missing host (got %q)", raw))
+	case scheme != "http" && scheme != "https" && scheme != "socks5":
+		*errs = append(*errs, fmt.Sprintf("--proxy must use http, https, or socks5 scheme (got %q)", scheme))
+	case u.Hostname() == "":
+		*errs = append(*errs, "invalid --proxy: missing host")
 	default:
 		c.ProxyURL = raw
 	}

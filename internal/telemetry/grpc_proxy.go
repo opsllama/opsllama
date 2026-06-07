@@ -25,13 +25,14 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"golang.org/x/net/proxy"
 	"google.golang.org/grpc"
 )
 
 // proxyTLSConfig builds the TLS client config for HTTPS forward proxies.
-// Tests may override it via SetProxyTLSConfigForTest.
+// Tests may override it via setProxyTLSConfigForTest in grpc_proxy_test.go.
 var proxyTLSConfig = func(hostname string) *tls.Config {
 	return &tls.Config{ServerName: hostname}
 }
@@ -53,7 +54,10 @@ func grpcDialOptions(proxyURL string) ([]grpc.DialOption, error) {
 func grpcContextDialer(proxyURL string) (func(context.Context, string) (net.Conn, error), error) {
 	u, err := url.Parse(proxyURL)
 	if err != nil {
-		return nil, fmt.Errorf("proxy URL: %w", err)
+		return nil, errors.New("proxy URL: malformed URL")
+	}
+	if u.Hostname() == "" {
+		return nil, errors.New("proxy URL: missing host")
 	}
 	switch strings.ToLower(u.Scheme) {
 	case "http", "https":
@@ -93,9 +97,12 @@ func httpProxyDialer(u *url.URL) func(context.Context, string) (net.Conn, error)
 		if err != nil {
 			return nil, fmt.Errorf("proxy dial: %w", err)
 		}
+		if deadline, ok := ctx.Deadline(); ok {
+			_ = conn.SetDeadline(deadline)
+		}
 		connectReq := &http.Request{
 			Method: http.MethodConnect,
-			URL:    &url.URL{Opaque: "//" + addr},
+			URL:    &url.URL{Opaque: addr},
 			Host:   addr,
 			Header: make(http.Header),
 		}
@@ -118,6 +125,7 @@ func httpProxyDialer(u *url.URL) func(context.Context, string) (net.Conn, error)
 			_ = conn.Close()
 			return nil, fmt.Errorf("proxy CONNECT failed: %s", resp.Status)
 		}
+		_ = conn.SetDeadline(time.Time{})
 		return conn, nil
 	}
 }

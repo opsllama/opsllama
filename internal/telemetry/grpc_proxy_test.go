@@ -55,7 +55,13 @@ func TestGRPCDialOptions_InvalidScheme(t *testing.T) {
 func TestGRPCDialOptions_InvalidURLParse(t *testing.T) {
 	_, err := grpcDialOptions("http://%")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "proxy URL")
+	assert.Contains(t, err.Error(), "malformed URL")
+}
+
+func TestGRPCDialOptions_MissingHost(t *testing.T) {
+	_, err := grpcDialOptions("http://")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "missing host")
 }
 
 func TestGRPCDialOptions_ValidProxy(t *testing.T) {
