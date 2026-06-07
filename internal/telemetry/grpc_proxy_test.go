@@ -310,6 +310,33 @@ func TestGRPCContextDialer_HTTPProxy_AuthRejected(t *testing.T) {
 	assert.Contains(t, err.Error(), "407")
 }
 
+func TestGRPCContextDialer_UppercaseHTTPSScheme(t *testing.T) {
+	ca, serverCert := generateLoopbackCertChain(t)
+	t.Cleanup(setProxyTLSConfigForTest(func(hostname string) *tls.Config {
+		pool := x509.NewCertPool()
+		pool.AddCert(ca)
+		return &tls.Config{RootCAs: pool, ServerName: hostname}
+	}))
+
+	echoLn, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = echoLn.Close() })
+	go acceptEcho(t, echoLn)
+
+	proxyURL, proxyLn := startHTTPSConnectProxyWithCert(t, serverCert, "", "")
+	proxyURL = strings.Replace(proxyURL, "https://", "HTTPS://", 1)
+	t.Cleanup(func() { _ = proxyLn.Close() })
+
+	dialer, err := grpcContextDialer(proxyURL)
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, err := dialer(ctx, echoLn.Addr().String())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+}
+
 func TestGRPCContextDialer_HTTPSProxy_CONNECT(t *testing.T) {
 	ca, serverCert := generateLoopbackCertChain(t)
 	t.Cleanup(setProxyTLSConfigForTest(func(hostname string) *tls.Config {
@@ -774,7 +801,8 @@ func handleSOCKS5(conn net.Conn) {
 	if _, err := io.ReadFull(conn, buf); err != nil || buf[0] != 0x05 || buf[1] != 0x01 {
 		return
 	}
-	if _, err := conn.Read(make([]byte, 1)); err != nil {
+	ver := make([]byte, 1)
+	if _, err := io.ReadFull(conn, ver); err != nil {
 		return
 	}
 	if _, err := conn.Write([]byte{0x05, 0x00}); err != nil {

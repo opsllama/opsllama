@@ -68,7 +68,8 @@ func grpcContextDialer(proxyURL string) (func(context.Context, string) (net.Conn
 	if u.Hostname() == "" {
 		return nil, errors.New("proxy URL: missing host")
 	}
-	switch strings.ToLower(u.Scheme) {
+	u.Scheme = strings.ToLower(u.Scheme)
+	switch u.Scheme {
 	case "http", "https":
 		return httpProxyDialer(u), nil
 	case "socks5":
