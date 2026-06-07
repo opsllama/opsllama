@@ -72,15 +72,9 @@ func effectiveMaxLogBytes(maxLogBytes int) int {
 	return maxLogBytes
 }
 
-func logOutputHintBytes(maxLogBytes, maxToolBytes int) int {
+func logOutputHintBytes(maxLogBytes int) int {
 	b := effectiveMaxLogBytes(maxLogBytes)
-	hint := jsonEscapeOverheadFactor*sanitize.MaxExpandedLen(b) + envelopeOverheadBytes
-	if maxToolBytes > 0 {
-		if cap := truncateOutputHintBytes(maxToolBytes); cap > 0 && cap < hint {
-			hint = cap
-		}
-	}
-	return hint
+	return jsonEscapeOverheadFactor*sanitize.MaxExpandedLen(b) + envelopeOverheadBytes
 }
 
 func effectiveTruncateBytes(maxToolBytes int) int {
@@ -110,8 +104,9 @@ func MaxOutputHint(t Tool) int {
 }
 
 // EffectiveMaxOutputHint returns the safe upper bound on marshaled Envelope size
-// for t, adjusting category hints using runtime deps.Limits (raising or lowering).
-// Returns 0 when the tool does not declare a hint or no safe bound exists.
+// for t. Category markers resolve against runtime deps.Limits; fixed numeric hints
+// are returned unchanged. Returns 0 when the tool does not declare a hint or no
+// safe bound exists (e.g. truncated category with MaxToolBytes unset).
 func EffectiveMaxOutputHint(t Tool, deps Deps) int {
 	hint := MaxOutputHint(t)
 	if hint == 0 {
@@ -119,21 +114,10 @@ func EffectiveMaxOutputHint(t Tool, deps Deps) int {
 	}
 	switch hint {
 	case OutputHintCategoryLog:
-		hint = logOutputHintBytes(deps.Limits.MaxLogBytes, deps.Limits.MaxToolBytes)
+		hint = logOutputHintBytes(deps.Limits.MaxLogBytes)
 	case OutputHintCategoryTruncated:
 		if hint = truncateOutputHintBytes(deps.Limits.MaxToolBytes); hint == 0 {
 			return 0
-		}
-	default:
-		if deps.Limits.MaxToolBytes > 0 {
-			if hintCap := truncateOutputHintBytes(deps.Limits.MaxToolBytes); hintCap > hint {
-				hint = hintCap
-			}
-		}
-		if deps.Limits.MaxLogBytes > 0 {
-			if hintCap := logOutputHintBytes(deps.Limits.MaxLogBytes, deps.Limits.MaxToolBytes); hintCap > hint {
-				hint = hintCap
-			}
 		}
 	}
 	return hint

@@ -167,8 +167,8 @@ func TestExecuteTool_PreExecutionBudgetCheck(t *testing.T) {
 				return tools.Envelope{Outcome: tools.OutcomeOK, Summary: "ran"}, nil
 			},
 		})
-		budget := guard.NewBudget(guard.BudgetConfig{MaxToolBytes: 512 * 1024})
-		deps := tools.Deps{Limits: tools.Limits{MaxLogBytes: 256 * 1024, MaxToolBytes: 64 * 1024}}
+		budget := guard.NewBudget(guard.BudgetConfig{MaxToolBytes: 4 * 1024 * 1024})
+		deps := tools.Deps{Limits: tools.Limits{MaxLogBytes: 32 * 1024, MaxToolBytes: 64 * 1024}}
 
 		env, err := executeTool(ctx, "oversized_hint_tool", json.RawMessage(`{}`), reg, deps, budget)
 		require.NoError(t, err)
@@ -187,8 +187,8 @@ func TestExecuteTool_PreExecutionBudgetCheck(t *testing.T) {
 				return tools.Envelope{Outcome: tools.OutcomeOK, Summary: "ran"}, nil
 			},
 		})
-		budget := guard.NewBudget(guard.BudgetConfig{MaxToolBytes: 512 * 1024})
-		deps := tools.Deps{Limits: tools.Limits{MaxLogBytes: 256 * 1024, MaxToolBytes: 64 * 1024}}
+		budget := guard.NewBudget(guard.BudgetConfig{MaxToolBytes: 1024 * 1024})
+		deps := tools.Deps{Limits: tools.Limits{MaxLogBytes: 16 * 1024}}
 		require.NoError(t, budget.AddToolBytes(100*1024))
 
 		env, err := executeTool(ctx, "log_tool", json.RawMessage(`{}`), reg, deps, budget)
@@ -208,9 +208,10 @@ func TestExecuteTool_PreExecutionBudgetCheck(t *testing.T) {
 				return tools.Envelope{Outcome: tools.OutcomeOK, Summary: "should not run"}, nil
 			},
 		})
-		budget := guard.NewBudget(guard.BudgetConfig{MaxToolBytes: 512 * 1024})
-		deps := tools.Deps{Limits: tools.Limits{MaxLogBytes: 256 * 1024, MaxToolBytes: 64 * 1024}}
-		require.NoError(t, budget.AddToolBytes(512*1024-50*1024))
+		budget := guard.NewBudget(guard.BudgetConfig{MaxToolBytes: 1024 * 1024})
+		deps := tools.Deps{Limits: tools.Limits{MaxLogBytes: 16 * 1024}}
+		hint := tools.EffectiveMaxOutputHint(budgetPrecheckStub{name: "log_tool", hint: tools.OutputHintCategoryLog}, deps)
+		require.NoError(t, budget.AddToolBytes(1024*1024-hint+1024))
 
 		env, err := executeTool(ctx, "log_tool", json.RawMessage(`{}`), reg, deps, budget)
 		require.NoError(t, err)
