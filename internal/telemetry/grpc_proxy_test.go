@@ -83,6 +83,32 @@ func TestGRPCContextDialer_SOCKS5DefaultPort(t *testing.T) {
 	require.NotNil(t, dialer)
 }
 
+func TestGRPCContextDialer_CONNECTMalformedResponse(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer func() { _ = c.Close() }()
+				_, _ = c.Write([]byte("not-http"))
+			}(conn)
+		}
+	}()
+
+	dialer, err := grpcContextDialer("http://" + ln.Addr().String())
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, err = dialer(ctx, "127.0.0.1:9")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "CONNECT response")
+}
+
 func TestGRPCContextDialer_CONNECTBadGateway(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -176,7 +202,7 @@ func TestGRPCContextDialer_HTTPProxy_AuthRejected(t *testing.T) {
 
 func TestGRPCContextDialer_HTTPSProxy_CONNECT(t *testing.T) {
 	ca, serverCert := generateLoopbackCertChain(t)
-	t.Cleanup(SetProxyTLSConfigForTest(func(hostname string) *tls.Config {
+	t.Cleanup(setProxyTLSConfigForTest(func(hostname string) *tls.Config {
 		pool := x509.NewCertPool()
 		pool.AddCert(ca)
 		return &tls.Config{RootCAs: pool, ServerName: hostname}
@@ -289,6 +315,12 @@ func TestSetup_InvalidProxyURLDisablesOTel(t *testing.T) {
 	assert.Contains(t, out, "invalid proxy URL; traces disabled")
 	assert.Contains(t, out, "invalid proxy URL; metrics disabled")
 	assert.Contains(t, out, "invalid proxy URL; OTel logs disabled")
+}
+
+func setProxyTLSConfigForTest(fn func(hostname string) *tls.Config) func() {
+	prev := proxyTLSConfig
+	proxyTLSConfig = fn
+	return func() { proxyTLSConfig = prev }
 }
 
 func acceptEcho(t *testing.T, ln net.Listener) {

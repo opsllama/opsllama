@@ -14,10 +14,7 @@
 
 package telemetry
 
-import (
-	"crypto/tls"
-	"os"
-)
+import "os"
 
 // SetChmodFileForTest overrides the log-file chmod implementation so tests can
 // exercise the chmod-failure fallback path. It returns a function that restores
@@ -35,11 +32,4 @@ func SetScrubFnForTest(fn func(string) string) func() {
 	prev := scrubFn
 	scrubFn = fn
 	return func() { scrubFn = prev }
-}
-
-// SetProxyTLSConfigForTest overrides proxyTLSConfig for HTTPS proxy tests.
-func SetProxyTLSConfigForTest(fn func(hostname string) *tls.Config) func() {
-	prev := proxyTLSConfig
-	proxyTLSConfig = fn
-	return func() { proxyTLSConfig = prev }
 }
