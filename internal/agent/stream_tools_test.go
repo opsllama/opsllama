@@ -43,9 +43,9 @@ func TestIncrementalToolBatch_QueuesPendingOnSingleChunk(t *testing.T) {
 
 type streamTestEchoTool struct{}
 
-func (streamTestEchoTool) Name() string                                      { return "echo" }
-func (streamTestEchoTool) Description() string                               { return "test echo" }
-func (streamTestEchoTool) Schema() json.RawMessage                           { return json.RawMessage(`{}`) }
+func (streamTestEchoTool) Name() string                                        { return "echo" }
+func (streamTestEchoTool) Description() string                                 { return "test echo" }
+func (streamTestEchoTool) Schema() json.RawMessage                             { return json.RawMessage(`{}`) }
 func (streamTestEchoTool) Validate(raw json.RawMessage) (any, *tools.Envelope) { return raw, nil }
 func (streamTestEchoTool) Execute(_ context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
 	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: "echo"}, nil
