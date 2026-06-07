@@ -201,6 +201,26 @@ func TestGRPCContextDialer_HTTPProxy_CONNECT(t *testing.T) {
 	assert.Equal(t, "ping", string(buf))
 }
 
+func TestGRPCContextDialer_HTTPProxy_AuthUserOnly(t *testing.T) {
+	echoLn, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = echoLn.Close() })
+	go acceptEcho(t, echoLn)
+
+	const user = "onlyuser"
+	proxyURL, proxyLn := startHTTPConnectProxy(t, user, "secret")
+	t.Cleanup(func() { _ = proxyLn.Close() })
+
+	dialer, err := grpcContextDialer("http://" + user + "@" + strings.TrimPrefix(proxyURL, "http://"))
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, err = dialer(ctx, echoLn.Addr().String())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "407")
+}
+
 func TestGRPCContextDialer_HTTPProxy_Auth(t *testing.T) {
 	echoLn, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -344,6 +364,40 @@ func TestSetup_OTelGrpc_ThroughHTTPSProxy(t *testing.T) {
 	case <-exportCh:
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for trace export through HTTPS CONNECT proxy")
+	}
+}
+
+func TestSetup_OTelGrpc_ThroughSOCKS5Proxy(t *testing.T) {
+	exportCh := make(chan struct{}, 1)
+	collectorLn, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = collectorLn.Close() })
+
+	grpcServer := grpc.NewServer()
+	coltracepb.RegisterTraceServiceServer(grpcServer, &traceCollectorStub{exportCh: exportCh})
+	go func() { _ = grpcServer.Serve(collectorLn) }()
+	t.Cleanup(func() { grpcServer.Stop() })
+
+	proxyURL, proxyLn := startSOCKS5Proxy(t)
+	t.Cleanup(func() { _ = proxyLn.Close() })
+
+	p := Setup(context.Background(), Config{
+		ServiceName:  "proxy-test-socks5",
+		OTelEndpoint: collectorLn.Addr().String(),
+		Insecure:     true,
+		ProxyURL:     proxyURL,
+	})
+	_, span := p.Tracer.Start(context.Background(), "through-socks5")
+	span.End()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	p.Shutdown(ctx)
+
+	select {
+	case <-exportCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for trace export through SOCKS5 proxy")
 	}
 }
 
