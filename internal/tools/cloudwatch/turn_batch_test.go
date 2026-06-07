@@ -146,6 +146,7 @@ func TestFetchForTurn_MissingResultReturnsEmptySeries(t *testing.T) {
 	deps := tools.Deps{
 		AWS:      &clients.AWSClients{CloudWatch: cw},
 		Breakers: guard.NewBreakers(),
+		Clock:    fixedClock{t: ts},
 		State:    &tools.ToolState{},
 	}
 	reg := tools.NewRegistry()
@@ -156,6 +157,9 @@ func TestFetchForTurn_MissingResultReturnsEmptySeries(t *testing.T) {
 		{Name: "rds_get_connections_metric", RawArgs: json.RawMessage(raw)},
 	})
 
+	start, end, wenv := cwtools.ResolveMetricWindow(deps, "", "")
+	require.Nil(t, wenv)
+	groupKey := cwtools.MetricBatchGroupKey("rds", "prod-db", 300, start, end)
 	specs := []cwtools.MetricSpec{{
 		ID: "connections", MetricName: "DatabaseConnections", Stat: "Average", Period: 300,
 		Dimensions: []cwtools.Dimension{{Name: "DBInstanceIdentifier", Value: "prod-db"}},
@@ -164,11 +168,11 @@ func TestFetchForTurn_MissingResultReturnsEmptySeries(t *testing.T) {
 		Dimensions: []cwtools.Dimension{{Name: "DBInstanceIdentifier", Value: "prod-db"}},
 	}}
 	series, total, env, err := cwtools.FetchForTurn(context.Background(), deps, cwtools.TurnMetricRequest{
-		GroupKey:  "rds:prod-db:300::",
+		GroupKey:  groupKey,
 		Namespace: "AWS/RDS",
 		Specs:     specs,
-		Start:     ts.Add(-time.Hour),
-		End:       ts,
+		Start:     start,
+		End:       end,
 	})
 	require.NoError(t, err)
 	require.Nil(t, env)
@@ -387,6 +391,30 @@ func TestPrefetchTurnMetrics_DeduplicatesRepeatedToolCalls(t *testing.T) {
 type fakeCoalescer struct{}
 
 func (fakeCoalescer) IsMetricTurnCoalescer() {}
+
+type fixedClock struct{ t time.Time }
+
+func (f fixedClock) Now() time.Time { return f.t }
+
+type mutatingClock struct{ t time.Time }
+
+func (m *mutatingClock) Now() time.Time { return m.t }
+
+func TestResolveMetricWindow_UsesTurnAnchor(t *testing.T) {
+	anchor := time.Date(2026, 5, 31, 12, 0, 0, 0, time.UTC)
+	clock := &mutatingClock{t: anchor}
+	deps := tools.Deps{
+		Clock: clock,
+		State: &tools.ToolState{},
+	}
+	cwtools.BeginTurnBatch(deps)
+	clock.t = anchor.Add(30 * time.Second)
+
+	start, end, env := cwtools.ResolveMetricWindow(deps, "", "")
+	require.Nil(t, env)
+	assert.Equal(t, anchor, end)
+	assert.Equal(t, anchor.Add(-time.Hour), start)
+}
 
 func TestTurnBatch_WrongCoalescerTypeIgnored(t *testing.T) {
 	deps := tools.Deps{State: &tools.ToolState{MetricTurn: fakeCoalescer{}}}

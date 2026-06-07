@@ -105,7 +105,7 @@ func runMetrics(ctx context.Context, deps tools.Deps, toolName string, a metricA
 		}, nil
 	}
 
-	start, end, wenv := cloudwatch.ResolveWindow(deps, a.StartTime, a.EndTime)
+	start, end, wenv := cloudwatch.ResolveMetricWindow(deps, a.StartTime, a.EndTime)
 	if wenv != nil {
 		return *wenv, nil
 	}
@@ -121,7 +121,7 @@ func runMetrics(ctx context.Context, deps tools.Deps, toolName string, a metricA
 		})
 	}
 
-	groupKey := metricBatchGroupKey(a)
+	groupKey := metricBatchGroupKey(a, start, end)
 	series, total, env, err := cloudwatch.FetchForTurn(ctx, deps, cloudwatch.TurnMetricRequest{
 		GroupKey:  groupKey,
 		Namespace: namespace,

@@ -71,6 +71,29 @@ func ResolveWindow(deps tools.Deps, startStr, endStr string) (start, end time.Ti
 	return resolveWindow(deps, startStr, endStr)
 }
 
+// ResolveMetricWindow resolves a metric time window for turn-coalesced tools.
+// When a turn batch is active it anchors implicit end_time to the batch start
+// so prefetch and execute share the same resolved window.
+func ResolveMetricWindow(deps tools.Deps, startStr, endStr string) (start, end time.Time, env *tools.Envelope) {
+	now := time.Now().UTC()
+	if deps.Clock != nil {
+		now = deps.Clock.Now().UTC()
+	}
+	if batch := turnBatch(deps); batch != nil && batch.active && !batch.anchor.IsZero() {
+		now = batch.anchor
+	}
+	return resolveWindowAt(startStr, endStr, now)
+}
+
+// MetricBatchGroupKey builds a coalesce key from the resolved time window so
+// prefetched batches cannot be reused across different implicit windows.
+func MetricBatchGroupKey(scope, resourceID string, period int32, start, end time.Time) string {
+	return fmt.Sprintf("%s:%s:%d:%s:%s",
+		scope, resourceID, period,
+		start.UTC().Format(time.RFC3339Nano),
+		end.UTC().Format(time.RFC3339Nano))
+}
+
 // FetchMetrics runs a bounded, batched GetMetricData call through the shared
 // CloudWatch circuit breaker and returns each spec's series plus the total
 // datapoint count. namespace applies to every spec (e.g. "AWS/RDS"). start and

@@ -16,8 +16,7 @@ package rds
 
 import (
 	"context"
-	"fmt"
-	"strings"
+	"time"
 
 	"github.com/devops-thiago/opsllama/internal/tools"
 	"github.com/devops-thiago/opsllama/internal/tools/cloudwatch"
@@ -45,13 +44,13 @@ func init() {
 func registerMetricBatchPlanner(toolName string, defs []metricDef) {
 	cloudwatch.RegisterBatchPlanner(toolName, func(ctx context.Context, deps tools.Deps, args any) (cloudwatch.BatchContribution, bool) {
 		a := args.(metricArgs)
-		start, end, wenv := cloudwatch.ResolveWindow(deps, a.StartTime, a.EndTime)
+		start, end, wenv := cloudwatch.ResolveMetricWindow(deps, a.StartTime, a.EndTime)
 		if wenv != nil {
 			return cloudwatch.BatchContribution{}, false
 		}
 		specs := metricSpecsFor(a, defs)
 		return cloudwatch.BatchContribution{
-			GroupKey:  metricBatchGroupKey(a),
+			GroupKey:  metricBatchGroupKey(a, start, end),
 			Namespace: namespace,
 			Specs:     specs,
 			Start:     start,
@@ -60,10 +59,8 @@ func registerMetricBatchPlanner(toolName string, defs []metricDef) {
 	})
 }
 
-func metricBatchGroupKey(a metricArgs) string {
-	return fmt.Sprintf("rds:%s:%d:%s:%s",
-		a.DBInstanceIdentifier, a.Period,
-		strings.TrimSpace(a.StartTime), strings.TrimSpace(a.EndTime))
+func metricBatchGroupKey(a metricArgs, start, end time.Time) string {
+	return cloudwatch.MetricBatchGroupKey("rds", a.DBInstanceIdentifier, a.Period, start, end)
 }
 
 func metricSpecsFor(a metricArgs, defs []metricDef) []cloudwatch.MetricSpec {

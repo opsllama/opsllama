@@ -24,6 +24,26 @@ import (
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
+func TestMergeContribution_ConflictingWindow(t *testing.T) {
+	start := time.Now().Add(-time.Hour)
+	end := time.Now()
+	batch := &MetricTurnBatch{groups: make(map[string]*turnBatchGroup)}
+	spec := MetricSpec{ID: "m0", MetricName: "CPUUtilization", Stat: "Average", Period: 300}
+
+	mergeContribution(batch, BatchContribution{
+		GroupKey: "g1", Namespace: "AWS/RDS", Specs: []MetricSpec{spec}, Start: start, End: end,
+	})
+	mergeContribution(batch, BatchContribution{
+		GroupKey: "g1", Namespace: "AWS/RDS", Specs: []MetricSpec{spec},
+		Start: start.Add(-time.Minute), End: end.Add(-time.Minute),
+	})
+
+	group := batch.groups["g1"]
+	require.NotNil(t, group)
+	require.NotNil(t, group.fetchEnv)
+	assert.Equal(t, tools.OutcomeInvalidArgs, group.fetchEnv.Outcome)
+}
+
 func TestMergeContribution_ConflictingDuplicateID(t *testing.T) {
 	start := time.Now().Add(-time.Hour)
 	end := time.Now()

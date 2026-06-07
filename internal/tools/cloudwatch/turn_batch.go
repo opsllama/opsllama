@@ -75,6 +75,7 @@ type turnBatchGroup struct {
 type MetricTurnBatch struct {
 	groups map[string]*turnBatchGroup
 	active bool
+	anchor time.Time
 }
 
 // IsMetricTurnCoalescer marks MetricTurnBatch as a tools.MetricTurnCoalescer.
@@ -95,9 +96,14 @@ func BeginTurnBatch(deps tools.Deps) {
 	if deps.State == nil {
 		return
 	}
+	anchor := time.Now().UTC()
+	if deps.Clock != nil {
+		anchor = deps.Clock.Now().UTC()
+	}
 	deps.State.MetricTurn = &MetricTurnBatch{
 		groups: make(map[string]*turnBatchGroup),
 		active: true,
+		anchor: anchor,
 	}
 }
 
@@ -199,6 +205,12 @@ func mergeContribution(batch *MetricTurnBatch, c BatchContribution) {
 	if !ok {
 		group = &turnBatchGroup{start: c.Start, end: c.End}
 		batch.groups[c.GroupKey] = group
+	} else if !group.start.Equal(c.Start) || !group.end.Equal(c.End) {
+		group.fetchEnv = &tools.Envelope{
+			Outcome: tools.OutcomeInvalidArgs,
+			Summary: "conflicting time windows for batched metric request with the same group key",
+		}
+		return
 	}
 	if group.fetchEnv != nil {
 		return

@@ -97,14 +97,14 @@ func runMetrics(ctx context.Context, deps tools.Deps, tool, queryPrefix string, 
 		}, nil
 	}
 
-	start, end, wenv := cwtools.ResolveWindow(deps, a.StartTime, a.EndTime)
+	start, end, wenv := cwtools.ResolveMetricWindow(deps, a.StartTime, a.EndTime)
 	if wenv != nil {
 		return *wenv, nil
 	}
 
 	cwSpecs := metricSpecsFor(batchQueryPrefix(deps, queryPrefix), a, specs)
 
-	groupKey := metricBatchGroupKey(a)
+	groupKey := metricBatchGroupKey(a, start, end)
 	series, total, env, err := cwtools.FetchForTurn(ctx, deps, cwtools.TurnMetricRequest{
 		GroupKey:  groupKey,
 		Namespace: namespace,

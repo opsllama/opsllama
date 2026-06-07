@@ -17,7 +17,7 @@ package elasticache
 import (
 	"context"
 	"fmt"
-	"strings"
+	"time"
 
 	"github.com/devops-thiago/opsllama/internal/tools"
 	cwtools "github.com/devops-thiago/opsllama/internal/tools/cloudwatch"
@@ -41,13 +41,13 @@ func init() {
 func registerMetricBatchPlanner(toolName, queryPrefix string, specs []metricSpec) {
 	cwtools.RegisterBatchPlanner(toolName, func(ctx context.Context, deps tools.Deps, args any) (cwtools.BatchContribution, bool) {
 		a := args.(metricArgs)
-		start, end, wenv := cwtools.ResolveWindow(deps, a.StartTime, a.EndTime)
+		start, end, wenv := cwtools.ResolveMetricWindow(deps, a.StartTime, a.EndTime)
 		if wenv != nil {
 			return cwtools.BatchContribution{}, false
 		}
 		cwSpecs := metricSpecsFor(queryPrefix, a, specs)
 		return cwtools.BatchContribution{
-			GroupKey:  metricBatchGroupKey(a),
+			GroupKey:  metricBatchGroupKey(a, start, end),
 			Namespace: namespace,
 			Specs:     cwSpecs,
 			Start:     start,
@@ -56,10 +56,8 @@ func registerMetricBatchPlanner(toolName, queryPrefix string, specs []metricSpec
 	})
 }
 
-func metricBatchGroupKey(a metricArgs) string {
-	return fmt.Sprintf("elasticache:%s:%d:%s:%s",
-		a.CacheClusterID, a.Period,
-		strings.TrimSpace(a.StartTime), strings.TrimSpace(a.EndTime))
+func metricBatchGroupKey(a metricArgs, start, end time.Time) string {
+	return cwtools.MetricBatchGroupKey("elasticache", a.CacheClusterID, a.Period, start, end)
 }
 
 func metricSpecsFor(queryPrefix string, a metricArgs, specs []metricSpec) []cwtools.MetricSpec {

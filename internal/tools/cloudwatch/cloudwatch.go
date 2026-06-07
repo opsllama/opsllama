@@ -42,7 +42,10 @@ func resolveWindow(deps tools.Deps, startStr, endStr string) (start, end time.Ti
 	if deps.Clock != nil {
 		now = deps.Clock.Now().UTC()
 	}
+	return resolveWindowAt(startStr, endStr, now)
+}
 
+func resolveWindowAt(startStr, endStr string, now time.Time) (start, end time.Time, env *tools.Envelope) {
 	if endStr == "" {
 		end = now
 	} else {
