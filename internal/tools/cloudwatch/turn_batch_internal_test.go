@@ -15,6 +15,7 @@
 package cloudwatch
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -23,6 +24,124 @@ import (
 
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
+
+func TestMetricTurnBatch_IsMetricTurnCoalescer(t *testing.T) {
+	var _ tools.MetricTurnCoalescer = &MetricTurnBatch{}
+	(&MetricTurnBatch{}).IsMetricTurnCoalescer()
+}
+
+func TestRegisterBatchPlanner_DuplicatePanics(t *testing.T) {
+	const name = "test_dup_batch_planner"
+	prev, had := batchPlanners[name]
+	delete(batchPlanners, name)
+	t.Cleanup(func() {
+		if had {
+			batchPlanners[name] = prev
+		} else {
+			delete(batchPlanners, name)
+		}
+	})
+
+	RegisterBatchPlanner(name, func(context.Context, tools.Deps, any) (BatchContribution, bool) {
+		return BatchContribution{}, false
+	})
+	assert.Panics(t, func() {
+		RegisterBatchPlanner(name, func(context.Context, tools.Deps, any) (BatchContribution, bool) {
+			return BatchContribution{}, false
+		})
+	})
+}
+
+func TestMergeContribution_SkipsEmptyKeyOrSpecs(t *testing.T) {
+	batch := &MetricTurnBatch{groups: make(map[string]*turnBatchGroup)}
+	start := time.Now().Add(-time.Hour)
+	end := time.Now()
+	spec := MetricSpec{ID: "m0", MetricName: "CPUUtilization", Stat: "Average", Period: 300}
+
+	mergeContribution(batch, BatchContribution{GroupKey: "", Specs: []MetricSpec{spec}, Start: start, End: end})
+	mergeContribution(batch, BatchContribution{GroupKey: "g1", Specs: nil, Start: start, End: end})
+	assert.Empty(t, batch.groups)
+}
+
+func TestMergeContribution_SkipsAfterFetchEnvSet(t *testing.T) {
+	start := time.Now().Add(-time.Hour)
+	end := time.Now()
+	batch := &MetricTurnBatch{groups: make(map[string]*turnBatchGroup)}
+	spec := MetricSpec{ID: "m0", MetricName: "CPUUtilization", Stat: "Average", Period: 300}
+
+	mergeContribution(batch, BatchContribution{
+		GroupKey: "g1", Namespace: "AWS/RDS", Specs: []MetricSpec{spec}, Start: start, End: end,
+	})
+	mergeContribution(batch, BatchContribution{
+		GroupKey: "g1", Namespace: "AWS/RDS",
+		Specs: []MetricSpec{{ID: "m0", MetricName: "ReadIOPS", Stat: "Average", Period: 300}},
+		Start: start, End: end,
+	})
+	require.NotNil(t, batch.groups["g1"].fetchEnv)
+
+	mergeContribution(batch, BatchContribution{
+		GroupKey: "g1", Namespace: "AWS/RDS",
+		Specs: []MetricSpec{{ID: "other", MetricName: "FreeableMemory", Stat: "Average", Period: 300}},
+		Start: start, End: end,
+	})
+	assert.Len(t, batch.groups["g1"].allSpecs, 1)
+}
+
+func TestMergeContribution_ConflictingDimensionValues(t *testing.T) {
+	start := time.Now().Add(-time.Hour)
+	end := time.Now()
+	batch := &MetricTurnBatch{groups: make(map[string]*turnBatchGroup)}
+
+	mergeContribution(batch, BatchContribution{
+		GroupKey: "g1", Namespace: "AWS/RDS",
+		Specs: []MetricSpec{{
+			ID: "dup", MetricName: "CPUUtilization", Stat: "Average", Period: 300,
+			Dimensions: []Dimension{{Name: "DBInstanceIdentifier", Value: "db1"}},
+		}},
+		Start: start, End: end,
+	})
+	mergeContribution(batch, BatchContribution{
+		GroupKey: "g1", Namespace: "AWS/RDS",
+		Specs: []MetricSpec{{
+			ID: "dup", MetricName: "CPUUtilization", Stat: "Average", Period: 300,
+			Dimensions: []Dimension{{Name: "DBInstanceIdentifier", Value: "db2"}},
+		}},
+		Start: start, End: end,
+	})
+
+	group := batch.groups["g1"]
+	require.NotNil(t, group.fetchEnv)
+	assert.Equal(t, tools.OutcomeInvalidArgs, group.fetchEnv.Outcome)
+}
+
+func TestFetchTurnGroup_SkipsEmptySpecs(t *testing.T) {
+	group := &turnBatchGroup{start: time.Now().Add(-time.Hour), end: time.Now()}
+	fetchTurnGroup(context.Background(), tools.Deps{}, group)
+	assert.Nil(t, group.series)
+}
+
+func TestPrefetchTurnMetrics_PlannerWithoutRegistryTool(t *testing.T) {
+	const name = "orphan_metric_planner_tool"
+	prev, had := batchPlanners[name]
+	RegisterBatchPlanner(name, func(context.Context, tools.Deps, any) (BatchContribution, bool) {
+		return BatchContribution{GroupKey: "g", Specs: []MetricSpec{{ID: "m0", MetricName: "CPUUtilization", Stat: "Average", Period: 300}}}, true
+	})
+	t.Cleanup(func() {
+		if had {
+			batchPlanners[name] = prev
+		} else {
+			delete(batchPlanners, name)
+		}
+	})
+
+	deps := tools.Deps{State: &tools.ToolState{}}
+	BeginTurnBatch(deps)
+	PrefetchTurnMetrics(context.Background(), deps, tools.NewRegistry(), []ToolCallInput{{
+		Name: name, RawArgs: []byte(`{}`),
+	}})
+	batch := turnBatch(deps)
+	assert.Empty(t, batch.groups)
+}
 
 func TestMergeContribution_ConflictingWindow(t *testing.T) {
 	start := time.Now().Add(-time.Hour)

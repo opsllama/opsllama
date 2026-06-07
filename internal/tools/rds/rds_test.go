@@ -714,3 +714,50 @@ func TestMetricBatchPlanner_InvalidWindowSkippedDuringPrefetch(t *testing.T) {
 	}})
 	assert.Nil(t, cw.lastGetIn)
 }
+
+func TestMetricBatchPlanner_PrefetchBuildsSpecs(t *testing.T) {
+	ts := time.Date(2026, 5, 31, 12, 0, 0, 0, time.UTC)
+	cw := &fakeCW{getOut: &cloudwatch.GetMetricDataOutput{
+		MetricDataResults: []cwtypes.MetricDataResult{{
+			Id: aws.String("connections"), Timestamps: []time.Time{ts}, Values: []float64{10},
+		}},
+	}}
+	deps := tools.Deps{
+		AWS:      &clients.AWSClients{CloudWatch: cw},
+		Breakers: guard.NewBreakers(),
+		State:    &tools.ToolState{},
+	}
+	reg := tools.NewRegistry()
+	reg.Register(rdstools.GetConnectionsMetricTool{})
+	reg.Register(rdstools.GetIOMetricsTool{})
+
+	raw := `{"db_instance_identifier":"prod-db","period":300}`
+	cwtools.BeginTurnBatch(deps)
+	cwtools.PrefetchTurnMetrics(context.Background(), deps, reg, []cwtools.ToolCallInput{
+		{Name: "rds_get_connections_metric", RawArgs: json.RawMessage(raw)},
+		{Name: "rds_get_io_metrics", RawArgs: json.RawMessage(raw)},
+	})
+	require.NotNil(t, cw.lastGetIn)
+	assert.Len(t, cw.lastGetIn.MetricDataQueries, 6)
+}
+
+func TestMetric_Execute_WithTurnBatchUsesPrefetchedCache(t *testing.T) {
+	cw := metricFakeCW()
+	deps := depsWithCW(cw)
+	deps.State = &tools.ToolState{}
+	reg := tools.NewRegistry()
+	reg.Register(rdstools.GetConnectionsMetricTool{})
+
+	raw := `{"db_instance_identifier":"prod-db","period":300}`
+	cwtools.BeginTurnBatch(deps)
+	cwtools.PrefetchTurnMetrics(context.Background(), deps, reg, []cwtools.ToolCallInput{{
+		Name: "rds_get_connections_metric", RawArgs: json.RawMessage(raw),
+	}})
+	require.NotNil(t, cw.lastGetIn)
+
+	tool := rdstools.GetConnectionsMetricTool{}
+	args, _ := tool.Validate(json.RawMessage(raw))
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+}

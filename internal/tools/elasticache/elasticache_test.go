@@ -33,6 +33,7 @@ import (
 	"github.com/devops-thiago/opsllama/internal/clients"
 	"github.com/devops-thiago/opsllama/internal/guard"
 	"github.com/devops-thiago/opsllama/internal/tools"
+	cwtools "github.com/devops-thiago/opsllama/internal/tools/cloudwatch"
 	ectools "github.com/devops-thiago/opsllama/internal/tools/elasticache"
 )
 
@@ -592,6 +593,78 @@ func TestMetric_Execute_ContextCancelled(t *testing.T) {
 	// promptly) rather than a zero-value envelope.
 	_, err := tool.Execute(ctx, args, deps(nil, &fakeCW{getErr: context.Canceled}))
 	require.ErrorIs(t, err, context.Canceled)
+}
+
+func TestMetricBatchPlanner_PrefetchBuildsSpecs(t *testing.T) {
+	ts := time.Date(2026, 5, 31, 12, 0, 0, 0, time.UTC)
+	cw := &fakeCW{getOut: &cloudwatch.GetMetricDataOutput{
+		MetricDataResults: []cwtypes.MetricDataResult{
+			{Id: aws.String("replication_lag_m0"), Timestamps: []time.Time{ts}, Values: []float64{1}},
+			{Id: aws.String("evictions_m0"), Timestamps: []time.Time{ts}, Values: []float64{2}},
+		},
+	}}
+	deps := tools.Deps{
+		AWS:      &clients.AWSClients{CloudWatch: cw},
+		Breakers: guard.NewBreakers(),
+		State:    &tools.ToolState{},
+	}
+	reg := tools.NewRegistry()
+	reg.Register(ectools.GetReplicationLagMetricTool{})
+	reg.Register(ectools.GetEvictionsMetricTool{})
+
+	raw := `{"cache_cluster_id":"prod-redis-001","period":60}`
+	cwtools.BeginTurnBatch(deps)
+	cwtools.PrefetchTurnMetrics(context.Background(), deps, reg, []cwtools.ToolCallInput{
+		{Name: "elasticache_get_replication_lag_metric", RawArgs: json.RawMessage(raw)},
+		{Name: "elasticache_get_evictions_metric", RawArgs: json.RawMessage(raw)},
+	})
+	require.NotNil(t, cw.lastGetIn)
+	assert.Len(t, cw.lastGetIn.MetricDataQueries, 2)
+}
+
+func TestMetricBatchPlanner_InvalidWindowSkippedDuringPrefetch(t *testing.T) {
+	cw := &fakeCW{}
+	deps := tools.Deps{
+		AWS:      &clients.AWSClients{CloudWatch: cw},
+		Breakers: guard.NewBreakers(),
+		State:    &tools.ToolState{},
+	}
+	reg := tools.NewRegistry()
+	reg.Register(ectools.GetEvictionsMetricTool{})
+
+	cwtools.BeginTurnBatch(deps)
+	cwtools.PrefetchTurnMetrics(context.Background(), deps, reg, []cwtools.ToolCallInput{{
+		Name:    "elasticache_get_evictions_metric",
+		RawArgs: json.RawMessage(`{"cache_cluster_id":"prod-redis-001","start_time":"not-a-date"}`),
+	}})
+	assert.Nil(t, cw.lastGetIn)
+}
+
+func TestMetric_Execute_WithTurnBatchUsesPrefetchedCache(t *testing.T) {
+	ts := time.Date(2026, 5, 31, 12, 0, 0, 0, time.UTC)
+	cw := &fakeCW{getOut: &cloudwatch.GetMetricDataOutput{
+		MetricDataResults: []cwtypes.MetricDataResult{{
+			Id: aws.String("evictions_m0"), Timestamps: []time.Time{ts}, Values: []float64{3},
+		}},
+	}}
+	d := deps(nil, cw)
+	d.State = &tools.ToolState{}
+	reg := tools.NewRegistry()
+	reg.Register(ectools.GetEvictionsMetricTool{})
+
+	raw := `{"cache_cluster_id":"prod-redis-001","period":60}`
+	cwtools.BeginTurnBatch(d)
+	cwtools.PrefetchTurnMetrics(context.Background(), d, reg, []cwtools.ToolCallInput{{
+		Name: "elasticache_get_evictions_metric", RawArgs: json.RawMessage(raw),
+	}})
+	require.NotNil(t, cw.lastGetIn)
+
+	tool := ectools.GetEvictionsMetricTool{}
+	args, _ := tool.Validate(json.RawMessage(raw))
+	env, err := tool.Execute(context.Background(), args, d)
+	require.NoError(t, err)
+	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	assert.NotNil(t, cw.lastGetIn)
 }
 
 func TestDescribeEvents_DefaultMaxRecords(t *testing.T) {
