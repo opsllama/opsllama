@@ -37,8 +37,8 @@ For offline or restricted networks (VPN-only AWS, private VPC without an interne
 
 1. **Pre-pull** models on a build machine with internet (or VPN) access.
 2. **Transfer** the Ollama models directory (`~/.ollama/models`) via `scp`, USB, or internal storage.
-3. **Disable** SaaS integrations (`--enable-datadog`, `--enable-newrelic`) unless you have a proxy path to them.
-4. Use **`--otel-protocol http/protobuf`** (not gRPC) when exporting OTLP through an HTTP forward proxy.
+3. **Disable** SaaS integrations (`--enable-datadog`, `--enable-newrelic`) unless you have a proxy path to them (via `--proxy` or `HTTPS_PROXY`).
+4. Use **`--otel-protocol http/protobuf`** (not gRPC) when exporting OTLP through an HTTP forward proxy; set **`--proxy`** (or `HTTPS_PROXY`) so OTLP HTTP traffic routes correctly.
 
 Automate packaging with:
 
@@ -70,6 +70,7 @@ opsllama needs a standard kubeconfig or EKS credentials.
 | `--context` | `OPSLLAMA_CONTEXT` | current context |
 | `--namespace` | `OPSLLAMA_NAMESPACE` | (all) |
 | `--write-namespaces` | `OPSLLAMA_WRITE_NAMESPACES` | — (comma-separated; union with `--namespace`; required for gated write tools when `--namespace` is unset) |
+| `--proxy` | `OPSLLAMA_PROXY` | — (HTTP/HTTPS/SOCKS5 URL for outbound connections; takes precedence over `HTTPS_PROXY`) |
 
 ### 3. AWS Credentials (for EKS/metrics/logs)
 Required when using `--cluster` or enabling AWS-specific tools (CloudWatch, RDS, SQS, EC2, ECS, DynamoDB).

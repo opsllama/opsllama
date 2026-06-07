@@ -157,9 +157,23 @@ No `--enable-*` flags — the baseline registry (`k8s_*`, Helm read-only, and `e
 
 When **limited** outbound connectivity exists (e.g. a corporate forward proxy or jump host), you can route external HTTP traffic through a proxy.
 
-### Environment variables (current)
+### `--proxy` flag (recommended)
 
-opsllama's outbound HTTP clients (Datadog, New Relic, Prometheus, OTLP HTTP exporters) and the AWS SDK v2 honor standard proxy environment variables:
+Use **`--proxy`** / `OPSLLAMA_PROXY` to set a single proxy URL for all opsllama outbound connections. It takes precedence over `HTTPS_PROXY` and applies to Datadog, New Relic, Prometheus, OTLP HTTP exporters, and AWS SDK calls.
+
+Supported schemes: `http`, `https`, and `socks5`.
+
+```bash
+opsllama "diagnose failing pods" \
+  --kubeconfig /path/to/kubeconfig \
+  --proxy http://proxy.corp.example:8080 \
+  --enable-datadog \
+  --datadog-headers "DD-API-KEY=...,DD-APPLICATION-KEY=..."
+```
+
+### Environment variables (fallback)
+
+When `--proxy` is not set, outbound HTTP clients honor standard proxy environment variables:
 
 ```bash
 export HTTPS_PROXY=http://proxy.corp.example:8080
@@ -167,11 +181,7 @@ export HTTP_PROXY=http://proxy.corp.example:8080
 export NO_PROXY=localhost,127.0.0.1,.svc,.cluster.local
 ```
 
-`NO_PROXY` ensures local services (Ollama at `localhost:11434`, in-cluster Prometheus) bypass the proxy.
-
-### Explicit `--proxy` flag (planned)
-
-A dedicated `--proxy` / `OPSLLAMA_PROXY` flag is tracked in [issue #292](https://github.com/devops-thiago/opsllama/issues/292). When implemented, it will take precedence over `HTTPS_PROXY` and apply uniformly to Datadog, New Relic, Prometheus, OTLP HTTP, and AWS SDK connections.
+`NO_PROXY` ensures local services (Ollama at `localhost:11434`, in-cluster Prometheus) bypass the proxy even when `--proxy` or `HTTPS_PROXY` is set.
 
 ---
 
@@ -181,18 +191,19 @@ When exporting traces and metrics to an OTLP collector behind an HTTP forward pr
 
 | Protocol | Proxy support |
 |----------|---------------|
-| `grpc` (default) | Does **not** honor `HTTPS_PROXY`; requires a separate gRPC proxy setup |
-| `http/protobuf` | Honors `HTTPS_PROXY` and forward HTTP proxies |
+| `grpc` (default) | Does **not** honor `HTTPS_PROXY` or `--proxy`; requires a separate gRPC proxy setup |
+| `http/protobuf` | Honors `--proxy`, `HTTPS_PROXY`, and forward HTTP proxies |
 
 ```bash
 opsllama "diagnose failing pods" \
   --kubeconfig /path/to/kubeconfig \
+  --proxy http://proxy.corp.example:8080 \
   --otel-endpoint otel-collector.monitoring.svc:4318 \
   --otel-protocol http/protobuf \
   --otel-insecure
 ```
 
-Set `HTTPS_PROXY` (or `--proxy` once available) before starting opsllama so OTLP HTTP exporters route through the proxy. Use port `4318` for HTTP OTLP (gRPC typically uses `4317`).
+Set `--proxy` (or `HTTPS_PROXY` as a fallback) before starting opsllama so OTLP HTTP exporters route through the proxy. Use port `4318` for HTTP OTLP (gRPC typically uses `4317`).
 
 ---
 
@@ -241,7 +252,7 @@ Run these steps on the air-gapped target before relying on opsllama in productio
    - [ ] Traces appear in the collector (check collector logs or backend)
 
 7. **Proxy** (if used)
-   - [ ] `HTTPS_PROXY` / `NO_PROXY` exported (or `--proxy` set when available)
+   - [ ] `--proxy` set, or `HTTPS_PROXY` / `NO_PROXY` exported
    - [ ] External API test succeeds through the proxy; local Ollama bypasses the proxy via `NO_PROXY`
 
 ---
