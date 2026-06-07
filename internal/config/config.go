@@ -88,15 +88,17 @@ type Config struct {
 	RepeatPenalty float64
 	Seed          int
 
-	Cluster      string   // raw flag value (comma-separated for multi-cluster)
-	Clusters     []string // parsed and deduplicated list derived from Cluster
-	Region       string
-	Profile      string
-	Namespace    string
-	WorkloadKind string
-	Workload     string
-	Pod          string
-	Selector     string
+	Cluster         string   // raw flag value (comma-separated for multi-cluster)
+	Clusters        []string // parsed and deduplicated list derived from Cluster
+	Region          string
+	Profile         string
+	Namespace       string
+	WriteNamespaces string   // raw --write-namespaces flag value
+	WriteScope      []string // resolved union of Namespace and WriteNamespaces
+	WorkloadKind    string
+	Workload        string
+	Pod             string
+	Selector        string
 
 	Kubeconfig  string
 	KubeContext string
@@ -188,15 +190,17 @@ func Parse(v *viper.Viper) *Config {
 		RepeatPenalty: v.GetFloat64("repeat-penalty"),
 		Seed:          v.GetInt("seed"),
 
-		Cluster:      rawCluster,
-		Clusters:     parseClusters(rawCluster),
-		Region:       v.GetString("region"),
-		Profile:      v.GetString("profile"),
-		Namespace:    v.GetString("namespace"),
-		WorkloadKind: v.GetString("workload-kind"),
-		Workload:     v.GetString("workload"),
-		Pod:          v.GetString("pod"),
-		Selector:     v.GetString("selector"),
+		Cluster:         rawCluster,
+		Clusters:        parseClusters(rawCluster),
+		Region:          v.GetString("region"),
+		Profile:         v.GetString("profile"),
+		Namespace:       v.GetString("namespace"),
+		WriteNamespaces: v.GetString("write-namespaces"),
+		WriteScope:      ResolveWriteScope(v.GetString("namespace"), v.GetString("write-namespaces")),
+		WorkloadKind:    v.GetString("workload-kind"),
+		Workload:        v.GetString("workload"),
+		Pod:             v.GetString("pod"),
+		Selector:        v.GetString("selector"),
 
 		Kubeconfig:  v.GetString("kubeconfig"),
 		KubeContext: v.GetString("context"),
@@ -325,6 +329,7 @@ func (c *Config) Validate() error {
 	c.validateNewRelic(&errs)
 	c.validateOTel(&errs)
 	c.validateCapabilities(&errs)
+	c.validateWriteScope(&errs)
 	c.validateRegionRequired(&errs)
 
 	if math.IsNaN(c.ContextSummarizationThreshold) || math.IsInf(c.ContextSummarizationThreshold, 0) || c.ContextSummarizationThreshold <= 0 || c.ContextSummarizationThreshold > 1 {

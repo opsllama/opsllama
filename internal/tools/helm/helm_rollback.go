@@ -227,6 +227,11 @@ func (t RollbackTool) Execute(ctx context.Context, args any, deps tools.Deps) (t
 		emitHelmAudit(ctx, deps, a.Namespace, a.Release, env.Outcome, rollbackErr)
 	}()
 
+	if scopeEnv := tools.CheckWriteNamespaceScope(a.Namespace, deps); scopeEnv != nil {
+		env = *scopeEnv
+		return env, nil
+	}
+
 	store, err := helmStoreFn(deps, a.Namespace)
 	if err != nil {
 		rollbackErr = err

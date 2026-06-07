@@ -280,10 +280,11 @@ users:
 func TestBuildDeps_ReturnsPopulatedDeps(t *testing.T) {
 	def := guard.DefaultBudget()
 	cfg := &config.Config{
-		Cluster:   "test-cluster",
-		Namespace: "default",
-		Region:    "us-east-1",
-		Budget:    def,
+		Cluster:    "test-cluster",
+		Namespace:  "default",
+		WriteScope: []string{"default"},
+		Region:     "us-east-1",
+		Budget:     def,
 	}
 	kc := &clients.KubeClients{} // Kube and Metrics fields are nil interfaces; that is fine.
 	allClusters := map[string]*clients.KubeClients{"test-cluster": kc}
@@ -295,6 +296,7 @@ func TestBuildDeps_ReturnsPopulatedDeps(t *testing.T) {
 
 	assert.Equal(t, "test-cluster", deps.Target.Cluster)
 	assert.Equal(t, "default", deps.Target.Namespace)
+	assert.Equal(t, []string{"default"}, deps.Target.WriteNamespaces)
 	assert.Equal(t, "us-east-1", deps.Target.Region)
 	assert.NotNil(t, deps.Breakers)
 	assert.NotNil(t, deps.State)

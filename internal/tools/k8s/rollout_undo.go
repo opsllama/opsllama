@@ -100,6 +100,11 @@ func (RolloutUndoTool) Execute(ctx context.Context, args any, deps tools.Deps) (
 		})
 	}()
 
+	if scopeEnv := tools.CheckWriteNamespaceScope(a.Namespace, deps); scopeEnv != nil {
+		env = *scopeEnv
+		return env, nil
+	}
+
 	switch a.Kind {
 	case "Deployment":
 		targetRev, undoErr = undoDeployment(ctx, deps, a.Namespace, a.Name, a.Revision)
