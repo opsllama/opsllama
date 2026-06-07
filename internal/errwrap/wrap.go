@@ -19,10 +19,10 @@ package errwrap
 import "errors"
 
 // WithSentinel attaches sentinel to err so errors.Is reports the sentinel while
-// preserving err's message text. When err is nil, sentinel is returned directly.
+// preserving err's message text. It is a no-op when err or sentinel is nil.
 func WithSentinel(sentinel, err error) error {
-	if err == nil {
-		return sentinel
+	if err == nil || sentinel == nil {
+		return err
 	}
 	return &sentinelWrap{sentinel: sentinel, err: err}
 }
