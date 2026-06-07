@@ -30,8 +30,8 @@ const toolDispatchQueueSize = 64
 // streaming chat response. Chat waits for all handlers before returning.
 type ToolCallHandler func(ctx context.Context, tc ollamaapi.ToolCall) error
 
-// StreamChunkHook is invoked before each streaming chunk is processed for tool
-// call accumulation.
+// StreamChunkHook is invoked before each substantive streaming chunk (content,
+// tool calls, or non-terminal frames). Empty terminal done markers are skipped.
 type StreamChunkHook func() error
 
 // ChatOptions configures optional behaviour for ChatWithOptions.
@@ -45,13 +45,14 @@ type ChatOptions struct {
 }
 
 type asyncToolDispatch struct {
-	ctx     context.Context
-	cancel  context.CancelFunc
-	handler ToolCallHandler
-	jobs    chan ollamaapi.ToolCall
-	done    chan struct{}
-	mu      sync.Mutex
-	err     error
+	ctx       context.Context
+	cancel    context.CancelFunc
+	handler   ToolCallHandler
+	jobs      chan ollamaapi.ToolCall
+	done      chan struct{}
+	closeOnce sync.Once
+	mu        sync.Mutex
+	err       error
 }
 
 func newAsyncToolDispatch(parent context.Context, handler ToolCallHandler) *asyncToolDispatch {
@@ -114,11 +115,19 @@ func (d *asyncToolDispatch) wait() error {
 	if d.handler == nil || d.jobs == nil {
 		return nil
 	}
-	close(d.jobs)
+	d.closeOnce.Do(func() { close(d.jobs) })
 	<-d.done
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return d.err
+}
+
+func (d *asyncToolDispatch) shutdown() error {
+	if d.handler == nil {
+		return nil
+	}
+	d.abort()
+	return d.wait()
 }
 
 func (d *asyncToolDispatch) abort() {

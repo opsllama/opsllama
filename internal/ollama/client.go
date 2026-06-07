@@ -200,6 +200,12 @@ func (c *Client) chatStream(
 	}
 
 	err := c.api.Chat(streamCtx, req, func(r ollamaapi.ChatResponse) error {
+		if accumulator != nil && opts.OnStreamChunk != nil && streamChunkCountsTowardHook(r) {
+			if err := opts.OnStreamChunk(); err != nil {
+				return err
+			}
+		}
+
 		if r.Message.Role != "" {
 			assembled.Role = r.Message.Role
 		}
@@ -207,11 +213,6 @@ func (c *Client) chatStream(
 
 		if accumulator != nil {
 			if len(r.Message.ToolCalls) > 0 {
-				if opts.OnStreamChunk != nil {
-					if err := opts.OnStreamChunk(); err != nil {
-						return err
-					}
-				}
 				if err := accumulator.ingest(r.Message.ToolCalls, r.Done); err != nil {
 					streamCancel()
 					return err
@@ -272,7 +273,7 @@ func (c *Client) chatNonStream(
 	var dispatch *asyncToolDispatch
 	if opts.OnToolCall != nil {
 		dispatch = newAsyncToolDispatch(ctx, opts.OnToolCall)
-		defer dispatch.abort()
+		defer func() { _ = dispatch.shutdown() }()
 	}
 
 	var assembled ollamaapi.Message
@@ -291,16 +292,12 @@ func (c *Client) chatNonStream(
 		return nil
 	})
 	if err != nil {
-		if dispatch != nil {
-			dispatch.abort()
-		}
 		return TurnResult{}, fmt.Errorf("ollama: chat (non-streaming): %w", err)
 	}
 
 	if dispatch != nil && len(assembled.ToolCalls) > 0 {
 		accumulator := newToolCallAccumulator(dispatch.onComplete)
 		if err := accumulator.ingest(assembled.ToolCalls, true); err != nil {
-			dispatch.abort()
 			return TurnResult{}, fmt.Errorf("ollama: tool dispatch: %w", err)
 		}
 		if waitErr := dispatch.wait(); waitErr != nil {
@@ -385,6 +382,16 @@ func stripThinking(msg ollamaapi.Message) ollamaapi.Message {
 	}
 	msg.Content = strings.TrimSpace(content)
 	return msg
+}
+
+// streamChunkCountsTowardHook reports whether a stream chunk should invoke
+// OnStreamChunk. Empty terminal done markers are excluded so consumers can
+// distinguish single-chunk tool turns from multi-chunk streams.
+func streamChunkCountsTowardHook(r ollamaapi.ChatResponse) bool {
+	if len(r.Message.ToolCalls) > 0 || r.Message.Content != "" {
+		return true
+	}
+	return !r.Done
 }
 
 func boolPtr(b bool) *bool { return &b }

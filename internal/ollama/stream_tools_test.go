@@ -127,6 +127,29 @@ func TestToolCallAccumulator_DifferentNamesSameIndex(t *testing.T) {
 	assert.Equal(t, []string{"tool_a", "tool_b"}, names)
 }
 
+func TestStreamChunkCountsTowardHook(t *testing.T) {
+	assert.True(t, streamChunkCountsTowardHook(ollamaapi.ChatResponse{
+		Message: ollamaapi.Message{Content: "thinking"},
+	}))
+	assert.True(t, streamChunkCountsTowardHook(ollamaapi.ChatResponse{
+		Message: ollamaapi.Message{ToolCalls: []ollamaapi.ToolCall{{Function: ollamaapi.ToolCallFunction{Name: "echo"}}}},
+	}))
+	assert.False(t, streamChunkCountsTowardHook(ollamaapi.ChatResponse{Done: true}))
+}
+
+func TestToolCallAccumulator_SkipsFinalReportInTryDispatch(t *testing.T) {
+	var names []string
+	acc := newToolCallAccumulator(func(tc ollamaapi.ToolCall) error {
+		names = append(names, tc.Function.Name)
+		return nil
+	})
+	err := acc.ingest([]ollamaapi.ToolCall{
+		toolCallChunk(0, "final_report", map[string]any{"status": "ok"}),
+	}, false)
+	require.NoError(t, err)
+	assert.Empty(t, names)
+}
+
 func TestToolCallAccumulator_SkipsDispatchOnMixedFinalReportDoneChunk(t *testing.T) {
 	var names []string
 	acc := newToolCallAccumulator(func(tc ollamaapi.ToolCall) error {

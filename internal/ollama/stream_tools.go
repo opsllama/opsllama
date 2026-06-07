@@ -128,7 +128,7 @@ func (a *toolCallAccumulator) tryDispatch(idx int) error {
 		return nil
 	}
 	tc := a.slots[idx]
-	if !isCompleteToolCall(tc) {
+	if tc.Function.Name == "final_report" || !isCompleteToolCall(tc) {
 		return nil
 	}
 	a.dispatched[idx] = true

@@ -72,6 +72,15 @@ func TestIncrementalToolBatch_FlushesPendingOnSecondChunk(t *testing.T) {
 	assert.Equal(t, "echo", results[0].Envelope.Summary)
 }
 
+func TestIncrementalToolBatch_CountsContentChunks(t *testing.T) {
+	batch := newIncrementalToolBatch(&runState{}, context.Background())
+	require.NoError(t, batch.beginChunk())
+	require.NoError(t, batch.beginChunk())
+	batch.mu.Lock()
+	assert.Equal(t, 2, batch.streamChunks)
+	batch.mu.Unlock()
+}
+
 func TestIncrementalToolBatch_BeginChunkDoesNotExecutePending(t *testing.T) {
 	batch := newIncrementalToolBatch(&runState{}, context.Background())
 	tc := ollamaapi.ToolCall{Function: ollamaapi.ToolCallFunction{Index: 0, Name: "echo"}}

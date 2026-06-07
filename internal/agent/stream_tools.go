@@ -54,13 +54,13 @@ func (b *incrementalToolBatch) beginChunk() error {
 	return nil
 }
 
-func (b *incrementalToolBatch) flushPending(ctx context.Context) error {
+func (b *incrementalToolBatch) flushPending() error {
 	b.mu.Lock()
 	pending := append([]ollamaapi.ToolCall(nil), b.pending...)
 	b.pending = nil
 	b.mu.Unlock()
 	for _, tc := range pending {
-		if err := b.executeToolCall(ctx, tc); err != nil {
+		if err := b.executeToolCall(tc); err != nil {
 			return err
 		}
 	}
@@ -69,6 +69,9 @@ func (b *incrementalToolBatch) flushPending(ctx context.Context) error {
 
 func (b *incrementalToolBatch) onToolCall(ctx context.Context, tc ollamaapi.ToolCall) error {
 	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := b.toolCtx.Err(); err != nil {
 		return err
 	}
 	if tc.Function.Name == finalReportTool {
@@ -96,14 +99,14 @@ func (b *incrementalToolBatch) onToolCall(ctx context.Context, tc ollamaapi.Tool
 		return nil
 	}
 
-	if err := b.flushPending(ctx); err != nil {
+	if err := b.flushPending(); err != nil {
 		return err
 	}
-	return b.executeToolCall(ctx, tc)
+	return b.executeToolCall(tc)
 }
 
-func (b *incrementalToolBatch) executeToolCall(ctx context.Context, tc ollamaapi.ToolCall) error {
-	env, terminal, err := b.state.runOneToolCall(ctx, tc)
+func (b *incrementalToolBatch) executeToolCall(tc ollamaapi.ToolCall) error {
+	env, terminal, err := b.state.runOneToolCall(b.toolCtx, tc)
 	if err != nil {
 		return err
 	}

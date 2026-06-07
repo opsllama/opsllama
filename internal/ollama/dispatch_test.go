@@ -62,6 +62,14 @@ func TestAsyncToolDispatch_NilHandler(t *testing.T) {
 	require.NoError(t, dispatch.wait())
 }
 
+func TestAsyncToolDispatch_ShutdownClosesWorker(t *testing.T) {
+	dispatch := newAsyncToolDispatch(context.Background(), func(_ context.Context, _ ollamaapi.ToolCall) error {
+		return nil
+	})
+	require.NoError(t, dispatch.shutdown())
+	require.NoError(t, dispatch.shutdown())
+}
+
 func TestAsyncToolDispatch_OnCompleteAfterHandlerError(t *testing.T) {
 	handlerErr := errors.New("handler failed")
 	dispatch := newAsyncToolDispatch(context.Background(), func(_ context.Context, _ ollamaapi.ToolCall) error {
