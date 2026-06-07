@@ -376,16 +376,23 @@ func TestSetup_OTelHTTP_WithSOCKS5Proxy(t *testing.T) {
 }
 
 func TestSetup_OTelHTTP_WithInvalidProxy(t *testing.T) {
+	var buf strings.Builder
 	p := telemetry.Setup(context.Background(), telemetry.Config{
 		ServiceName:  "test",
 		OTelEndpoint: "localhost:19999",
 		Protocol:     "http/protobuf",
 		Insecure:     true,
 		ProxyURL:     "ftp://proxy:21",
+		Writer:       &buf,
 	})
 	assert.NotNil(t, p.Logger)
 	assert.NotNil(t, p.Tracer)
 	assert.NotNil(t, p.Meter)
+	out := buf.String()
+	assert.Contains(t, out, "invalid proxy URL; traces disabled")
+	assert.Contains(t, out, "invalid proxy URL; metrics disabled")
+	assert.Contains(t, out, "invalid proxy URL; OTel logs disabled")
+	assert.Contains(t, out, "unsupported scheme")
 	ctx, cancel := context.WithTimeout(context.Background(), 0)
 	defer cancel()
 	p.Shutdown(ctx)

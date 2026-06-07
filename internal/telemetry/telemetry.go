@@ -293,7 +293,7 @@ func buildTracerProvider(
 		}
 		opts, err = appendOTLPTraceHTTPProxy(opts, cfg.ProxyURL)
 		if err != nil {
-			logger.Warn("otel: invalid proxy URL; traces disabled")
+			logger.Warn("otel: invalid proxy URL; traces disabled", "error", err)
 			return otel.GetTracerProvider(), nil
 		}
 		exp, err = otlptracehttp.New(ctx, opts...)
@@ -345,7 +345,7 @@ func buildMeterProvider(
 		}
 		opts, err = appendOTLPMetricHTTPProxy(opts, cfg.ProxyURL)
 		if err != nil {
-			logger.Warn("otel: invalid proxy URL; metrics disabled")
+			logger.Warn("otel: invalid proxy URL; metrics disabled", "error", err)
 			return otel.GetMeterProvider(), nil
 		}
 		exp, err = otlpmetrichttp.New(ctx, opts...)
@@ -415,7 +415,7 @@ func buildLogProvider(
 		}
 		opts, err = appendOTLPLogHTTPProxy(opts, cfg.ProxyURL)
 		if err != nil {
-			logger.Warn("otel: invalid proxy URL; OTel logs disabled")
+			logger.Warn("otel: invalid proxy URL; OTel logs disabled", "error", err)
 			return nil, nil
 		}
 		exp, err = otlploghttp.New(ctx, opts...)
