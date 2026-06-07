@@ -26,6 +26,18 @@ import (
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
+func TestIncrementalToolBatch_IsUsableRequiresMultipleChunks(t *testing.T) {
+	batch := newIncrementalToolBatch(&runState{}, context.Background())
+	batch.mu.Lock()
+	batch.dispatched = true
+	batch.mu.Unlock()
+	assert.False(t, batch.isUsable())
+
+	require.NoError(t, batch.beginChunk())
+	require.NoError(t, batch.beginChunk())
+	assert.True(t, batch.isUsable())
+}
+
 func TestIncrementalToolBatch_SkipsFinalReport(t *testing.T) {
 	s := &runState{
 		reg:    tools.NewRegistry(),

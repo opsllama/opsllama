@@ -127,6 +127,20 @@ func TestToolCallAccumulator_DifferentNamesSameIndex(t *testing.T) {
 	assert.Equal(t, []string{"tool_a", "tool_b"}, names)
 }
 
+func TestToolCallAccumulator_SkipsDispatchOnMixedFinalReportDoneChunk(t *testing.T) {
+	var names []string
+	acc := newToolCallAccumulator(func(tc ollamaapi.ToolCall) error {
+		names = append(names, tc.Function.Name)
+		return nil
+	})
+	err := acc.ingest([]ollamaapi.ToolCall{
+		toolCallChunk(0, "echo", map[string]any{"x": 1}),
+		toolCallChunk(1, "final_report", map[string]any{"status": "ok"}),
+	}, true)
+	require.NoError(t, err)
+	assert.Empty(t, names, "mixed final_report chunk must not dispatch during stream")
+}
+
 func TestToolCallAccumulator_LargeIndexAppendsAtEnd(t *testing.T) {
 	acc := newToolCallAccumulator(nil)
 	err := acc.ingest([]ollamaapi.ToolCall{

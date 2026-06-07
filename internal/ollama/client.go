@@ -118,7 +118,8 @@ func (c *Client) Chat(ctx context.Context, msgs []ollamaapi.Message, reg *tools.
 // ChatWithOptions sends a chat request and returns the assembled message + usage.
 // When opts.OnToolCall is set, each complete tool call is dispatched from the
 // streaming callback before Chat returns. On stream parse failures the client
-// retries once with a non-streaming request.
+// retries once with a non-streaming request only when OnToolCall is nil, so
+// partially dispatched tools are never executed twice.
 func (c *Client) ChatWithOptions(
 	ctx context.Context,
 	msgs []ollamaapi.Message,
@@ -203,10 +204,22 @@ func (c *Client) chatStream(
 		}
 		assembled.Content += r.Message.Content
 
-		if accumulator != nil && len(r.Message.ToolCalls) > 0 {
-			if err := accumulator.ingest(r.Message.ToolCalls, r.Done); err != nil {
-				streamCancel()
-				return err
+		if accumulator != nil {
+			if len(r.Message.ToolCalls) > 0 {
+				if opts.OnStreamChunk != nil {
+					if err := opts.OnStreamChunk(); err != nil {
+						return err
+					}
+				}
+				if err := accumulator.ingest(r.Message.ToolCalls, r.Done); err != nil {
+					streamCancel()
+					return err
+				}
+			} else if r.Done {
+				if err := accumulator.ingest(nil, true); err != nil {
+					streamCancel()
+					return err
+				}
 			}
 		} else {
 			assembled.ToolCalls = append(assembled.ToolCalls, r.Message.ToolCalls...)
@@ -216,10 +229,6 @@ func (c *Client) chatStream(
 			usage.PromptEvalCount = r.PromptEvalCount
 			usage.EvalCount = r.EvalCount
 			if accumulator != nil {
-				if err := accumulator.ingest(nil, true); err != nil {
-					streamCancel()
-					return err
-				}
 				assembled.ToolCalls = accumulator.assembled()
 			}
 		}

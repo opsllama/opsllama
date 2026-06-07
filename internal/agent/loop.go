@@ -313,6 +313,7 @@ func (s *runState) callModel(ctx context.Context) (ollama.TurnResult, *FinalRepo
 		batch := newIncrementalToolBatch(s, toolCtx)
 		s.pendingToolBatch = batch
 		chatOpts.OnToolCall = batch.onToolCall
+		chatOpts.OnStreamChunk = batch.beginChunk
 	}
 
 	turn, err := s.chatWithTimingOpts(ctx, s.msgs, isFinalTurn, chatOpts)

@@ -32,17 +32,37 @@ type incrementalToolOutcome struct {
 // incrementalToolBatch executes tool calls as they are decoded from the
 // streaming model response.
 type incrementalToolBatch struct {
-	state      *runState
-	toolCtx    context.Context
-	mu         sync.Mutex
-	byIndex    map[int]incrementalToolOutcome
-	terminal   *FinalReport
-	dispatched bool
-	invalid    bool
+	state        *runState
+	toolCtx      context.Context
+	mu           sync.Mutex
+	byIndex      map[int]incrementalToolOutcome
+	terminal     *FinalReport
+	dispatched   bool
+	invalid      bool
+	streamChunks int
+	pending      []ollamaapi.ToolCall
 }
 
 func newIncrementalToolBatch(s *runState, toolCtx context.Context) *incrementalToolBatch {
 	return &incrementalToolBatch{state: s, toolCtx: toolCtx}
+}
+
+func (b *incrementalToolBatch) beginChunk() error {
+	b.mu.Lock()
+	b.streamChunks++
+	if b.streamChunks >= 2 {
+		pending := append([]ollamaapi.ToolCall(nil), b.pending...)
+		b.pending = nil
+		b.mu.Unlock()
+		for _, tc := range pending {
+			if err := b.executeToolCall(b.toolCtx, tc); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	b.mu.Unlock()
+	return nil
 }
 
 func (b *incrementalToolBatch) onToolCall(ctx context.Context, tc ollamaapi.ToolCall) error {
@@ -61,9 +81,18 @@ func (b *incrementalToolBatch) onToolCall(ctx context.Context, tc ollamaapi.Tool
 		b.mu.Unlock()
 		return nil
 	}
+	if b.streamChunks < 2 {
+		b.pending = append(b.pending, tc)
+		b.mu.Unlock()
+		return nil
+	}
 	b.mu.Unlock()
 
-	env, terminal, err := b.state.runOneToolCall(b.toolCtx, tc)
+	return b.executeToolCall(ctx, tc)
+}
+
+func (b *incrementalToolBatch) executeToolCall(ctx context.Context, tc ollamaapi.ToolCall) error {
+	env, terminal, err := b.state.runOneToolCall(ctx, tc)
 	if err != nil {
 		return err
 	}
@@ -89,7 +118,8 @@ func (b *incrementalToolBatch) onToolCall(ctx context.Context, tc ollamaapi.Tool
 func (b *incrementalToolBatch) isUsable() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.dispatched && !b.invalid
+	// Single-chunk turns defer to executeToolBatch (parallel when applicable).
+	return b.dispatched && !b.invalid && b.streamChunks > 1
 }
 
 func (b *incrementalToolBatch) terminalReport() *FinalReport {

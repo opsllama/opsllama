@@ -27,12 +27,18 @@ import (
 // streaming chat response. Chat waits for all handlers before returning.
 type ToolCallHandler func(ctx context.Context, tc ollamaapi.ToolCall) error
 
+// StreamChunkHook is invoked before each streaming chunk is processed for tool
+// call accumulation.
+type StreamChunkHook func() error
+
 // ChatOptions configures optional behaviour for ChatWithOptions.
 type ChatOptions struct {
 	// OnToolCall, when set, is called as soon as each tool call is fully
-	// decoded from the stream. Handlers run concurrently; Chat blocks until
-	// every dispatched handler returns.
+	// decoded from the stream. Handlers run serially to match the agent loop's
+	// sequential tool-state contract; Chat blocks until every handler returns.
 	OnToolCall ToolCallHandler
+	// OnStreamChunk, when set, is called before each stream chunk is ingested.
+	OnStreamChunk StreamChunkHook
 }
 
 type asyncToolDispatch struct {
@@ -47,6 +53,7 @@ type asyncToolDispatch struct {
 func newAsyncToolDispatch(parent context.Context, handler ToolCallHandler) *asyncToolDispatch {
 	ctx, cancel := context.WithCancel(parent)
 	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(1)
 	return &asyncToolDispatch{
 		ctx:     gctx,
 		cancel:  cancel,
