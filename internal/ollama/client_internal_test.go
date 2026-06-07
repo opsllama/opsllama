@@ -21,6 +21,7 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	ollamaapi "github.com/ollama/ollama/api"
 	"github.com/stretchr/testify/assert"
@@ -28,6 +29,124 @@ import (
 
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
+
+func TestChatStream_IngestErrorAfterHandlerFailure(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/version", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"version": "0.0.0-test"}`))
+	})
+	mux.HandleFunc("/api/chat", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		_, _ = w.Write([]byte(`{"model":"test-model","message":{"role":"assistant","tool_calls":[{"function":{"index":0,"name":"echo","arguments":{"k":"v"}}}]}}` + "\n"))
+		if fl, ok := w.(http.Flusher); ok {
+			fl.Flush()
+		}
+		time.Sleep(100 * time.Millisecond)
+		_, _ = w.Write([]byte(`{"model":"test-model","message":{"role":"assistant","tool_calls":[{"function":{"index":1,"name":"echo","arguments":{"k":"v2"}}}]}}` + "\n"))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	t.Setenv("OLLAMA_HOST", srv.URL)
+
+	client, err := New("test-model", Options{})
+	require.NoError(t, err)
+
+	_, err = client.chatStream(
+		context.Background(),
+		[]ollamaapi.Message{{Role: "user", Content: "go"}},
+		tools.NewRegistry(),
+		false,
+		ChatOptions{
+			OnToolCall: func(_ context.Context, _ ollamaapi.ToolCall) error {
+				return context.Canceled
+			},
+		},
+	)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "tool dispatch")
+}
+
+func TestChatNonStream_TwoToolIngestError(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/version", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"version": "0.0.0-test"}`))
+	})
+	mux.HandleFunc("/api/chat", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"model": "test-model",
+			"message": map[string]any{
+				"role": "assistant",
+				"tool_calls": []map[string]any{
+					{"function": map[string]any{"index": 0, "name": "echo", "arguments": map[string]any{"a": 1}}},
+					{"function": map[string]any{"index": 1, "name": "echo", "arguments": map[string]any{"b": 2}}},
+				},
+			},
+			"done": true,
+		})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	t.Setenv("OLLAMA_HOST", srv.URL)
+
+	client, err := New("test-model", Options{})
+	require.NoError(t, err)
+
+	_, err = client.chatNonStream(
+		context.Background(),
+		[]ollamaapi.Message{{Role: "user", Content: "go"}},
+		nil,
+		false,
+		ChatOptions{
+			OnToolCall: func(_ context.Context, _ ollamaapi.ToolCall) error {
+				return context.Canceled
+			},
+		},
+	)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "tool dispatch")
+}
+
+func TestChatStream_StreamErrorAfterAsyncDispatchFailure(t *testing.T) {
+	var hookCalls atomic.Int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/version", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"version": "0.0.0-test"}`))
+	})
+	mux.HandleFunc("/api/chat", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		_, _ = w.Write([]byte(`{"model":"test-model","message":{"role":"assistant","tool_calls":[{"function":{"index":0,"name":"echo","arguments":{"k":"v"}}}]}}` + "\n"))
+		_, _ = w.Write([]byte(`{"model":"test-model","message":{"role":"assistant","content":"more"}}` + "\n"))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	t.Setenv("OLLAMA_HOST", srv.URL)
+
+	client, err := New("test-model", Options{})
+	require.NoError(t, err)
+
+	_, err = client.chatStream(
+		context.Background(),
+		[]ollamaapi.Message{{Role: "user", Content: "go"}},
+		tools.NewRegistry(),
+		false,
+		ChatOptions{
+			OnToolCall: func(_ context.Context, _ ollamaapi.ToolCall) error {
+				return context.Canceled
+			},
+			OnStreamChunk: func() error {
+				if hookCalls.Add(1) > 1 {
+					return context.Canceled
+				}
+				return nil
+			},
+		},
+	)
+	require.Error(t, err)
+}
 
 func TestChatWithOptions_FallbackToNonStream(t *testing.T) {
 	mux := http.NewServeMux()
@@ -204,6 +323,47 @@ func TestChatNonStream_DispatchesTools(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int32(1), dispatched.Load())
 	require.Len(t, result.Message.ToolCalls, 1)
+}
+
+func TestChatStream_DoneFlushErrorAfterHandlerFailure(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/version", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"version": "0.0.0-test"}`))
+	})
+	mux.HandleFunc("/api/chat", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		_, _ = w.Write([]byte(`{"model":"test-model","message":{"role":"assistant","tool_calls":[{"function":{"index":0,"name":"echo","arguments":{"k":"v"}}}]}}` + "\n"))
+		if fl, ok := w.(http.Flusher); ok {
+			fl.Flush()
+		}
+		time.Sleep(100 * time.Millisecond)
+		_, _ = w.Write([]byte(`{"model":"test-model","message":{"role":"assistant","tool_calls":[{"function":{"index":1,"name":"ping","arguments":{}}}]}}` + "\n"))
+		if fl, ok := w.(http.Flusher); ok {
+			fl.Flush()
+		}
+		_, _ = w.Write([]byte(`{"model":"test-model","done":true,"prompt_eval_count":1,"eval_count":1}` + "\n"))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	t.Setenv("OLLAMA_HOST", srv.URL)
+
+	client, err := New("test-model", Options{})
+	require.NoError(t, err)
+
+	_, err = client.chatStream(
+		context.Background(),
+		[]ollamaapi.Message{{Role: "user", Content: "go"}},
+		tools.NewRegistry(),
+		false,
+		ChatOptions{
+			OnToolCall: func(_ context.Context, _ ollamaapi.ToolCall) error {
+				return context.Canceled
+			},
+		},
+	)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "tool dispatch")
 }
 
 func TestChatStream_IngestFailsOnDoneFlush(t *testing.T) {
