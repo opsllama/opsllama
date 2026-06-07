@@ -106,7 +106,8 @@ func truncateJSONArray(b []byte, maxBytes int) (json.RawMessage, bool) {
 }
 
 // joinJSONArray concatenates pre-serialized elements into a JSON array.
-// Output matches json.Marshal([]json.RawMessage(items)).
+// An empty or nil slice yields [] (a JSON empty array), not null.
+// For non-empty slices, output matches json.Marshal([]json.RawMessage(items)).
 func joinJSONArray(items []json.RawMessage) []byte {
 	if len(items) == 0 {
 		return []byte("[]")
