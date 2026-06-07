@@ -62,6 +62,21 @@ func TestAsyncToolDispatch_NilHandler(t *testing.T) {
 	require.NoError(t, dispatch.wait())
 }
 
+func TestAsyncToolDispatch_OnCompleteAfterHandlerError(t *testing.T) {
+	handlerErr := errors.New("handler failed")
+	dispatch := newAsyncToolDispatch(context.Background(), func(_ context.Context, _ ollamaapi.ToolCall) error {
+		return handlerErr
+	})
+	tc := ollamaapi.ToolCall{Function: ollamaapi.ToolCallFunction{Name: "x"}}
+	tc.Function.Arguments.Set("k", "v")
+	require.NoError(t, dispatch.onComplete(tc))
+	require.Error(t, dispatch.wait())
+
+	err := dispatch.onComplete(tc)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, handlerErr)
+}
+
 func TestAsyncToolDispatch_OnCompleteDoesNotBlock(t *testing.T) {
 	started := make(chan struct{}, 1)
 	release := make(chan struct{})

@@ -16,6 +16,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	ollamaapi "github.com/ollama/ollama/api"
@@ -38,6 +39,37 @@ func TestIncrementalToolBatch_QueuesPendingOnSingleChunk(t *testing.T) {
 	assert.False(t, batch.dispatched)
 	batch.mu.Unlock()
 	assert.False(t, batch.isUsable())
+}
+
+type streamTestEchoTool struct{}
+
+func (streamTestEchoTool) Name() string                                      { return "echo" }
+func (streamTestEchoTool) Description() string                               { return "test echo" }
+func (streamTestEchoTool) Schema() json.RawMessage                           { return json.RawMessage(`{}`) }
+func (streamTestEchoTool) Validate(raw json.RawMessage) (any, *tools.Envelope) { return raw, nil }
+func (streamTestEchoTool) Execute(_ context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
+	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: "echo"}, nil
+}
+
+func TestIncrementalToolBatch_FlushesPendingOnSecondChunk(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(streamTestEchoTool{})
+	s := newBatchTestRunState(t, reg)
+	batch := newIncrementalToolBatch(s, context.Background())
+	tc1 := ollamaapi.ToolCall{Function: ollamaapi.ToolCallFunction{Index: 0, Name: "echo"}}
+	tc1.Function.Arguments.Set("x", 1)
+	tc2 := ollamaapi.ToolCall{Function: ollamaapi.ToolCallFunction{Index: 1, Name: "echo"}}
+	tc2.Function.Arguments.Set("y", 2)
+
+	require.NoError(t, batch.beginChunk())
+	require.NoError(t, batch.onToolCall(context.Background(), tc1))
+	require.NoError(t, batch.beginChunk())
+	require.NoError(t, batch.onToolCall(context.Background(), tc2))
+
+	assert.True(t, batch.isUsable())
+	results := batch.toolResults([]ollamaapi.ToolCall{tc1, tc2})
+	require.Len(t, results, 2)
+	assert.Equal(t, "echo", results[0].Envelope.Summary)
 }
 
 func TestIncrementalToolBatch_BeginChunkDoesNotExecutePending(t *testing.T) {
