@@ -626,25 +626,18 @@ func (s *runState) executeToolBatch(
 }
 
 func (s *runState) metricCallsForPrefetch(calls []ollamaapi.ToolCall) []cloudwatch.ToolCallInput {
-	if s.toolCacheBatchMutation {
-		metricCalls := make([]cloudwatch.ToolCallInput, 0, len(calls))
-		for _, tc := range calls {
-			metricCalls = append(metricCalls, cloudwatch.ToolCallInput{
-				Name:    tc.Function.Name,
-				RawArgs: rawArgsFor(tc),
-			})
-		}
-		return metricCalls
-	}
 	metricCalls := make([]cloudwatch.ToolCallInput, 0, len(calls))
 	for _, tc := range calls {
-		cacheKey := toolCacheKey(tc.Function.Name, rawArgsFor(tc), s.deps.Target)
-		if _, ok := s.toolCache.get(cacheKey); ok {
-			continue
+		rawArgs := rawArgsFor(tc)
+		if !s.toolCacheBatchMutation {
+			cacheKey := toolCacheKey(tc.Function.Name, rawArgs, s.deps.Target)
+			if _, ok := s.toolCache.get(cacheKey); ok {
+				continue
+			}
 		}
 		metricCalls = append(metricCalls, cloudwatch.ToolCallInput{
 			Name:    tc.Function.Name,
-			RawArgs: rawArgsFor(tc),
+			RawArgs: rawArgs,
 		})
 	}
 	return metricCalls
