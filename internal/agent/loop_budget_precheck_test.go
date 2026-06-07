@@ -136,6 +136,25 @@ func TestExecuteTool_PreExecutionBudgetCheck(t *testing.T) {
 		assert.True(t, executed)
 	})
 
+	t.Run("executes when hint exceeds total budget limit", func(t *testing.T) {
+		reg := tools.NewRegistry()
+		executed := false
+		reg.Register(budgetPrecheckStub{
+			name: "oversized_hint_tool",
+			hint: tools.OutputHintLogBytes,
+			execute: func(_ context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
+				executed = true
+				return tools.Envelope{Outcome: tools.OutcomeOK, Summary: "ran"}, nil
+			},
+		})
+		budget := guard.NewBudget(guard.BudgetConfig{MaxToolBytes: 512 * 1024})
+
+		env, err := executeTool(ctx, "oversized_hint_tool", json.RawMessage(`{}`), reg, tools.Deps{}, budget)
+		require.NoError(t, err)
+		assert.Equal(t, tools.OutcomeOK, env.Outcome)
+		assert.True(t, executed)
+	})
+
 	t.Run("validation errors still run before budget check", func(t *testing.T) {
 		reg := tools.NewRegistry()
 		executed := false

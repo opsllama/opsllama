@@ -52,6 +52,18 @@ func TestBudget_ToolBytes(t *testing.T) {
 	assert.Contains(t, err.Error(), "max tool output bytes")
 }
 
+func TestBudget_MaxToolBytesLimit(t *testing.T) {
+	t.Run("returns configured limit", func(t *testing.T) {
+		b := guard.NewBudget(guard.BudgetConfig{MaxToolBytes: 512 * 1024})
+		assert.Equal(t, 512*1024, b.MaxToolBytesLimit())
+	})
+
+	t.Run("returns math.MaxInt when uncapped", func(t *testing.T) {
+		b := guard.NewBudget(guard.BudgetConfig{})
+		assert.Equal(t, math.MaxInt, b.MaxToolBytesLimit())
+	})
+}
+
 func TestBudget_ToolBytesRemaining(t *testing.T) {
 	t.Run("counts down as bytes are added", func(t *testing.T) {
 		b := guard.NewBudget(guard.BudgetConfig{MaxToolBytes: 100})

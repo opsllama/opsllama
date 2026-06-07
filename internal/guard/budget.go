@@ -145,6 +145,15 @@ func (b *Budget) ToolBytesUsed() int {
 	return b.ToolBytes
 }
 
+// MaxToolBytesLimit returns the configured cumulative tool-output byte cap.
+// Returns math.MaxInt when no limit is configured.
+func (b *Budget) MaxToolBytesLimit() int {
+	if b.cfg.MaxToolBytes <= 0 {
+		return math.MaxInt
+	}
+	return b.cfg.MaxToolBytes
+}
+
 // ToolBytesRemaining returns bytes left before MaxToolBytes is exceeded.
 // Returns math.MaxInt when no limit is configured.
 func (b *Budget) ToolBytesRemaining() int {
