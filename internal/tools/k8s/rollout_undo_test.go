@@ -562,7 +562,11 @@ func TestRolloutUndo_Deployment_InvalidSelector(t *testing.T) {
 	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Error, "invalid selector")
+	assert.False(t, env.Retryable)
+	assert.Contains(t, env.Error, "invalid selector for Deployment default/web")
+	assert.Contains(t, env.Summary, "invalid selector for Deployment default/web")
+	assert.NotEqual(t, "kubernetes error", env.Summary)
+	assert.Equal(t, env.Error, env.Summary)
 }
 
 func TestRolloutUndo_Deployment_RSListError(t *testing.T) {
