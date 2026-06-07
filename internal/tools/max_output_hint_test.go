@@ -80,4 +80,16 @@ func TestEffectiveMaxOutputHint(t *testing.T) {
 		got := tools.EffectiveMaxOutputHint(hintTool{hint: tools.OutputHintTruncatedBytes}, deps)
 		assert.Equal(t, tools.OutputHintTruncatedBytes, got)
 	})
+
+	t.Run("keeps static log hint when MaxLogBytes matches default cap", func(t *testing.T) {
+		deps := tools.Deps{Limits: tools.Limits{MaxLogBytes: 256 * 1024}}
+		got := tools.EffectiveMaxOutputHint(hintTool{hint: tools.OutputHintLogBytes}, deps)
+		assert.Equal(t, tools.OutputHintLogBytes, got)
+	})
+
+	t.Run("custom hint applies both runtime caps", func(t *testing.T) {
+		deps := tools.Deps{Limits: tools.Limits{MaxToolBytes: 100 * 1024, MaxLogBytes: 200 * 1024}}
+		got := tools.EffectiveMaxOutputHint(hintTool{hint: 50 * 1024}, deps)
+		assert.Equal(t, 2*200*1024+4096, got)
+	})
 }
