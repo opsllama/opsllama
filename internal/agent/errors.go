@@ -21,22 +21,3 @@ var (
 	ErrSummarizationFailed = errors.New("summarisation failed")
 	ErrSummarizationEmpty  = errors.New("summarisation returned empty text")
 )
-
-// sentinelWrap preserves the wrapped error's message while exposing sentinel via errors.Is.
-type sentinelWrap struct {
-	sentinel error
-	err      error
-}
-
-func (e *sentinelWrap) Error() string { return e.err.Error() }
-func (e *sentinelWrap) Unwrap() error { return e.err }
-func (e *sentinelWrap) Is(target error) bool {
-	return errors.Is(e.sentinel, target)
-}
-
-func wrapSentinel(sentinel, err error) error {
-	if err == nil {
-		return sentinel
-	}
-	return &sentinelWrap{sentinel: sentinel, err: err}
-}

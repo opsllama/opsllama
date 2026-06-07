@@ -34,6 +34,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/devops-thiago/opsllama/internal/audit"
+	"github.com/devops-thiago/opsllama/internal/errwrap"
 	"github.com/devops-thiago/opsllama/internal/guard"
 	"github.com/devops-thiago/opsllama/internal/ollama"
 	"github.com/devops-thiago/opsllama/internal/tools"
@@ -1015,7 +1016,7 @@ func (s *runState) summarizeHistory(
 		if ctx.Err() != nil {
 			return false, ctx.Err()
 		}
-		return false, wrapSentinel(ErrSummarizationFailed, fmt.Errorf("summarisation model call: %w", err))
+		return false, errwrap.WithSentinel(ErrSummarizationFailed, fmt.Errorf("summarisation model call: %w", err))
 	}
 	s.am.recordLLMCall(ctx, llmDur, "success", turn.Usage.EvalCount)
 

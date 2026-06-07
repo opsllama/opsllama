@@ -23,6 +23,7 @@ import (
 	ollamaapi "github.com/ollama/ollama/api"
 	ollamamodel "github.com/ollama/ollama/types/model"
 
+	"github.com/devops-thiago/opsllama/internal/errwrap"
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
@@ -95,7 +96,7 @@ func (c *Client) CheckToolCapability(ctx context.Context) error {
 	if err != nil {
 		showErr := fmt.Errorf("ollama: show model %q: %w", c.model, err)
 		if isModelNotFound(err) {
-			return wrapSentinel(ErrModelNotFound, showErr)
+			return errwrap.WithSentinel(ErrModelNotFound, showErr)
 		}
 		return showErr
 	}

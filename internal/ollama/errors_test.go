@@ -72,6 +72,53 @@ func TestCheckToolCapability_ErrModelNotFound(t *testing.T) {
 	assert.Equal(t, `ollama: show model "missing": model 'missing' not found`, err.Error())
 }
 
+func TestCheckToolCapability_ShowErrorWithoutModelNotFound(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/version", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"version":"0.0.0-test"}`))
+	})
+	mux.HandleFunc("/api/show", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "upstream failure"})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	t.Setenv("OLLAMA_HOST", srv.URL)
+	client, err := ollama.New("test-model", ollama.Options{})
+	require.NoError(t, err)
+
+	err = client.CheckToolCapability(context.Background())
+	require.Error(t, err)
+	require.NotErrorIs(t, err, ollama.ErrModelNotFound)
+	assert.Contains(t, err.Error(), `ollama: show model "test-model"`)
+}
+
+func TestCheckToolCapability_ModelNotFoundMessageFallback(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/version", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"version":"0.0.0-test"}`))
+	})
+	mux.HandleFunc("/api/show", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "model 'ghost' not found"})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	t.Setenv("OLLAMA_HOST", srv.URL)
+	client, err := ollama.New("ghost", ollama.Options{})
+	require.NoError(t, err)
+
+	err = client.CheckToolCapability(context.Background())
+	require.Error(t, err)
+	require.ErrorIs(t, err, ollama.ErrModelNotFound)
+}
+
 func TestCheckToolCapability_ErrNoToolSupport(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/version", func(w http.ResponseWriter, _ *http.Request) {
