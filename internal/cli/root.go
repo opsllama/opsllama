@@ -438,70 +438,63 @@ func buildToolRegistry(cfg *config.Config, logger *slog.Logger) *tools.Registry 
 	return reg
 }
 
+type capEntry struct {
+	enabled func(*config.Config) bool
+	msg     string
+	attrs   func(*config.Config) []any
+}
+
+func regionAttrs(c *config.Config) []any { return []any{"region", c.Region} }
+
+func urlAttrs(field func(*config.Config) string) func(*config.Config) []any {
+	return func(c *config.Config) []any { return []any{"url", scrubURL(field(c))} }
+}
+
+var k8sCapabilitiesBeforeHelm = []capEntry{
+	{func(c *config.Config) bool { return c.EnableRolloutRestart }, "rollout-restart capability enabled", nil},
+	{func(c *config.Config) bool { return c.EnableRolloutUndo }, "rollout-undo capability enabled", nil},
+}
+
+var k8sCapabilitiesAfterHelm = []capEntry{
+	{func(c *config.Config) bool { return c.EnableArgoCD }, "argocd capability enabled", nil},
+	{func(c *config.Config) bool { return c.EnableFlux }, "flux capability enabled", nil},
+	{func(c *config.Config) bool { return c.EnableKEDA }, "keda capability enabled", nil},
+	{func(c *config.Config) bool { return c.EnableKarpenter }, "karpenter capability enabled", nil},
+}
+
+var providerCapabilities = []capEntry{
+	{func(c *config.Config) bool { return c.EnablePrometheus }, "prometheus capability enabled", urlAttrs(func(c *config.Config) string { return c.PrometheusURL })},
+	{func(c *config.Config) bool { return c.EnableDatadog }, "datadog capability enabled", urlAttrs(func(c *config.Config) string { return c.DatadogURL })},
+	{func(c *config.Config) bool { return c.EnableNewRelic }, "newrelic capability enabled", urlAttrs(func(c *config.Config) string { return c.NewRelicURL })},
+	{func(c *config.Config) bool { return c.EnableCloudWatch }, "cloudwatch capability enabled", regionAttrs},
+	{func(c *config.Config) bool { return c.EnableRDS }, "rds capability enabled", regionAttrs},
+	{func(c *config.Config) bool { return c.EnableSQS }, "sqs capability enabled", regionAttrs},
+	{func(c *config.Config) bool { return c.EnableECS }, "ecs capability enabled", regionAttrs},
+	{func(c *config.Config) bool { return c.EnableMSK }, "msk capability enabled", regionAttrs},
+	{func(c *config.Config) bool { return c.EnableElastiCache }, "elasticache capability enabled", regionAttrs},
+	{func(c *config.Config) bool { return c.EnableEC2 }, "ec2 capability enabled", regionAttrs},
+	{func(c *config.Config) bool { return c.EnableOpenSearch }, "opensearch capability enabled", regionAttrs},
+	{func(c *config.Config) bool { return c.EnableLambda }, "lambda capability enabled", regionAttrs},
+}
+
+func logCapabilityEntries(cfg *config.Config, logger *slog.Logger, entries []capEntry) {
+	for _, e := range entries {
+		if !e.enabled(cfg) {
+			continue
+		}
+		if e.attrs == nil {
+			logger.Info(e.msg)
+		} else {
+			logger.Info(e.msg, e.attrs(cfg)...)
+		}
+	}
+}
+
 func logEnabledCapabilities(cfg *config.Config, logger *slog.Logger) {
-	logK8sCapabilities(cfg, logger)
-	logProviderCapabilities(cfg, logger)
-}
-
-func logK8sCapabilities(cfg *config.Config, logger *slog.Logger) {
-	if cfg.EnableRolloutRestart {
-		logger.Info("rollout-restart capability enabled")
-	}
-	if cfg.EnableRolloutUndo {
-		logger.Info("rollout-undo capability enabled")
-	}
+	logCapabilityEntries(cfg, logger, k8sCapabilitiesBeforeHelm)
 	logHelmCapabilities(cfg, logger)
-	if cfg.EnableArgoCD {
-		logger.Info("argocd capability enabled")
-	}
-	if cfg.EnableFlux {
-		logger.Info("flux capability enabled")
-	}
-	if cfg.EnableKEDA {
-		logger.Info("keda capability enabled")
-	}
-	if cfg.EnableKarpenter {
-		logger.Info("karpenter capability enabled")
-	}
-}
-
-func logProviderCapabilities(cfg *config.Config, logger *slog.Logger) {
-	if cfg.EnablePrometheus {
-		logger.Info("prometheus capability enabled", "url", scrubURL(cfg.PrometheusURL))
-	}
-	if cfg.EnableDatadog {
-		logger.Info("datadog capability enabled", "url", scrubURL(cfg.DatadogURL))
-	}
-	if cfg.EnableNewRelic {
-		logger.Info("newrelic capability enabled", "url", scrubURL(cfg.NewRelicURL))
-	}
-	if cfg.EnableCloudWatch {
-		logger.Info("cloudwatch capability enabled", "region", cfg.Region)
-	}
-	if cfg.EnableRDS {
-		logger.Info("rds capability enabled", "region", cfg.Region)
-	}
-	if cfg.EnableSQS {
-		logger.Info("sqs capability enabled", "region", cfg.Region)
-	}
-	if cfg.EnableECS {
-		logger.Info("ecs capability enabled", "region", cfg.Region)
-	}
-	if cfg.EnableMSK {
-		logger.Info("msk capability enabled", "region", cfg.Region)
-	}
-	if cfg.EnableElastiCache {
-		logger.Info("elasticache capability enabled", "region", cfg.Region)
-	}
-	if cfg.EnableEC2 {
-		logger.Info("ec2 capability enabled", "region", cfg.Region)
-	}
-	if cfg.EnableOpenSearch {
-		logger.Info("opensearch capability enabled", "region", cfg.Region)
-	}
-	if cfg.EnableLambda {
-		logger.Info("lambda capability enabled", "region", cfg.Region)
-	}
+	logCapabilityEntries(cfg, logger, k8sCapabilitiesAfterHelm)
+	logCapabilityEntries(cfg, logger, providerCapabilities)
 }
 
 // logHelmCapabilities logs the Helm rollback capability and its nested
