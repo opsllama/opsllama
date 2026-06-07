@@ -152,8 +152,13 @@ func (DescribeAlarmsTool) Execute(ctx context.Context, args any, deps tools.Deps
 		alarms = append(alarms, s)
 	}
 
-	raw, _ := json.Marshal(alarms)
-	data, byteTruncated := tools.TruncateRawForModel(raw, deps.Limits.MaxToolBytes)
+	var data json.RawMessage
+	var byteTruncated bool
+	if raw, err := json.Marshal(alarms); err != nil {
+		data, byteTruncated = tools.TruncateForModel(alarms, deps.Limits.MaxToolBytes)
+	} else {
+		data, byteTruncated = tools.TruncateRawForModel(raw, deps.Limits.MaxToolBytes)
+	}
 	// AWS returns a NextToken when more alarms exist beyond this single page;
 	// we intentionally read only one bounded page, so surface that as truncation
 	// rather than letting the model treat the result as exhaustive.
