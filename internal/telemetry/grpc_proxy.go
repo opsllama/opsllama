@@ -109,24 +109,43 @@ func httpProxyDialer(u *url.URL) func(context.Context, string) (net.Conn, error)
 		if proxyAuth != "" {
 			connectReq.Header.Set("Proxy-Authorization", "Basic "+proxyAuth)
 		}
-		if err := connectReq.Write(conn); err != nil {
+		type connectResult struct {
+			statusCode int
+			status     string
+			err        error
+		}
+		done := make(chan connectResult, 1)
+		go func() {
+			if err := connectReq.Write(conn); err != nil {
+				done <- connectResult{err: fmt.Errorf("proxy CONNECT write: %w", err)}
+				return
+			}
+			resp, err := http.ReadResponse(bufio.NewReader(conn), connectReq)
+			if err != nil {
+				done <- connectResult{err: fmt.Errorf("proxy CONNECT response: %w", err)}
+				return
+			}
+			if resp.Body != nil {
+				_ = resp.Body.Close()
+			}
+			done <- connectResult{statusCode: resp.StatusCode, status: resp.Status}
+		}()
+		select {
+		case <-ctx.Done():
 			_ = conn.Close()
-			return nil, fmt.Errorf("proxy CONNECT write: %w", err)
+			return nil, ctx.Err()
+		case r := <-done:
+			if r.err != nil {
+				_ = conn.Close()
+				return nil, r.err
+			}
+			if r.statusCode != http.StatusOK {
+				_ = conn.Close()
+				return nil, fmt.Errorf("proxy CONNECT failed: %s", r.status)
+			}
+			_ = conn.SetDeadline(time.Time{})
+			return conn, nil
 		}
-		resp, err := http.ReadResponse(bufio.NewReader(conn), connectReq)
-		if err != nil {
-			_ = conn.Close()
-			return nil, fmt.Errorf("proxy CONNECT response: %w", err)
-		}
-		if resp.Body != nil {
-			_ = resp.Body.Close()
-		}
-		if resp.StatusCode != http.StatusOK {
-			_ = conn.Close()
-			return nil, fmt.Errorf("proxy CONNECT failed: %s", resp.Status)
-		}
-		_ = conn.SetDeadline(time.Time{})
-		return conn, nil
 	}
 }
 

@@ -306,7 +306,7 @@ func buildTracerProvider(
 			opts = append(opts, otlptracegrpc.WithHeaders(cfg.Headers))
 		}
 		if dialOpts, dialErr := grpcDialOptions(cfg.ProxyURL); dialErr != nil {
-			logger.Warn("otel: invalid proxy URL; traces disabled")
+			logger.Warn("otel: invalid proxy URL; traces disabled", "error", dialErr)
 			return otel.GetTracerProvider(), nil
 		} else if len(dialOpts) > 0 {
 			opts = append(opts, otlptracegrpc.WithDialOption(dialOpts...))
@@ -358,7 +358,7 @@ func buildMeterProvider(
 			opts = append(opts, otlpmetricgrpc.WithHeaders(cfg.Headers))
 		}
 		if dialOpts, dialErr := grpcDialOptions(cfg.ProxyURL); dialErr != nil {
-			logger.Warn("otel: invalid proxy URL; metrics disabled")
+			logger.Warn("otel: invalid proxy URL; metrics disabled", "error", dialErr)
 			return otel.GetMeterProvider(), nil
 		} else if len(dialOpts) > 0 {
 			opts = append(opts, otlpmetricgrpc.WithDialOption(dialOpts...))
@@ -428,7 +428,7 @@ func buildLogProvider(
 			opts = append(opts, otlploggrpc.WithHeaders(cfg.Headers))
 		}
 		if dialOpts, dialErr := grpcDialOptions(cfg.ProxyURL); dialErr != nil {
-			logger.Warn("otel: invalid proxy URL; OTel logs disabled")
+			logger.Warn("otel: invalid proxy URL; OTel logs disabled", "error", dialErr)
 			return nil, nil
 		} else if len(dialOpts) > 0 {
 			opts = append(opts, otlploggrpc.WithDialOption(dialOpts...))

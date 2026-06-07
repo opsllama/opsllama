@@ -119,6 +119,37 @@ func TestGRPCContextDialer_CONNECTWriteError(t *testing.T) {
 	assert.True(t, strings.Contains(err.Error(), "CONNECT write") || strings.Contains(err.Error(), "CONNECT response"))
 }
 
+func TestGRPCContextDialer_CONNECTRespectsContextCancel(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer func() { _ = c.Close() }()
+				buf := make([]byte, 4096)
+				_, _ = c.Read(buf)
+				time.Sleep(30 * time.Second)
+			}(conn)
+		}
+	}()
+
+	dialer, err := grpcContextDialer("http://" + ln.Addr().String())
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		cancel()
+	}()
+	_, err = dialer(ctx, "127.0.0.1:9")
+	require.Error(t, err)
+	assert.ErrorIs(t, err, context.Canceled)
+}
+
 func TestSocks5ProxyDialer_DialUnreachable(t *testing.T) {
 	dialer, err := socks5ProxyDialer(&url.URL{Scheme: "socks5", Host: "127.0.0.1:1"})
 	require.NoError(t, err)
