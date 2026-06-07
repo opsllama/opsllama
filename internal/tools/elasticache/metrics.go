@@ -85,7 +85,7 @@ type metricSpec struct {
 // an error envelope (nil error) for breaker-open or general AWS failures. A
 // non-nil error is returned only for context cancellation/deadline, so the agent
 // loop can stop promptly.
-func runMetrics(ctx context.Context, deps tools.Deps, tool string, a metricArgs, specs []metricSpec, nextTools []string) (tools.Envelope, error) {
+func runMetrics(ctx context.Context, deps tools.Deps, tool, queryPrefix string, a metricArgs, specs []metricSpec, nextTools []string) (tools.Envelope, error) {
 	// ElastiCache metric tools read from CloudWatch but are gated behind
 	// --enable-elasticache, so surface that flag (not --enable-cloudwatch) when
 	// the AWS/CloudWatch client is missing.
@@ -97,23 +97,21 @@ func runMetrics(ctx context.Context, deps tools.Deps, tool string, a metricArgs,
 		}, nil
 	}
 
-	start, end, wenv := cwtools.ResolveWindow(deps, a.StartTime, a.EndTime)
+	start, end, wenv := cwtools.ResolveMetricWindow(deps, a.StartTime, a.EndTime)
 	if wenv != nil {
 		return *wenv, nil
 	}
 
-	cwSpecs := make([]cwtools.MetricSpec, 0, len(specs))
-	for i, s := range specs {
-		cwSpecs = append(cwSpecs, cwtools.MetricSpec{
-			ID:         fmt.Sprintf("m%d", i),
-			MetricName: s.name,
-			Dimensions: []cwtools.Dimension{{Name: "CacheClusterId", Value: a.CacheClusterID}},
-			Stat:       s.stat,
-			Period:     a.Period,
-		})
-	}
+	cwSpecs := metricSpecsFor(batchQueryPrefix(deps, queryPrefix), a, specs)
 
-	series, total, env, err := cwtools.FetchMetrics(ctx, deps, namespace, cwSpecs, start, end)
+	groupKey := metricBatchGroupKey(a, start, end)
+	series, total, env, err := cwtools.FetchForTurn(ctx, deps, cwtools.TurnMetricRequest{
+		GroupKey:  groupKey,
+		Namespace: namespace,
+		Specs:     cwSpecs,
+		Start:     start,
+		End:       end,
+	})
 	if env != nil {
 		return *env, nil
 	}
@@ -122,6 +120,7 @@ func runMetrics(ctx context.Context, deps tools.Deps, tool string, a metricArgs,
 		// cancellation/deadline; propagate it so the loop stops promptly.
 		return tools.MapExecutionError(err, tool+" failed")
 	}
+	normalizeSeriesIDs(series)
 
 	data, truncated := tools.TruncateForModel(series, deps.Limits.MaxToolBytes)
 	summary := fmt.Sprintf("%s: %d datapoint(s) across %d metric(s) over %s for %q",

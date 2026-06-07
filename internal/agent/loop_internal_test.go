@@ -25,6 +25,9 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/cloudwatch"
+	cwtypes "github.com/aws/aws-sdk-go-v2/service/cloudwatch/types"
 	ollamaapi "github.com/ollama/ollama/api"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -35,9 +38,12 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
+	"github.com/devops-thiago/opsllama/internal/clients"
 	"github.com/devops-thiago/opsllama/internal/guard"
 	"github.com/devops-thiago/opsllama/internal/ollama"
 	"github.com/devops-thiago/opsllama/internal/tools"
+	cwtools "github.com/devops-thiago/opsllama/internal/tools/cloudwatch"
+	rdstools "github.com/devops-thiago/opsllama/internal/tools/rds"
 )
 
 func TestHandlePanic_SummaryWithinCap_LongName(t *testing.T) {
@@ -472,4 +478,82 @@ func TestExecuteToolBatch_GWaitNonContextError(t *testing.T) {
 	})
 	require.ErrorIs(t, err, boom)
 	assert.True(t, done)
+}
+
+type metricPrefetchCW struct {
+	calls int
+}
+
+func (m *metricPrefetchCW) GetMetricData(_ context.Context, _ *cloudwatch.GetMetricDataInput, _ ...func(*cloudwatch.Options)) (*cloudwatch.GetMetricDataOutput, error) {
+	m.calls++
+	ts := time.Date(2026, 5, 31, 12, 0, 0, 0, time.UTC)
+	return &cloudwatch.GetMetricDataOutput{
+		MetricDataResults: []cwtypes.MetricDataResult{{
+			Id: aws.String("connections"), Timestamps: []time.Time{ts}, Values: []float64{1},
+		}},
+	}, nil
+}
+
+func (m *metricPrefetchCW) DescribeAlarms(context.Context, *cloudwatch.DescribeAlarmsInput, ...func(*cloudwatch.Options)) (*cloudwatch.DescribeAlarmsOutput, error) {
+	return &cloudwatch.DescribeAlarmsOutput{}, nil
+}
+
+func TestExecuteToolBatch_PrefetchesMetricCalls(t *testing.T) {
+	cw := &metricPrefetchCW{}
+	reg := tools.NewRegistry()
+	reg.Register(rdstools.GetConnectionsMetricTool{})
+	s := newBatchTestRunState(t, reg)
+	s.deps.AWS = &clients.AWSClients{CloudWatch: cw}
+	s.deps.Breakers = guard.NewBreakers()
+	s.deps.State = &tools.ToolState{}
+	s.deps.Limits = tools.Limits{MaxToolBytes: 64 * 1024}
+
+	args := ollamaapi.NewToolCallFunctionArguments()
+	args.Set("db_instance_identifier", "prod-db")
+	args.Set("period", float64(300))
+
+	_, done, err := s.executeToolBatch(context.Background(), ollama.TurnResult{
+		Message: ollamaapi.Message{Role: "assistant", ToolCalls: []ollamaapi.ToolCall{{
+			Function: ollamaapi.ToolCallFunction{
+				Name:      "rds_get_connections_metric",
+				Arguments: args,
+			},
+		}}},
+	})
+	require.NoError(t, err)
+	assert.False(t, done)
+	assert.Equal(t, 1, cw.calls)
+	assert.True(t, cwtools.TurnBatchActive(s.deps))
+}
+
+func TestExecuteToolBatch_SkipsMetricPrefetchOnCacheHit(t *testing.T) {
+	cw := &metricPrefetchCW{}
+	reg := tools.NewRegistry()
+	reg.Register(rdstools.GetConnectionsMetricTool{})
+	s := newBatchTestRunState(t, reg)
+	s.deps.AWS = &clients.AWSClients{CloudWatch: cw}
+	s.deps.Breakers = guard.NewBreakers()
+	s.deps.State = &tools.ToolState{}
+	s.deps.Limits = tools.Limits{MaxToolBytes: 64 * 1024}
+
+	args := ollamaapi.NewToolCallFunctionArguments()
+	args.Set("db_instance_identifier", "prod-db")
+	args.Set("period", float64(300))
+	rawArgs, err := json.Marshal(args)
+	require.NoError(t, err)
+
+	cacheKey := toolCacheKey("rds_get_connections_metric", json.RawMessage(rawArgs), s.deps.Target)
+	s.toolCache.put(cacheKey, tools.Envelope{Outcome: tools.OutcomeOK, Summary: "cached"})
+
+	_, done, err := s.executeToolBatch(context.Background(), ollama.TurnResult{
+		Message: ollamaapi.Message{Role: "assistant", ToolCalls: []ollamaapi.ToolCall{{
+			Function: ollamaapi.ToolCallFunction{
+				Name:      "rds_get_connections_metric",
+				Arguments: args,
+			},
+		}}},
+	})
+	require.NoError(t, err)
+	assert.False(t, done)
+	assert.Equal(t, 0, cw.calls)
 }

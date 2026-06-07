@@ -49,7 +49,7 @@ func (GetEvictionsMetricTool) Validate(raw json.RawMessage) (any, *tools.Envelop
 // Execute runs the tool and returns an envelope.
 func (GetEvictionsMetricTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(metricArgs)
-	return runMetrics(ctx, deps, "elasticache_get_evictions_metric", a,
+	return runMetrics(ctx, deps, "elasticache_get_evictions_metric", "evictions", a,
 		[]metricSpec{{name: "Evictions", stat: "Sum"}},
 		[]string{"elasticache_get_capacity_metrics", "elasticache_describe_cluster"})
 }
@@ -82,7 +82,7 @@ func (GetReplicationLagMetricTool) Validate(raw json.RawMessage) (any, *tools.En
 // Execute runs the tool and returns an envelope.
 func (GetReplicationLagMetricTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(metricArgs)
-	return runMetrics(ctx, deps, "elasticache_get_replication_lag_metric", a,
+	return runMetrics(ctx, deps, "elasticache_get_replication_lag_metric", "replication_lag", a,
 		[]metricSpec{{name: "ReplicationLag", stat: "Maximum"}},
 		[]string{"elasticache_describe_cluster", "elasticache_describe_events"})
 }
@@ -115,7 +115,7 @@ func (GetCapacityMetricsTool) Validate(raw json.RawMessage) (any, *tools.Envelop
 // Execute runs the tool and returns an envelope.
 func (GetCapacityMetricsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
 	a := args.(metricArgs)
-	return runMetrics(ctx, deps, "elasticache_get_capacity_metrics", a,
+	return runMetrics(ctx, deps, "elasticache_get_capacity_metrics", "capacity", a,
 		[]metricSpec{
 			{name: "EngineCPUUtilization", stat: "Average"},
 			{name: "DatabaseMemoryUsagePercentage", stat: "Average"},
