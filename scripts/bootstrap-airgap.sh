@@ -19,10 +19,13 @@ else
   MODELS_DIR="${HOME}/.ollama/models"
 fi
 
-ARCHIVE_NAME="ollama-models-$(echo "$MODEL" | tr ':/' '--').tar.gz"
+# Sanitize model name for the archive filename (avoid echo|tr for shellcheck).
+MODEL_SAFE="${MODEL//:/-}"
+MODEL_SAFE="${MODEL_SAFE//\//-}"
+ARCHIVE_NAME="ollama-models-${MODEL_SAFE}.tar.gz"
 ARCHIVE_PATH="${OUTPUT_DIR%/}/${ARCHIVE_NAME}"
 
-die() { echo "error: $*" >&2; exit 1; }
+die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
 command -v ollama >/dev/null 2>&1 || die "ollama not found on PATH; install from https://ollama.com"
 

@@ -43,10 +43,9 @@ To automate pull, verify, and package in one step, use the bootstrap script:
 Ollama stores models under `~/.ollama/models` by default (override with the `OLLAMA_MODELS` environment variable). Export this directory on the build machine:
 
 ```bash
+OLLAMA_MODELS_DIR="${OLLAMA_MODELS:-${HOME}/.ollama/models}"
 tar -C "$(dirname "$OLLAMA_MODELS_DIR")" -czf ollama-models.tar.gz "$(basename "$OLLAMA_MODELS_DIR")"
 ```
-
-Where `OLLAMA_MODELS_DIR` defaults to `~/.ollama/models`.
 
 Transfer the archive to the air-gapped target using any available channel:
 
