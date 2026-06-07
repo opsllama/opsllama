@@ -88,9 +88,11 @@ func EffectiveMaxOutputHint(t Tool, deps Deps) int {
 			hint = jsonEscapeOverheadFactor*deps.Limits.MaxLogBytes + envelopeOverheadBytes
 		}
 	case OutputHintTruncatedBytes:
-		if deps.Limits.MaxToolBytes > 0 {
-			hint = deps.Limits.MaxToolBytes + envelopeOverheadBytes
+		if deps.Limits.MaxToolBytes <= 0 {
+			// TruncateForModel treats maxBytes<=0 as unlimited; no safe static bound.
+			return 0
 		}
+		hint = deps.Limits.MaxToolBytes + envelopeOverheadBytes
 	default:
 		if deps.Limits.MaxToolBytes > 0 {
 			if hintCap := deps.Limits.MaxToolBytes + envelopeOverheadBytes; hintCap > hint {

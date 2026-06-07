@@ -75,10 +75,11 @@ func TestEffectiveMaxOutputHint(t *testing.T) {
 		assert.Equal(t, 32*1024+4096, got)
 	})
 
-	t.Run("MaxLogBytes does not inflate truncated hint", func(t *testing.T) {
+	t.Run("returns zero for truncated hint when MaxToolBytes is unset", func(t *testing.T) {
+		assert.Equal(t, 0, tools.EffectiveMaxOutputHint(hintTool{hint: tools.OutputHintTruncatedBytes}, tools.Deps{}))
 		deps := tools.Deps{Limits: tools.Limits{MaxLogBytes: 256 * 1024}}
 		got := tools.EffectiveMaxOutputHint(hintTool{hint: tools.OutputHintTruncatedBytes}, deps)
-		assert.Equal(t, tools.OutputHintTruncatedBytes, got)
+		assert.Equal(t, 0, got)
 	})
 
 	t.Run("keeps static log hint when MaxLogBytes matches default cap", func(t *testing.T) {
