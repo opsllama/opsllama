@@ -53,6 +53,13 @@ type Tool interface {
 	Execute(ctx context.Context, args any, deps Deps) (Envelope, error)
 }
 
+// MetricTurnCoalescer holds turn-scoped CloudWatch metric coalescing state.
+// The concrete type lives in internal/tools/cloudwatch; the agent loop sets it
+// on Deps.State at the start of each tool batch.
+type MetricTurnCoalescer interface {
+	IsMetricTurnCoalescer()
+}
+
 // ToolState holds mutable per-run cached state shared across tool calls in a
 // run. Pass as a pointer so mutations are visible to all tools that share the
 // same Deps. All field access must go through its methods so parallel tool
@@ -60,6 +67,10 @@ type Tool interface {
 type ToolState struct {
 	mu               sync.Mutex
 	metricsAvailable *bool
+
+	// MetricTurn coalesces CloudWatch GetMetricData reads across tool calls in
+	// one agent turn. Set before parallel execution; read-only during tool Execute.
+	MetricTurn MetricTurnCoalescer
 }
 
 // CachedMetricsAvailable returns the cached metrics-server probe result and

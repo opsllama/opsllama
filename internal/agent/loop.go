@@ -40,6 +40,7 @@ import (
 	"github.com/devops-thiago/opsllama/internal/guard"
 	"github.com/devops-thiago/opsllama/internal/ollama"
 	"github.com/devops-thiago/opsllama/internal/tools"
+	"github.com/devops-thiago/opsllama/internal/tools/cloudwatch"
 	"github.com/devops-thiago/opsllama/internal/tools/preflight"
 )
 
@@ -557,6 +558,16 @@ func (s *runState) executeToolBatch(
 		s.msgs = ollama.AppendAssistantAndToolResults(s.msgs, turn.Message, nil, false, s.cfg.EnableThinking)
 		return FinalReport{}, false, nil
 	}
+
+	cloudwatch.BeginTurnBatch(s.deps)
+	metricCalls := make([]cloudwatch.ToolCallInput, 0, len(calls))
+	for _, tc := range calls {
+		metricCalls = append(metricCalls, cloudwatch.ToolCallInput{
+			Name:    tc.Function.Name,
+			RawArgs: rawArgsFor(tc),
+		})
+	}
+	cloudwatch.PrefetchTurnMetrics(ctx, s.deps, s.reg, metricCalls)
 
 	if len(calls) == 1 {
 		if tools.InvalidatesToolCache(calls[0].Function.Name) {

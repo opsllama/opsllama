@@ -121,7 +121,14 @@ func runMetrics(ctx context.Context, deps tools.Deps, toolName string, a metricA
 		})
 	}
 
-	series, total, env, err := cloudwatch.FetchMetrics(ctx, deps, namespace, specs, start, end)
+	groupKey := metricBatchGroupKey(a)
+	series, total, env, err := cloudwatch.FetchForTurn(ctx, deps, cloudwatch.TurnMetricRequest{
+		GroupKey:  groupKey,
+		Namespace: namespace,
+		Specs:     specs,
+		Start:     start,
+		End:       end,
+	})
 	if env != nil {
 		return *env, nil
 	}

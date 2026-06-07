@@ -82,11 +82,25 @@ func ResolveWindow(deps tools.Deps, startStr, endStr string) (start, end time.Ti
 // This is the shared path AWS provider metric tools use so every metric read
 // goes through one breaker and the same datapoint cap as cloudwatch_get_metric.
 func FetchMetrics(ctx context.Context, deps tools.Deps, namespace string, specs []MetricSpec, start, end time.Time) (series []MetricSeries, total int, env *tools.Envelope, err error) {
+	nsSpecs := make([]NamespacedMetricSpec, len(specs))
+	for i, s := range specs {
+		nsSpecs[i] = NamespacedMetricSpec{Namespace: namespace, MetricSpec: s}
+	}
+	return FetchMetricsBulk(ctx, deps, nsSpecs, start, end)
+}
+
+// FetchMetricsBulk runs a bounded GetMetricData call for specs that may span
+// multiple CloudWatch namespaces in a single request.
+func FetchMetricsBulk(ctx context.Context, deps tools.Deps, specs []NamespacedMetricSpec, start, end time.Time) (series []MetricSeries, total int, env *tools.Envelope, err error) {
 	cw, e := requireCloudWatch(deps, "cloudwatch metric read")
 	if e != nil {
 		return nil, 0, e, nil
 	}
-	if venv := validateSpecs(specs, start, end); venv != nil {
+	flat := make([]MetricSpec, len(specs))
+	for i, s := range specs {
+		flat[i] = s.MetricSpec
+	}
+	if venv := validateSpecs(flat, start, end); venv != nil {
 		return nil, 0, venv, nil
 	}
 
@@ -95,7 +109,7 @@ func FetchMetrics(ctx context.Context, deps tools.Deps, namespace string, specs 
 			StartTime:         aws.Time(start),
 			EndTime:           aws.Time(end),
 			MaxDatapoints:     aws.Int32(maxDatapoints),
-			MetricDataQueries: buildQueries(namespace, specs),
+			MetricDataQueries: buildBulkQueries(specs),
 		})
 	})
 	if ferr != nil {
@@ -103,7 +117,7 @@ func FetchMetrics(ctx context.Context, deps tools.Deps, namespace string, specs 
 	}
 	out := res.(*cloudwatch.GetMetricDataOutput)
 
-	series, total = mapSeries(specs, out.MetricDataResults)
+	series, total = mapSeries(flat, out.MetricDataResults)
 	return series, total, nil, nil
 }
 
@@ -139,8 +153,8 @@ func validateSpecs(specs []MetricSpec, start, end time.Time) *tools.Envelope {
 	return nil
 }
 
-// buildQueries converts specs into batched GetMetricData queries under namespace.
-func buildQueries(namespace string, specs []MetricSpec) []cwtypes.MetricDataQuery {
+// buildBulkQueries converts namespaced specs into batched GetMetricData queries.
+func buildBulkQueries(specs []NamespacedMetricSpec) []cwtypes.MetricDataQuery {
 	queries := make([]cwtypes.MetricDataQuery, 0, len(specs))
 	for _, s := range specs {
 		dims := make([]cwtypes.Dimension, 0, len(s.Dimensions))
@@ -151,7 +165,7 @@ func buildQueries(namespace string, specs []MetricSpec) []cwtypes.MetricDataQuer
 			Id: aws.String(s.ID),
 			MetricStat: &cwtypes.MetricStat{
 				Metric: &cwtypes.Metric{
-					Namespace:  aws.String(namespace),
+					Namespace:  aws.String(s.Namespace),
 					MetricName: aws.String(s.MetricName),
 					Dimensions: dims,
 				},
