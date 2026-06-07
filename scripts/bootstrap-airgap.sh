@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# bootstrap-airgap.sh — package Ollama models for air-gapped transfer
+#
+# Usage: ./scripts/bootstrap-airgap.sh [model-name] [output-dir]
+#   model-name  Model to pull and package (default: qwen3.6:35b)
+#   output-dir  Directory for the tar archive (default: ./models-export/)
+#
+# The script is idempotent: re-running with the same model skips the pull when
+# the model is already present and overwrites the previous archive.
+set -euo pipefail
+
+MODEL="${1:-qwen3.6:35b}"
+OUTPUT_DIR="${2:-./models-export}"
+
+# Ollama stores blobs under ~/.ollama/models unless OLLAMA_MODELS is set.
+if [[ -n "${OLLAMA_MODELS:-}" ]]; then
+  MODELS_DIR="$OLLAMA_MODELS"
+else
+  MODELS_DIR="${HOME}/.ollama/models"
+fi
+
+ARCHIVE_NAME="ollama-models-$(echo "$MODEL" | tr ':/' '--').tar.gz"
+ARCHIVE_PATH="${OUTPUT_DIR%/}/${ARCHIVE_NAME}"
+
+die() { echo "error: $*" >&2; exit 1; }
+
+command -v ollama >/dev/null 2>&1 || die "ollama not found on PATH; install from https://ollama.com"
+
+# Idempotent pull: ollama pull is a no-op when the model is already local.
+echo "==> pulling model: ${MODEL}"
+ollama pull "$MODEL"
+
+echo "==> verifying model is available"
+if ! ollama list | awk 'NR > 1 { print $1 }' | grep -qxF "$MODEL"; then
+  die "model ${MODEL} not found after pull; check ollama list output"
+fi
+ollama list
+
+if [[ ! -d "$MODELS_DIR" ]]; then
+  die "models directory not found: ${MODELS_DIR}"
+fi
+
+mkdir -p "$OUTPUT_DIR"
+
+PARENT_DIR="$(cd "$(dirname "$MODELS_DIR")" && pwd)"
+DIR_NAME="$(basename "$MODELS_DIR")"
+
+echo "==> exporting ${MODELS_DIR} to ${ARCHIVE_PATH}"
+tar -C "$PARENT_DIR" -czf "$ARCHIVE_PATH" "$DIR_NAME"
+
+echo ""
+echo "Export complete: ${ARCHIVE_PATH}"
+echo "Archive size: $(du -h "$ARCHIVE_PATH" | awk '{ print $1 }')"
+echo ""
+echo "=== Import on the air-gapped target ==="
+echo ""
+echo "1. Transfer the archive (scp, USB, S3, etc.):"
+echo "     ${ARCHIVE_PATH}"
+echo ""
+echo "2. Stop Ollama if running, then extract:"
+echo "     mkdir -p ~/.ollama"
+echo "     tar -C ~/.ollama -xzf ${ARCHIVE_NAME}"
+if [[ "$MODELS_DIR" != "${HOME}/.ollama/models" ]]; then
+  echo ""
+  echo "   Custom models path on build machine: ${MODELS_DIR}"
+  echo "   Set OLLAMA_MODELS to the same path on the target, or extract there."
+fi
+echo ""
+echo "3. Start Ollama and verify:"
+echo "     ollama list"
+echo "     ollama run ${MODEL} \"hello\""
+echo ""
+echo "4. Run opsllama (Ollama must be reachable at localhost:11434):"
+echo "     opsllama \"your diagnostic prompt\" --kubeconfig /path/to/kubeconfig"
+echo ""
+echo "See docs/airgap.md for tool flags, proxy, and validation steps."

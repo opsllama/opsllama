@@ -29,6 +29,27 @@ opsllama "Why are pods in the 'payments' namespace failing?" --cluster prod-east
 
 ---
 
+## Air-gapped deployment
+
+opsllama talks to a **local Ollama server** by default (`localhost:11434`). The Ollama client needs no internet, but models must be present on disk before you run — `ollama pull` reaches `registry.ollama.ai` and requires outbound access at install time.
+
+For offline or restricted networks (VPN-only AWS, private VPC without an internet gateway):
+
+1. **Pre-pull** models on a build machine with internet (or VPN) access.
+2. **Transfer** the Ollama models directory (`~/.ollama/models`) via `scp`, USB, or internal storage.
+3. **Disable** SaaS integrations (`--enable-datadog`, `--enable-newrelic`) unless you have a proxy path to them.
+4. Use **`--otel-protocol http/protobuf`** (not gRPC) when exporting OTLP through an HTTP forward proxy.
+
+Automate packaging with:
+
+```bash
+./scripts/bootstrap-airgap.sh qwen3.6:35b ./models-export
+```
+
+Full guidance — both VPN and inside-AWS scenarios, tool flags, proxy configuration, and a validation checklist — is in **[docs/airgap.md](docs/airgap.md)**.
+
+---
+
 ## Configuration
 
 ### 1. Model & Ollama

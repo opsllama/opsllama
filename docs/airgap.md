@@ -1,0 +1,243 @@
+# Air-gapped deployment
+
+opsllama is designed to run with a **local Ollama server** (`localhost:11434` by default). The Ollama client makes local HTTP calls only — it does not reach the public internet. The Ollama **server**, however, must have models available on disk before opsllama can run. Pulling a model (`ollama pull qwen3.6:35b`) contacts `registry.ollama.ai` and requires outbound internet access.
+
+This guide covers two common air-gapped scenarios:
+
+| Scenario | Connectivity | Model transfer | AWS / K8s access |
+|----------|--------------|----------------|------------------|
+| **Local machine with VPN** | AWS APIs via VPN; general internet blocked or restricted | Pre-pull models over the VPN on a build machine; run Ollama locally | `--cluster` + `--region` via VPN |
+| **Inside-AWS private network** | VPC endpoints for AWS APIs; no internet gateway | Transfer models from a build machine via `scp`, USB, or S3 | `--cluster` + `--region` via VPC endpoints |
+
+Neither scenario assumes specific infrastructure (no hardcoded VPC endpoint IDs or proxy software).
+
+---
+
+## Pre-pulling models
+
+On a **build machine** with internet access (or VPN access to `registry.ollama.ai`):
+
+```bash
+# Install Ollama (https://ollama.com) if not already present
+ollama pull qwen3.6:35b
+```
+
+Verify the model is available:
+
+```bash
+ollama list
+```
+
+You should see `qwen3.6:35b` (or your chosen model) in the output.
+
+To automate pull, verify, and package in one step, use the bootstrap script:
+
+```bash
+./scripts/bootstrap-airgap.sh qwen3.6:35b ./models-export
+```
+
+---
+
+## Transferring models
+
+Ollama stores models under `~/.ollama/models` by default (override with the `OLLAMA_MODELS` environment variable). Export this directory on the build machine:
+
+```bash
+tar -C "$(dirname "$OLLAMA_MODELS_DIR")" -czf ollama-models.tar.gz "$(basename "$OLLAMA_MODELS_DIR")"
+```
+
+Where `OLLAMA_MODELS_DIR` defaults to `~/.ollama/models`.
+
+Transfer the archive to the air-gapped target using any available channel:
+
+- `scp` over a bastion or VPN jump host
+- Removable media (USB)
+- Internal object storage (e.g. S3 in a shared-services account, then copy into the private VPC)
+
+### Import on the target machine
+
+1. Stop the Ollama service if it is running.
+2. Extract the archive into the Ollama models directory:
+
+```bash
+mkdir -p ~/.ollama
+tar -C ~/.ollama -xzf ollama-models.tar.gz
+```
+
+If you use a custom models path, set `OLLAMA_MODELS` to match the build machine layout.
+
+3. Start Ollama and confirm the model is present:
+
+```bash
+ollama list
+ollama run qwen3.6:35b "hello"   # quick smoke test
+```
+
+4. Run opsllama against the local Ollama server (default `http://localhost:11434`):
+
+```bash
+opsllama "Summarize pod health in namespace payments" --kubeconfig /path/to/kubeconfig
+```
+
+---
+
+## Disabling external tools
+
+All capability gates are **off by default**. In a fully air-gapped environment, leave external integrations disabled unless you have a path to reach them (VPN, VPC endpoints, or forward proxy).
+
+### Tools that require outbound internet
+
+These integrations call external SaaS APIs or the public internet. Do **not** enable them unless connectivity exists:
+
+| Flag | Requires |
+|------|----------|
+| `--enable-datadog` | Datadog API (`--datadog-url`, default `https://api.datadoghq.com`) |
+| `--enable-newrelic` | New Relic GraphQL API (`--newrelic-url`) |
+| `--enable-prometheus` | Reachable Prometheus HTTP endpoint (`--prometheus-url`) — internet only if the endpoint is outside your network |
+
+### AWS provider tools (require AWS API access, not public internet)
+
+These call AWS APIs. They work in a private VPC **with VPC endpoints** (or via VPN to AWS) — they do not need `registry.ollama.ai` or SaaS APIs:
+
+| Flag | AWS services used |
+|------|-------------------|
+| `--enable-cloudwatch` | CloudWatch, CloudWatch Logs, DynamoDB, ELBv2 |
+| `--enable-rds` | RDS, Performance Insights, CloudWatch |
+| `--enable-ec2` | EC2, CloudWatch |
+| `--enable-ecs` | ECS, CloudWatch |
+| `--enable-sqs` | SQS, CloudWatch |
+| `--enable-elasticache` | ElastiCache, CloudWatch |
+| `--enable-opensearch` | OpenSearch Service, CloudWatch |
+| `--enable-msk` | MSK, CloudWatch |
+| `--enable-lambda` | Lambda, CloudWatch Logs |
+
+All AWS gates require `--region` and valid AWS credentials (instance role, IRSA, or static keys).
+
+### Tools that work fully offline (Kubernetes API only)
+
+These talk to the Kubernetes API server only — no internet required beyond cluster access:
+
+| Flag | Tools |
+|------|-------|
+| *(default, no flag)* | All `k8s_*` diagnostic tools |
+| `--enable-argocd` | `argo_list_apps`, `argo_get_app` (Argo CD CRDs in-cluster) |
+| `--enable-flux` | `flux_list_kustomizations`, `flux_list_helmreleases` |
+| `--enable-keda` | KEDA ScaledObject / ScaledJob tools |
+| `--enable-karpenter` | Karpenter NodePool / NodeClaim tools |
+| `--enable-rollout-restart` | `k8s_rollout_restart`, `k8s_watch_rollout_status` |
+| `--enable-rollout-undo` | `k8s_rollout_undo` |
+| `--enable-helm-rollback` | `helm_rollback` |
+
+**Prometheus** (`--enable-prometheus`) is offline-capable when `--prometheus-url` points to an in-cluster or on-prem endpoint (e.g. `http://prometheus.monitoring.svc:9090`). It does not require public internet by itself.
+
+### Minimal air-gapped example
+
+```bash
+opsllama "Why are pods crashing in namespace payments?" \
+  --kubeconfig /path/to/kubeconfig \
+  --context prod \
+  --namespace payments
+```
+
+No `--enable-*` flags — only Kubernetes diagnostic tools are registered.
+
+---
+
+## Proxy configuration
+
+When **limited** outbound connectivity exists (e.g. a corporate forward proxy or jump host), you can route external HTTP traffic through a proxy.
+
+### Environment variables (current)
+
+opsllama's outbound HTTP clients (Datadog, New Relic, Prometheus, OTLP HTTP exporters) and the AWS SDK v2 honor standard proxy environment variables:
+
+```bash
+export HTTPS_PROXY=http://proxy.corp.example:8080
+export HTTP_PROXY=http://proxy.corp.example:8080
+export NO_PROXY=localhost,127.0.0.1,.svc,.cluster.local
+```
+
+`NO_PROXY` ensures local services (Ollama at `localhost:11434`, in-cluster Prometheus) bypass the proxy.
+
+### Explicit `--proxy` flag (planned)
+
+A dedicated `--proxy` / `OPSLLAMA_PROXY` flag is tracked in [issue #292](https://github.com/devops-thiago/opsllama/issues/292). When implemented, it will take precedence over `HTTPS_PROXY` and apply uniformly to Datadog, New Relic, Prometheus, OTLP HTTP, and AWS SDK connections.
+
+---
+
+## OTLP protocol choice
+
+When exporting traces and metrics to an OTLP collector behind an HTTP forward proxy, use **`http/protobuf`** — not gRPC (the default).
+
+| Protocol | Proxy support |
+|----------|---------------|
+| `grpc` (default) | Does **not** honor `HTTPS_PROXY`; requires a separate gRPC proxy setup |
+| `http/protobuf` | Honors `HTTPS_PROXY` and forward HTTP proxies |
+
+```bash
+opsllama "diagnose failing pods" \
+  --kubeconfig /path/to/kubeconfig \
+  --otel-endpoint otel-collector.monitoring.svc:4318 \
+  --otel-protocol http/protobuf \
+  --otel-insecure
+```
+
+Set `HTTPS_PROXY` (or `--proxy` once available) before starting opsllama so OTLP HTTP exporters route through the proxy. Use port `4318` for HTTP OTLP (gRPC typically uses `4317`).
+
+---
+
+## Component connectivity summary
+
+| Component | Internet required? | Notes |
+|-----------|-------------------|-------|
+| Ollama client (opsllama → Ollama) | No | Local HTTP to `--ollama-host` (default `localhost:11434`) |
+| Ollama server (model pull) | Yes, at install time | Pre-pull or transfer models; no pull needed at runtime |
+| Kubernetes API | No | Requires network path to API server (VPN, bastion, or in-VPC) |
+| AWS APIs | No* | *Requires AWS network path (VPC endpoints or VPN), not public internet |
+| Datadog / New Relic | Yes | SaaS APIs on the public internet |
+| Prometheus | Depends | Offline if endpoint is in-cluster or on-prem |
+| OTLP collector | Depends | Offline if collector is in-cluster; use `http/protobuf` behind HTTP proxies |
+
+---
+
+## Validation checklist
+
+Run these steps on the air-gapped target before relying on opsllama in production:
+
+1. **Ollama**
+   - [ ] `ollama list` shows the expected model
+   - [ ] `curl -s http://localhost:11434/api/tags` returns JSON with the model
+   - [ ] `ollama run <model> "ping"` returns a response
+
+2. **opsllama binary**
+   - [ ] `opsllama --help` runs without error
+   - [ ] `opsllama "list namespaces"` (or a simple K8s query) completes with `--kubeconfig` / `--cluster`
+
+3. **Kubernetes access**
+   - [ ] `kubectl --kubeconfig <path> get nodes` succeeds
+   - [ ] RBAC: identity is in the `opsllama-readonly` group (see [README](../README.md#5-kubernetes-rbac))
+
+4. **AWS access** (if using `--cluster` or AWS tools)
+   - [ ] `aws sts get-caller-identity` succeeds
+   - [ ] `aws eks describe-cluster --name <cluster> --region <region>` succeeds
+   - [ ] VPC endpoints or VPN path verified for required services
+
+5. **Disabled external tools**
+   - [ ] Confirm `--enable-datadog`, `--enable-newrelic` are **not** set unless SaaS connectivity exists
+   - [ ] Only enable AWS gates (`--enable-cloudwatch`, etc.) that match available VPC endpoints
+
+6. **OTLP** (if configured)
+   - [ ] `--otel-protocol http/protobuf` set when using an HTTP forward proxy
+   - [ ] Traces appear in the collector (check collector logs or backend)
+
+7. **Proxy** (if used)
+   - [ ] `HTTPS_PROXY` / `NO_PROXY` exported (or `--proxy` set when available)
+   - [ ] External API test succeeds through the proxy; local Ollama bypasses the proxy via `NO_PROXY`
+
+---
+
+## Related
+
+- [README — Quick start](../README.md#quick-start)
+- [README — Capability gates](../README.md#capability-gates)
+- [scripts/bootstrap-airgap.sh](../scripts/bootstrap-airgap.sh) — automate model pull and packaging
