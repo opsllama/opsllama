@@ -117,6 +117,26 @@ func TestExecuteTool_PreExecutionBudgetCheck(t *testing.T) {
 		assert.True(t, executed)
 	})
 
+	t.Run("budget nil skips precheck even for hinted tools", func(t *testing.T) {
+		reg := tools.NewRegistry()
+		executed := false
+		reg.Register(budgetPrecheckStub{
+			name: "hinted_tool",
+			hint: 1000,
+			execute: func(_ context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
+				executed = true
+				return tools.Envelope{Outcome: tools.OutcomeOK, Summary: "ran"}, nil
+			},
+		})
+		budget := guard.NewBudget(guard.BudgetConfig{MaxToolBytes: 10})
+		require.NoError(t, budget.AddToolBytes(9))
+
+		env, err := executeTool(ctx, "hinted_tool", json.RawMessage(`{}`), reg, tools.Deps{}, nil)
+		require.NoError(t, err)
+		assert.Equal(t, tools.OutcomeOK, env.Outcome)
+		assert.True(t, executed)
+	})
+
 	t.Run("tools without MaxOutputHinter are unaffected", func(t *testing.T) {
 		reg := tools.NewRegistry()
 		executed := false
