@@ -429,12 +429,13 @@ func newBatchTestRunState(t *testing.T, reg *tools.Registry) *runState {
 	require.NoError(t, err)
 	logger := slog.New(slog.DiscardHandler)
 	return &runState{
-		cfg:    RunConfig{Budget: guard.DefaultBudget(), Logger: logger},
-		reg:    reg,
-		deps:   tools.Deps{Logger: logger},
-		budget: guard.NewBudget(guard.DefaultBudget()),
-		logger: logger,
-		am:     am,
+		cfg:       RunConfig{Budget: guard.DefaultBudget(), Logger: logger},
+		reg:       reg,
+		deps:      tools.Deps{Logger: logger},
+		budget:    guard.NewBudget(guard.DefaultBudget()),
+		logger:    logger,
+		am:        am,
+		toolCache: newToolResultCache(defaultToolCacheSize),
 	}
 }
 

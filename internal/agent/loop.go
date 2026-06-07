@@ -71,10 +71,12 @@ type runState struct {
 	budget *guard.Budget
 	logger *slog.Logger
 
-	msgs            []ollamaapi.Message
-	scope           Scope
-	am              *agentMetrics
-	lastLLMMsgCount int
+	msgs                   []ollamaapi.Message
+	scope                  Scope
+	am                     *agentMetrics
+	toolCache              *toolResultCache
+	toolCacheBatchMutation bool
+	lastLLMMsgCount        int
 
 	finalNotAloneRetried bool
 	finalSchemaRetried   bool
@@ -133,6 +135,7 @@ func Run(
 			{Role: "user", Content: cfg.Task},
 		},
 		am:              am,
+		toolCache:       newToolResultCache(defaultToolCacheSize),
 		lastLLMMsgCount: 2,
 	}
 
@@ -536,6 +539,7 @@ type toolExecOutcome struct {
 	env       tools.Envelope
 	origEnv   tools.Envelope
 	polled    bool
+	fromCache bool
 	toolLabel string
 	rawArgs   json.RawMessage
 	toolDur   time.Duration
@@ -555,6 +559,9 @@ func (s *runState) executeToolBatch(
 	}
 
 	if len(calls) == 1 {
+		if tools.InvalidatesToolCache(calls[0].Function.Name) {
+			s.toolCache.invalidateAll()
+		}
 		env, terminal, err := s.runOneToolCall(ctx, calls[0])
 		if err != nil {
 			return FinalReport{}, true, err
@@ -566,6 +573,12 @@ func (s *runState) executeToolBatch(
 			s.msgs, turn.Message, []ollama.ToolResult{{Envelope: env}}, false, s.cfg.EnableThinking,
 		)
 		return FinalReport{}, false, nil
+	}
+
+	if batchContainsCacheInvalidatingTool(calls) {
+		s.toolCache.invalidateAll()
+		s.toolCacheBatchMutation = true
+		defer func() { s.toolCacheBatchMutation = false }()
 	}
 
 	outcomes := make([]toolExecOutcome, len(calls))
@@ -608,6 +621,8 @@ func (s *runState) executeToolBatch(
 const (
 	attrToolOutcome    = "tool.outcome"
 	attrToolDurationMs = "tool.duration_ms"
+
+	toolOutcomeCacheHit = "cache_hit"
 )
 
 func setToolSpanAttrs(span trace.Span, outcome string, durMs int64) {
@@ -665,7 +680,23 @@ func (s *runState) executeToolCall(ctx context.Context, tc ollamaapi.ToolCall) t
 			"args", scrubLogBody(string(rawArgs)),
 		)
 	}
+
+	cacheKey := toolCacheKey(tc.Function.Name, rawArgs, s.deps.Target)
 	toolStart := time.Now()
+	if !s.toolCacheBatchMutation {
+		if cached, ok := s.toolCache.get(cacheKey); ok {
+			return toolExecOutcome{
+				env:       cached,
+				origEnv:   cached,
+				toolLabel: toolLabel,
+				rawArgs:   rawArgs,
+				toolDur:   time.Since(toolStart),
+				span:      span,
+				fromCache: true,
+			}
+		}
+	}
+
 	env, execErr := executeTool(ctx, tc.Function.Name, rawArgs, s.reg, s.deps)
 	toolDur := time.Since(toolStart)
 	if execErr != nil {
@@ -733,6 +764,9 @@ func (s *runState) finalizeToolCall(
 ) (tools.Envelope, *FinalReport, error) {
 	env := out.env
 	preBreakerOutcome := env.Outcome
+	if !out.fromCache && !s.toolCacheBatchMutation && cacheableEnvelope(env) && !tools.InvalidatesToolCache(tc.Function.Name) {
+		s.toolCache.put(toolCacheKey(tc.Function.Name, out.rawArgs, s.deps.Target), env)
+	}
 	env = applyRepeatedCallBreaker(env, tc, out.rawArgs, s.cfg, s.deps, s.budget)
 	setToolSpanAttrs(out.span, string(env.Outcome), out.toolDur.Milliseconds())
 	defer endToolSpan(out.span)
@@ -745,18 +779,17 @@ func (s *runState) finalizeToolCall(
 		s.am.addBreakerTrip(ctx, kind)
 	}
 
-	// Account the model's tool call once. When polling occurred, the poll calls
-	// (including the final result now in env) were already recorded and counted
-	// by resolvePending, so record origEnv's pending output and do not re-count
-	// the final bytes. Without polling, origEnv == env and this is the normal
-	// single tool-call accounting.
 	recEnv := env
 	if out.polled {
 		recEnv = out.origEnv
 	}
 	recBytes, _ := json.Marshal(recEnv)
 	toolBytesErr := s.budget.AddToolBytes(len(recBytes))
-	s.am.recordToolCall(ctx, out.toolLabel, string(recEnv.Outcome), out.toolDur, len(recBytes))
+	metricOutcome := string(recEnv.Outcome)
+	if out.fromCache && env.Outcome != tools.OutcomeBreakerOpen {
+		metricOutcome = toolOutcomeCacheHit
+	}
+	s.am.recordToolCall(ctx, out.toolLabel, metricOutcome, out.toolDur, len(recBytes))
 	s.am.setGauges(ctx, s.budget)
 	if toolBytesErr != nil {
 		s.am.addBudgetExhausted(ctx, "tool_bytes")
@@ -766,15 +799,18 @@ func (s *runState) finalizeToolCall(
 
 	s.updateScopeFromTool(tc, env)
 
-	s.logger.InfoContext(
-		ctx, "tool executed",
+	logAttrs := []any{
 		"tool_name", tc.Function.Name,
 		"outcome", env.Outcome,
 		"summary", truncateLogSummary(tools.ScrubRedact(env.Summary)),
 		"retryable", env.Retryable,
 		"truncated", env.Truncated,
 		"iteration", s.budget.IterationCount(),
-	)
+	}
+	if out.fromCache {
+		logAttrs = append(logAttrs, "cache_hit", true)
+	}
+	s.logger.InfoContext(ctx, "tool executed", logAttrs...)
 	return env, nil, nil
 }
 
@@ -814,6 +850,15 @@ func closeUnfinalizedToolSpans(outcomes []toolExecOutcome) {
 		setToolSpanAttrs(out.span, string(out.env.Outcome), out.toolDur.Milliseconds())
 		endToolSpan(out.span)
 	}
+}
+
+func batchContainsCacheInvalidatingTool(calls []ollamaapi.ToolCall) bool {
+	for _, tc := range calls {
+		if tools.InvalidatesToolCache(tc.Function.Name) {
+			return true
+		}
+	}
+	return false
 }
 
 func applyRepeatedCallBreaker(
