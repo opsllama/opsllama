@@ -52,7 +52,7 @@ func makeTestDeps(kube *k8sfake.Clientset, auditSink *testfakes.CaptureAudit, ru
 	return tools.Deps{
 		Kube:    kube,
 		Metrics: metricsfake.NewSimpleClientset(),
-		Target:  tools.Target{Cluster: "test-cluster", Namespace: "default"},
+		Target:  tools.Target{Cluster: "test-cluster", Namespace: "default", WriteNamespaces: []string{"default"}},
 		Limits:  tools.Limits{MaxToolBytes: 64 * 1024, MaxLogBytes: 64 * 1024, MaxItems: 50},
 		Clock:   tools.RealClocker{},
 		State:   &tools.ToolState{},

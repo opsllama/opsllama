@@ -50,7 +50,7 @@ func makeFullDeps(kube *k8sfake.Clientset) tools.Deps {
 	return tools.Deps{
 		Kube:    kube,
 		Metrics: metricsfake.NewSimpleClientset(),
-		Target:  tools.Target{Cluster: "test", Namespace: "default"},
+		Target:  tools.Target{Cluster: "test", Namespace: "default", WriteNamespaces: []string{"default"}},
 		Limits:  tools.Limits{MaxToolBytes: 1024 * 1024, MaxLogBytes: 256 * 1024, MaxItems: 100},
 		Clock:   tools.RealClocker{},
 		State:   &tools.ToolState{},
@@ -654,7 +654,9 @@ func TestRolloutRestart_StatefulSet_Success(t *testing.T) {
 	})
 	tool := k8stools.RolloutRestartTool{}
 	args, _ := tool.Validate([]byte(`{"namespace":"data","kind":"StatefulSet","name":"db"}`))
-	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
+	deps := makeDeps(kube)
+	deps.Target.WriteNamespaces = []string{"data"}
+	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeOK, env.Outcome)
 }

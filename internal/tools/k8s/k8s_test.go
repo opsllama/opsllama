@@ -39,6 +39,7 @@ import (
 func makeDeps(kube *fake.Clientset) tools.Deps {
 	return tools.Deps{
 		Kube:   kube,
+		Target: tools.Target{WriteNamespaces: []string{"default"}},
 		Limits: tools.Limits{MaxToolBytes: 1024 * 1024, MaxLogBytes: 256 * 1024, MaxItems: 100},
 		Clock:  tools.RealClocker{},
 	}

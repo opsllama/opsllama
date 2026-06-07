@@ -130,5 +130,14 @@ func TestLogEnabledCapabilities_noneEnabled(t *testing.T) {
 	out := captureCapabilityLog(func(l *slog.Logger) {
 		logEnabledCapabilities(&config.Config{}, l)
 	})
-	assert.Empty(t, out)
+	assert.Contains(t, out, "write scope: none configured")
+}
+
+func TestLogWriteScope_configured(t *testing.T) {
+	out := captureCapabilityLog(func(l *slog.Logger) {
+		logWriteScope(&config.Config{WriteScope: []string{"payments", "billing"}}, l)
+	})
+	assert.Contains(t, out, "write scope configured")
+	assert.Contains(t, out, "payments")
+	assert.Contains(t, out, "billing")
 }

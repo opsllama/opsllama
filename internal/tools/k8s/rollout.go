@@ -80,6 +80,17 @@ func (RolloutRestartTool) Execute(ctx context.Context, args any, deps tools.Deps
 		return *clusterEnv, nil
 	}
 
+	if scopeEnv := tools.CheckWriteNamespaceScope(a.Namespace, deps); scopeEnv != nil {
+		emitRolloutAudit(ctx, deps, auditParams{
+			action:    "k8s_rollout_restart",
+			namespace: a.Namespace,
+			kind:      a.Kind,
+			name:      a.Name,
+			outcome:   scopeEnv.Outcome,
+		})
+		return *scopeEnv, nil
+	}
+
 	now := deps.Clock.Now().UTC().Format(time.RFC3339)
 	patch := []byte(fmt.Sprintf(
 		`{"spec":{"template":{"metadata":{"annotations":{"kubectl.kubernetes.io/restartedAt":%q}}}}}`,

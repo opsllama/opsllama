@@ -48,6 +48,7 @@ opsllama needs a standard kubeconfig or EKS credentials.
 | `--kubeconfig` | `OPSLLAMA_KUBECONFIG` | `~/.kube/config` |
 | `--context` | `OPSLLAMA_CONTEXT` | current context |
 | `--namespace` | `OPSLLAMA_NAMESPACE` | (all) |
+| `--write-namespaces` | `OPSLLAMA_WRITE_NAMESPACES` | — (comma-separated; union with `--namespace`; required for gated write tools when `--namespace` is unset) |
 
 ### 3. AWS Credentials (for EKS/metrics/logs)
 Required when using `--cluster` or enabling AWS-specific tools (CloudWatch, RDS, SQS, EC2, ECS, DynamoDB).
@@ -304,7 +305,9 @@ subjects:
     apiGroup: rbac.authorization.k8s.io
 ```
 
-**Recovery (rollout restart / rollout undo) — optional, namespace-scoped:**
+**Recovery (rollout restart / rollout undo) — optional, namespace-scoped by opsllama and RBAC:**
+
+opsllama enforces write confinement in-process: gated write tools (`k8s_rollout_restart`, `k8s_rollout_undo`, `helm_rollback`) refuse to mutate any namespace outside the resolved allow-list built from `--namespace` and/or `--write-namespaces`. With neither flag set, all writes are refused (fail closed). Pair this with the namespace-scoped Kubernetes Role below for defense in depth.
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -432,6 +435,8 @@ When keys are defined in the secrets file, they automatically override the corre
 - `k8s_watch_rollout_status`: Poll rollout progress until complete or timed out.
 - `k8s_rollout_undo`: Roll back to a previous or specific revision.
 - `helm_rollback`: Roll back a Helm release (requires `--enable-helm-rollback`).
+
+Gated write tools are confined to the resolved write scope: the union of `--namespace` and `--write-namespaces` (`OPSLLAMA_WRITE_NAMESPACES`, comma-separated). Example: `--namespace payments --enable-rollout-restart` allows restarts only in `payments`; `--write-namespaces billing,staging --enable-helm-rollback` allows rollbacks in those two namespaces. With no write scope configured, mutations are refused before any API call is issued.
 
 ---
 

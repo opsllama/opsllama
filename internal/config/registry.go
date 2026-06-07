@@ -94,6 +94,7 @@ var baseFields = []Field{
 	{"kubeconfig", KindString, "", groupTarget, "Path to kubeconfig file (default: ~/.kube/config); use instead of --cluster for non-EKS clusters"},
 	{"context", KindString, "", groupTarget, "Kubeconfig context to use (default: current context)"},
 	{"namespace", KindString, "", groupTarget, "Kubernetes namespace (empty = all)"},
+	{"write-namespaces", KindString, "", groupTarget, "Comma-separated namespaces allowed for gated write tools (union with --namespace; empty with no --namespace refuses all writes)"},
 	{"workload-kind", KindString, "", groupTarget, "Workload kind (Deployment, DaemonSet, StatefulSet)"},
 	{"workload", KindString, "", groupTarget, "Workload name"},
 	{"pod", KindString, "", groupTarget, "Pod name"},

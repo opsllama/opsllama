@@ -147,7 +147,7 @@ func makeHelmDeps(auditSink audit.Emitter) tools.Deps {
 	return tools.Deps{
 		Kube:    k8sfake.NewSimpleClientset(),
 		Metrics: metricsfake.NewSimpleClientset(),
-		Target:  tools.Target{Cluster: "test-cluster", Namespace: "default"},
+		Target:  tools.Target{Cluster: "test-cluster", Namespace: "default", WriteNamespaces: []string{"default"}},
 		Limits:  tools.Limits{MaxToolBytes: 64 * 1024, MaxItems: 50},
 		Clock:   tools.RealClocker{},
 		State:   &tools.ToolState{},
@@ -645,6 +645,7 @@ func TestHelmRollbackExecute_KubeNotFoundFromStore(t *testing.T) {
 
 	deps := makeHelmDeps(nil)
 	deps.Kube = makeKubeWithSecretError(k8serrors.NewNotFound(schema.GroupResource{Resource: "namespaces"}, "missing-ns"))
+	deps.Target.WriteNamespaces = []string{"missing-ns"}
 	args, _ := helmtools.RollbackTool{}.Validate(json.RawMessage(`{"namespace":"missing-ns","release":"app"}`))
 
 	result, err := helmtools.RollbackTool{}.Execute(context.Background(), args, deps)

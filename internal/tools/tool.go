@@ -131,6 +131,9 @@ type Target struct {
 	Region    string
 	Profile   string
 	Namespace string
+	// WriteNamespaces is the resolved allow-list for gated write tools (union of
+	// --namespace and --write-namespaces). Empty means writes are refused.
+	WriteNamespaces []string
 }
 
 // Limits holds per-run output caps.

@@ -122,6 +122,7 @@ func registerFlags(root *cobra.Command) {
 		{"kubeconfig", "", "Path to kubeconfig file (default: ~/.kube/config); use instead of --cluster for non-EKS clusters"},
 		{"context", "", "Kubeconfig context to use (default: current context)"},
 		{"namespace", "", "Kubernetes namespace (empty = all)"},
+		{"write-namespaces", "", "Comma-separated namespaces allowed for gated write tools (union with --namespace; empty with no --namespace refuses all writes)"},
 		{"workload-kind", "", "Workload kind (Deployment, DaemonSet, StatefulSet)"},
 		{"workload", "", "Workload name"},
 		{"pod", "", "Pod name"},
@@ -491,10 +492,19 @@ func logCapabilityEntries(cfg *config.Config, logger *slog.Logger, entries []cap
 }
 
 func logEnabledCapabilities(cfg *config.Config, logger *slog.Logger) {
+	logWriteScope(cfg, logger)
 	logCapabilityEntries(cfg, logger, k8sCapabilitiesBeforeHelm)
 	logHelmCapabilities(cfg, logger)
 	logCapabilityEntries(cfg, logger, k8sCapabilitiesAfterHelm)
 	logCapabilityEntries(cfg, logger, providerCapabilities)
+}
+
+func logWriteScope(cfg *config.Config, logger *slog.Logger) {
+	if len(cfg.WriteScope) == 0 {
+		logger.Info("write scope: none configured (gated write tools will refuse mutations)")
+		return
+	}
+	logger.Info("write scope configured", "namespaces", cfg.WriteScope)
 }
 
 // logHelmCapabilities logs the Helm rollback capability and its nested
@@ -554,11 +564,12 @@ func buildDeps(
 		AWS:         awsClients,
 		AllClusters: allClusters,
 		Target: tools.Target{
-			Cluster:   primaryName,
-			Clusters:  cfg.Clusters,
-			Region:    cfg.Region,
-			Profile:   cfg.Profile,
-			Namespace: cfg.Namespace,
+			Cluster:         primaryName,
+			Clusters:        cfg.Clusters,
+			Region:          cfg.Region,
+			Profile:         cfg.Profile,
+			Namespace:       cfg.Namespace,
+			WriteNamespaces: cfg.WriteScope,
 		},
 		Limits: tools.Limits{
 			MaxToolBytes: max(cfg.Budget.MaxToolBytes/10, 64*1024),
