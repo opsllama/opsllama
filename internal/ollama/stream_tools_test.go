@@ -15,6 +15,7 @@
 package ollama
 
 import (
+	"context"
 	"testing"
 
 	ollamaapi "github.com/ollama/ollama/api"
@@ -88,6 +89,42 @@ func TestToolCallAccumulator_MultipleIndices(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"tool_a", "tool_b"}, names)
 	assert.Len(t, acc.assembled(), 2)
+}
+
+func TestToolCallAccumulator_NegativeIndexAllocatesSlot(t *testing.T) {
+	acc := newToolCallAccumulator(nil)
+	err := acc.ingest([]ollamaapi.ToolCall{
+		toolCallChunk(-1, "tool_a", map[string]any{"k": "v"}),
+	}, true)
+	require.NoError(t, err)
+	assembled := acc.assembled()
+	require.Len(t, assembled, 1)
+	assert.Equal(t, "tool_a", assembled[0].Function.Name)
+}
+
+func TestToolCallAccumulator_DispatchErrorPropagates(t *testing.T) {
+	acc := newToolCallAccumulator(func(_ ollamaapi.ToolCall) error {
+		return context.Canceled
+	})
+	err := acc.ingest([]ollamaapi.ToolCall{
+		toolCallChunk(0, "tool_a", map[string]any{"k": "v"}),
+	}, false)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, context.Canceled)
+}
+
+func TestToolCallAccumulator_DifferentNamesSameIndex(t *testing.T) {
+	var names []string
+	acc := newToolCallAccumulator(func(tc ollamaapi.ToolCall) error {
+		names = append(names, tc.Function.Name)
+		return nil
+	})
+	err := acc.ingest([]ollamaapi.ToolCall{
+		toolCallChunk(0, "tool_a", map[string]any{"a": 1}),
+		toolCallChunk(0, "tool_b", map[string]any{"b": 2}),
+	}, true)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"tool_a", "tool_b"}, names)
 }
 
 func TestIsCompleteToolCall(t *testing.T) {

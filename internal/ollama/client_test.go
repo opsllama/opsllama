@@ -499,6 +499,72 @@ func TestChatWithOptions_NonStreamingFallback(t *testing.T) {
 	assert.Equal(t, int32(1), streamAttempts.Load())
 }
 
+func TestChatWithOptions_NonStreamingWithToolDispatch(t *testing.T) {
+	turns := []testfakes.OllamaTurn{
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "my_tool", Arguments: map[string]any{"n": "s"}}}},
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/version", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"version": "0.0.0-test"}`))
+	})
+	mux.HandleFunc("/api/tags", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"models":[]}`))
+	})
+	mux.HandleFunc("/api/show", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"capabilities":["tools"]}`))
+	})
+	turn := turns[0]
+	mux.HandleFunc("/api/chat", func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		stream, _ := body["stream"].(bool)
+		if stream {
+			w.Header().Set("Content-Type", "application/x-ndjson")
+			_, _ = w.Write([]byte(`not valid json` + "\n"))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"model": "test-model",
+			"message": map[string]any{
+				"role": "assistant",
+				"tool_calls": []map[string]any{{
+					"function": map[string]any{
+						"name":      turn.ToolCalls[0].Name,
+						"arguments": turn.ToolCalls[0].Arguments,
+					},
+				}},
+			},
+			"done": true, "prompt_eval_count": 1, "eval_count": 1,
+		})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	t.Setenv("OLLAMA_HOST", srv.URL)
+	client, err := ollama.New("test-model", ollama.Options{})
+	require.NoError(t, err)
+
+	var dispatched bool
+	_, err = client.ChatWithOptions(
+		context.Background(),
+		[]ollamaapi.Message{{Role: "user", Content: "go"}},
+		tools.NewRegistry(),
+		false,
+		ollama.ChatOptions{
+			OnToolCall: func(_ context.Context, tc ollamaapi.ToolCall) error {
+				dispatched = true
+				assert.Equal(t, "my_tool", tc.Function.Name)
+				return nil
+			},
+		},
+	)
+	require.NoError(t, err)
+	assert.True(t, dispatched)
+}
+
 func TestChatWithOptions_DispatchErrorAborts(t *testing.T) {
 	turns := []testfakes.OllamaTurn{
 		{ToolCalls: []testfakes.OllamaToolCall{{Name: "fail_tool", Arguments: map[string]any{}}}},
