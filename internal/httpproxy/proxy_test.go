@@ -15,7 +15,9 @@
 package httpproxy_test
 
 import (
+	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -81,6 +83,11 @@ func TestNewTransport_SOCKS5(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, transport.Proxy)
 	assert.NotNil(t, transport.DialContext)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	defer cancel()
+	_, dialErr := transport.DialContext(ctx, "tcp", "127.0.0.1:1")
+	assert.Error(t, dialErr)
 }
 
 func TestNewTransport_InvalidURL(t *testing.T) {
@@ -117,6 +124,11 @@ func TestNewClient_SOCKS5(t *testing.T) {
 	client, err := httpproxy.NewClient("socks5://127.0.0.1:1080")
 	require.NoError(t, err)
 	require.NotNil(t, client)
+}
+
+func TestProxyFunc_InvalidURL(t *testing.T) {
+	_, err := httpproxy.ProxyFunc("://bad")
+	require.Error(t, err)
 }
 
 func TestProxyFunc_EmptyUsesEnvironment(t *testing.T) {

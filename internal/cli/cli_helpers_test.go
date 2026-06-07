@@ -539,6 +539,23 @@ func TestInitRunContext_BuildDepsErrorResourceCleanup(t *testing.T) {
 	assert.Contains(t, err.Error(), "prometheus: failed to build client")
 }
 
+func TestInitRunContext_InvalidProxyError(t *testing.T) {
+	fakeSrv := testfakes.NewFakeOllamaServer(t, nil)
+	t.Setenv("OLLAMA_HOST", fakeSrv.URL)
+
+	cfg := &config.Config{
+		Model:      "test-model",
+		OllamaHost: fakeSrv.URL,
+		ProxyURL:   "://bad",
+	}
+	tel := telemetry.Setup(context.Background(), telemetry.Config{ServiceName: "test"})
+	defer tel.Shutdown(context.Background())
+
+	_, err := initRunContext(context.Background(), cfg, "test-run", nil, tel, slog.Default())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "proxy:")
+}
+
 func TestInitRunContext_ConnectKubernetesError(t *testing.T) {
 	fakeSrv := testfakes.NewFakeOllamaServer(t, nil)
 	t.Setenv("OLLAMA_HOST", fakeSrv.URL)
