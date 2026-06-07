@@ -206,6 +206,39 @@ func TestChatNonStream_DispatchesTools(t *testing.T) {
 	require.Len(t, result.Message.ToolCalls, 1)
 }
 
+func TestChatStream_IngestFailsOnDoneFlush(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/version", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"version": "0.0.0-test"}`))
+	})
+	mux.HandleFunc("/api/chat", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		_, _ = w.Write([]byte(`{"model":"test-model","message":{"role":"assistant","tool_calls":[{"function":{"index":0,"name":"ping","arguments":{}}}]}}` + "\n"))
+		_, _ = w.Write([]byte(`{"model":"test-model","done":true,"prompt_eval_count":1,"eval_count":1}` + "\n"))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	t.Setenv("OLLAMA_HOST", srv.URL)
+
+	client, err := New("test-model", Options{})
+	require.NoError(t, err)
+
+	_, err = client.chatStream(
+		context.Background(),
+		[]ollamaapi.Message{{Role: "user", Content: "go"}},
+		tools.NewRegistry(),
+		false,
+		ChatOptions{
+			OnToolCall: func(_ context.Context, _ ollamaapi.ToolCall) error {
+				return context.Canceled
+			},
+		},
+	)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "tool dispatch")
+}
+
 func TestChatStream_DoneChunkFlushesZeroArgTool(t *testing.T) {
 	var dispatched atomic.Int32
 	mux := http.NewServeMux()

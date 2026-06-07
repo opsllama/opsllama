@@ -198,6 +198,17 @@ func TestShouldDispatchAfterChunk(t *testing.T) {
 	))
 }
 
+func TestToolCallAccumulator_DispatchUndispatchedBeforeIndexError(t *testing.T) {
+	acc := newToolCallAccumulator(func(_ ollamaapi.ToolCall) error {
+		return context.Canceled
+	})
+	err := acc.ingest([]ollamaapi.ToolCall{
+		toolCallChunk(0, "ping", map[string]any{}),
+		toolCallChunk(1, "echo", map[string]any{"x": 1}),
+	}, false)
+	require.ErrorIs(t, err, context.Canceled)
+}
+
 func TestToolCallAccumulator_DispatchesZeroArgOnNextIndex(t *testing.T) {
 	var names []string
 	acc := newToolCallAccumulator(func(tc ollamaapi.ToolCall) error {

@@ -41,6 +41,7 @@ import (
 	"github.com/devops-thiago/opsllama/internal/clients"
 	"github.com/devops-thiago/opsllama/internal/guard"
 	"github.com/devops-thiago/opsllama/internal/ollama"
+	"github.com/devops-thiago/opsllama/internal/testfakes"
 	"github.com/devops-thiago/opsllama/internal/tools"
 	cwtools "github.com/devops-thiago/opsllama/internal/tools/cloudwatch"
 	rdstools "github.com/devops-thiago/opsllama/internal/tools/rds"
@@ -443,6 +444,21 @@ func newBatchTestRunState(t *testing.T, reg *tools.Registry) *runState {
 		am:        am,
 		toolCache: newToolResultCache(defaultToolCacheSize),
 	}
+}
+
+func TestChatWithTiming_DelegatesToClient(t *testing.T) {
+	srv := testfakes.NewFakeOllamaServer(t, []testfakes.OllamaTurn{{Content: "ok"}})
+	t.Setenv("OLLAMA_HOST", srv.URL)
+	client, err := ollama.New("test-model", ollama.Options{})
+	require.NoError(t, err)
+
+	s := newBatchTestRunState(t, tools.NewRegistry())
+	s.client = client
+	turn, err := s.chatWithTiming(context.Background(), []ollamaapi.Message{
+		{Role: "user", Content: "hi"},
+	}, false)
+	require.NoError(t, err)
+	assert.Equal(t, "ok", turn.Message.Content)
 }
 
 func TestExecuteToolBatch_EmptyCalls(t *testing.T) {

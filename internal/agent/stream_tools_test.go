@@ -195,6 +195,25 @@ func TestIncrementalToolBatch_HasDispatchedOutcomes(t *testing.T) {
 	assert.False(t, batch.hasDispatchedOutcomes())
 }
 
+func TestIncrementalToolBatch_InvalidSkipsQueuedOnFirstChunk(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(streamTestEchoTool{})
+	s := newBatchTestRunState(t, reg)
+	batch := newIncrementalToolBatch(s, context.Background())
+	require.NoError(t, batch.onToolCall(context.Background(), ollamaapi.ToolCall{
+		Function: ollamaapi.ToolCallFunction{Name: finalReportTool},
+	}))
+	require.NoError(t, batch.beginChunk())
+	tc := ollamaapi.ToolCall{Function: ollamaapi.ToolCallFunction{Index: 0, Name: "echo"}}
+	tc.Function.Arguments.Set("x", 1)
+	require.NoError(t, batch.onToolCall(context.Background(), tc))
+	batch.mu.Lock()
+	assert.Empty(t, batch.pending)
+	assert.True(t, batch.invalid)
+	assert.False(t, batch.dispatched)
+	batch.mu.Unlock()
+}
+
 func TestIncrementalToolBatch_InvalidSkipsLaterTools(t *testing.T) {
 	reg := tools.NewRegistry()
 	reg.Register(streamTestEchoTool{})
