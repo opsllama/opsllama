@@ -1036,16 +1036,28 @@ func TestLoop_Prewarm(t *testing.T) {
 		}
 
 		isPrewarm := false
+		systemPrompt := ""
 		for _, m := range req.Messages {
+			if m.Role == "system" {
+				systemPrompt = m.Content
+			}
 			if m.Role == "user" && m.Content == "acknowledge" {
 				isPrewarm = true
-				break
 			}
 		}
 
 		w.Header().Set("Content-Type", "application/x-ndjson")
 		if isPrewarm {
 			atomic.AddInt32(&prewarmCalls, 1)
+			if systemPrompt == "fail" {
+				http.Error(w, "simulated prewarm error", http.StatusInternalServerError)
+				return
+			}
+			if systemPrompt == "success" {
+				_, _ = w.Write([]byte("{\"message\":{\"role\":\"assistant\",\"content\":\"acknowledged\"}}\n"))
+				_, _ = w.Write([]byte("{\"done\":true}\n"))
+				return
+			}
 			// Simulate loading time / wait to be cancelled
 			select {
 			case <-time.After(100 * time.Millisecond):
@@ -1098,7 +1110,7 @@ func TestLoop_Prewarm(t *testing.T) {
 	reg := tools.NewRegistry()
 	reg.Register(agent.FinalReportTool{})
 
-	// Test case 1: Prewarm enabled
+	// Test case 1: Prewarm enabled - Cancellation path
 	{
 		atomic.StoreInt32(&prewarmCalls, 0)
 		atomic.StoreInt32(&realCalls, 0)
@@ -1115,13 +1127,62 @@ func TestLoop_Prewarm(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, agent.StatusNoFindings, report.Status)
 
-		// Prewarm must have been triggered
+		// Prewarm must have been triggered and cancelled
 		assert.GreaterOrEqual(t, atomic.LoadInt32(&prewarmCalls), int32(1))
+		assert.GreaterOrEqual(t, atomic.LoadInt32(&prewarmCancelled), int32(1))
 		// Real call must have been made
 		assert.Equal(t, int32(1), atomic.LoadInt32(&realCalls))
 	}
 
-	// Test case 2: Prewarm disabled (default)
+	// Test case 2: Prewarm enabled - Success path
+	{
+		atomic.StoreInt32(&prewarmCalls, 0)
+		atomic.StoreInt32(&realCalls, 0)
+		atomic.StoreInt32(&prewarmCancelled, 0)
+
+		cfg := agent.RunConfig{
+			Task:         "test task",
+			SystemPrompt: "success",
+			Budget:       minBudget(),
+			Prewarm:      true,
+		}
+
+		report, err := agent.Run(context.Background(), cfg, client, reg, buildDeps())
+		require.NoError(t, err)
+		assert.Equal(t, agent.StatusNoFindings, report.Status)
+
+		// Prewarm must have been triggered and completed successfully without cancellation
+		assert.GreaterOrEqual(t, atomic.LoadInt32(&prewarmCalls), int32(1))
+		assert.Equal(t, int32(0), atomic.LoadInt32(&prewarmCancelled))
+		// Real call must have been made
+		assert.Equal(t, int32(1), atomic.LoadInt32(&realCalls))
+	}
+
+	// Test case 3: Prewarm enabled - Failure path
+	{
+		atomic.StoreInt32(&prewarmCalls, 0)
+		atomic.StoreInt32(&realCalls, 0)
+		atomic.StoreInt32(&prewarmCancelled, 0)
+
+		cfg := agent.RunConfig{
+			Task:         "test task",
+			SystemPrompt: "fail",
+			Budget:       minBudget(),
+			Prewarm:      true,
+		}
+
+		report, err := agent.Run(context.Background(), cfg, client, reg, buildDeps())
+		require.NoError(t, err)
+		assert.Equal(t, agent.StatusNoFindings, report.Status)
+
+		// Prewarm must have been triggered and failed
+		assert.GreaterOrEqual(t, atomic.LoadInt32(&prewarmCalls), int32(1))
+		assert.Equal(t, int32(0), atomic.LoadInt32(&prewarmCancelled))
+		// Real call must have been made
+		assert.Equal(t, int32(1), atomic.LoadInt32(&realCalls))
+	}
+
+	// Test case 4: Prewarm disabled (default)
 	{
 		atomic.StoreInt32(&prewarmCalls, 0)
 		atomic.StoreInt32(&realCalls, 0)
