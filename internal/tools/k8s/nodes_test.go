@@ -23,7 +23,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	corev1 "k8s.io/api/core/v1"
@@ -123,8 +122,8 @@ func TestListNodes_Empty(t *testing.T) {
 	require.Nil(t, failEnv)
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "0 node(s)")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "0 node(s)")
 }
 
 func TestListNodes_ReadyNode(t *testing.T) {
@@ -133,15 +132,15 @@ func TestListNodes_ReadyNode(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "1 node(s)")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "1 node(s)")
 
 	var entries []map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &entries))
 	require.Len(t, entries, 1)
-	assert.Equal(t, "node-1", entries[0]["name"])
-	assert.Equal(t, true, entries[0]["ready"])
-	assert.Equal(t, "v1.29.0", entries[0]["kubelet_version"])
+	require.Equal(t, "node-1", entries[0]["name"])
+	require.Equal(t, true, entries[0]["ready"])
+	require.Equal(t, "v1.29.0", entries[0]["kubelet_version"])
 }
 
 func TestListNodes_PressureNode(t *testing.T) {
@@ -150,12 +149,12 @@ func TestListNodes_PressureNode(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 
 	var entries []map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &entries))
 	require.Len(t, entries, 1)
-	assert.Equal(t, false, entries[0]["ready"])
+	require.Equal(t, false, entries[0]["ready"])
 
 	conds := entries[0]["conditions"].([]any)
 	var memPressure map[string]any
@@ -166,7 +165,7 @@ func TestListNodes_PressureNode(t *testing.T) {
 		}
 	}
 	require.NotNil(t, memPressure, "MemoryPressure condition should be present")
-	assert.Equal(t, "True", memPressure["status"])
+	require.Equal(t, "True", memPressure["status"])
 }
 
 func TestListNodes_NodeWithTaints(t *testing.T) {
@@ -179,7 +178,7 @@ func TestListNodes_NodeWithTaints(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 
 	var entries []map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &entries))
@@ -187,21 +186,21 @@ func TestListNodes_NodeWithTaints(t *testing.T) {
 	taints := entries[0]["taints"].([]any)
 	require.Len(t, taints, 1)
 	taint := taints[0].(map[string]any)
-	assert.Equal(t, "node-role.kubernetes.io/control-plane", taint["key"])
-	assert.Equal(t, "NoSchedule", taint["effect"])
+	require.Equal(t, "node-role.kubernetes.io/control-plane", taint["key"])
+	require.Equal(t, "NoSchedule", taint["effect"])
 }
 
 func TestListNodes_Validate_NoArgs(t *testing.T) {
 	tool := k8stools.ListNodesTool{}
 	_, failEnv := tool.Validate([]byte(`{}`))
-	assert.Nil(t, failEnv)
+	require.Nil(t, failEnv)
 }
 
 func TestListNodes_Validate_InvalidJSON(t *testing.T) {
 	tool := k8stools.ListNodesTool{}
 	_, failEnv := tool.Validate([]byte(`not json`))
 	require.NotNil(t, failEnv)
-	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 }
 
 func TestListNodes_Execute_KubeError(t *testing.T) {
@@ -213,7 +212,7 @@ func TestListNodes_Execute_KubeError(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
 }
 
 func TestListNodes_Execute_Truncated(t *testing.T) {
@@ -222,9 +221,9 @@ func TestListNodes_Execute_Truncated(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{}`))
 	env, err := tool.Execute(context.Background(), args, makeDepsTiny(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.True(t, env.Truncated)
-	assert.Contains(t, env.Summary, "(truncated)")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.True(t, env.Truncated)
+	require.Contains(t, env.Summary, "(truncated)")
 }
 
 func TestListNodes_Execute_AllNodesCollected(t *testing.T) {
@@ -233,11 +232,11 @@ func TestListNodes_Execute_AllNodesCollected(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "3 node(s)")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "3 node(s)")
 	var entries []map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &entries))
-	assert.Len(t, entries, 3)
+	require.Len(t, entries, 3)
 }
 
 func TestListNodes_Execute_Paginated(t *testing.T) {
@@ -247,15 +246,15 @@ func TestListNodes_Execute_Paginated(t *testing.T) {
 		la := action.(k8stesting.ListActionImpl)
 		calls++
 		if calls == 1 {
-			assert.Empty(t, la.ListOptions.Continue)
-			assert.Equal(t, int64(500), la.ListOptions.Limit)
+			require.Empty(t, la.ListOptions.Continue)
+			require.Equal(t, int64(500), la.ListOptions.Limit)
 			return true, &corev1.NodeList{
 				ListMeta: metav1.ListMeta{Continue: "token-page-2"},
 				Items:    []corev1.Node{*makeReadyNode("node-1"), *makeReadyNode("node-2")},
 			}, nil
 		}
-		assert.Equal(t, "token-page-2", la.ListOptions.Continue)
-		assert.Equal(t, int64(500), la.ListOptions.Limit)
+		require.Equal(t, "token-page-2", la.ListOptions.Continue)
+		require.Equal(t, int64(500), la.ListOptions.Limit)
 		return true, &corev1.NodeList{
 			Items: []corev1.Node{*makeReadyNode("node-3")},
 		}, nil
@@ -265,16 +264,16 @@ func TestListNodes_Execute_Paginated(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "3 node(s)")
-	assert.Equal(t, 2, calls)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "3 node(s)")
+	require.Equal(t, 2, calls)
 
 	var entries []map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &entries))
 	require.Len(t, entries, 3)
-	assert.Equal(t, "node-1", entries[0]["name"])
-	assert.Equal(t, "node-2", entries[1]["name"])
-	assert.Equal(t, "node-3", entries[2]["name"])
+	require.Equal(t, "node-1", entries[0]["name"])
+	require.Equal(t, "node-2", entries[1]["name"])
+	require.Equal(t, "node-3", entries[2]["name"])
 }
 
 // ─── k8s_describe_node ───────────────────────────────────────────────────────
@@ -290,18 +289,18 @@ func TestDescribeNode_Found(t *testing.T) {
 	require.Nil(t, failEnv)
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "node-1")
-	assert.Contains(t, env.Summary, "ready=true")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "node-1")
+	require.Contains(t, env.Summary, "ready=true")
 
 	var detail map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &detail))
-	assert.Equal(t, "node-1", detail["name"])
-	assert.Equal(t, true, detail["ready"])
-	assert.Equal(t, "v1.29.0", detail["kubelet_version"])
-	assert.Equal(t, "Ubuntu 22.04", detail["os_image"])
-	assert.Equal(t, "amd64", detail["architecture"])
-	assert.Equal(t, "5.15.0-generic", detail["kernel_version"])
+	require.Equal(t, "node-1", detail["name"])
+	require.Equal(t, true, detail["ready"])
+	require.Equal(t, "v1.29.0", detail["kubelet_version"])
+	require.Equal(t, "Ubuntu 22.04", detail["os_image"])
+	require.Equal(t, "amd64", detail["architecture"])
+	require.Equal(t, "5.15.0-generic", detail["kernel_version"])
 }
 
 func TestDescribeNode_NotFound(t *testing.T) {
@@ -310,7 +309,7 @@ func TestDescribeNode_NotFound(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"name":"ghost-node"}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
+	require.Equal(t, tools.OutcomeNotFound, env.Outcome)
 }
 
 func TestDescribeNode_Execute_Truncated(t *testing.T) {
@@ -319,30 +318,30 @@ func TestDescribeNode_Execute_Truncated(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"name":"node-1"}`))
 	env, err := tool.Execute(context.Background(), args, makeDepsTiny(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.True(t, env.Truncated)
-	assert.Contains(t, env.Summary, "(truncated)")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.True(t, env.Truncated)
+	require.Contains(t, env.Summary, "(truncated)")
 }
 
 func TestDescribeNode_Validate_MissingName(t *testing.T) {
 	tool := k8stools.DescribeNodeTool{}
 	_, failEnv := tool.Validate([]byte(`{}`))
 	require.NotNil(t, failEnv)
-	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 }
 
 func TestDescribeNode_Validate_InvalidName(t *testing.T) {
 	tool := k8stools.DescribeNodeTool{}
 	_, failEnv := tool.Validate([]byte(`{"name":"INVALID_NODE!"}`))
 	require.NotNil(t, failEnv)
-	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 }
 
 func TestDescribeNode_Validate_InvalidJSON(t *testing.T) {
 	tool := k8stools.DescribeNodeTool{}
 	_, failEnv := tool.Validate([]byte(`not json`))
 	require.NotNil(t, failEnv)
-	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 }
 
 // ─── k8s_get_node_events ─────────────────────────────────────────────────────
@@ -354,9 +353,9 @@ func TestGetNodeEvents_Empty(t *testing.T) {
 	require.Nil(t, failEnv)
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "0 warning event(s)")
-	assert.Contains(t, env.Summary, "node-1")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "0 warning event(s)")
+	require.Contains(t, env.Summary, "node-1")
 }
 
 func TestGetNodeEvents_FiltersToMatchingNode(t *testing.T) {
@@ -402,13 +401,13 @@ func TestGetNodeEvents_FiltersToMatchingNode(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"name":"node-1"}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "1 warning event(s)")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "1 warning event(s)")
 
 	var entries []map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &entries))
 	require.Len(t, entries, 1)
-	assert.Equal(t, "NodeNotReady", entries[0]["reason"])
+	require.Equal(t, "NodeNotReady", entries[0]["reason"])
 }
 
 func TestGetNodeEvents_Execute_KubeError(t *testing.T) {
@@ -420,7 +419,7 @@ func TestGetNodeEvents_Execute_KubeError(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"name":"node-1"}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
 }
 
 func TestGetNodeEvents_Execute_Truncated(t *testing.T) {
@@ -437,9 +436,9 @@ func TestGetNodeEvents_Execute_Truncated(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"name":"node-1"}`))
 	env, err := tool.Execute(context.Background(), args, makeDepsTiny(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.True(t, env.Truncated)
-	assert.Contains(t, env.Summary, "(truncated)")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.True(t, env.Truncated)
+	require.Contains(t, env.Summary, "(truncated)")
 }
 
 func TestGetNodeEvents_SortedNewestFirst(t *testing.T) {
@@ -463,11 +462,11 @@ func TestGetNodeEvents_SortedNewestFirst(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"name":"node-1","limit":1}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 	var entries []map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &entries))
 	require.Len(t, entries, 1)
-	assert.Equal(t, "NewerReason", entries[0]["reason"])
+	require.Equal(t, "NewerReason", entries[0]["reason"])
 }
 
 func TestGetNodeEvents_SortsByFallbackTimestamp(t *testing.T) {
@@ -500,48 +499,48 @@ func TestGetNodeEvents_SortsByFallbackTimestamp(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"name":"node-1","limit":3}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 	var entries []map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &entries))
 	require.Len(t, entries, 3)
-	assert.Equal(t, "HasLast", entries[0]["reason"])
-	assert.Equal(t, "HasFirst", entries[1]["reason"])
-	assert.Equal(t, "HasCreation", entries[2]["reason"])
+	require.Equal(t, "HasLast", entries[0]["reason"])
+	require.Equal(t, "HasFirst", entries[1]["reason"])
+	require.Equal(t, "HasCreation", entries[2]["reason"])
 }
 
 func TestGetNodeEvents_Validate_MissingName(t *testing.T) {
 	tool := k8stools.GetNodeEventsTool{}
 	_, failEnv := tool.Validate([]byte(`{}`))
 	require.NotNil(t, failEnv)
-	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 }
 
 func TestGetNodeEvents_Validate_InvalidName(t *testing.T) {
 	tool := k8stools.GetNodeEventsTool{}
 	_, failEnv := tool.Validate([]byte(`{"name":"INVALID!"}`))
 	require.NotNil(t, failEnv)
-	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 }
 
 func TestGetNodeEvents_Validate_InvalidJSON(t *testing.T) {
 	tool := k8stools.GetNodeEventsTool{}
 	_, failEnv := tool.Validate([]byte(`not json`))
 	require.NotNil(t, failEnv)
-	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 }
 
 func TestGetNodeEvents_Validate_DefaultLimit(t *testing.T) {
 	tool := k8stools.GetNodeEventsTool{}
 	args, failEnv := tool.Validate([]byte(`{"name":"node-1"}`))
 	require.Nil(t, failEnv)
-	assert.Equal(t, 30, args.(k8stools.GetNodeEventsArgs).Limit)
+	require.Equal(t, 30, args.(k8stools.GetNodeEventsArgs).Limit)
 }
 
 func TestGetNodeEvents_Validate_OverLimitClamped(t *testing.T) {
 	tool := k8stools.GetNodeEventsTool{}
 	args, failEnv := tool.Validate([]byte(`{"name":"node-1","limit":999}`))
 	require.Nil(t, failEnv)
-	assert.Equal(t, 200, args.(k8stools.GetNodeEventsArgs).Limit)
+	require.Equal(t, 200, args.(k8stools.GetNodeEventsArgs).Limit)
 }
 
 func TestGetNodeEvents_Execute_Paginated(t *testing.T) {
@@ -590,25 +589,25 @@ func TestGetNodeEvents_Execute_Paginated(t *testing.T) {
 		calls++
 
 		// Verify Limit is passed as nodeEventFetchCap (500)
-		assert.Equal(t, int64(500), la.ListOptions.Limit)
+		require.Equal(t, int64(500), la.ListOptions.Limit)
 
 		switch {
 		case calls == 1:
-			assert.Empty(t, la.ListOptions.Continue)
+			require.Empty(t, la.ListOptions.Continue)
 			return true, &corev1.EventList{
 				ListMeta: metav1.ListMeta{Continue: "token-page-2"},
 				Items:    []corev1.Event{evA, evC},
 			}, nil
 		case calls < 10:
 			// Intermediate pages return empty to keep test fast but simulate continue loop
-			assert.Equal(t, fmt.Sprintf("token-page-%d", calls), la.ListOptions.Continue)
+			require.Equal(t, fmt.Sprintf("token-page-%d", calls), la.ListOptions.Continue)
 			return true, &corev1.EventList{
 				ListMeta: metav1.ListMeta{Continue: fmt.Sprintf("token-page-%d", calls+1)},
 				Items:    []corev1.Event{},
 			}, nil
 		case calls == 10:
 			// 10th call: return evB and evD, and still return a Continue token to hit pageCapped limit
-			assert.Equal(t, "token-page-10", la.ListOptions.Continue)
+			require.Equal(t, "token-page-10", la.ListOptions.Continue)
 			return true, &corev1.EventList{
 				ListMeta: metav1.ListMeta{Continue: "token-page-11"},
 				Items:    []corev1.Event{evB, evD},
@@ -624,23 +623,23 @@ func TestGetNodeEvents_Execute_Paginated(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"name":"node-1","limit":4}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 
 	// Assert pageCapped causes summary to contain "fetch limit reached"
-	assert.Contains(t, env.Summary, "4 warning event(s) for node node-1")
-	assert.Contains(t, env.Summary, "(fetch limit reached)")
+	require.Contains(t, env.Summary, "4 warning event(s) for node node-1")
+	require.Contains(t, env.Summary, "(fetch limit reached)")
 
 	// Assert Truncated is true due to pageCapped
-	assert.True(t, env.Truncated)
-	assert.Equal(t, 10, calls)
+	require.True(t, env.Truncated)
+	require.Equal(t, 10, calls)
 
 	var entries []map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &entries))
 	require.Len(t, entries, 4)
 
 	// Verify chronological sorting across pages worked: evA (1h), evB (2h), evC (3h), evD (4h)
-	assert.Equal(t, "ReasonA", entries[0]["reason"])
-	assert.Equal(t, "ReasonB", entries[1]["reason"])
-	assert.Equal(t, "ReasonC", entries[2]["reason"])
-	assert.Equal(t, "ReasonD", entries[3]["reason"])
+	require.Equal(t, "ReasonA", entries[0]["reason"])
+	require.Equal(t, "ReasonB", entries[1]["reason"])
+	require.Equal(t, "ReasonC", entries[2]["reason"])
+	require.Equal(t, "ReasonD", entries[3]["reason"])
 }

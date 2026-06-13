@@ -19,7 +19,6 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"k8s.io/apimachinery/pkg/runtime"
@@ -127,19 +126,19 @@ func TestFluxListKustomizations_HappyPath(t *testing.T) {
 
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
-	assert.Contains(t, result.Summary, "2")
+	require.Equal(t, tools.OutcomeOK, result.Outcome)
+	require.Contains(t, result.Summary, "2")
 
 	var ks []map[string]any
 	require.NoError(t, json.Unmarshal(result.Data, &ks))
-	assert.Len(t, ks, 2)
+	require.Len(t, ks, 2)
 
 	names := map[string]bool{}
 	for _, k := range ks {
 		names[k["name"].(string)] = true
 	}
-	assert.True(t, names["infra"])
-	assert.True(t, names["apps"])
+	require.True(t, names["infra"])
+	require.True(t, names["apps"])
 }
 
 func TestFluxListKustomizations_Empty(t *testing.T) {
@@ -150,8 +149,8 @@ func TestFluxListKustomizations_Empty(t *testing.T) {
 
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
-	assert.Contains(t, result.Summary, "0")
+	require.Equal(t, tools.OutcomeOK, result.Outcome)
+	require.Contains(t, result.Summary, "0")
 }
 
 func TestFluxListKustomizations_CRDAbsent(t *testing.T) {
@@ -162,8 +161,8 @@ func TestFluxListKustomizations_CRDAbsent(t *testing.T) {
 
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeNotFound, result.Outcome)
-	assert.Contains(t, result.Summary, "Flux Kustomization CRD not installed")
+	require.Equal(t, tools.OutcomeNotFound, result.Outcome)
+	require.Contains(t, result.Summary, "Flux Kustomization CRD not installed")
 }
 
 func TestFluxListKustomizations_SuspendedFlag(t *testing.T) {
@@ -174,12 +173,12 @@ func TestFluxListKustomizations_SuspendedFlag(t *testing.T) {
 
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	require.Equal(t, tools.OutcomeOK, result.Outcome)
 
 	var ks []map[string]any
 	require.NoError(t, json.Unmarshal(result.Data, &ks))
 	require.Len(t, ks, 1)
-	assert.Equal(t, true, ks[0]["suspended"])
+	require.Equal(t, true, ks[0]["suspended"])
 }
 
 func TestFluxListHelmReleases_HappyPath(t *testing.T) {
@@ -194,12 +193,12 @@ func TestFluxListHelmReleases_HappyPath(t *testing.T) {
 
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
-	assert.Contains(t, result.Summary, "2")
+	require.Equal(t, tools.OutcomeOK, result.Outcome)
+	require.Contains(t, result.Summary, "2")
 
 	var hrs []map[string]any
 	require.NoError(t, json.Unmarshal(result.Data, &hrs))
-	assert.Len(t, hrs, 2)
+	require.Len(t, hrs, 2)
 }
 
 func TestFluxListHelmReleases_Empty(t *testing.T) {
@@ -210,8 +209,8 @@ func TestFluxListHelmReleases_Empty(t *testing.T) {
 
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
-	assert.Contains(t, result.Summary, "0")
+	require.Equal(t, tools.OutcomeOK, result.Outcome)
+	require.Contains(t, result.Summary, "0")
 }
 
 func TestFluxListHelmReleases_CRDAbsent(t *testing.T) {
@@ -222,8 +221,8 @@ func TestFluxListHelmReleases_CRDAbsent(t *testing.T) {
 
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeNotFound, result.Outcome)
-	assert.Contains(t, result.Summary, "Flux HelmRelease CRD not installed")
+	require.Equal(t, tools.OutcomeNotFound, result.Outcome)
+	require.Contains(t, result.Summary, "Flux HelmRelease CRD not installed")
 }
 
 func TestFluxListHelmReleases_ChartField(t *testing.T) {
@@ -234,10 +233,10 @@ func TestFluxListHelmReleases_ChartField(t *testing.T) {
 
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	require.Equal(t, tools.OutcomeOK, result.Outcome)
 
 	var hrs []map[string]any
 	require.NoError(t, json.Unmarshal(result.Data, &hrs))
 	require.Len(t, hrs, 1)
-	assert.Equal(t, "kube-prometheus-stack", hrs[0]["chart"])
+	require.Equal(t, "kube-prometheus-stack", hrs[0]["chart"])
 }

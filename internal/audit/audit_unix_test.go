@@ -21,7 +21,6 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/audit"
@@ -41,5 +40,5 @@ func TestWriter_ErrorIncludesPath(t *testing.T) {
 	require.NoError(t, syscall.Mkfifo(fifo, 0o600))
 	_, err := audit.NewWriter(fifo)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), fifo)
+	require.Contains(t, err.Error(), fifo)
 }

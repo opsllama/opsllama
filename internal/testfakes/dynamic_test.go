@@ -18,7 +18,6 @@ import (
 	"context"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -39,13 +38,13 @@ func TestDynamicDeps(t *testing.T) {
 	deps := testfakes.DynamicDeps(gvr, "WidgetList", 25, obj)
 
 	require.NotNil(t, deps.Dynamic, "Dynamic client must be set")
-	assert.Equal(t, 25, deps.Limits.MaxItems)
-	assert.Equal(t, 1024*1024, deps.Limits.MaxToolBytes)
+	require.Equal(t, 25, deps.Limits.MaxItems)
+	require.Equal(t, 1024*1024, deps.Limits.MaxToolBytes)
 
 	// The fake client must serve the seeded object for the registered GVR.
 	list, err := deps.Dynamic.Resource(gvr).Namespace("default").
 		List(context.Background(), metav1.ListOptions{})
 	require.NoError(t, err)
 	require.Len(t, list.Items, 1)
-	assert.Equal(t, "w1", list.Items[0].GetName())
+	require.Equal(t, "w1", list.Items[0].GetName())
 }

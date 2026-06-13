@@ -23,7 +23,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/guard"
@@ -33,9 +32,9 @@ import (
 
 func TestQueryMetricsTool_Metadata(t *testing.T) {
 	tool := datadog.QueryMetricsTool{}
-	assert.Equal(t, "datadog_query_metrics", tool.Name())
-	assert.NotEmpty(t, tool.Description())
-	assert.NotEmpty(t, tool.Schema())
+	require.Equal(t, "datadog_query_metrics", tool.Name())
+	require.NotEmpty(t, tool.Description())
+	require.NotEmpty(t, tool.Schema())
 }
 
 func TestQueryMetricsTool_Validate(t *testing.T) {
@@ -44,34 +43,34 @@ func TestQueryMetricsTool_Validate(t *testing.T) {
 	// Valid args
 	raw := json.RawMessage(`{"query":"avg:system.cpu.user{*}","from":"2026-05-26T22:00:00Z","to":"2026-05-26T23:00:00Z"}`)
 	args, env := tool.Validate(raw)
-	assert.Nil(t, env)
-	assert.NotNil(t, args)
+	require.Nil(t, env)
+	require.NotNil(t, args)
 
 	// Missing query
 	rawInvalid := json.RawMessage(`{"from":"2026-05-26T22:00:00Z","to":"2026-05-26T23:00:00Z"}`)
 	_, env = tool.Validate(rawInvalid)
-	assert.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.NotNil(t, env)
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 
 	// Invalid from time format
 	rawBadFrom := json.RawMessage(`{"query":"avg:system.cpu.user{*}","from":"not-rfc3339","to":"2026-05-26T23:00:00Z"}`)
 	_, env = tool.Validate(rawBadFrom)
-	assert.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.NotNil(t, env)
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 
 	// to before from
 	rawBadRange := json.RawMessage(`{"query":"avg:system.cpu.user{*}","from":"2026-05-26T22:00:00Z","to":"2026-05-26T21:00:00Z"}`)
 	_, env = tool.Validate(rawBadRange)
-	assert.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.NotNil(t, env)
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 
 	// query too long
 	longQuery := "avg:system.cpu.user{" + strings.Repeat("a", 2000) + "}"
 	rawTooLong := json.RawMessage(fmt.Sprintf(`{"query":%q,"from":"2026-05-26T22:00:00Z","to":"2026-05-26T23:00:00Z"}`, longQuery))
 	_, env = tool.Validate(rawTooLong)
-	assert.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
-	assert.Contains(t, env.Summary, "exceeds maximum length")
+	require.NotNil(t, env)
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Contains(t, env.Summary, "exceeds maximum length")
 }
 
 func TestQueryMetricsTool_Execute_NotConfigured(t *testing.T) {
@@ -84,18 +83,30 @@ func TestQueryMetricsTool_Execute_NotConfigured(t *testing.T) {
 
 	resEnv, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, resEnv.Outcome)
-	assert.Contains(t, resEnv.Summary, "Datadog not configured")
+	require.Equal(t, tools.OutcomeError, resEnv.Outcome)
+	require.Contains(t, resEnv.Summary, "Datadog not configured")
 }
 
 func TestQueryMetricsTool_Execute_Success(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, "GET", r.Method)
-		assert.Equal(t, "/api/v1/query", r.URL.Path)
-		assert.Equal(t, "my-api-key", r.Header.Get("DD-API-KEY"))
-		assert.Equal(t, "my-app-key", r.Header.Get("DD-APPLICATION-KEY"))
-		assert.Equal(t, "1779832800", r.URL.Query().Get("from")) // 2026-05-26T22:00:00Z
-		assert.Equal(t, "1779836400", r.URL.Query().Get("to"))   // 2026-05-26T23:00:00Z
+		if r.Method != http.MethodGet {
+			t.Errorf("Method: got %s, want GET", r.Method)
+		}
+		if r.URL.Path != "/api/v1/query" {
+			t.Errorf("Path: got %s, want /api/v1/query", r.URL.Path)
+		}
+		if key := r.Header.Get("DD-API-KEY"); key != "my-api-key" {
+			t.Errorf("DD-API-KEY: got %s, want my-api-key", key)
+		}
+		if appKey := r.Header.Get("DD-APPLICATION-KEY"); appKey != "my-app-key" {
+			t.Errorf("DD-APPLICATION-KEY: got %s, want my-app-key", appKey)
+		}
+		if from := r.URL.Query().Get("from"); from != "1779832800" {
+			t.Errorf("from: got %s, want 1779832800", from)
+		}
+		if to := r.URL.Query().Get("to"); to != "1779836400" {
+			t.Errorf("to: got %s, want 1779836400", to)
+		}
 
 		response := map[string]any{
 			"series": []map[string]any{
@@ -138,27 +149,27 @@ func TestQueryMetricsTool_Execute_Success(t *testing.T) {
 
 	resEnv, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, resEnv.Outcome)
-	assert.Contains(t, resEnv.Summary, "Query returned 1 metrics series")
+	require.Equal(t, tools.OutcomeOK, resEnv.Outcome)
+	require.Contains(t, resEnv.Summary, "Query returned 1 metrics series")
 
 	var data []map[string]any
 	err = json.Unmarshal(resEnv.Data, &data)
 	require.NoError(t, err)
 	require.Len(t, data, 1)
-	assert.Equal(t, "system.cpu.user", data[0]["metric"])
-	assert.Equal(t, "host:foo", data[0]["scope"])
-	assert.Equal(t, []any{"host:foo", "env:prod"}, data[0]["tags"])
+	require.Equal(t, "system.cpu.user", data[0]["metric"])
+	require.Equal(t, "host:foo", data[0]["scope"])
+	require.Equal(t, []any{"host:foo", "env:prod"}, data[0]["tags"])
 
 	points := data[0]["points"].([]any)
 	require.Len(t, points, 2)
 
 	p1 := points[0].(map[string]any)
-	assert.Equal(t, "2026-05-26T22:00:00Z", p1["time"])
-	assert.Equal(t, "15.5", p1["value"])
+	require.Equal(t, "2026-05-26T22:00:00Z", p1["time"])
+	require.Equal(t, "15.5", p1["value"])
 
 	p2 := points[1].(map[string]any)
-	assert.Equal(t, "2026-05-26T23:00:00Z", p2["time"])
-	assert.Equal(t, "22.3", p2["value"])
+	require.Equal(t, "2026-05-26T23:00:00Z", p2["time"])
+	require.Equal(t, "22.3", p2["value"])
 }
 
 func TestQueryMetricsTool_Execute_AuthError(t *testing.T) {
@@ -183,22 +194,28 @@ func TestQueryMetricsTool_Execute_AuthError(t *testing.T) {
 
 	resEnv, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeBlocked, resEnv.Outcome)
-	assert.Contains(t, resEnv.Summary, "access denied")
+	require.Equal(t, tools.OutcomeBlocked, resEnv.Outcome)
+	require.Contains(t, resEnv.Summary, "access denied")
 }
 
 func TestListMonitorsTool_Metadata(t *testing.T) {
 	tool := datadog.ListMonitorsTool{}
-	assert.Equal(t, "datadog_list_monitors", tool.Name())
-	assert.NotEmpty(t, tool.Description())
-	assert.NotEmpty(t, tool.Schema())
+	require.Equal(t, "datadog_list_monitors", tool.Name())
+	require.NotEmpty(t, tool.Description())
+	require.NotEmpty(t, tool.Schema())
 }
 
 func TestListMonitorsTool_Execute_Success(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, "GET", r.Method)
-		assert.Equal(t, "/api/v1/monitor", r.URL.Path)
-		assert.Equal(t, "team:sre", r.URL.Query().Get("monitor_tags"))
+		if r.Method != http.MethodGet {
+			t.Errorf("Method: got %s, want GET", r.Method)
+		}
+		if r.URL.Path != "/api/v1/monitor" {
+			t.Errorf("Path: got %s, want /api/v1/monitor", r.URL.Path)
+		}
+		if tags := r.URL.Query().Get("monitor_tags"); tags != "team:sre" {
+			t.Errorf("monitor_tags: got %s, want team:sre", tags)
+		}
 
 		response := []map[string]any{
 			{
@@ -251,21 +268,21 @@ func TestListMonitorsTool_Execute_Success(t *testing.T) {
 
 	resEnv, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, resEnv.Outcome)
-	assert.Contains(t, resEnv.Summary, "Found 2 triggered monitor(s)")
+	require.Equal(t, tools.OutcomeOK, resEnv.Outcome)
+	require.Contains(t, resEnv.Summary, "Found 2 triggered monitor(s)")
 
 	var monitors []map[string]any
 	err = json.Unmarshal(resEnv.Data, &monitors)
 	require.NoError(t, err)
 	require.Len(t, monitors, 2) // Alert and Warn are kept; OK is ignored.
 
-	assert.InDelta(t, float64(111), monitors[0]["id"], 0.0001)
-	assert.Equal(t, "High Memory Usage", monitors[0]["name"])
-	assert.Equal(t, "Alert", monitors[0]["overall_state"])
+	require.InDelta(t, float64(111), monitors[0]["id"], 0.0001)
+	require.Equal(t, "High Memory Usage", monitors[0]["name"])
+	require.Equal(t, "Alert", monitors[0]["overall_state"])
 
-	assert.InDelta(t, float64(222), monitors[1]["id"], 0.0001)
-	assert.Equal(t, "Low Disk Space", monitors[1]["name"])
-	assert.Equal(t, "Warn", monitors[1]["overall_state"])
+	require.InDelta(t, float64(222), monitors[1]["id"], 0.0001)
+	require.Equal(t, "Low Disk Space", monitors[1]["name"])
+	require.Equal(t, "Warn", monitors[1]["overall_state"])
 
 	// Case 2: Filter by scope env:prod
 	rawFilter := json.RawMessage(`{"tags":"team:sre","scope":"env:prod"}`)
@@ -274,14 +291,14 @@ func TestListMonitorsTool_Execute_Success(t *testing.T) {
 
 	resEnvFilter, err := tool.Execute(context.Background(), argsFilter, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, resEnvFilter.Outcome)
-	assert.Contains(t, resEnvFilter.Summary, "Found 1 triggered monitor(s)")
+	require.Equal(t, tools.OutcomeOK, resEnvFilter.Outcome)
+	require.Contains(t, resEnvFilter.Summary, "Found 1 triggered monitor(s)")
 
 	var monitorsFilter []map[string]any
 	err = json.Unmarshal(resEnvFilter.Data, &monitorsFilter)
 	require.NoError(t, err)
 	require.Len(t, monitorsFilter, 1)
-	assert.InDelta(t, float64(111), monitorsFilter[0]["id"], 0.0001)
+	require.InDelta(t, float64(111), monitorsFilter[0]["id"], 0.0001)
 }
 
 func TestListMonitorsTool_CircuitBreaker(t *testing.T) {
@@ -309,14 +326,14 @@ func TestListMonitorsTool_CircuitBreaker(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		resEnv, err := tool.Execute(context.Background(), args, deps)
 		require.NoError(t, err)
-		assert.Equal(t, tools.OutcomeError, resEnv.Outcome)
+		require.Equal(t, tools.OutcomeError, resEnv.Outcome)
 	}
 
 	// 4th execution should fail with Breaker Open
 	resEnv, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeBreakerOpen, resEnv.Outcome)
-	assert.Contains(t, resEnv.Summary, "circuit breaker open")
+	require.Equal(t, tools.OutcomeBreakerOpen, resEnv.Outcome)
+	require.Contains(t, resEnv.Summary, "circuit breaker open")
 }
 
 func TestQueryMetricsTool_Execute_ContextCanceled(t *testing.T) {
@@ -338,7 +355,7 @@ func TestQueryMetricsTool_Execute_ContextCanceled(t *testing.T) {
 
 	_, err := tool.Execute(ctx, args, deps)
 	require.Error(t, err)
-	assert.ErrorIs(t, err, context.Canceled)
+	require.ErrorIs(t, err, context.Canceled)
 }
 
 func TestListMonitorsTool_Execute_ContextCanceled(t *testing.T) {
@@ -360,7 +377,7 @@ func TestListMonitorsTool_Execute_ContextCanceled(t *testing.T) {
 
 	_, err := tool.Execute(ctx, args, deps)
 	require.Error(t, err)
-	assert.ErrorIs(t, err, context.Canceled)
+	require.ErrorIs(t, err, context.Canceled)
 }
 
 // TestQueryMetricsTool_Execute_NullPointsSkipped verifies that Datadog
@@ -392,7 +409,7 @@ func TestQueryMetricsTool_Execute_NullPointsSkipped(t *testing.T) {
 
 	resEnv, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, resEnv.Outcome)
+	require.Equal(t, tools.OutcomeOK, resEnv.Outcome)
 
 	var data []map[string]any
 	require.NoError(t, json.Unmarshal(resEnv.Data, &data))
@@ -400,10 +417,10 @@ func TestQueryMetricsTool_Execute_NullPointsSkipped(t *testing.T) {
 
 	points := data[0]["points"].([]any)
 	// Only 2 real points; the null sample must be dropped entirely.
-	assert.Len(t, points, 2, "null sample should be omitted, not rendered as 0")
+	require.Len(t, points, 2, "null sample should be omitted, not rendered as 0")
 
 	p1 := points[0].(map[string]any)
-	assert.Equal(t, "5", p1["value"])
+	require.Equal(t, "5", p1["value"])
 	p2 := points[1].(map[string]any)
-	assert.Equal(t, "8", p2["value"])
+	require.Equal(t, "8", p2["value"])
 }

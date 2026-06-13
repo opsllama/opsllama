@@ -19,7 +19,6 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/runtime"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
@@ -52,12 +51,12 @@ func TestWriteScopeConfinement_RolloutRestart(t *testing.T) {
 
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeBlocked, env.Outcome)
-	assert.Contains(t, env.Summary, `refusing to mutate namespace "kube-system"`)
-	assert.False(t, patchCalled, "patch must not be issued for out-of-scope namespace")
+	require.Equal(t, tools.OutcomeBlocked, env.Outcome)
+	require.Contains(t, env.Summary, `refusing to mutate namespace "kube-system"`)
+	require.False(t, patchCalled, "patch must not be issued for out-of-scope namespace")
 
 	require.Len(t, auditSink.Events, 1)
-	assert.Equal(t, "blocked", auditSink.Events[0].Outcome)
+	require.Equal(t, "blocked", auditSink.Events[0].Outcome)
 }
 
 func TestWriteScopeConfinement_RolloutRestart_EmptyScope(t *testing.T) {
@@ -75,9 +74,9 @@ func TestWriteScopeConfinement_RolloutRestart_EmptyScope(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"namespace":"default","kind":"Deployment","name":"api"}`))
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeBlocked, env.Outcome)
-	assert.Contains(t, env.Summary, "no write scope configured")
-	assert.False(t, patchCalled)
+	require.Equal(t, tools.OutcomeBlocked, env.Outcome)
+	require.Contains(t, env.Summary, "no write scope configured")
+	require.False(t, patchCalled)
 }
 
 func TestWriteScopeConfinement_RolloutUndo(t *testing.T) {
@@ -100,8 +99,8 @@ func TestWriteScopeConfinement_RolloutUndo(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"namespace":"kube-system","kind":"Deployment","name":"web"}`))
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeBlocked, env.Outcome)
-	assert.False(t, patchCalled)
+	require.Equal(t, tools.OutcomeBlocked, env.Outcome)
+	require.False(t, patchCalled)
 	require.Len(t, auditSink.Events, 1)
-	assert.Equal(t, "blocked", auditSink.Events[0].Outcome)
+	require.Equal(t, "blocked", auditSink.Events[0].Outcome)
 }

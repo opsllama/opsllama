@@ -33,7 +33,6 @@ import (
 	awslambda "github.com/aws/aws-sdk-go-v2/service/lambda"
 	"github.com/aws/aws-sdk-go-v2/service/lambda/types"
 	"github.com/aws/smithy-go"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/clients"
@@ -142,8 +141,8 @@ func TestGetFunction_NoClient(t *testing.T) {
 
 	env, err := tool.Execute(context.Background(), args, tools.Deps{})
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "requires AWS access")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "requires AWS access")
 }
 
 func TestGetFunction_Validate(t *testing.T) {
@@ -151,19 +150,19 @@ func TestGetFunction_Validate(t *testing.T) {
 
 	// Missing args
 	_, env := tool.Validate(json.RawMessage(`{}`))
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 
 	// Too long
 	longName := strings.Repeat("a", 150)
 	_, env = tool.Validate(json.RawMessage(fmt.Sprintf(`{"function_name":%q}`, longName)))
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 }
 
 func TestGetFunction_Success(t *testing.T) {
 	tool := lambdatools.GetFunctionTool{}
 	fake := &fakeLambdaAPI{
 		GetFunctionFunc: func(_ context.Context, in *awslambda.GetFunctionInput, _ ...func(*awslambda.Options)) (*awslambda.GetFunctionOutput, error) {
-			assert.Equal(t, "test-fn", *in.FunctionName)
+			require.Equal(t, "test-fn", *in.FunctionName)
 			return &awslambda.GetFunctionOutput{
 				Configuration: &types.FunctionConfiguration{
 					FunctionName: aws.String("test-fn"),
@@ -194,12 +193,12 @@ func TestGetFunction_Success(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"function_name":"test-fn"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithClients(fake, nil, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "Retrieved configuration details")
-	assert.Contains(t, string(env.Data), "test-fn")
-	assert.Contains(t, string(env.Data), "vpc-123")
-	assert.Contains(t, string(env.Data), "arn:layer")
-	assert.Contains(t, string(env.Data), `"concurrency":10`)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "Retrieved configuration details")
+	require.Contains(t, string(env.Data), "test-fn")
+	require.Contains(t, string(env.Data), "vpc-123")
+	require.Contains(t, string(env.Data), "arn:layer")
+	require.Contains(t, string(env.Data), `"concurrency":10`)
 }
 
 func TestGetFunction_NotFound(t *testing.T) {
@@ -213,8 +212,8 @@ func TestGetFunction_NotFound(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"function_name":"test-fn"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithClients(fake, nil, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "No Lambda function found")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "No Lambda function found")
 }
 
 func TestGetFunction_AccessDenied_FallbackSuccess(t *testing.T) {
@@ -224,7 +223,7 @@ func TestGetFunction_AccessDenied_FallbackSuccess(t *testing.T) {
 			return nil, errors.New("AccessDeniedException: User is not authorized to perform: lambda:GetFunction")
 		},
 		GetFunctionConfigurationFunc: func(_ context.Context, in *awslambda.GetFunctionConfigurationInput, _ ...func(*awslambda.Options)) (*awslambda.GetFunctionConfigurationOutput, error) {
-			assert.Equal(t, "test-fn", *in.FunctionName)
+			require.Equal(t, "test-fn", *in.FunctionName)
 			return &awslambda.GetFunctionConfigurationOutput{
 				FunctionName: aws.String("test-fn"),
 				FunctionArn:  aws.String("arn:aws:lambda:us-east-1:123:function:test-fn"),
@@ -241,9 +240,9 @@ func TestGetFunction_AccessDenied_FallbackSuccess(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"function_name":"test-fn"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithClients(fake, nil, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "source: GetFunctionConfiguration")
-	assert.Contains(t, string(env.Data), "test-fn")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "source: GetFunctionConfiguration")
+	require.Contains(t, string(env.Data), "test-fn")
 }
 
 // Tests for lambda_get_invocation_metrics
@@ -253,17 +252,17 @@ func TestGetInvocationMetrics_NoClient(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"function_name":"test-fn"}`))
 	env, err := tool.Execute(context.Background(), args, tools.Deps{})
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "requires AWS access")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "requires AWS access")
 }
 
 func TestGetInvocationMetrics_Success(t *testing.T) {
 	tool := lambdatools.GetInvocationMetricsTool{}
 	fakeCWClient := &fakeCW{
 		GetMetricDataFunc: func(_ context.Context, in *cloudwatch.GetMetricDataInput, _ ...func(*cloudwatch.Options)) (*cloudwatch.GetMetricDataOutput, error) {
-			assert.Len(t, in.MetricDataQueries, 8)
-			assert.Equal(t, "FunctionName", *in.MetricDataQueries[0].MetricStat.Metric.Dimensions[0].Name)
-			assert.Equal(t, "test-fn", *in.MetricDataQueries[0].MetricStat.Metric.Dimensions[0].Value)
+			require.Len(t, in.MetricDataQueries, 8)
+			require.Equal(t, "FunctionName", *in.MetricDataQueries[0].MetricStat.Metric.Dimensions[0].Name)
+			require.Equal(t, "test-fn", *in.MetricDataQueries[0].MetricStat.Metric.Dimensions[0].Value)
 			return &cloudwatch.GetMetricDataOutput{
 				MetricDataResults: []cwtypes.MetricDataResult{
 					{
@@ -283,9 +282,9 @@ func TestGetInvocationMetrics_Success(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"function_name":"arn:aws:lambda:us-east-1:123:function:test-fn:prod"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithClients(nil, fakeCWClient, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "test-fn")
-	assert.Contains(t, string(env.Data), "Invocations")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "test-fn")
+	require.Contains(t, string(env.Data), "Invocations")
 }
 
 // Tests for lambda_describe_event_source_mappings
@@ -311,11 +310,11 @@ func TestDescribeEventSourceMappings_Success(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"function_name":"test-fn"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithClients(fake, nil, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "Described 1 event source mapping")
-	assert.Contains(t, string(env.Data), "arn:aws:sqs:us-east-1:123:my-queue")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "Described 1 event source mapping")
+	require.Contains(t, string(env.Data), "arn:aws:sqs:us-east-1:123:my-queue")
 	// Verify SQS next tools recommended
-	assert.Contains(t, env.NextTools, "sqs_get_queue_depth")
+	require.Contains(t, env.NextTools, "sqs_get_queue_depth")
 }
 
 // Tests for lambda_query_error_logs
@@ -324,7 +323,7 @@ func TestQueryErrorLogs_Success(t *testing.T) {
 	tool := lambdatools.QueryErrorLogsTool{}
 	fakeCWLClient := &fakeCWL{
 		StartQueryFunc: func(_ context.Context, in *cloudwatchlogs.StartQueryInput, _ ...func(*cloudwatchlogs.Options)) (*cloudwatchlogs.StartQueryOutput, error) {
-			assert.Equal(t, "/aws/lambda/test-fn", in.LogGroupNames[0])
+			require.Equal(t, "/aws/lambda/test-fn", in.LogGroupNames[0])
 			return &cloudwatchlogs.StartQueryOutput{QueryId: aws.String("q-123")}, nil
 		},
 		GetQueryResultsFunc: func(_ context.Context, _ *cloudwatchlogs.GetQueryResultsInput, _ ...func(*cloudwatchlogs.Options)) (*cloudwatchlogs.GetQueryResultsOutput, error) {
@@ -343,9 +342,9 @@ func TestQueryErrorLogs_Success(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"function_name":"test-fn"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithClients(nil, nil, fakeCWLClient))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "returned 1 row")
-	assert.Contains(t, string(env.Data), "something went wrong")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "returned 1 row")
+	require.Contains(t, string(env.Data), "something went wrong")
 }
 
 // Mock integration test using httptest.NewServer and real AWS SDK client
@@ -394,93 +393,93 @@ func TestLambda_Integration_RealSDK(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"function_name":"test-fn"}`))
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "Retrieved configuration details")
-	assert.Contains(t, string(env.Data), "test-fn")
-	assert.Contains(t, string(env.Data), "go1.x")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "Retrieved configuration details")
+	require.Contains(t, string(env.Data), "test-fn")
+	require.Contains(t, string(env.Data), "go1.x")
 }
 
 func TestLambdaTools_MetadataAndValidation(t *testing.T) {
 	t.Run("GetFunctionTool", func(t *testing.T) {
 		tool := lambdatools.GetFunctionTool{}
-		assert.NotEmpty(t, tool.Name())
-		assert.NotEmpty(t, tool.Description())
-		assert.NotEmpty(t, tool.Schema())
+		require.NotEmpty(t, tool.Name())
+		require.NotEmpty(t, tool.Description())
+		require.NotEmpty(t, tool.Schema())
 
 		_, env := tool.Validate(json.RawMessage(`invalid-json`))
-		assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+		require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 
 		_, env = tool.Validate(json.RawMessage(`{"function_name":""}`))
-		assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+		require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 	})
 
 	t.Run("GetInvocationMetricsTool", func(t *testing.T) {
 		tool := lambdatools.GetInvocationMetricsTool{}
-		assert.NotEmpty(t, tool.Name())
-		assert.NotEmpty(t, tool.Description())
-		assert.NotEmpty(t, tool.Schema())
+		require.NotEmpty(t, tool.Name())
+		require.NotEmpty(t, tool.Description())
+		require.NotEmpty(t, tool.Schema())
 
 		_, env := tool.Validate(json.RawMessage(`invalid-json`))
-		assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+		require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 
 		_, env = tool.Validate(json.RawMessage(`{"function_name":""}`))
-		assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+		require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 
 		longName := strings.Repeat("a", 150)
 		_, env = tool.Validate(json.RawMessage(fmt.Sprintf(`{"function_name":%q}`, longName)))
-		assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+		require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 
 		_, env = tool.Validate(json.RawMessage(`{"function_name":"fn","period":45}`))
-		assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+		require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 	})
 
 	t.Run("DescribeEventSourceMappingsTool", func(t *testing.T) {
 		tool := lambdatools.DescribeEventSourceMappingsTool{}
-		assert.NotEmpty(t, tool.Name())
-		assert.NotEmpty(t, tool.Description())
-		assert.NotEmpty(t, tool.Schema())
+		require.NotEmpty(t, tool.Name())
+		require.NotEmpty(t, tool.Description())
+		require.NotEmpty(t, tool.Schema())
 
 		_, env := tool.Validate(json.RawMessage(`invalid-json`))
-		assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+		require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 
 		_, env = tool.Validate(json.RawMessage(`{"function_name":""}`))
-		assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+		require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 
 		longName := strings.Repeat("a", 150)
 		_, env = tool.Validate(json.RawMessage(fmt.Sprintf(`{"function_name":%q}`, longName)))
-		assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+		require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 	})
 
 	t.Run("QueryErrorLogsTool", func(t *testing.T) {
 		tool := lambdatools.QueryErrorLogsTool{}
-		assert.NotEmpty(t, tool.Name())
-		assert.NotEmpty(t, tool.Description())
-		assert.NotEmpty(t, tool.Schema())
+		require.NotEmpty(t, tool.Name())
+		require.NotEmpty(t, tool.Description())
+		require.NotEmpty(t, tool.Schema())
 
 		_, env := tool.Validate(json.RawMessage(`invalid-json`))
-		assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+		require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 
 		_, env = tool.Validate(json.RawMessage(`{"function_name":""}`))
-		assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+		require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 
 		longName := strings.Repeat("a", 150)
 		_, env = tool.Validate(json.RawMessage(fmt.Sprintf(`{"function_name":%q}`, longName)))
-		assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+		require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 
 		longQuery := strings.Repeat("q", 4097)
 		_, env = tool.Validate(json.RawMessage(fmt.Sprintf(`{"function_name":"fn","query_string":%q}`, longQuery)))
-		assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
-		assert.Contains(t, env.Summary, "query_string must be ≤4096 characters")
+		require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+		require.Contains(t, env.Summary, "query_string must be ≤4096 characters")
 
 		_, env = tool.Validate(json.RawMessage(`{"function_name":"fn","limit":-5}`))
-		assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
-		assert.Contains(t, env.Summary, "limit must be between 0 and 1000")
+		require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+		require.Contains(t, env.Summary, "limit must be between 0 and 1000")
 
 		args, env := tool.Validate(json.RawMessage(`{"function_name":"fn","limit":0}`))
-		assert.Nil(t, env)
+		require.Nil(t, env)
 		qArgs, ok := args.(lambdatools.QueryErrorLogsArgs)
-		assert.True(t, ok)
-		assert.Equal(t, int32(100), qArgs.Limit)
+		require.True(t, ok)
+		require.Equal(t, int32(100), qArgs.Limit)
 	})
 }
 
@@ -489,8 +488,8 @@ func TestDescribeEventSourceMappings_NoClient(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"function_name":"test-fn"}`))
 	env, err := tool.Execute(context.Background(), args, tools.Deps{})
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "requires AWS access")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "requires AWS access")
 }
 
 func TestDescribeEventSourceMappings_Error(t *testing.T) {
@@ -503,7 +502,7 @@ func TestDescribeEventSourceMappings_Error(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"function_name":"test-fn"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithClients(fake, nil, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
 }
 
 func TestDescribeEventSourceMappings_Success_MorePaths(t *testing.T) {
@@ -530,17 +529,17 @@ func TestDescribeEventSourceMappings_Success_MorePaths(t *testing.T) {
 	// Path 1: DynamoDB source mapping, LastModified set
 	env, err := tool.Execute(context.Background(), args, depsWithClients(fake, nil, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.NextTools, "dynamodb_describe_table")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.NextTools, "dynamodb_describe_table")
 
 	// Path 2: Truncated output
 	deps := depsWithClients(fake, nil, nil)
 	deps.Limits.MaxToolBytes = 10 // force truncation
 	env, err = tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.True(t, env.Truncated)
-	assert.Contains(t, env.Summary, "truncated")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.True(t, env.Truncated)
+	require.Contains(t, env.Summary, "truncated")
 }
 
 func TestGetFunction_GenericError(t *testing.T) {
@@ -553,7 +552,7 @@ func TestGetFunction_GenericError(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"function_name":"test-fn"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithClients(fake, nil, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
 }
 
 func TestGetFunction_AccessDenied_FallbackError(t *testing.T) {
@@ -569,7 +568,7 @@ func TestGetFunction_AccessDenied_FallbackError(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"function_name":"test-fn"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithClients(fake, nil, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
 }
 
 func TestGetFunction_Truncated(t *testing.T) {
@@ -588,7 +587,7 @@ func TestGetFunction_Truncated(t *testing.T) {
 	deps.Limits.MaxToolBytes = 10 // force truncation
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.True(t, env.Truncated)
+	require.True(t, env.Truncated)
 }
 
 func TestGetInvocationMetrics_Truncated(t *testing.T) {
@@ -612,7 +611,7 @@ func TestGetInvocationMetrics_Truncated(t *testing.T) {
 	deps.Limits.MaxToolBytes = 10 // force truncation
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.True(t, env.Truncated)
+	require.True(t, env.Truncated)
 }
 
 func TestGetInvocationMetrics_Error(t *testing.T) {
@@ -625,7 +624,7 @@ func TestGetInvocationMetrics_Error(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"function_name":"test-fn"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithClients(nil, fakeCWClient, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
 }
 
 func TestQueryErrorLogs_NoClient(t *testing.T) {
@@ -633,8 +632,8 @@ func TestQueryErrorLogs_NoClient(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"function_name":"test-fn"}`))
 	env, err := tool.Execute(context.Background(), args, tools.Deps{})
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "requires AWS access")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "requires AWS access")
 }
 
 func TestQueryErrorLogs_StartQueryError(t *testing.T) {
@@ -647,7 +646,7 @@ func TestQueryErrorLogs_StartQueryError(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"function_name":"test-fn"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithClients(nil, nil, fakeCWLClient))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
 }
 
 func TestQueryErrorLogs_GetQueryResultsError(t *testing.T) {
@@ -663,7 +662,7 @@ func TestQueryErrorLogs_GetQueryResultsError(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"function_name":"test-fn"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithClients(nil, nil, fakeCWLClient))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
 }
 
 func TestQueryErrorLogs_QueryNotComplete(t *testing.T) {
@@ -681,8 +680,8 @@ func TestQueryErrorLogs_QueryNotComplete(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"function_name":"test-fn"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithClients(nil, nil, fakeCWLClient))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "did not complete")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "did not complete")
 }
 
 func TestQueryErrorLogs_Truncated(t *testing.T) {
@@ -707,7 +706,7 @@ func TestQueryErrorLogs_Truncated(t *testing.T) {
 	deps.Limits.MaxToolBytes = 10 // force truncation
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.True(t, env.Truncated)
+	require.True(t, env.Truncated)
 }
 
 func TestDescribeEventSourceMappings_NotFound(t *testing.T) {
@@ -720,8 +719,8 @@ func TestDescribeEventSourceMappings_NotFound(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"function_name":"test-fn"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithClients(fake, nil, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "No Lambda function found")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "No Lambda function found")
 }
 
 func TestGetFunction_AccessDenied_FallbackNotFound(t *testing.T) {
@@ -737,8 +736,8 @@ func TestGetFunction_AccessDenied_FallbackNotFound(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"function_name":"test-fn"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithClients(fake, nil, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "No Lambda function found")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "No Lambda function found")
 }
 
 func TestGetInvocationMetrics_NoCloudWatchClient(t *testing.T) {
@@ -751,8 +750,8 @@ func TestGetInvocationMetrics_NoCloudWatchClient(t *testing.T) {
 	}
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "requires AWS access")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "requires AWS access")
 }
 
 func TestGetInvocationMetrics_TooManyDatapoints(t *testing.T) {
@@ -766,8 +765,8 @@ func TestGetInvocationMetrics_TooManyDatapoints(t *testing.T) {
 	deps := depsWithClients(nil, fakeCWClient, nil)
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
-	assert.Contains(t, env.Summary, "exceeds the cap")
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Contains(t, env.Summary, "exceeds the cap")
 }
 
 func TestQueryErrorLogs_InvalidWindow(t *testing.T) {
@@ -777,8 +776,8 @@ func TestQueryErrorLogs_InvalidWindow(t *testing.T) {
 	deps := depsWithClients(nil, nil, &fakeCWL{})
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
-	assert.Contains(t, env.Summary, "must be RFC3339 format")
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Contains(t, env.Summary, "must be RFC3339 format")
 }
 
 func TestGetInvocationMetrics_InvalidWindow(t *testing.T) {
@@ -789,8 +788,8 @@ func TestGetInvocationMetrics_InvalidWindow(t *testing.T) {
 	deps := depsWithClients(nil, fakeCWClient, nil)
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
-	assert.Contains(t, env.Summary, "must be RFC3339 format")
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Contains(t, env.Summary, "must be RFC3339 format")
 }
 
 func TestGetFunction_AccessDenied_APIError(t *testing.T) {
@@ -808,6 +807,6 @@ func TestGetFunction_AccessDenied_APIError(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"function_name":"test-fn"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithClients(fake, nil, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "source: GetFunctionConfiguration")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "source: GetFunctionConfiguration")
 }

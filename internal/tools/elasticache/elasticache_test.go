@@ -27,7 +27,6 @@ import (
 	cwtypes "github.com/aws/aws-sdk-go-v2/service/cloudwatch/types"
 	"github.com/aws/aws-sdk-go-v2/service/elasticache"
 	ectypes "github.com/aws/aws-sdk-go-v2/service/elasticache/types"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/clients"
@@ -86,9 +85,9 @@ func deps(ec clients.ElastiCacheAPI, cw clients.CloudWatchAPI) tools.Deps {
 
 func TestDescribeCluster_Metadata(t *testing.T) {
 	tool := ectools.DescribeClusterTool{}
-	assert.Equal(t, "elasticache_describe_cluster", tool.Name())
-	assert.NotEmpty(t, tool.Description())
-	assert.NotEmpty(t, tool.Schema())
+	require.Equal(t, "elasticache_describe_cluster", tool.Name())
+	require.NotEmpty(t, tool.Description())
+	require.NotEmpty(t, tool.Schema())
 }
 
 func TestDescribeCluster_Validate(t *testing.T) {
@@ -107,10 +106,10 @@ func TestDescribeCluster_Validate(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, failEnv := tool.Validate(json.RawMessage(tc.raw))
 			if tc.ok {
-				assert.Nil(t, failEnv)
+				require.Nil(t, failEnv)
 			} else {
 				require.NotNil(t, failEnv)
-				assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+				require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 			}
 		})
 	}
@@ -121,8 +120,8 @@ func TestDescribeCluster_Execute_NoClient(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"cache_cluster_id":"c1"}`))
 	env, err := tool.Execute(context.Background(), args, tools.Deps{})
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "requires AWS access")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "requires AWS access")
 }
 
 func TestDescribeCluster_Execute_OK(t *testing.T) {
@@ -149,16 +148,16 @@ func TestDescribeCluster_Execute_OK(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"cache_cluster_id":"prod-redis-001"}`))
 	env, err := tool.Execute(context.Background(), args, deps(ec, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "available")
-	assert.Contains(t, env.Summary, "redis")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "available")
+	require.Contains(t, env.Summary, "redis")
 	// ShowCacheNodeInfo must be requested so node-level status is returned.
 	require.NotNil(t, ec.lastCluster)
-	assert.True(t, aws.ToBool(ec.lastCluster.ShowCacheNodeInfo))
+	require.True(t, aws.ToBool(ec.lastCluster.ShowCacheNodeInfo))
 	var got map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &got))
-	assert.Equal(t, "available", got["status"])
-	assert.Equal(t, "cache.r6g.large", got["node_type"])
+	require.Equal(t, "available", got["status"])
+	require.Equal(t, "cache.r6g.large", got["node_type"])
 }
 
 func TestDescribeCluster_Execute_NotFound(t *testing.T) {
@@ -167,8 +166,8 @@ func TestDescribeCluster_Execute_NotFound(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"cache_cluster_id":"missing"}`))
 	env, err := tool.Execute(context.Background(), args, deps(ec, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "No ElastiCache cluster")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "No ElastiCache cluster")
 }
 
 func TestDescribeCluster_Execute_APIError(t *testing.T) {
@@ -177,8 +176,8 @@ func TestDescribeCluster_Execute_APIError(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"cache_cluster_id":"c1"}`))
 	env, err := tool.Execute(context.Background(), args, deps(ec, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.True(t, env.Retryable)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.True(t, env.Retryable)
 }
 
 // ─── metric tools ───────────────────────────────────────────────────────────
@@ -199,34 +198,34 @@ func metricOutput(id string) *cloudwatch.GetMetricDataOutput {
 func TestEvictionsMetric_OK(t *testing.T) {
 	cw := &fakeCW{getOut: metricOutput("m0")}
 	tool := ectools.GetEvictionsMetricTool{}
-	assert.Equal(t, "elasticache_get_evictions_metric", tool.Name())
+	require.Equal(t, "elasticache_get_evictions_metric", tool.Name())
 	args, failEnv := tool.Validate(json.RawMessage(`{"cache_cluster_id":"prod-redis-001"}`))
 	require.Nil(t, failEnv)
 	env, err := tool.Execute(context.Background(), args, deps(nil, cw))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "2 datapoint")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "2 datapoint")
 	// The CacheClusterId dimension and the Evictions metric must be requested.
 	require.NotNil(t, cw.lastGetIn)
 	require.Len(t, cw.lastGetIn.MetricDataQueries, 1)
 	q := cw.lastGetIn.MetricDataQueries[0]
-	assert.Equal(t, "Evictions", aws.ToString(q.MetricStat.Metric.MetricName))
-	assert.Equal(t, "AWS/ElastiCache", aws.ToString(q.MetricStat.Metric.Namespace))
+	require.Equal(t, "Evictions", aws.ToString(q.MetricStat.Metric.MetricName))
+	require.Equal(t, "AWS/ElastiCache", aws.ToString(q.MetricStat.Metric.Namespace))
 	require.Len(t, q.MetricStat.Metric.Dimensions, 1)
-	assert.Equal(t, "CacheClusterId", aws.ToString(q.MetricStat.Metric.Dimensions[0].Name))
-	assert.Equal(t, "prod-redis-001", aws.ToString(q.MetricStat.Metric.Dimensions[0].Value))
+	require.Equal(t, "CacheClusterId", aws.ToString(q.MetricStat.Metric.Dimensions[0].Name))
+	require.Equal(t, "prod-redis-001", aws.ToString(q.MetricStat.Metric.Dimensions[0].Value))
 }
 
 func TestReplicationLagMetric_OK(t *testing.T) {
 	cw := &fakeCW{getOut: metricOutput("m0")}
 	tool := ectools.GetReplicationLagMetricTool{}
-	assert.Equal(t, "elasticache_get_replication_lag_metric", tool.Name())
+	require.Equal(t, "elasticache_get_replication_lag_metric", tool.Name())
 	args, failEnv := tool.Validate(json.RawMessage(`{"cache_cluster_id":"c1"}`))
 	require.Nil(t, failEnv)
 	env, err := tool.Execute(context.Background(), args, deps(nil, cw))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Equal(t, "ReplicationLag", aws.ToString(cw.lastGetIn.MetricDataQueries[0].MetricStat.Metric.MetricName))
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, "ReplicationLag", aws.ToString(cw.lastGetIn.MetricDataQueries[0].MetricStat.Metric.MetricName))
 }
 
 func TestCapacityMetrics_OK(t *testing.T) {
@@ -242,12 +241,12 @@ func TestCapacityMetrics_OK(t *testing.T) {
 	}
 	cw := &fakeCW{getOut: &cloudwatch.GetMetricDataOutput{MetricDataResults: results}}
 	tool := ectools.GetCapacityMetricsTool{}
-	assert.Equal(t, "elasticache_get_capacity_metrics", tool.Name())
+	require.Equal(t, "elasticache_get_capacity_metrics", tool.Name())
 	args, failEnv := tool.Validate(json.RawMessage(`{"cache_cluster_id":"c1"}`))
 	require.Nil(t, failEnv)
 	env, err := tool.Execute(context.Background(), args, deps(nil, cw))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 	// All four capacity metrics requested.
 	require.Len(t, cw.lastGetIn.MetricDataQueries, 4)
 	names := map[string]bool{}
@@ -255,7 +254,7 @@ func TestCapacityMetrics_OK(t *testing.T) {
 		names[aws.ToString(q.MetricStat.Metric.MetricName)] = true
 	}
 	for _, want := range []string{"EngineCPUUtilization", "DatabaseMemoryUsagePercentage", "CurrConnections", "SwapUsage"} {
-		assert.True(t, names[want], "expected capacity metric %q", want)
+		require.True(t, names[want], "expected capacity metric %q", want)
 	}
 }
 
@@ -263,7 +262,7 @@ func TestMetric_Validate_BadPeriod(t *testing.T) {
 	tool := ectools.GetEvictionsMetricTool{}
 	_, failEnv := tool.Validate(json.RawMessage(`{"cache_cluster_id":"c1","period":61}`))
 	require.NotNil(t, failEnv)
-	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 }
 
 func TestMetric_Validate_MissingID(t *testing.T) {
@@ -292,10 +291,10 @@ func TestMetric_Validate_Table(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, failEnv := tool.Validate(json.RawMessage(tc.raw))
 			if tc.ok {
-				assert.Nil(t, failEnv)
+				require.Nil(t, failEnv)
 			} else {
 				require.NotNil(t, failEnv)
-				assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+				require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 			}
 		})
 	}
@@ -306,11 +305,11 @@ func TestMetric_Execute_NoClient(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"cache_cluster_id":"c1"}`))
 	env, err := tool.Execute(context.Background(), args, tools.Deps{})
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "requires AWS access")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "requires AWS access")
 	// Metric tools read from CloudWatch but are gated behind --enable-elasticache,
 	// so the message must point users at that flag, not --enable-cloudwatch.
-	assert.Contains(t, env.Summary, "--enable-elasticache")
+	require.Contains(t, env.Summary, "--enable-elasticache")
 }
 
 func TestMetric_Execute_WindowTooLarge(t *testing.T) {
@@ -318,8 +317,8 @@ func TestMetric_Execute_WindowTooLarge(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"cache_cluster_id":"c1","start_time":"2026-05-01T00:00:00Z","end_time":"2026-05-10T00:00:00Z"}`))
 	env, err := tool.Execute(context.Background(), args, deps(nil, &fakeCW{}))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
-	assert.Contains(t, env.Summary, "maximum")
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Contains(t, env.Summary, "maximum")
 }
 
 func TestMetric_Execute_APIError(t *testing.T) {
@@ -327,28 +326,28 @@ func TestMetric_Execute_APIError(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"cache_cluster_id":"c1"}`))
 	env, err := tool.Execute(context.Background(), args, deps(nil, &fakeCW{getErr: errors.New("boom")}))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.True(t, env.Retryable)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.True(t, env.Retryable)
 }
 
 // ─── elasticache_describe_events ────────────────────────────────────────────
 
 func TestDescribeEvents_Metadata(t *testing.T) {
 	tool := ectools.DescribeEventsTool{}
-	assert.Equal(t, "elasticache_describe_events", tool.Name())
-	assert.NotEmpty(t, tool.Description())
-	assert.NotEmpty(t, tool.Schema())
+	require.Equal(t, "elasticache_describe_events", tool.Name())
+	require.NotEmpty(t, tool.Description())
+	require.NotEmpty(t, tool.Schema())
 }
 
 func TestDescribeEvents_Validate(t *testing.T) {
 	tool := ectools.DescribeEventsTool{}
 	t.Run("empty ok", func(t *testing.T) {
 		_, failEnv := tool.Validate(json.RawMessage(`{}`))
-		assert.Nil(t, failEnv)
+		require.Nil(t, failEnv)
 	})
 	t.Run("null ok", func(t *testing.T) {
 		_, failEnv := tool.Validate(json.RawMessage(`null`))
-		assert.Nil(t, failEnv)
+		require.Nil(t, failEnv)
 	})
 	t.Run("bad source type", func(t *testing.T) {
 		_, failEnv := tool.Validate(json.RawMessage(`{"source_type":"node"}`))
@@ -374,15 +373,15 @@ func TestDescribeEvents_Execute_OK(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"source_type":"cache-cluster","source_identifier":"prod-redis-001"}`))
 	env, err := tool.Execute(context.Background(), args, deps(ec, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "1 ElastiCache event")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "1 ElastiCache event")
 	require.NotNil(t, ec.lastEvents)
-	assert.Equal(t, ectypes.SourceTypeCacheCluster, ec.lastEvents.SourceType)
-	assert.Equal(t, "prod-redis-001", aws.ToString(ec.lastEvents.SourceIdentifier))
+	require.Equal(t, ectypes.SourceTypeCacheCluster, ec.lastEvents.SourceType)
+	require.Equal(t, "prod-redis-001", aws.ToString(ec.lastEvents.SourceIdentifier))
 	var rows []map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &rows))
 	require.Len(t, rows, 1)
-	assert.Equal(t, "cache-cluster", rows[0]["source_type"])
+	require.Equal(t, "cache-cluster", rows[0]["source_type"])
 }
 
 func TestDescribeEvents_Validate_Errors(t *testing.T) {
@@ -390,13 +389,13 @@ func TestDescribeEvents_Validate_Errors(t *testing.T) {
 	t.Run("bad json", func(t *testing.T) {
 		_, failEnv := tool.Validate(json.RawMessage(`nope`))
 		require.NotNil(t, failEnv)
-		assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+		require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 	})
 	t.Run("source_identifier too long", func(t *testing.T) {
 		raw := `{"source_identifier":"` + strings.Repeat("a", 257) + `"}`
 		_, failEnv := tool.Validate(json.RawMessage(raw))
 		require.NotNil(t, failEnv)
-		assert.Contains(t, failEnv.Summary, "source_identifier")
+		require.Contains(t, failEnv.Summary, "source_identifier")
 	})
 }
 
@@ -405,7 +404,7 @@ func TestDescribeCluster_Validate_TooLong(t *testing.T) {
 	raw := `{"cache_cluster_id":"` + strings.Repeat("a", 257) + `"}`
 	_, failEnv := tool.Validate(json.RawMessage(raw))
 	require.NotNil(t, failEnv)
-	assert.Contains(t, failEnv.Summary, "cache_cluster_id")
+	require.Contains(t, failEnv.Summary, "cache_cluster_id")
 }
 
 func TestDescribeEvents_Execute_ByteTruncated(t *testing.T) {
@@ -427,8 +426,8 @@ func TestDescribeEvents_Execute_ByteTruncated(t *testing.T) {
 	d2.Limits.MaxToolBytes = 256
 	env, err := tool.Execute(context.Background(), args, d2)
 	require.NoError(t, err)
-	assert.True(t, env.Truncated)
-	assert.Contains(t, env.Summary, "truncated to byte limit")
+	require.True(t, env.Truncated)
+	require.Contains(t, env.Summary, "truncated to byte limit")
 }
 
 func TestDescribeCluster_Execute_ByteTruncated(t *testing.T) {
@@ -457,8 +456,8 @@ func TestDescribeCluster_Execute_ByteTruncated(t *testing.T) {
 	d2.Limits.MaxToolBytes = 256
 	env, err := tool.Execute(context.Background(), args, d2)
 	require.NoError(t, err)
-	assert.True(t, env.Truncated)
-	assert.Contains(t, env.Summary, "truncated to byte limit")
+	require.True(t, env.Truncated)
+	require.Contains(t, env.Summary, "truncated to byte limit")
 }
 
 func TestDescribeEvents_Execute_MorePages(t *testing.T) {
@@ -470,8 +469,8 @@ func TestDescribeEvents_Execute_MorePages(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{}`))
 	env, err := tool.Execute(context.Background(), args, deps(ec, nil))
 	require.NoError(t, err)
-	assert.True(t, env.Truncated)
-	assert.Contains(t, env.Summary, "more events exist")
+	require.True(t, env.Truncated)
+	require.Contains(t, env.Summary, "more events exist")
 }
 
 func TestDescribeEvents_Execute_NoClient(t *testing.T) {
@@ -479,8 +478,8 @@ func TestDescribeEvents_Execute_NoClient(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{}`))
 	env, err := tool.Execute(context.Background(), args, tools.Deps{})
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "requires AWS access")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "requires AWS access")
 }
 
 func TestDescribeEvents_Execute_APIError(t *testing.T) {
@@ -489,8 +488,8 @@ func TestDescribeEvents_Execute_APIError(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{}`))
 	env, err := tool.Execute(context.Background(), args, deps(ec, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.True(t, env.Retryable)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.True(t, env.Retryable)
 }
 
 // ─── breaker integration ────────────────────────────────────────────────────
@@ -509,7 +508,7 @@ func TestDescribeCluster_Execute_BreakerOpen(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"cache_cluster_id":"c1"}`))
 	env, err := tool.Execute(context.Background(), args, d)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeBreakerOpen, env.Outcome)
+	require.Equal(t, tools.OutcomeBreakerOpen, env.Outcome)
 }
 
 // ─── metadata / schema coverage ─────────────────────────────────────────────
@@ -528,10 +527,10 @@ func TestMetricTools_Metadata(t *testing.T) {
 	}
 	for wantName, tool := range cases {
 		t.Run(wantName, func(t *testing.T) {
-			assert.Equal(t, wantName, tool.Name())
-			assert.NotEmpty(t, tool.Description())
+			require.Equal(t, wantName, tool.Name())
+			require.NotEmpty(t, tool.Description())
 			schema := tool.Schema()
-			assert.NotEmpty(t, schema)
+			require.NotEmpty(t, schema)
 			// Schema must be valid JSON.
 			var m map[string]any
 			require.NoError(t, json.Unmarshal(schema, &m))
@@ -553,8 +552,8 @@ func TestMetricTools_NoClient_AllPointToElastiCacheFlag(t *testing.T) {
 		require.Nil(t, failEnv)
 		env, err := ex.Execute(context.Background(), args, tools.Deps{})
 		require.NoError(t, err)
-		assert.Equal(t, tools.OutcomeError, env.Outcome)
-		assert.Contains(t, env.Summary, "--enable-elasticache")
+		require.Equal(t, tools.OutcomeError, env.Outcome)
+		require.Contains(t, env.Summary, "--enable-elasticache")
 	}
 }
 
@@ -580,8 +579,8 @@ func TestMetric_Execute_ByteTruncated(t *testing.T) {
 	d2.Limits.MaxToolBytes = 256
 	env, err := tool.Execute(context.Background(), args, d2)
 	require.NoError(t, err)
-	assert.True(t, env.Truncated)
-	assert.Contains(t, env.Summary, "truncated to byte limit")
+	require.True(t, env.Truncated)
+	require.Contains(t, env.Summary, "truncated to byte limit")
 }
 
 func TestMetric_Execute_ContextCancelled(t *testing.T) {
@@ -619,7 +618,7 @@ func TestMetricBatchPlanner_PrefetchBuildsSpecs(t *testing.T) {
 		{Name: "elasticache_get_evictions_metric", RawArgs: json.RawMessage(raw)},
 	})
 	require.NotNil(t, cw.lastGetIn)
-	assert.Len(t, cw.lastGetIn.MetricDataQueries, 2)
+	require.Len(t, cw.lastGetIn.MetricDataQueries, 2)
 }
 
 func TestMetricBatchPlanner_InvalidWindowSkippedDuringPrefetch(t *testing.T) {
@@ -637,7 +636,7 @@ func TestMetricBatchPlanner_InvalidWindowSkippedDuringPrefetch(t *testing.T) {
 		Name:    "elasticache_get_evictions_metric",
 		RawArgs: json.RawMessage(`{"cache_cluster_id":"prod-redis-001","start_time":"not-a-date"}`),
 	}})
-	assert.Nil(t, cw.lastGetIn)
+	require.Nil(t, cw.lastGetIn)
 }
 
 func TestMetric_Execute_WithTurnBatchUsesPrefetchedCache(t *testing.T) {
@@ -663,8 +662,8 @@ func TestMetric_Execute_WithTurnBatchUsesPrefetchedCache(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(raw))
 	env, err := tool.Execute(context.Background(), args, d)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.NotNil(t, cw.lastGetIn)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.NotNil(t, cw.lastGetIn)
 }
 
 func TestDescribeEvents_DefaultMaxRecords(t *testing.T) {
@@ -675,7 +674,7 @@ func TestDescribeEvents_DefaultMaxRecords(t *testing.T) {
 	require.Nil(t, failEnv)
 	env, err := tool.Execute(context.Background(), args, deps(ec, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 	require.NotNil(t, ec.lastEvents)
-	assert.Equal(t, int32(50), aws.ToInt32(ec.lastEvents.MaxRecords))
+	require.Equal(t, int32(50), aws.ToInt32(ec.lastEvents.MaxRecords))
 }

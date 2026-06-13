@@ -19,7 +19,6 @@ import (
 	"io"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/agent"
@@ -79,7 +78,7 @@ func TestSummarization_ErrSummarizationFailed(t *testing.T) {
 	}
 	require.Error(t, sumErr)
 	require.ErrorIs(t, sumErr, agent.ErrSummarizationFailed)
-	assert.Contains(t, sumErr.Error(), "summarisation model call:")
+	require.Contains(t, sumErr.Error(), "summarisation model call:")
 }
 
 func TestSummarization_ErrSummarizationEmpty(t *testing.T) {
@@ -138,7 +137,7 @@ func TestSummarization_ErrSummarizationEmpty(t *testing.T) {
 	}
 	require.Error(t, sumErr)
 	require.ErrorIs(t, sumErr, agent.ErrSummarizationEmpty)
-	assert.Equal(t, "summarisation returned empty text", sumErr.Error())
+	require.Equal(t, "summarisation returned empty text", sumErr.Error())
 }
 
 // Ensure context.Canceled checks remain unaffected by sentinel wrapping.

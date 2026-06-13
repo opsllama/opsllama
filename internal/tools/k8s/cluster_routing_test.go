@@ -19,7 +19,6 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
 
@@ -167,8 +166,8 @@ func TestClusterRouting_InvalidName_Validate(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, env := tc.tool.Validate(tc.raw)
 			require.NotNil(t, env, "expected Validate to reject invalid cluster name")
-			assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
-			assert.Contains(t, env.Summary, "cluster")
+			require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+			require.Contains(t, env.Summary, "cluster")
 		})
 	}
 }
@@ -336,9 +335,9 @@ func TestClusterRouting_UnknownCluster_Execute(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			env, err := tc.fn()
 			require.NoError(t, err)
-			assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome,
+			require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome,
 				"expected ForCluster to return OutcomeInvalidArgs for unknown cluster")
-			assert.Contains(t, env.Summary, "staging")
+			require.Contains(t, env.Summary, "staging")
 		})
 	}
 }

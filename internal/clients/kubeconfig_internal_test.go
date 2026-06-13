@@ -25,7 +25,6 @@ import (
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/codes"
@@ -41,7 +40,7 @@ func TestBuildClients_DoesNotMutateRestConfig(t *testing.T) {
 	restCfg := &rest.Config{Host: "https://127.0.0.1:1"}
 	_, err := buildClients(restCfg)
 	require.NoError(t, err)
-	assert.Nil(t, restCfg.WrapTransport, "buildClients must not mutate the caller's rest.Config")
+	require.Nil(t, restCfg.WrapTransport, "buildClients must not mutate the caller's rest.Config")
 }
 
 func TestBuildClients_ChainsExistingWrapTransport(t *testing.T) {
@@ -59,9 +58,9 @@ func TestBuildClients_ChainsExistingWrapTransport(t *testing.T) {
 
 	// kubernetes.NewForConfig calls WrapTransport eagerly during transport
 	// construction, so the original wrapper must have been invoked by now.
-	assert.True(t, innerCalled, "pre-existing WrapTransport must be chained and called")
+	require.True(t, innerCalled, "pre-existing WrapTransport must be chained and called")
 	// Caller's field must be untouched.
-	assert.NotNil(t, restCfg.WrapTransport, "caller's WrapTransport must not be cleared")
+	require.NotNil(t, restCfg.WrapTransport, "caller's WrapTransport must not be cleared")
 }
 
 func TestBuildClients_WiresKubeTracingTransport(t *testing.T) {
@@ -92,8 +91,8 @@ func TestBuildClients_WiresKubeTracingTransport(t *testing.T) {
 
 	kt, ok := wrapped.(*kubeTracingTransport)
 	require.True(t, ok, "kubeTracingTransport must be the outermost transport in the chain")
-	assert.Equal(t, prevReturn, kt.inner, "kubeTracingTransport must wrap the transport returned by the pre-existing WrapTransport")
-	assert.Equal(t, base, prevInner, "pre-existing WrapTransport must receive the base transport")
+	require.Equal(t, prevReturn, kt.inner, "kubeTracingTransport must wrap the transport returned by the pre-existing WrapTransport")
+	require.Equal(t, base, prevInner, "pre-existing WrapTransport must receive the base transport")
 }
 
 // ─── getEKSToken ──────────────────────────────────────────────────────────────
@@ -107,7 +106,7 @@ func TestGetEKSToken_CredentialError_ReturnsError(t *testing.T) {
 	}
 	_, err := getEKSToken(context.Background(), cfg, "test-cluster")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "test-cluster")
+	require.Contains(t, err.Error(), "test-cluster")
 }
 
 // ─── normalizeKubePath ────────────────────────────────────────────────────────
@@ -147,7 +146,7 @@ func TestNormalizeKubePath(t *testing.T) {
 	}
 
 	for _, tc := range cases {
-		assert.Equal(t, tc.want, normalizeKubePath(tc.in), "input: %s", tc.in)
+		require.Equal(t, tc.want, normalizeKubePath(tc.in), "input: %s", tc.in)
 	}
 }
 
@@ -162,15 +161,15 @@ func TestKubeTracingTransport_RecordsSpanWithSafePath(t *testing.T) {
 	require.Len(t, spans, 1)
 	span := spans[0]
 
-	assert.Equal(t, "GET /api/v1/namespaces/{namespace}/pods/{name}", span.Name)
+	require.Equal(t, "GET /api/v1/namespaces/{namespace}/pods/{name}", span.Name)
 	attrs := spanAttrs(span)
-	assert.Equal(t, "GET", attrs["http.request.method"])
-	assert.Contains(t, attrs["url.full"], "{namespace}")
-	assert.Contains(t, attrs["url.full"], "{name}")
-	assert.NotContains(t, attrs["url.full"], "production")
-	assert.NotContains(t, attrs["url.full"], "my-app-abc123")
-	assert.Equal(t, int64(200), attrs["http.response.status_code"])
-	assert.Equal(t, codes.Unset, span.Status.Code)
+	require.Equal(t, "GET", attrs["http.request.method"])
+	require.Contains(t, attrs["url.full"], "{namespace}")
+	require.Contains(t, attrs["url.full"], "{name}")
+	require.NotContains(t, attrs["url.full"], "production")
+	require.NotContains(t, attrs["url.full"], "my-app-abc123")
+	require.Equal(t, int64(200), attrs["http.response.status_code"])
+	require.Equal(t, codes.Unset, span.Status.Code)
 }
 
 func TestKubeTracingTransport_SetsErrorStatusOn5xx(t *testing.T) {
@@ -181,8 +180,8 @@ func TestKubeTracingTransport_SetsErrorStatusOn5xx(t *testing.T) {
 	spans := exp.GetSpans()
 	require.Len(t, spans, 1)
 	attrs := spanAttrs(spans[0])
-	assert.Equal(t, int64(500), attrs["http.response.status_code"])
-	assert.Equal(t, codes.Error, spans[0].Status.Code)
+	require.Equal(t, int64(500), attrs["http.response.status_code"])
+	require.Equal(t, codes.Error, spans[0].Status.Code)
 }
 
 func TestKubeTracingTransport_SpanEndsOnBodyClose(t *testing.T) {
@@ -196,7 +195,7 @@ func TestKubeTracingTransport_SpanEndsOnBodyClose(t *testing.T) {
 
 func TestKubeTracingTransport_SetsErrorStatusOnBodyReadError(t *testing.T) {
 	_, span := executeBodyReadError(t, errors.New("unexpected EOF"), "https://127.0.0.1/api/v1/namespaces/default/pods")
-	assert.Equal(t, codes.Error, span.Status.Code)
+	require.Equal(t, codes.Error, span.Status.Code)
 }
 
 func TestKubeTracingTransport_RedactsCredentialsFromTransportError(t *testing.T) {
@@ -228,7 +227,7 @@ func TestKubeTracingTransport_RedactsCredentialsFromTransportError(t *testing.T)
 
 	spans := exp.GetSpans()
 	require.Len(t, spans, 1)
-	assert.Equal(t, codes.Error, spans[0].Status.Code)
+	require.Equal(t, codes.Error, spans[0].Status.Code)
 
 	// The error must be recorded via span.RecordError, which OTel surfaces as an
 	// "exception" event. The recorded message must be the type-only sanitized form
@@ -237,14 +236,14 @@ func TestKubeTracingTransport_RedactsCredentialsFromTransportError(t *testing.T)
 	// kubeTracingTransport.RoundTrip is replaced with %v / the raw error.
 	msgs := exceptionMessages(spans[0])
 	require.Len(t, msgs, 1, "transport error must be recorded via RecordError")
-	assert.Equal(t, "transport error (*url.Error)", msgs[0],
+	require.Equal(t, "transport error (*url.Error)", msgs[0],
 		"recorded error must be the type-only sanitized form")
-	assert.NotContains(t, msgs[0], secret, "credentials must not leak into the span")
-	assert.NotContains(t, msgs[0], "connection refused", "raw error message must not leak into the span")
+	require.NotContains(t, msgs[0], secret, "credentials must not leak into the span")
+	require.NotContains(t, msgs[0], "connection refused", "raw error message must not leak into the span")
 
 	// The span status description is likewise a fixed literal, not the raw error.
-	assert.Equal(t, "transport error", spans[0].Status.Description)
-	assert.NotContains(t, spans[0].Status.Description, secret)
+	require.Equal(t, "transport error", spans[0].Status.Description)
+	require.NotContains(t, spans[0].Status.Description, secret)
 }
 
 func TestKubeTracingTransport_ScrubsSecretsFromErrors(t *testing.T) {
@@ -261,25 +260,25 @@ func TestKubeTracingTransport_ScrubsSecretsFromErrors(t *testing.T) {
 		raw := errors.New("dial failed: password=mysecretpassword token=abc123xyz789")
 		scrubbed := scrubErr(raw)
 		require.Error(t, scrubbed)
-		assert.Contains(t, scrubbed.Error(), "[REDACTED]")
-		assert.NotContains(t, scrubbed.Error(), "mysecretpassword")
-		assert.NotContains(t, scrubbed.Error(), "abc123xyz789")
+		require.Contains(t, scrubbed.Error(), "[REDACTED]")
+		require.NotContains(t, scrubbed.Error(), "mysecretpassword")
+		require.NotContains(t, scrubbed.Error(), "abc123xyz789")
 	})
 
 	t.Run("body read error scrubs secrets", func(t *testing.T) {
 		readErr := errors.New("read error: password=secretvalue123 token=abc123xyz")
 		_, span := executeBodyReadError(t, readErr, "https://127.0.0.1/api/v1/pods")
 
-		assert.Equal(t, codes.Error, span.Status.Code)
-		assert.Contains(t, span.Status.Description, "[REDACTED]")
-		assert.NotContains(t, span.Status.Description, "secretvalue123")
-		assert.NotContains(t, span.Status.Description, "abc123xyz")
+		require.Equal(t, codes.Error, span.Status.Code)
+		require.Contains(t, span.Status.Description, "[REDACTED]")
+		require.NotContains(t, span.Status.Description, "secretvalue123")
+		require.NotContains(t, span.Status.Description, "abc123xyz")
 
 		msgs := exceptionMessages(span)
 		require.Len(t, msgs, 1)
-		assert.Contains(t, msgs[0], "[REDACTED]")
-		assert.NotContains(t, msgs[0], "secretvalue123")
-		assert.NotContains(t, msgs[0], "abc123xyz")
+		require.Contains(t, msgs[0], "[REDACTED]")
+		require.NotContains(t, msgs[0], "secretvalue123")
+		require.NotContains(t, msgs[0], "abc123xyz")
 	})
 
 	t.Run("body close error scrubs secrets", func(t *testing.T) {
@@ -307,22 +306,22 @@ func TestKubeTracingTransport_ScrubsSecretsFromErrors(t *testing.T) {
 		spans := exp.GetSpans()
 		require.Len(t, spans, 1)
 		span := spans[0]
-		assert.Equal(t, codes.Error, span.Status.Code)
-		assert.Contains(t, span.Status.Description, "[REDACTED]")
-		assert.NotContains(t, span.Status.Description, "anothersecret")
-		assert.NotContains(t, span.Status.Description, "secrettoken")
+		require.Equal(t, codes.Error, span.Status.Code)
+		require.Contains(t, span.Status.Description, "[REDACTED]")
+		require.NotContains(t, span.Status.Description, "anothersecret")
+		require.NotContains(t, span.Status.Description, "secrettoken")
 
 		msgs := exceptionMessages(span)
 		require.NotEmpty(t, msgs)
 		for _, msg := range msgs {
-			assert.Contains(t, msg, "[REDACTED]")
-			assert.NotContains(t, msg, "anothersecret")
-			assert.NotContains(t, msg, "secrettoken")
+			require.Contains(t, msg, "[REDACTED]")
+			require.NotContains(t, msg, "anothersecret")
+			require.NotContains(t, msg, "secrettoken")
 		}
 	})
 
 	t.Run("scrubErr returns nil for nil error", func(t *testing.T) {
-		assert.NoError(t, scrubErr(nil))
+		require.NoError(t, scrubErr(nil))
 	})
 }
 
@@ -343,7 +342,7 @@ func TestKubeTracingTransport_IPv6HostInUrlFull(t *testing.T) {
 	spans := exp.GetSpans()
 	require.Len(t, spans, 1)
 	urlFull := spanAttrs(spans[0])["url.full"]
-	assert.Contains(t, urlFull, "[::1]:6443", "url.full must preserve bracketed IPv6 host and port")
+	require.Contains(t, urlFull, "[::1]:6443", "url.full must preserve bracketed IPv6 host and port")
 }
 
 func TestKubeTracingTransport_InjectsTraceparentHeader(t *testing.T) {
@@ -367,7 +366,7 @@ func TestKubeTracingTransport_InjectsTraceparentHeader(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, resp.Body.Close())
 
-	assert.NotEmpty(t, receivedHeader, "traceparent header must be injected into outgoing request")
+	require.NotEmpty(t, receivedHeader, "traceparent header must be injected into outgoing request")
 }
 
 // ─── helpers ──────────────────────────────────────────────────────────────────

@@ -18,7 +18,6 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/guard"
@@ -26,23 +25,23 @@ import (
 
 func TestNewBreakers_AllFieldsPopulated(t *testing.T) {
 	b := guard.NewBreakers()
-	assert.NotNil(t, b.Ollama, "Ollama breaker")
-	assert.NotNil(t, b.Kubernetes, "Kubernetes breaker")
-	assert.NotNil(t, b.EKS, "EKS breaker")
-	assert.NotNil(t, b.ECS, "ECS breaker")
-	assert.NotNil(t, b.Metrics, "Metrics breaker")
-	assert.NotNil(t, b.Logs, "Logs breaker")
-	assert.NotNil(t, b.Datadog, "Datadog breaker")
-	assert.NotNil(t, b.NewRelic, "NewRelic breaker")
-	assert.NotNil(t, b.CloudWatch, "CloudWatch breaker")
-	assert.NotNil(t, b.DynamoDB, "DynamoDB breaker")
-	assert.NotNil(t, b.PI, "PI breaker")
-	assert.NotNil(t, b.RDS, "RDS breaker")
-	assert.NotNil(t, b.SQS, "SQS breaker")
-	assert.NotNil(t, b.ElastiCache, "ElastiCache breaker")
-	assert.NotNil(t, b.EC2, "EC2 breaker")
-	assert.NotNil(t, b.ELBv2, "ELBv2 breaker")
-	assert.NotNil(t, b.Lambda, "Lambda breaker")
+	require.NotNil(t, b.Ollama, "Ollama breaker")
+	require.NotNil(t, b.Kubernetes, "Kubernetes breaker")
+	require.NotNil(t, b.EKS, "EKS breaker")
+	require.NotNil(t, b.ECS, "ECS breaker")
+	require.NotNil(t, b.Metrics, "Metrics breaker")
+	require.NotNil(t, b.Logs, "Logs breaker")
+	require.NotNil(t, b.Datadog, "Datadog breaker")
+	require.NotNil(t, b.NewRelic, "NewRelic breaker")
+	require.NotNil(t, b.CloudWatch, "CloudWatch breaker")
+	require.NotNil(t, b.DynamoDB, "DynamoDB breaker")
+	require.NotNil(t, b.PI, "PI breaker")
+	require.NotNil(t, b.RDS, "RDS breaker")
+	require.NotNil(t, b.SQS, "SQS breaker")
+	require.NotNil(t, b.ElastiCache, "ElastiCache breaker")
+	require.NotNil(t, b.EC2, "EC2 breaker")
+	require.NotNil(t, b.ELBv2, "ELBv2 breaker")
+	require.NotNil(t, b.Lambda, "Lambda breaker")
 }
 
 func TestExecute_SuccessPassesThrough(t *testing.T) {
@@ -51,7 +50,7 @@ func TestExecute_SuccessPassesThrough(t *testing.T) {
 		return "pong", nil
 	})
 	require.NoError(t, err)
-	assert.Equal(t, "pong", result)
+	require.Equal(t, "pong", result)
 }
 
 func TestExecute_ErrorPassesThrough(t *testing.T) {
@@ -63,7 +62,7 @@ func TestExecute_ErrorPassesThrough(t *testing.T) {
 	require.Error(t, err)
 	require.ErrorIs(t, err, sentinel)
 	// single failure should NOT open the circuit
-	assert.False(t, guard.IsOpenCircuit(err))
+	require.False(t, guard.IsOpenCircuit(err))
 }
 
 func TestExecute_OpenCircuit_AfterConsecutiveFailures(t *testing.T) {
@@ -83,25 +82,25 @@ func TestExecute_OpenCircuit_AfterConsecutiveFailures(t *testing.T) {
 		return "should not be called", nil
 	})
 	require.Error(t, err)
-	assert.True(t, guard.IsOpenCircuit(err), "expected open-circuit error, got: %v", err)
+	require.True(t, guard.IsOpenCircuit(err), "expected open-circuit error, got: %v", err)
 }
 
 func TestIsOpenCircuit_NilReturnsFalse(t *testing.T) {
-	assert.False(t, guard.IsOpenCircuit(nil))
+	require.False(t, guard.IsOpenCircuit(nil))
 }
 
 func TestIsOpenCircuit_UnrelatedErrorReturnsFalse(t *testing.T) {
-	assert.False(t, guard.IsOpenCircuit(errors.New("network timeout")))
+	require.False(t, guard.IsOpenCircuit(errors.New("network timeout")))
 }
 
 func TestDefaultBudget_AllFieldsNonZero(t *testing.T) {
 	d := guard.DefaultBudget()
-	assert.Positive(t, d.MaxIterations, "MaxIterations")
-	assert.Positive(t, d.MaxToolCalls, "MaxToolCalls")
-	assert.Positive(t, d.MaxRepeatedKey, "MaxRepeatedKey")
-	assert.Positive(t, int64(d.MaxWallClock), "MaxWallClock")
-	assert.Positive(t, d.MaxToolBytes, "MaxToolBytes")
-	assert.Positive(t, d.MaxContextTokens, "MaxContextTokens")
+	require.Positive(t, d.MaxIterations, "MaxIterations")
+	require.Positive(t, d.MaxToolCalls, "MaxToolCalls")
+	require.Positive(t, d.MaxRepeatedKey, "MaxRepeatedKey")
+	require.Positive(t, int64(d.MaxWallClock), "MaxWallClock")
+	require.Positive(t, d.MaxToolBytes, "MaxToolBytes")
+	require.Positive(t, d.MaxContextTokens, "MaxContextTokens")
 }
 
 func TestBudget_CheckWallClock_UnderLimit(t *testing.T) {

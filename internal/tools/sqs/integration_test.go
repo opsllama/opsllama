@@ -24,7 +24,6 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awssqs "github.com/aws/aws-sdk-go-v2/service/sqs"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/clients"
@@ -73,7 +72,7 @@ func TestGetQueueDepth_RealSDK_OK(t *testing.T) {
 	require.Nil(t, failEnv)
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 
 	var d struct {
 		Visible    int64 `json:"visible"`
@@ -81,9 +80,9 @@ func TestGetQueueDepth_RealSDK_OK(t *testing.T) {
 		TotalDepth int64 `json:"total_depth"`
 	}
 	require.NoError(t, json.Unmarshal(env.Data, &d))
-	assert.Equal(t, int64(17), d.Visible)
-	assert.Equal(t, int64(2), d.InFlight)
-	assert.Equal(t, int64(19), d.TotalDepth)
+	require.Equal(t, int64(17), d.Visible)
+	require.Equal(t, int64(2), d.InFlight)
+	require.Equal(t, int64(19), d.TotalDepth)
 }
 
 func newTestSQSClient(t *testing.T, srv *httptest.Server) *awssqs.Client {

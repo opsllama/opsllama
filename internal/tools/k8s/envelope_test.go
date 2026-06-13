@@ -18,7 +18,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
@@ -26,7 +26,7 @@ import (
 func TestOkEnvelopeRaw_Truncated(t *testing.T) {
 	raw := json.RawMessage(`[{"namespace":"default","regarding":"Pod/mypod","reason":"BackOff","note":"long event note","type":"Warning","count":1}]`)
 	env := okEnvelopeRaw(raw, "1 event(s)", 10)
-	assert.True(t, env.Truncated)
-	assert.Contains(t, env.Summary, "truncated")
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.True(t, env.Truncated)
+	require.Contains(t, env.Summary, "truncated")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 }

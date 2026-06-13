@@ -29,7 +29,6 @@ import (
 	pitypes "github.com/aws/aws-sdk-go-v2/service/pi/types"
 	awsrds "github.com/aws/aws-sdk-go-v2/service/rds"
 	rdstypes "github.com/aws/aws-sdk-go-v2/service/rds/types"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/clients"
@@ -141,9 +140,9 @@ var longID = strings.Repeat("a", 256)
 
 func TestPIDBLoad_Metadata(t *testing.T) {
 	tool := rdstools.PIDBLoadTool{}
-	assert.Equal(t, "rds_pi_db_load", tool.Name())
-	assert.NotEmpty(t, tool.Description())
-	assert.NotEmpty(t, tool.Schema())
+	require.Equal(t, "rds_pi_db_load", tool.Name())
+	require.NotEmpty(t, tool.Description())
+	require.NotEmpty(t, tool.Schema())
 }
 
 func TestPIDBLoad_Validate(t *testing.T) {
@@ -165,10 +164,10 @@ func TestPIDBLoad_Validate(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, failEnv := tool.Validate(json.RawMessage(tc.raw))
 			if tc.ok {
-				assert.Nil(t, failEnv)
+				require.Nil(t, failEnv)
 			} else {
 				require.NotNil(t, failEnv)
-				assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+				require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 			}
 		})
 	}
@@ -179,8 +178,8 @@ func TestPIDBLoad_Execute_NoClient(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db"}`))
 	env, err := tool.Execute(context.Background(), args, tools.Deps{})
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "requires AWS access")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "requires AWS access")
 }
 
 func TestPIDBLoad_Execute_OK(t *testing.T) {
@@ -203,15 +202,15 @@ func TestPIDBLoad_Execute_OK(t *testing.T) {
 	require.Nil(t, failEnv)
 	env, err := tool.Execute(context.Background(), args, depsWithPI(piAPI, rdsAPI, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "DB load")
-	assert.Contains(t, env.Summary, "grouped by wait_event")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "DB load")
+	require.Contains(t, env.Summary, "grouped by wait_event")
 	require.NotNil(t, piAPI.lastMetrics)
-	assert.Equal(t, "db-ABCDEFGHIJKLMNOPQRSTU1VW2X", aws.ToString(piAPI.lastMetrics.Identifier))
+	require.Equal(t, "db-ABCDEFGHIJKLMNOPQRSTU1VW2X", aws.ToString(piAPI.lastMetrics.Identifier))
 	require.Len(t, piAPI.lastMetrics.MetricQueries, 1)
-	assert.Equal(t, "db.load.avg", aws.ToString(piAPI.lastMetrics.MetricQueries[0].Metric))
+	require.Equal(t, "db.load.avg", aws.ToString(piAPI.lastMetrics.MetricQueries[0].Metric))
 	require.NotNil(t, piAPI.lastMetrics.MetricQueries[0].GroupBy)
-	assert.Equal(t, "db.wait_event", aws.ToString(piAPI.lastMetrics.MetricQueries[0].GroupBy.Group))
+	require.Equal(t, "db.wait_event", aws.ToString(piAPI.lastMetrics.MetricQueries[0].GroupBy.Group))
 }
 
 func TestPIDBLoad_Execute_PIDisabled(t *testing.T) {
@@ -227,9 +226,9 @@ func TestPIDBLoad_Execute_PIDisabled(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithPI(piAPI, rdsAPI, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "Performance Insights is not enabled")
-	assert.Nil(t, piAPI.lastMetrics, "PI must not be called when PI is disabled")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "Performance Insights is not enabled")
+	require.Nil(t, piAPI.lastMetrics, "PI must not be called when PI is disabled")
 }
 
 func TestPIDBLoad_Execute_InstanceNotFound(t *testing.T) {
@@ -238,8 +237,8 @@ func TestPIDBLoad_Execute_InstanceNotFound(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"ghost"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithPI(&fakePI{}, rdsAPI, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
-	assert.Contains(t, env.Summary, "not found")
+	require.Equal(t, tools.OutcomeNotFound, env.Outcome)
+	require.Contains(t, env.Summary, "not found")
 }
 
 func TestPIDBLoad_Execute_EmptyList(t *testing.T) {
@@ -248,7 +247,7 @@ func TestPIDBLoad_Execute_EmptyList(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithPI(&fakePI{}, rdsAPI, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
+	require.Equal(t, tools.OutcomeNotFound, env.Outcome)
 }
 
 func TestPIDBLoad_Execute_GenericResolveError(t *testing.T) {
@@ -257,8 +256,8 @@ func TestPIDBLoad_Execute_GenericResolveError(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithPI(&fakePI{}, rdsAPI, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.True(t, env.Retryable)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.True(t, env.Retryable)
 }
 
 func TestPIDBLoad_Execute_NoResourceID(t *testing.T) {
@@ -267,8 +266,8 @@ func TestPIDBLoad_Execute_NoResourceID(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithPI(&fakePI{}, rdsAPI, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "resource ID")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "resource ID")
 }
 
 func TestPIDBLoad_Execute_BreakerOpen(t *testing.T) {
@@ -285,7 +284,7 @@ func TestPIDBLoad_Execute_BreakerOpen(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db"}`))
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeBreakerOpen, env.Outcome)
+	require.Equal(t, tools.OutcomeBreakerOpen, env.Outcome)
 }
 
 func TestPIDBLoad_Execute_APIError(t *testing.T) {
@@ -295,8 +294,8 @@ func TestPIDBLoad_Execute_APIError(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithPI(piAPI, rdsAPI, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.True(t, env.Retryable)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.True(t, env.Retryable)
 }
 
 func TestPIDBLoad_Execute_WindowInvalid(t *testing.T) {
@@ -305,8 +304,8 @@ func TestPIDBLoad_Execute_WindowInvalid(t *testing.T) {
 	require.Nil(t, failEnv)
 	env, err := tool.Execute(context.Background(), args, depsWithPI(&fakePI{}, &fakeRDS{instOut: piEnabledInstance()}, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
-	assert.Contains(t, env.Summary, "after start_time")
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Contains(t, env.Summary, "after start_time")
 }
 
 func TestPIDBLoad_Execute_TooManyDatapoints(t *testing.T) {
@@ -315,8 +314,8 @@ func TestPIDBLoad_Execute_TooManyDatapoints(t *testing.T) {
 	require.Nil(t, failEnv)
 	env, err := tool.Execute(context.Background(), args, depsWithPI(&fakePI{}, &fakeRDS{instOut: piEnabledInstance()}, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
-	assert.Contains(t, env.Summary, "datapoints")
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Contains(t, env.Summary, "datapoints")
 }
 
 func TestPIDBLoad_Execute_TruncatedAndNilDatapoint(t *testing.T) {
@@ -339,17 +338,17 @@ func TestPIDBLoad_Execute_TruncatedAndNilDatapoint(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db"}`))
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.True(t, env.Truncated)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.True(t, env.Truncated)
 }
 
 // ─── rds_pi_top_sql ───────────────────────────────────────────────────────────
 
 func TestPITopSQL_Metadata(t *testing.T) {
 	tool := rdstools.PITopSQLTool{}
-	assert.Equal(t, "rds_pi_top_sql", tool.Name())
-	assert.NotEmpty(t, tool.Description())
-	assert.NotEmpty(t, tool.Schema())
+	require.Equal(t, "rds_pi_top_sql", tool.Name())
+	require.NotEmpty(t, tool.Description())
+	require.NotEmpty(t, tool.Schema())
 }
 
 func TestPITopSQL_Validate(t *testing.T) {
@@ -358,8 +357,8 @@ func TestPITopSQL_Validate(t *testing.T) {
 		args, failEnv := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db"}`))
 		require.Nil(t, failEnv)
 		a := args.(rdstools.PITopSQLArgs)
-		assert.Equal(t, "sql", a.GroupBy)
-		assert.Equal(t, int32(10), a.TopN)
+		require.Equal(t, "sql", a.GroupBy)
+		require.Equal(t, int32(10), a.TopN)
 	})
 	t.Run("top_n too high", func(t *testing.T) {
 		_, failEnv := tool.Validate(json.RawMessage(`{"db_instance_identifier":"d","top_n":100}`))
@@ -399,15 +398,15 @@ func TestPITopSQL_Execute_OK(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db","top_n":5}`))
 	env, err := tool.Execute(context.Background(), args, depsWithPI(piAPI, rdsAPI, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "Top 5 sql")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "Top 5 sql")
 	require.NotNil(t, piAPI.lastKeys)
-	assert.Equal(t, "db.sql_tokenized", aws.ToString(piAPI.lastKeys.GroupBy.Group))
-	assert.Equal(t, int32(5), aws.ToInt32(piAPI.lastKeys.GroupBy.Limit))
+	require.Equal(t, "db.sql_tokenized", aws.ToString(piAPI.lastKeys.GroupBy.Group))
+	require.Equal(t, int32(5), aws.ToInt32(piAPI.lastKeys.GroupBy.Limit))
 	var keys []map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &keys))
 	require.Len(t, keys, 1)
-	assert.Equal(t, "3.2", keys[0]["load"])
+	require.Equal(t, "3.2", keys[0]["load"])
 }
 
 func TestPITopSQL_Execute_MorePagesTruncated(t *testing.T) {
@@ -420,8 +419,8 @@ func TestPITopSQL_Execute_MorePagesTruncated(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithPI(piAPI, rdsAPI, nil))
 	require.NoError(t, err)
-	assert.True(t, env.Truncated)
-	assert.Contains(t, env.Summary, "beyond the top_n cap")
+	require.True(t, env.Truncated)
+	require.Contains(t, env.Summary, "beyond the top_n cap")
 }
 
 func TestPITopSQL_Execute_NoClient(t *testing.T) {
@@ -429,8 +428,8 @@ func TestPITopSQL_Execute_NoClient(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db"}`))
 	env, err := tool.Execute(context.Background(), args, tools.Deps{})
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "requires AWS access")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "requires AWS access")
 }
 
 func TestPITopSQL_Execute_NoRDSClient(t *testing.T) {
@@ -439,8 +438,8 @@ func TestPITopSQL_Execute_NoRDSClient(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db"}`))
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "requires AWS access")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "requires AWS access")
 }
 
 func TestPITopSQL_Execute_PIDisabled(t *testing.T) {
@@ -455,8 +454,8 @@ func TestPITopSQL_Execute_PIDisabled(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithPI(&fakePI{}, rdsAPI, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "Performance Insights is not enabled")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "Performance Insights is not enabled")
 }
 
 func TestPITopSQL_Execute_NoResourceID(t *testing.T) {
@@ -465,8 +464,8 @@ func TestPITopSQL_Execute_NoResourceID(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithPI(&fakePI{}, rdsAPI, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "resource ID")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "resource ID")
 }
 
 func TestPITopSQL_Execute_InstanceNotFound(t *testing.T) {
@@ -475,7 +474,7 @@ func TestPITopSQL_Execute_InstanceNotFound(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"ghost"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithPI(&fakePI{}, rdsAPI, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
+	require.Equal(t, tools.OutcomeNotFound, env.Outcome)
 }
 
 func TestPITopSQL_Execute_APIError(t *testing.T) {
@@ -485,8 +484,8 @@ func TestPITopSQL_Execute_APIError(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithPI(piAPI, rdsAPI, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.True(t, env.Retryable)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.True(t, env.Retryable)
 }
 
 func TestPITopSQL_Execute_ByteTruncated(t *testing.T) {
@@ -505,23 +504,23 @@ func TestPITopSQL_Execute_ByteTruncated(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db"}`))
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.True(t, env.Truncated)
+	require.True(t, env.Truncated)
 }
 
 // ─── rds_pi_sql_text ──────────────────────────────────────────────────────────
 
 func TestPISQLText_Metadata(t *testing.T) {
 	tool := rdstools.PISQLTextTool{}
-	assert.Equal(t, "rds_pi_sql_text", tool.Name())
-	assert.NotEmpty(t, tool.Description())
-	assert.NotEmpty(t, tool.Schema())
+	require.Equal(t, "rds_pi_sql_text", tool.Name())
+	require.NotEmpty(t, tool.Description())
+	require.NotEmpty(t, tool.Schema())
 }
 
 func TestPISQLText_Validate(t *testing.T) {
 	tool := rdstools.PISQLTextTool{}
 	t.Run("valid", func(t *testing.T) {
 		_, failEnv := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db","sql_id":"ABC123"}`))
-		assert.Nil(t, failEnv)
+		require.Nil(t, failEnv)
 	})
 	t.Run("missing sql_id", func(t *testing.T) {
 		_, failEnv := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db"}`))
@@ -562,14 +561,14 @@ func TestPISQLText_Execute_OK(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db","sql_id":"ABC123"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithPI(piAPI, rdsAPI, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.False(t, env.Retryable)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.False(t, env.Retryable)
 	require.NotNil(t, piAPI.lastDetails)
-	assert.Equal(t, "ABC123", aws.ToString(piAPI.lastDetails.GroupIdentifier))
+	require.Equal(t, "ABC123", aws.ToString(piAPI.lastDetails.GroupIdentifier))
 	var details []map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &details))
 	require.Len(t, details, 1)
-	assert.Equal(t, "SELECT * FROM employees", details[0]["statement"])
+	require.Equal(t, "SELECT * FROM employees", details[0]["statement"])
 }
 
 func TestPISQLText_Execute_Processing(t *testing.T) {
@@ -585,9 +584,9 @@ func TestPISQLText_Execute_Processing(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db","sql_id":"ABC123"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithPI(piAPI, rdsAPI, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.True(t, env.Retryable)
-	assert.Contains(t, env.Summary, "PROCESSING")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.True(t, env.Retryable)
+	require.Contains(t, env.Summary, "PROCESSING")
 }
 
 func TestPISQLText_Execute_PIDisabled(t *testing.T) {
@@ -602,8 +601,8 @@ func TestPISQLText_Execute_PIDisabled(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db","sql_id":"X"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithPI(&fakePI{}, rdsAPI, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "Performance Insights is not enabled")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "Performance Insights is not enabled")
 }
 
 func TestPISQLText_Execute_APIError(t *testing.T) {
@@ -613,8 +612,8 @@ func TestPISQLText_Execute_APIError(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db","sql_id":"X"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithPI(piAPI, rdsAPI, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.True(t, env.Retryable)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.True(t, env.Retryable)
 }
 
 func TestPISQLText_Execute_NoClient(t *testing.T) {
@@ -622,17 +621,17 @@ func TestPISQLText_Execute_NoClient(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db","sql_id":"X"}`))
 	env, err := tool.Execute(context.Background(), args, tools.Deps{})
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "requires AWS access")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "requires AWS access")
 }
 
 // ─── rds_query_slow_log ───────────────────────────────────────────────────────
 
 func TestSlowLog_Metadata(t *testing.T) {
 	tool := rdstools.SlowLogTool{}
-	assert.Equal(t, "rds_query_slow_log", tool.Name())
-	assert.NotEmpty(t, tool.Description())
-	assert.NotEmpty(t, tool.Schema())
+	require.Equal(t, "rds_query_slow_log", tool.Name())
+	require.NotEmpty(t, tool.Description())
+	require.NotEmpty(t, tool.Schema())
 }
 
 func TestSlowLog_Validate(t *testing.T) {
@@ -641,15 +640,15 @@ func TestSlowLog_Validate(t *testing.T) {
 		args, failEnv := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db"}`))
 		require.Nil(t, failEnv)
 		a := args.(rdstools.SlowLogArgs)
-		assert.NotEmpty(t, a.QueryString)
-		assert.Equal(t, int32(100), a.Limit)
+		require.NotEmpty(t, a.QueryString)
+		require.Equal(t, int32(100), a.Limit)
 	})
 	t.Run("custom query + limit", func(t *testing.T) {
 		args, failEnv := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db","query_string":"fields @message","limit":50}`))
 		require.Nil(t, failEnv)
 		a := args.(rdstools.SlowLogArgs)
-		assert.Equal(t, "fields @message", a.QueryString)
-		assert.Equal(t, int32(50), a.Limit)
+		require.Equal(t, "fields @message", a.QueryString)
+		require.Equal(t, int32(50), a.Limit)
 	})
 	t.Run("limit too high", func(t *testing.T) {
 		_, failEnv := tool.Validate(json.RawMessage(`{"db_instance_identifier":"d","limit":5000}`))
@@ -695,12 +694,12 @@ func TestSlowLog_Execute_OK(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithPI(nil, rdsAPI, cwl))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "1 row")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "1 row")
 	var rows []map[string]string
 	require.NoError(t, json.Unmarshal(env.Data, &rows))
 	require.Len(t, rows, 1)
-	assert.Equal(t, "slow query took 5s", rows[0]["@message"])
+	require.Equal(t, "slow query took 5s", rows[0]["@message"])
 }
 
 func TestSlowLog_Execute_Aurora(t *testing.T) {
@@ -726,9 +725,9 @@ func TestSlowLog_Execute_Aurora(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"aurora-1"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithPI(nil, rdsAPI, cwl))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 	// Aurora resolves to the cluster-scoped log group; the summary reports 1 group.
-	assert.Contains(t, env.Summary, "1 log group")
+	require.Contains(t, env.Summary, "1 log group")
 }
 
 func TestSlowLog_Execute_ExportsDisabled(t *testing.T) {
@@ -744,8 +743,8 @@ func TestSlowLog_Execute_ExportsDisabled(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithPI(nil, rdsAPI, cwl))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "does not export")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "does not export")
 }
 
 func TestSlowLog_Execute_NoClient(t *testing.T) {
@@ -753,8 +752,8 @@ func TestSlowLog_Execute_NoClient(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db"}`))
 	env, err := tool.Execute(context.Background(), args, tools.Deps{})
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "requires AWS access")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "requires AWS access")
 }
 
 func TestSlowLog_Execute_NoLogsClient(t *testing.T) {
@@ -763,8 +762,8 @@ func TestSlowLog_Execute_NoLogsClient(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db"}`))
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "requires AWS access")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "requires AWS access")
 }
 
 func TestSlowLog_Execute_InstanceNotFound(t *testing.T) {
@@ -773,7 +772,7 @@ func TestSlowLog_Execute_InstanceNotFound(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"ghost"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithPI(nil, rdsAPI, &fakeCWL{}))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
+	require.Equal(t, tools.OutcomeNotFound, env.Outcome)
 }
 
 func TestSlowLog_Execute_WindowInvalid(t *testing.T) {
@@ -782,7 +781,7 @@ func TestSlowLog_Execute_WindowInvalid(t *testing.T) {
 	require.Nil(t, failEnv)
 	env, err := tool.Execute(context.Background(), args, depsWithPI(nil, &fakeRDS{instOut: piEnabledInstance()}, &fakeCWL{}))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 }
 
 func TestSlowLog_Execute_QueryFailed(t *testing.T) {
@@ -802,8 +801,8 @@ func TestSlowLog_Execute_QueryFailed(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithPI(nil, rdsAPI, cwl))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.True(t, env.Retryable)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.True(t, env.Retryable)
 }
 
 // TestSlowLog_PIBreakerOpen_StillWorks verifies a tripped PI breaker does not
@@ -839,16 +838,16 @@ func TestSlowLog_PIBreakerOpen_StillWorks(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db"}`))
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 }
 
 // ─── rds_enhanced_os_metrics ──────────────────────────────────────────────────
 
 func TestEnhancedOS_Metadata(t *testing.T) {
 	tool := rdstools.EnhancedOSMetricsTool{}
-	assert.Equal(t, "rds_enhanced_os_metrics", tool.Name())
-	assert.NotEmpty(t, tool.Description())
-	assert.NotEmpty(t, tool.Schema())
+	require.Equal(t, "rds_enhanced_os_metrics", tool.Name())
+	require.NotEmpty(t, tool.Description())
+	require.NotEmpty(t, tool.Schema())
 }
 
 func TestEnhancedOS_Validate(t *testing.T) {
@@ -857,7 +856,7 @@ func TestEnhancedOS_Validate(t *testing.T) {
 		args, failEnv := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db"}`))
 		require.Nil(t, failEnv)
 		a := args.(rdstools.EnhancedOSMetricsArgs)
-		assert.Equal(t, int32(5), a.Limit)
+		require.Equal(t, int32(5), a.Limit)
 	})
 	t.Run("limit too high", func(t *testing.T) {
 		_, failEnv := tool.Validate(json.RawMessage(`{"db_instance_identifier":"d","limit":100}`))
@@ -898,8 +897,8 @@ func TestEnhancedOS_Execute_OK(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithPI(nil, rdsAPI, cwl))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "Enhanced OS metrics")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "Enhanced OS metrics")
 }
 
 func TestEnhancedOS_Execute_MonitoringDisabled(t *testing.T) {
@@ -914,8 +913,8 @@ func TestEnhancedOS_Execute_MonitoringDisabled(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithPI(nil, rdsAPI, &fakeCWL{}))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "Enhanced Monitoring is not enabled")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "Enhanced Monitoring is not enabled")
 }
 
 func TestEnhancedOS_Execute_NoResourceID(t *testing.T) {
@@ -929,8 +928,8 @@ func TestEnhancedOS_Execute_NoResourceID(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithPI(nil, rdsAPI, &fakeCWL{}))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "resource ID")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "resource ID")
 }
 
 func TestEnhancedOS_Execute_NoClient(t *testing.T) {
@@ -938,8 +937,8 @@ func TestEnhancedOS_Execute_NoClient(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db"}`))
 	env, err := tool.Execute(context.Background(), args, tools.Deps{})
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "requires AWS access")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "requires AWS access")
 }
 
 func TestEnhancedOS_Execute_NoLogsClient(t *testing.T) {
@@ -948,8 +947,8 @@ func TestEnhancedOS_Execute_NoLogsClient(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db"}`))
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "requires AWS access")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "requires AWS access")
 }
 
 func TestEnhancedOS_Execute_QueryError(t *testing.T) {
@@ -965,8 +964,8 @@ func TestEnhancedOS_Execute_QueryError(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithPI(nil, rdsAPI, cwl))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.True(t, env.Retryable)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.True(t, env.Retryable)
 }
 
 func TestEnhancedOS_Execute_NoSamples(t *testing.T) {
@@ -985,8 +984,8 @@ func TestEnhancedOS_Execute_NoSamples(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithPI(nil, rdsAPI, cwl))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "no samples")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "no samples")
 }
 
 // TestResolveDBInstance_RDSBreakerOpen verifies the RDS resolve step routes
@@ -1005,7 +1004,7 @@ func TestResolveDBInstance_RDSBreakerOpen(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db"}`))
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeBreakerOpen, env.Outcome)
+	require.Equal(t, tools.OutcomeBreakerOpen, env.Outcome)
 }
 
 func TestPISQLText_Execute_ByteTruncated(t *testing.T) {
@@ -1025,7 +1024,7 @@ func TestPISQLText_Execute_ByteTruncated(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db","sql_id":"ABC"}`))
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.True(t, env.Truncated)
+	require.True(t, env.Truncated)
 }
 
 func TestEnhancedOS_Execute_ByteTruncated(t *testing.T) {
@@ -1054,7 +1053,7 @@ func TestEnhancedOS_Execute_ByteTruncated(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db"}`))
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.True(t, env.Truncated)
+	require.True(t, env.Truncated)
 }
 
 // TestPIDBLoad_Execute_NilBreakers exercises the breaker-nil fallback paths in
@@ -1076,5 +1075,5 @@ func TestPIDBLoad_Execute_NilBreakers(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db"}`))
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 }

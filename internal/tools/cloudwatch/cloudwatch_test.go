@@ -26,7 +26,6 @@ import (
 	cwtypes "github.com/aws/aws-sdk-go-v2/service/cloudwatch/types"
 	"github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs"
 	cwltypes "github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs/types"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/clients"
@@ -98,10 +97,10 @@ func depsWithCW(cw clients.CloudWatchAPI, cwl clients.CloudWatchLogsAPI) tools.D
 
 func TestGetMetric_Metadata(t *testing.T) {
 	tool := cwtools.GetMetricTool{}
-	assert.Equal(t, "cloudwatch_get_metric", tool.Name())
-	assert.NotEmpty(t, tool.Description())
-	assert.NotEmpty(t, tool.Schema())
-	assert.Equal(t, tools.OutputHintCategoryTruncated, tool.MaxOutputHint())
+	require.Equal(t, "cloudwatch_get_metric", tool.Name())
+	require.NotEmpty(t, tool.Description())
+	require.NotEmpty(t, tool.Schema())
+	require.Equal(t, tools.OutputHintCategoryTruncated, tool.MaxOutputHint())
 }
 
 func TestGetMetric_Validate(t *testing.T) {
@@ -125,10 +124,10 @@ func TestGetMetric_Validate(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, failEnv := tool.Validate(json.RawMessage(tc.raw))
 			if tc.ok {
-				assert.Nil(t, failEnv)
+				require.Nil(t, failEnv)
 			} else {
 				require.NotNil(t, failEnv)
-				assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+				require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 			}
 		})
 	}
@@ -139,8 +138,8 @@ func TestGetMetric_Execute_NoClient(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"namespace":"n","metric_name":"x","dimensions":[{"name":"a","value":"b"}],"statistic":"Average","period":60}`))
 	env, err := tool.Execute(context.Background(), args, tools.Deps{})
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "requires AWS access")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "requires AWS access")
 }
 
 func TestGetMetric_Execute_OK(t *testing.T) {
@@ -159,13 +158,13 @@ func TestGetMetric_Execute_OK(t *testing.T) {
 	require.Nil(t, failEnv)
 	env, err := tool.Execute(context.Background(), args, depsWithCW(cw, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "2 datapoint")
-	assert.Equal(t, []string{"cloudwatch_describe_alarms", "cloudwatch_logs_query"}, env.NextTools)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "2 datapoint")
+	require.Equal(t, []string{"cloudwatch_describe_alarms", "cloudwatch_logs_query"}, env.NextTools)
 	// MetricStat carries the resolved dimension and statistic.
 	require.NotNil(t, cw.lastGetIn)
 	require.Len(t, cw.lastGetIn.MetricDataQueries, 1)
-	assert.Equal(t, "Average", aws.ToString(cw.lastGetIn.MetricDataQueries[0].MetricStat.Stat))
+	require.Equal(t, "Average", aws.ToString(cw.lastGetIn.MetricDataQueries[0].MetricStat.Stat))
 }
 
 func TestGetMetric_Execute_TooManyDatapoints(t *testing.T) {
@@ -175,8 +174,8 @@ func TestGetMetric_Execute_TooManyDatapoints(t *testing.T) {
 	require.Nil(t, failEnv)
 	env, err := tool.Execute(context.Background(), args, depsWithCW(&fakeCW{}, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
-	assert.Contains(t, env.Summary, "datapoints")
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Contains(t, env.Summary, "datapoints")
 }
 
 func TestGetMetric_Execute_WindowTooLarge(t *testing.T) {
@@ -187,8 +186,8 @@ func TestGetMetric_Execute_WindowTooLarge(t *testing.T) {
 	require.Nil(t, failEnv)
 	env, err := tool.Execute(context.Background(), args, depsWithCW(&fakeCW{}, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
-	assert.Contains(t, env.Summary, "maximum")
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Contains(t, env.Summary, "maximum")
 }
 
 func TestGetMetric_Execute_BreakerOpen(t *testing.T) {
@@ -205,7 +204,7 @@ func TestGetMetric_Execute_BreakerOpen(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"namespace":"n","metric_name":"x","dimensions":[{"name":"a","value":"b"}],"statistic":"Average","period":60}`))
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeBreakerOpen, env.Outcome)
+	require.Equal(t, tools.OutcomeBreakerOpen, env.Outcome)
 }
 
 func TestGetMetric_Execute_APIError(t *testing.T) {
@@ -213,8 +212,8 @@ func TestGetMetric_Execute_APIError(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"namespace":"n","metric_name":"x","dimensions":[{"name":"a","value":"b"}],"statistic":"Average","period":60}`))
 	env, err := tool.Execute(context.Background(), args, depsWithCW(&fakeCW{getErr: errors.New("access denied")}, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.True(t, env.Retryable)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.True(t, env.Retryable)
 }
 
 func TestFetchMetrics_InvalidPeriod(t *testing.T) {
@@ -231,8 +230,8 @@ func TestFetchMetrics_InvalidPeriod(t *testing.T) {
 			}}, start, end)
 		require.NoError(t, err)
 		require.NotNil(t, env, "period %d", period)
-		assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
-		assert.Contains(t, env.Summary, "period")
+		require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+		require.Contains(t, env.Summary, "period")
 	}
 }
 
@@ -243,33 +242,33 @@ func TestFetchMetrics_NoClient(t *testing.T) {
 		start, start.Add(time.Hour))
 	require.NoError(t, err)
 	require.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "requires AWS access")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "requires AWS access")
 }
 
 // ─── cloudwatch_describe_alarms ─────────────────────────────────────────────
 
 func TestDescribeAlarms_Metadata(t *testing.T) {
 	tool := cwtools.DescribeAlarmsTool{}
-	assert.Equal(t, "cloudwatch_describe_alarms", tool.Name())
-	assert.NotEmpty(t, tool.Description())
-	assert.NotEmpty(t, tool.Schema())
+	require.Equal(t, "cloudwatch_describe_alarms", tool.Name())
+	require.NotEmpty(t, tool.Description())
+	require.NotEmpty(t, tool.Schema())
 }
 
 func TestDescribeAlarms_Validate(t *testing.T) {
 	tool := cwtools.DescribeAlarmsTool{}
 	t.Run("empty ok", func(t *testing.T) {
 		_, failEnv := tool.Validate(json.RawMessage(`{}`))
-		assert.Nil(t, failEnv)
+		require.Nil(t, failEnv)
 	})
 	t.Run("null ok", func(t *testing.T) {
 		_, failEnv := tool.Validate(json.RawMessage(`null`))
-		assert.Nil(t, failEnv)
+		require.Nil(t, failEnv)
 	})
 	t.Run("bad state", func(t *testing.T) {
 		_, failEnv := tool.Validate(json.RawMessage(`{"state_value":"WARN"}`))
 		require.NotNil(t, failEnv)
-		assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+		require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 	})
 	t.Run("max records too high", func(t *testing.T) {
 		_, failEnv := tool.Validate(json.RawMessage(`{"max_records":500}`))
@@ -295,15 +294,15 @@ func TestDescribeAlarms_Execute_OK(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"state_value":"ALARM"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithCW(cw, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "1 metric alarm")
-	assert.Contains(t, env.Summary, "ALARM")
-	assert.Equal(t, cwtypes.StateValue("ALARM"), cw.lastAlarms.StateValue)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "1 metric alarm")
+	require.Contains(t, env.Summary, "ALARM")
+	require.Equal(t, cwtypes.StateValue("ALARM"), cw.lastAlarms.StateValue)
 	var got []map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &got))
 	require.Len(t, got, 1)
-	assert.Equal(t, "ALARM", got[0]["state"])
-	assert.Equal(t, "80", got[0]["threshold"])
+	require.Equal(t, "ALARM", got[0]["state"])
+	require.Equal(t, "80", got[0]["threshold"])
 }
 
 func TestDescribeAlarms_Execute_NoClient(t *testing.T) {
@@ -311,17 +310,17 @@ func TestDescribeAlarms_Execute_NoClient(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{}`))
 	env, err := tool.Execute(context.Background(), args, tools.Deps{})
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "requires AWS access")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "requires AWS access")
 }
 
 // ─── cloudwatch_logs_query ──────────────────────────────────────────────────
 
 func TestLogsQuery_Metadata(t *testing.T) {
 	tool := cwtools.LogsQueryTool{}
-	assert.Equal(t, "cloudwatch_logs_query", tool.Name())
-	assert.NotEmpty(t, tool.Description())
-	assert.NotEmpty(t, tool.Schema())
+	require.Equal(t, "cloudwatch_logs_query", tool.Name())
+	require.NotEmpty(t, tool.Description())
+	require.NotEmpty(t, tool.Schema())
 }
 
 func TestLogsQuery_Validate(t *testing.T) {
@@ -330,7 +329,7 @@ func TestLogsQuery_Validate(t *testing.T) {
 		args, failEnv := tool.Validate(json.RawMessage(`{"log_group_names":["/aws/lambda/fn"],"query_string":"fields @message"}`))
 		require.Nil(t, failEnv)
 		a := args.(cwtools.LogsQueryArgs)
-		assert.Equal(t, int32(100), a.Limit)
+		require.Equal(t, int32(100), a.Limit)
 	})
 	t.Run("no groups", func(t *testing.T) {
 		_, failEnv := tool.Validate(json.RawMessage(`{"log_group_names":[],"query_string":"x"}`))
@@ -365,12 +364,12 @@ func TestLogsQuery_Execute_OK(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"log_group_names":["/aws/lambda/fn"],"query_string":"fields @timestamp, @message"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithCW(nil, cwl))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "1 row")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "1 row")
 	var rows []map[string]string
 	require.NoError(t, json.Unmarshal(env.Data, &rows))
 	require.Len(t, rows, 1)
-	assert.Equal(t, "hello", rows[0]["@message"])
+	require.Equal(t, "hello", rows[0]["@message"])
 }
 
 func TestLogsQuery_Execute_Failed(t *testing.T) {
@@ -382,8 +381,8 @@ func TestLogsQuery_Execute_Failed(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"log_group_names":["g"],"query_string":"x"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithCW(nil, cwl))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.True(t, env.Retryable)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.True(t, env.Retryable)
 }
 
 func TestLogsQuery_Execute_NoClient(t *testing.T) {
@@ -391,8 +390,8 @@ func TestLogsQuery_Execute_NoClient(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"log_group_names":["g"],"query_string":"x"}`))
 	env, err := tool.Execute(context.Background(), args, tools.Deps{})
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "requires AWS access")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "requires AWS access")
 }
 
 func TestLogsQuery_Execute_ContextCancelled(t *testing.T) {
@@ -408,5 +407,5 @@ func TestLogsQuery_Execute_ContextCancelled(t *testing.T) {
 	// A cancelled context propagates as a returned error (so the agent loop stops
 	// promptly) rather than a retryable CloudWatch envelope; StopQuery fired.
 	require.ErrorIs(t, err, context.Canceled)
-	assert.True(t, cwl.stopCalled)
+	require.True(t, cwl.stopCalled)
 }

@@ -22,7 +22,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/jobs"
@@ -44,7 +43,7 @@ func newTestStore(t *testing.T) (*jobs.Store, string) {
 func TestStore_PollUnknown(t *testing.T) {
 	s, _ := newTestStore(t)
 	_, ok := s.Poll("does-not-exist")
-	assert.False(t, ok)
+	require.False(t, ok)
 }
 
 func TestStore_SubmitAndPoll_Running(t *testing.T) {
@@ -63,16 +62,16 @@ func TestStore_SubmitAndPoll_Running(t *testing.T) {
 		}
 	}, 5*time.Second)
 	require.NoError(t, err)
-	assert.NotEmpty(t, id)
-	assert.True(t, nextPollAfter.After(time.Now().Add(4*time.Second)), "nextPollAfter should be ~5s from now")
+	require.NotEmpty(t, id)
+	require.True(t, nextPollAfter.After(time.Now().Add(4*time.Second)), "nextPollAfter should be ~5s from now")
 
 	<-ready // goroutine is running and blocked
 
 	snap, ok := s.Poll(id)
-	assert.True(t, ok)
-	assert.Equal(t, "running", snap.State)
-	assert.Equal(t, id, snap.ID)
-	assert.True(t, snap.NextPollAfter.After(time.Now()), "next poll should be in the future while running")
+	require.True(t, ok)
+	require.Equal(t, "running", snap.State)
+	require.Equal(t, id, snap.ID)
+	require.True(t, snap.NextPollAfter.After(time.Now()), "next poll should be in the future while running")
 
 	close(release) // let goroutine finish
 	s.Close()
@@ -96,10 +95,10 @@ func TestStore_SubmitAndPoll_Done(t *testing.T) {
 		if !ok || snap.State != "done" {
 			return false
 		}
-		assert.Equal(t, "done", snap.State)
+		require.Equal(t, "done", snap.State)
 		require.NotNil(t, snap.Result)
-		assert.Equal(t, tools.OutcomeOK, snap.Result.Outcome)
-		assert.Equal(t, want.Summary, snap.Result.Summary)
+		require.Equal(t, tools.OutcomeOK, snap.Result.Outcome)
+		require.Equal(t, want.Summary, snap.Result.Summary)
 		return true
 	}, 5*time.Second, 50*time.Millisecond)
 }
@@ -146,10 +145,10 @@ func TestStore_Persistence_WritesOnCompletion(t *testing.T) {
 		return json.Unmarshal(data, &jf) == nil && jf.State == "done"
 	}, 2*time.Second, 20*time.Millisecond)
 
-	assert.Equal(t, id, jf.ID)
-	assert.Equal(t, "done", jf.State)
+	require.Equal(t, id, jf.ID)
+	require.Equal(t, "done", jf.State)
 	require.NotNil(t, jf.Result)
-	assert.Equal(t, tools.OutcomeOK, jf.Result.Outcome)
+	require.Equal(t, tools.OutcomeOK, jf.Result.Outcome)
 }
 
 func TestStore_LoadFromDisk_CompletedJob(t *testing.T) {
@@ -175,9 +174,9 @@ func TestStore_LoadFromDisk_CompletedJob(t *testing.T) {
 
 	snap, ok := s.Poll(jf.ID)
 	require.True(t, ok)
-	assert.Equal(t, "done", snap.State)
+	require.Equal(t, "done", snap.State)
 	require.NotNil(t, snap.Result)
-	assert.Equal(t, tools.OutcomeOK, snap.Result.Outcome)
+	require.Equal(t, tools.OutcomeOK, snap.Result.Outcome)
 }
 
 func TestStore_LoadFromDisk_StaleRunningJob(t *testing.T) {
@@ -199,8 +198,8 @@ func TestStore_LoadFromDisk_StaleRunningJob(t *testing.T) {
 
 	snap, ok := s.Poll(jf.ID)
 	require.True(t, ok)
-	assert.Equal(t, "failed", snap.State, "stale running job should be treated as failed")
-	assert.Contains(t, snap.Error, "interrupted")
+	require.Equal(t, "failed", snap.State, "stale running job should be treated as failed")
+	require.Contains(t, snap.Error, "interrupted")
 }
 
 func TestStore_TTLEviction(t *testing.T) {
@@ -222,7 +221,7 @@ func TestStore_TTLEviction(t *testing.T) {
 	require.NoError(t, sErr)
 
 	_, ok := s.Poll(jf.ID)
-	assert.False(t, ok, "expired job should not be found")
+	require.False(t, ok, "expired job should not be found")
 }
 
 func TestStore_LoadFromDisk_StaleRunningJob_ZeroExpiresAt(t *testing.T) {
@@ -245,8 +244,8 @@ func TestStore_LoadFromDisk_StaleRunningJob_ZeroExpiresAt(t *testing.T) {
 
 	snap, ok := s.Poll(jf.ID)
 	require.True(t, ok, "stale zero-expiresAt job should be loaded (not evicted)")
-	assert.Equal(t, "failed", snap.State, "stale running job should become failed")
-	assert.Contains(t, snap.Error, "interrupted")
+	require.Equal(t, "failed", snap.State, "stale running job should become failed")
+	require.Contains(t, snap.Error, "interrupted")
 }
 
 func TestStore_SuccessfulResult_WhenCloseRacesCompletion(t *testing.T) {
@@ -271,9 +270,9 @@ func TestStore_SuccessfulResult_WhenCloseRacesCompletion(t *testing.T) {
 
 	snap, ok := s.Poll(id)
 	require.True(t, ok)
-	assert.Equal(t, "done", snap.State)
+	require.Equal(t, "done", snap.State)
 	require.NotNil(t, snap.Result)
-	assert.Equal(t, tools.OutcomeOK, snap.Result.Outcome)
+	require.Equal(t, tools.OutcomeOK, snap.Result.Outcome)
 }
 
 func TestStore_LoadFromDisk_CorruptJSON(t *testing.T) {
@@ -293,7 +292,7 @@ func TestStore_LoadFromDisk_CorruptJSON(t *testing.T) {
 
 	// The corrupt file should be silently skipped; Poll returns nothing.
 	_, ok := s.Poll(id)
-	assert.False(t, ok, "corrupt job file should be skipped on load")
+	require.False(t, ok, "corrupt job file should be skipped on load")
 }
 
 func TestStore_LoadFromDisk_UnreadableFile(t *testing.T) {
@@ -323,7 +322,7 @@ func TestStore_LoadFromDisk_UnreadableFile(t *testing.T) {
 	t.Cleanup(func() { s.Close() })
 
 	_, ok := s.Poll(id)
-	assert.False(t, ok, "unreadable file should be skipped on load")
+	require.False(t, ok, "unreadable file should be skipped on load")
 }
 
 func TestStore_LoadFromDisk_InvalidID(t *testing.T) {
@@ -353,7 +352,7 @@ func TestStore_LoadFromDisk_InvalidID(t *testing.T) {
 
 	// The entry with the bad ID must not be loadable via Poll.
 	_, ok := s.Poll(badID)
-	assert.False(t, ok, "entry with non-UUID id must be rejected during load")
+	require.False(t, ok, "entry with non-UUID id must be rejected during load")
 }
 
 func TestStore_NewStore_DirectoryCreationFails(t *testing.T) {
@@ -371,7 +370,7 @@ func TestStore_NewStore_EmptyDir(t *testing.T) {
 	// an opaque OS error from MkdirAll("", ...).
 	_, err := jobs.NewStore(jobs.Options{Dir: ""})
 	require.Error(t, err, "NewStore must reject an empty Dir")
-	assert.Contains(t, err.Error(), "Dir must not be empty")
+	require.Contains(t, err.Error(), "Dir must not be empty")
 }
 
 func TestStore_Submit_AfterClose(t *testing.T) {
@@ -384,7 +383,7 @@ func TestStore_Submit_AfterClose(t *testing.T) {
 		return tools.Envelope{Outcome: tools.OutcomeOK}, nil
 	}, time.Second)
 	require.Error(t, err, "Submit after Close must return an error")
-	assert.Contains(t, err.Error(), "closed")
+	require.Contains(t, err.Error(), "closed")
 }
 
 func TestStore_Persist_ReadOnlyDir(t *testing.T) {
@@ -431,7 +430,7 @@ func TestStore_Submit_InitialPersistFails(t *testing.T) {
 		return tools.Envelope{Outcome: tools.OutcomeOK}, nil
 	}, time.Second)
 	require.Error(t, err, "Submit must return an error when the initial persist fails")
-	assert.Contains(t, err.Error(), "persist initial job state")
+	require.Contains(t, err.Error(), "persist initial job state")
 
 	// Restore write permissions before the deferred cleanup runs.
 	require.NoError(t, os.Chmod(dir, 0o700)) //nolint:gosec // G302: restore write perms for TempDir cleanup
@@ -450,7 +449,7 @@ func TestStore_Submit_NilContext(t *testing.T) {
 		return tools.Envelope{Outcome: tools.OutcomeOK, Summary: "nil-ctx ok"}, nil
 	}, time.Second)
 	require.NoError(t, err)
-	assert.NotEmpty(t, id)
+	require.NotEmpty(t, id)
 
 	<-started
 	require.Eventually(t, func() bool {
@@ -504,11 +503,11 @@ func TestStore_Poll_SnapshotDataIsDeepCopied(t *testing.T) {
 	second, ok := s.Poll(id)
 	require.True(t, ok)
 	require.NotNil(t, second.Result)
-	assert.JSONEq(t, `{"k":"v"}`, string(second.Result.Data), "store Data must be immutable to callers")
+	require.JSONEq(t, `{"k":"v"}`, string(second.Result.Data), "store Data must be immutable to callers")
 	require.NotNil(t, second.Result.OperationID)
-	assert.Equal(t, "op-123", *second.Result.OperationID, "store OperationID must be immutable to callers")
+	require.Equal(t, "op-123", *second.Result.OperationID, "store OperationID must be immutable to callers")
 	require.NotNil(t, second.Result.NextPollAfter)
-	assert.Equal(t, "2026-01-01T00:00:00Z", *second.Result.NextPollAfter, "store NextPollAfter must be immutable to callers")
+	require.Equal(t, "2026-01-01T00:00:00Z", *second.Result.NextPollAfter, "store NextPollAfter must be immutable to callers")
 }
 
 func TestStore_Poll_TraversalID_DoesNotDeleteOutsideDir(t *testing.T) {
@@ -542,10 +541,10 @@ func TestStore_Poll_TraversalID_DoesNotDeleteOutsideDir(t *testing.T) {
 	time.Sleep(70 * time.Millisecond) // let the crafted entry expire
 
 	_, ok := s.Poll("../sentinel")
-	assert.False(t, ok, "expired entry should be evicted from memory")
+	require.False(t, ok, "expired entry should be evicted from memory")
 
 	_, statErr := os.Stat(sentinel)
-	assert.NoError(t, statErr, "sentinel outside the store dir must not be deleted")
+	require.NoError(t, statErr, "sentinel outside the store dir must not be deleted")
 }
 
 func TestStore_Poll_EvictsExpiredEntry_DeletesFile(t *testing.T) {
@@ -574,9 +573,9 @@ func TestStore_Poll_EvictsExpiredEntry_DeletesFile(t *testing.T) {
 
 	// Poll should evict the in-memory entry and remove the disk file.
 	_, ok := s.Poll(id)
-	assert.False(t, ok, "entry should be evicted after TTL")
+	require.False(t, ok, "entry should be evicted after TTL")
 
 	diskFile := filepath.Join(dir, id+".json")
 	_, statErr := os.Stat(diskFile)
-	assert.True(t, os.IsNotExist(statErr), "disk file should be removed on TTL eviction")
+	require.True(t, os.IsNotExist(statErr), "disk file should be removed on TTL eviction")
 }

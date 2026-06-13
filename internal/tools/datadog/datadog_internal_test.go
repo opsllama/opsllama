@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/tools"
@@ -18,8 +17,8 @@ import (
 func TestNotConfigured(t *testing.T) {
 	env, err := notConfigured()
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "Datadog not configured")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "Datadog not configured")
 }
 
 func TestWithDatadogBreaker_Nil(t *testing.T) {
@@ -29,7 +28,7 @@ func TestWithDatadogBreaker_Nil(t *testing.T) {
 		return nil, nil
 	})
 	require.NoError(t, err)
-	assert.True(t, called)
+	require.True(t, called)
 }
 
 func TestDoRequest_DefaultURL(t *testing.T) {
@@ -41,7 +40,7 @@ func TestDoRequest_DefaultURL(t *testing.T) {
 	}
 	_, _, err := doRequest(ctx, deps, "GET", "/test", nil, nil)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "context canceled")
+	require.Contains(t, err.Error(), "context canceled")
 }
 
 func TestDoRequest_InvalidURL(t *testing.T) {
@@ -50,7 +49,7 @@ func TestDoRequest_InvalidURL(t *testing.T) {
 	}
 	_, _, err := doRequest(context.Background(), deps, "GET", "/test", nil, nil)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "invalid datadog url")
+	require.Contains(t, err.Error(), "invalid datadog url")
 }
 
 func TestDoRequest_InvalidMethod(t *testing.T) {
@@ -59,7 +58,7 @@ func TestDoRequest_InvalidMethod(t *testing.T) {
 	}
 	_, _, err := doRequest(context.Background(), deps, "GE T", "/test", nil, nil)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "failed to create request")
+	require.Contains(t, err.Error(), "failed to create request")
 }
 
 func TestDoRequest_WithBody(t *testing.T) {
@@ -72,14 +71,14 @@ func TestDoRequest_WithBody(t *testing.T) {
 	body := strings.NewReader(`{"test":true}`)
 	_, _, err := doRequest(ctx, deps, "POST", "/test", nil, body)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "context canceled")
+	require.Contains(t, err.Error(), "context canceled")
 }
 
 func TestQueryMetricsTool_Validate_InvalidJSON(t *testing.T) {
 	tool := QueryMetricsTool{}
 	_, env := tool.Validate([]byte("invalid-json"))
 	require.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 }
 
 func TestQueryMetricsTool_Validate_EmptyQuery(t *testing.T) {
@@ -94,23 +93,23 @@ func TestQueryMetricsTool_Validate_EmptyQuery(t *testing.T) {
 
 	_, env := tool.Validate(raw)
 	require.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
-	assert.Contains(t, env.Summary, "query is required")
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Contains(t, env.Summary, "query is required")
 }
 
 func TestListMonitorsTool_Validate_InvalidJSON(t *testing.T) {
 	tool := ListMonitorsTool{}
 	_, env := tool.Validate([]byte("invalid-json"))
 	require.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 }
 
 func TestListMonitorsTool_Execute_NotConfigured(t *testing.T) {
 	tool := ListMonitorsTool{}
 	env, err := tool.Execute(context.Background(), ListMonitorsArgs{}, tools.Deps{})
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "Datadog not configured")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "Datadog not configured")
 }
 
 func TestMonitorMatchesScope_Tags(t *testing.T) {
@@ -119,8 +118,8 @@ func TestMonitorMatchesScope_Tags(t *testing.T) {
 		Query: "avg(last_5m):avg:system.cpu.user{*} > 90",
 		Tags:  []string{"env:prod", "service:web"},
 	}
-	assert.True(t, monitorMatchesScope(m, "service:web"))
-	assert.False(t, monitorMatchesScope(m, "service:db"))
+	require.True(t, monitorMatchesScope(m, "service:web"))
+	require.False(t, monitorMatchesScope(m, "service:db"))
 }
 
 func TestFilterAndScrubMonitors_Truncation(t *testing.T) {
@@ -136,8 +135,8 @@ func TestFilterAndScrubMonitors_Truncation(t *testing.T) {
 	}
 	env, err := filterAndScrubMonitors(monitors, "", 5) // maxToolBytes=5 is extremely small
 	require.NoError(t, err)
-	assert.True(t, env.Truncated)
-	assert.Contains(t, env.Summary, "output truncated")
+	require.True(t, env.Truncated)
+	require.Contains(t, env.Summary, "output truncated")
 }
 
 func TestParseAndScrubQueryResponse_Truncation(t *testing.T) {
@@ -157,8 +156,8 @@ func TestParseAndScrubQueryResponse_Truncation(t *testing.T) {
 	}
 	env, err := parseAndScrubQueryResponse(resp, 5) // maxToolBytes=5 is extremely small
 	require.NoError(t, err)
-	assert.True(t, env.Truncated)
-	assert.Contains(t, env.Summary, "output truncated")
+	require.True(t, env.Truncated)
+	require.Contains(t, env.Summary, "output truncated")
 }
 
 func TestExecuteDatadogQueryRequest_MapError(t *testing.T) {
@@ -177,7 +176,7 @@ func TestExecuteDatadogQueryRequest_MapError(t *testing.T) {
 	deps.DatadogURL = ts.URL
 	_, err := executeDatadogQueryRequest(ctx, deps, url.Values{})
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "datadog server error")
+	require.Contains(t, err.Error(), "datadog server error")
 }
 
 func TestExecuteDatadogListMonitorsRequest_MapError(t *testing.T) {
@@ -195,7 +194,7 @@ func TestExecuteDatadogListMonitorsRequest_MapError(t *testing.T) {
 	}
 	_, err := executeDatadogListMonitorsRequest(ctx, deps, url.Values{})
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "datadog server error")
+	require.Contains(t, err.Error(), "datadog server error")
 }
 
 func TestExecuteDatadogQueryRequest_BadJSON(t *testing.T) {
@@ -213,7 +212,7 @@ func TestExecuteDatadogQueryRequest_BadJSON(t *testing.T) {
 	}
 	_, err := executeDatadogQueryRequest(ctx, deps, url.Values{})
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "failed to unmarshal JSON")
+	require.Contains(t, err.Error(), "failed to unmarshal JSON")
 }
 
 func TestExecuteDatadogListMonitorsRequest_BadJSON(t *testing.T) {
@@ -231,7 +230,7 @@ func TestExecuteDatadogListMonitorsRequest_BadJSON(t *testing.T) {
 	}
 	_, err := executeDatadogListMonitorsRequest(ctx, deps, url.Values{})
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "failed to unmarshal monitors")
+	require.Contains(t, err.Error(), "failed to unmarshal monitors")
 }
 
 func TestQueryMetricsTool_Validate_InvalidToFormat(t *testing.T) {
@@ -246,8 +245,8 @@ func TestQueryMetricsTool_Validate_InvalidToFormat(t *testing.T) {
 
 	_, env := tool.Validate(raw)
 	require.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
-	assert.Contains(t, env.Summary, "to must be RFC3339 format")
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Contains(t, env.Summary, "to must be RFC3339 format")
 }
 
 func TestListMonitorsTool_Execute_400Error(t *testing.T) {
@@ -269,6 +268,6 @@ func TestListMonitorsTool_Execute_400Error(t *testing.T) {
 	tool := ListMonitorsTool{}
 	env, err := tool.Execute(ctx, ListMonitorsArgs{}, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Error, "bad request info")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Error, "bad request info")
 }

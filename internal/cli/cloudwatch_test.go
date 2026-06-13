@@ -22,7 +22,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/clients"
@@ -66,7 +65,7 @@ func TestInitRunContext_CloudWatchStandalone_BuildsClient(t *testing.T) {
 	rc, err := initRunContext(context.Background(), cfg, "test-run", nil, tel, slog.Default())
 	require.NoError(t, err)
 	require.NotNil(t, rc)
-	assert.True(t, called, "newAWSClients must be called to build the standalone CloudWatch client")
+	require.True(t, called, "newAWSClients must be called to build the standalone CloudWatch client")
 }
 
 // TestInitRunContext_RDSStandalone_BuildsClient covers the kubeconfig path where
@@ -104,7 +103,7 @@ func TestInitRunContext_RDSStandalone_BuildsClient(t *testing.T) {
 	rc, err := initRunContext(context.Background(), cfg, "test-run", nil, tel, slog.Default())
 	require.NoError(t, err)
 	require.NotNil(t, rc)
-	assert.True(t, called, "newAWSClients must be called to build the standalone AWS client for RDS")
+	require.True(t, called, "newAWSClients must be called to build the standalone AWS client for RDS")
 }
 
 // TestInitRunContext_CloudWatchStandalone_Error covers the error branch when
@@ -138,7 +137,7 @@ func TestInitRunContext_CloudWatchStandalone_Error(t *testing.T) {
 
 	_, err := initRunContext(context.Background(), cfg, "test-run", nil, tel, slog.Default())
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "aws:")
+	require.Contains(t, err.Error(), "aws:")
 }
 
 // TestInitRunContext_SQSStandalone_BuildsClient covers the kubeconfig path where
@@ -176,7 +175,7 @@ func TestInitRunContext_SQSStandalone_BuildsClient(t *testing.T) {
 	rc, err := initRunContext(context.Background(), cfg, "test-run", nil, tel, slog.Default())
 	require.NoError(t, err)
 	require.NotNil(t, rc)
-	assert.True(t, called, "newAWSClients must be called to build the standalone SQS client")
+	require.True(t, called, "newAWSClients must be called to build the standalone SQS client")
 }
 
 // TestInitRunContext_ElastiCacheStandalone_BuildsClient covers the kubeconfig
@@ -214,7 +213,7 @@ func TestInitRunContext_ElastiCacheStandalone_BuildsClient(t *testing.T) {
 	rc, err := initRunContext(context.Background(), cfg, "test-run", nil, tel, slog.Default())
 	require.NoError(t, err)
 	require.NotNil(t, rc)
-	assert.True(t, called, "newAWSClients must be called to build the standalone ElastiCache client")
+	require.True(t, called, "newAWSClients must be called to build the standalone ElastiCache client")
 }
 
 // TestInitRunContext_EC2Standalone_BuildsClient covers the kubeconfig path where
@@ -252,7 +251,7 @@ func TestInitRunContext_EC2Standalone_BuildsClient(t *testing.T) {
 	rc, err := initRunContext(context.Background(), cfg, "test-run", nil, tel, slog.Default())
 	require.NoError(t, err)
 	require.NotNil(t, rc)
-	assert.True(t, called, "newAWSClients must be called to build the standalone EC2 client")
+	require.True(t, called, "newAWSClients must be called to build the standalone EC2 client")
 }
 
 // TestInitRunContext_OpenSearchStandalone_BuildsClient covers the kubeconfig path
@@ -290,5 +289,5 @@ func TestInitRunContext_OpenSearchStandalone_BuildsClient(t *testing.T) {
 	rc, err := initRunContext(context.Background(), cfg, "test-run", nil, tel, slog.Default())
 	require.NoError(t, err)
 	require.NotNil(t, rc)
-	assert.True(t, called, "newAWSClients must be called to build the standalone OpenSearch client")
+	require.True(t, called, "newAWSClients must be called to build the standalone OpenSearch client")
 }

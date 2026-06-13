@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/tools"
@@ -16,8 +15,8 @@ import (
 func TestNotConfigured(t *testing.T) {
 	env, err := notConfigured()
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "NewRelic not configured")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "NewRelic not configured")
 }
 
 func TestWithNewRelicBreaker_Nil(t *testing.T) {
@@ -27,7 +26,7 @@ func TestWithNewRelicBreaker_Nil(t *testing.T) {
 		return nil, nil
 	})
 	require.NoError(t, err)
-	assert.True(t, called)
+	require.True(t, called)
 }
 
 func TestDoRequest_DefaultURL(t *testing.T) {
@@ -39,7 +38,7 @@ func TestDoRequest_DefaultURL(t *testing.T) {
 	}
 	_, _, err := doRequest(ctx, deps, "query")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "context canceled")
+	require.Contains(t, err.Error(), "context canceled")
 }
 
 func TestDoRequest_InvalidURL(t *testing.T) {
@@ -48,7 +47,7 @@ func TestDoRequest_InvalidURL(t *testing.T) {
 	}
 	_, _, err := doRequest(context.Background(), deps, "query")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "invalid newrelic url")
+	require.Contains(t, err.Error(), "invalid newrelic url")
 }
 
 func TestDoRequest_InvalidPayload(t *testing.T) {
@@ -58,7 +57,7 @@ func TestDoRequest_InvalidPayload(t *testing.T) {
 	}
 	_, _, err := doRequest(context.Background(), deps, make(chan int))
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "failed to marshal request payload")
+	require.Contains(t, err.Error(), "failed to marshal request payload")
 }
 
 func TestDoRequest_NilContext(t *testing.T) {
@@ -68,21 +67,21 @@ func TestDoRequest_NilContext(t *testing.T) {
 	// Passing a nil context causes http.NewRequestWithContext to fail and return an error
 	_, _, err := doRequest(nil, deps, "query") //nolint:staticcheck // SA1012 testing nil context
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "nil Context")
+	require.Contains(t, err.Error(), "nil Context")
 }
 
 func TestNRQLQueryTool_Validate_InvalidJSON(t *testing.T) {
 	tool := NRQLQueryTool{}
 	_, env := tool.Validate([]byte("invalid-json"))
 	require.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 }
 
 func TestParseAndScrubResults_InvalidJSON(t *testing.T) {
 	env, err := parseAndScrubResults([]byte("invalid-json"), 1000)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "Failed to parse NewRelic data payload")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "Failed to parse NewRelic data payload")
 }
 
 func TestParseAndScrubResults_Truncation(t *testing.T) {
@@ -99,8 +98,8 @@ func TestParseAndScrubResults_Truncation(t *testing.T) {
 	}`)
 	env, err := parseAndScrubResults(data, 5) // maxToolBytes=5 is extremely small
 	require.NoError(t, err)
-	assert.True(t, env.Truncated)
-	assert.Contains(t, env.Summary, "output truncated")
+	require.True(t, env.Truncated)
+	require.Contains(t, env.Summary, "output truncated")
 }
 
 func TestParseAndScrubResults_CompositeScrubbing(t *testing.T) {
@@ -128,7 +127,7 @@ func TestParseAndScrubResults_CompositeScrubbing(t *testing.T) {
 	}`)
 	env, err := parseAndScrubResults(data, 1000)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 
 	// Verify that composite fields were scrubbed correctly
 	var scrubbed []map[string]any
@@ -137,16 +136,16 @@ func TestParseAndScrubResults_CompositeScrubbing(t *testing.T) {
 	require.Len(t, scrubbed, 1)
 
 	row := scrubbed[0]
-	assert.Equal(t, "safe_value", row["safe_key"])
-	assert.Nil(t, row["null_key"])
+	require.Equal(t, "safe_value", row["safe_key"])
+	require.Nil(t, row["null_key"])
 
 	nested := row["sensitive_secret_key"].(map[string]any)
-	assert.Equal(t, "[REDACTED]", nested["nested_key"])
-	assert.Equal(t, "[REDACTED]", nested["another_nested"])
+	require.Equal(t, "[REDACTED]", nested["nested_key"])
+	require.Equal(t, "[REDACTED]", nested["another_nested"])
 
 	slice := row["some_slice"].([]any)
-	assert.Equal(t, "regular_string", slice[0])
-	assert.Equal(t, "password=[REDACTED]", slice[1])
+	require.Equal(t, "regular_string", slice[0])
+	require.Equal(t, "password=[REDACTED]", slice[1])
 }
 
 func TestExecuteNRQLRequest_500Error(t *testing.T) {
@@ -164,7 +163,7 @@ func TestExecuteNRQLRequest_500Error(t *testing.T) {
 	}
 	_, err := executeNRQLRequest(ctx, deps, 12345, "SELECT * FROM Transaction")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "newrelic server error")
+	require.Contains(t, err.Error(), "newrelic server error")
 }
 
 func TestExecuteNRQLRequest_BadJSON(t *testing.T) {
@@ -182,5 +181,5 @@ func TestExecuteNRQLRequest_BadJSON(t *testing.T) {
 	}
 	_, err := executeNRQLRequest(ctx, deps, 12345, "SELECT * FROM Transaction")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "failed to unmarshal GraphQL response")
+	require.Contains(t, err.Error(), "failed to unmarshal GraphQL response")
 }

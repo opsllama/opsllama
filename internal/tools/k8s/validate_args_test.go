@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
 
@@ -87,7 +86,7 @@ func TestGetWorkloadReplicas_UnsupportedKind(t *testing.T) {
 	deps := makeInternalDeps(kube)
 	_, err := getWorkloadReplicas(context.Background(), deps, "CronJob", "default", "test")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "unsupported kind")
+	require.Contains(t, err.Error(), "unsupported kind")
 }
 
 func TestGetWorkloadReplicas_DaemonSetNotFound(t *testing.T) {
@@ -106,7 +105,7 @@ func TestGetWorkloadReplicas_StatefulSetNotFound(t *testing.T) {
 
 func TestIsWorkloadRolloutReady_UnsupportedKind(t *testing.T) {
 	rep := workloadReplicas{Desired: 1, Ready: 1, Updated: 1}
-	assert.False(t, isWorkloadRolloutReady(rep, "CronJob"))
+	require.False(t, isWorkloadRolloutReady(rep, "CronJob"))
 }
 
 func TestValidateOptionalClusterName_Empty(t *testing.T) {
@@ -122,6 +121,6 @@ func TestValidateOptionalClusterName_Valid(t *testing.T) {
 func TestValidateOptionalClusterName_Invalid(t *testing.T) {
 	env := validateOptionalClusterName("-bad-name")
 	require.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
-	assert.Contains(t, env.Summary, "cluster")
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Contains(t, env.Summary, "cluster")
 }

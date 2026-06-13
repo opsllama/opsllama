@@ -21,7 +21,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/guard"
@@ -33,7 +32,7 @@ func TestBudget_Iterations(t *testing.T) {
 	require.NoError(t, b.CheckIteration())
 	err := b.CheckIteration()
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "max iterations")
+	require.Contains(t, err.Error(), "max iterations")
 }
 
 func TestBudget_ToolCalls(t *testing.T) {
@@ -41,7 +40,7 @@ func TestBudget_ToolCalls(t *testing.T) {
 	require.NoError(t, b.CheckToolCall())
 	err := b.CheckToolCall()
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "max tool calls")
+	require.Contains(t, err.Error(), "max tool calls")
 }
 
 func TestBudget_ToolBytes(t *testing.T) {
@@ -49,7 +48,7 @@ func TestBudget_ToolBytes(t *testing.T) {
 	require.NoError(t, b.AddToolBytes(5))
 	err := b.AddToolBytes(6)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "max tool output bytes")
+	require.Contains(t, err.Error(), "max tool output bytes")
 }
 
 func TestBudget_MaxToolBytesLimit(t *testing.T) {
@@ -127,21 +126,21 @@ func TestBudget_WallClock(t *testing.T) {
 	time.Sleep(5 * time.Millisecond)
 	err := b.CheckWallClock()
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "max wall-clock")
+	require.Contains(t, err.Error(), "max wall-clock")
 }
 
 func TestBudget_RepeatedKey_Opens(t *testing.T) {
 	b := guard.NewBudget(guard.BudgetConfig{MaxRepeatedKey: 2})
-	assert.False(t, b.RecordCallKey("key1"))
-	assert.False(t, b.RecordCallKey("key1"))
+	require.False(t, b.RecordCallKey("key1"))
+	require.False(t, b.RecordCallKey("key1"))
 	// 3rd time exceeds the threshold
-	assert.True(t, b.RecordCallKey("key1"))
+	require.True(t, b.RecordCallKey("key1"))
 }
 
 func TestBudget_RepeatedKey_DifferentKeys(t *testing.T) {
 	b := guard.NewBudget(guard.BudgetConfig{MaxRepeatedKey: 1})
-	assert.False(t, b.RecordCallKey("key1"))
-	assert.False(t, b.RecordCallKey("key2"))
+	require.False(t, b.RecordCallKey("key1"))
+	require.False(t, b.RecordCallKey("key2"))
 }
 
 func TestBudget_Tokens(t *testing.T) {
@@ -149,7 +148,7 @@ func TestBudget_Tokens(t *testing.T) {
 	require.NoError(t, b.AddTokens(5, 4))
 	err := b.AddTokens(6, 5)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "max context tokens")
+	require.Contains(t, err.Error(), "max context tokens")
 }
 
 func TestBudget_AddTokensUnbounded(t *testing.T) {
@@ -159,52 +158,52 @@ func TestBudget_AddTokensUnbounded(t *testing.T) {
 	// A large unbounded add accumulates cumulative tokens without enforcing the
 	// limit or disturbing the active context size.
 	b.AddTokensUnbounded(100, 50)
-	assert.Equal(t, 155, b.ContextToks)
-	assert.Equal(t, 5, b.ActiveContextSize)
+	require.Equal(t, 155, b.ContextToks)
+	require.Equal(t, 5, b.ActiveContextSize)
 }
 
 func TestBudget_IterationsRemaining(t *testing.T) {
 	t.Run("counts down as iterations are consumed", func(t *testing.T) {
 		b := guard.NewBudget(guard.BudgetConfig{MaxIterations: 3})
-		assert.Equal(t, 3, b.IterationsRemaining())
+		require.Equal(t, 3, b.IterationsRemaining())
 		require.NoError(t, b.CheckIteration()) // Iterations → 1
-		assert.Equal(t, 2, b.IterationsRemaining())
+		require.Equal(t, 2, b.IterationsRemaining())
 		require.NoError(t, b.CheckIteration()) // Iterations → 2
-		assert.Equal(t, 1, b.IterationsRemaining())
+		require.Equal(t, 1, b.IterationsRemaining())
 		require.NoError(t, b.CheckIteration()) // Iterations → 3
-		assert.Equal(t, 0, b.IterationsRemaining())
+		require.Equal(t, 0, b.IterationsRemaining())
 	})
 
 	t.Run("clamps to zero when at limit", func(t *testing.T) {
 		b := guard.NewBudget(guard.BudgetConfig{MaxIterations: 1})
 		require.NoError(t, b.CheckIteration()) // Iterations → 1
-		assert.Equal(t, 0, b.IterationsRemaining())
+		require.Equal(t, 0, b.IterationsRemaining())
 	})
 
 	t.Run("returns large value when limit is unset", func(t *testing.T) {
 		b := guard.NewBudget(guard.BudgetConfig{MaxIterations: 0})
-		assert.Greater(t, b.IterationsRemaining(), 1_000_000)
+		require.Greater(t, b.IterationsRemaining(), 1_000_000)
 	})
 }
 
 func TestBudget_ContextTokensRemaining(t *testing.T) {
 	t.Run("counts down as tokens are added", func(t *testing.T) {
 		b := guard.NewBudget(guard.BudgetConfig{MaxContextTokens: 1000})
-		assert.Equal(t, 1000, b.ContextTokensRemaining())
+		require.Equal(t, 1000, b.ContextTokensRemaining())
 		require.NoError(t, b.AddTokens(300, 0))
-		assert.Equal(t, 700, b.ContextTokensRemaining())
+		require.Equal(t, 700, b.ContextTokensRemaining())
 	})
 
 	t.Run("clamps to zero when limit is exceeded", func(t *testing.T) {
 		b := guard.NewBudget(guard.BudgetConfig{MaxContextTokens: 100})
 		// Overshoot the limit (AddTokens returns an error but still records)
 		_ = b.AddTokens(200, 0)
-		assert.Equal(t, 0, b.ContextTokensRemaining())
+		require.Equal(t, 0, b.ContextTokensRemaining())
 	})
 
 	t.Run("returns math.MaxInt when uncapped", func(t *testing.T) {
 		b := guard.NewBudget(guard.BudgetConfig{}) // MaxContextTokens = 0 → no cap
-		assert.Equal(t, math.MaxInt, b.ContextTokensRemaining())
+		require.Equal(t, math.MaxInt, b.ContextTokensRemaining())
 	})
 }
 
@@ -255,7 +254,7 @@ func TestBudget_ConcurrentAccess(t *testing.T) {
 
 	// Every CheckToolCall increment must be reflected — a racy increment would
 	// drop some and leave ToolCalls below the expected total.
-	assert.Equal(t, goroutines*perGoroutine, b.ToolCalls)
+	require.Equal(t, goroutines*perGoroutine, b.ToolCalls)
 }
 
 // BenchmarkBudget_CheckToolCall measures the uncontended cost of a mutating

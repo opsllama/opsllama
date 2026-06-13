@@ -27,7 +27,6 @@ import (
 	cwtypes "github.com/aws/aws-sdk-go-v2/service/cloudwatch/types"
 	"github.com/aws/aws-sdk-go-v2/service/kafka"
 	"github.com/aws/aws-sdk-go-v2/service/kafka/types"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/clients"
@@ -78,9 +77,9 @@ func depsWithClients(k clients.KafkaAPI, cw clients.CloudWatchAPI) tools.Deps {
 
 func TestDescribeCluster_Metadata(t *testing.T) {
 	tool := msk.DescribeClusterTool{}
-	assert.Equal(t, "msk_describe_cluster", tool.Name())
-	assert.NotEmpty(t, tool.Description())
-	assert.NotEmpty(t, tool.Schema())
+	require.Equal(t, "msk_describe_cluster", tool.Name())
+	require.NotEmpty(t, tool.Description())
+	require.NotEmpty(t, tool.Schema())
 }
 
 func TestDescribeCluster_Validate(t *testing.T) {
@@ -99,10 +98,10 @@ func TestDescribeCluster_Validate(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, failEnv := tool.Validate(json.RawMessage(tc.raw))
 			if tc.ok {
-				assert.Nil(t, failEnv)
+				require.Nil(t, failEnv)
 			} else {
 				require.NotNil(t, failEnv)
-				assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+				require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 			}
 		})
 	}
@@ -113,8 +112,8 @@ func TestDescribeCluster_Execute_NoClient(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"cluster_arn":"arn:123"}`))
 	env, err := tool.Execute(context.Background(), args, tools.Deps{})
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "requires AWS access")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "requires AWS access")
 }
 
 func TestDescribeCluster_Execute_OK(t *testing.T) {
@@ -149,13 +148,13 @@ func TestDescribeCluster_Execute_OK(t *testing.T) {
 
 	env, err := tool.Execute(context.Background(), args, depsWithClients(k, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "brokers=3")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "brokers=3")
 	// KafkaVersion must come from CurrentBrokerSoftwareInfo, not CurrentVersion
 	// (the opaque config concurrency token).
-	assert.Contains(t, env.Summary, "version=2.8.1")
-	assert.Contains(t, string(env.Data), `"kafka_version":"2.8.1"`)
-	assert.Equal(t, []string{"msk_get_partition_lag_metric", "msk_get_broker_metrics"}, env.NextTools)
+	require.Contains(t, env.Summary, "version=2.8.1")
+	require.Contains(t, string(env.Data), `"kafka_version":"2.8.1"`)
+	require.Equal(t, []string{"msk_get_partition_lag_metric", "msk_get_broker_metrics"}, env.NextTools)
 }
 
 func TestDescribeCluster_Execute_Error(t *testing.T) {
@@ -167,17 +166,17 @@ func TestDescribeCluster_Execute_Error(t *testing.T) {
 
 	env, err := tool.Execute(context.Background(), args, depsWithClients(k, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.True(t, env.Retryable)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.True(t, env.Retryable)
 }
 
 // ─── msk_get_partition_lag_metric ─────────────────────────────────────────────
 
 func TestGetPartitionLagMetric_Metadata(t *testing.T) {
 	tool := msk.GetPartitionLagMetricTool{}
-	assert.Equal(t, "msk_get_partition_lag_metric", tool.Name())
-	assert.NotEmpty(t, tool.Description())
-	assert.NotEmpty(t, tool.Schema())
+	require.Equal(t, "msk_get_partition_lag_metric", tool.Name())
+	require.NotEmpty(t, tool.Description())
+	require.NotEmpty(t, tool.Schema())
 }
 
 func TestGetPartitionLagMetric_Validate(t *testing.T) {
@@ -198,10 +197,10 @@ func TestGetPartitionLagMetric_Validate(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, failEnv := tool.Validate(json.RawMessage(tc.raw))
 			if tc.ok {
-				assert.Nil(t, failEnv)
+				require.Nil(t, failEnv)
 			} else {
 				require.NotNil(t, failEnv)
-				assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+				require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 			}
 		})
 	}
@@ -226,8 +225,8 @@ func TestGetPartitionLagMetric_Execute_OK(t *testing.T) {
 
 	env, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "lag metrics retrieved")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "lag metrics retrieved")
 }
 
 func TestGetPartitionLagMetric_Execute_ZeroDatapoints(t *testing.T) {
@@ -241,17 +240,17 @@ func TestGetPartitionLagMetric_Execute_ZeroDatapoints(t *testing.T) {
 
 	env, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "no metrics found (verify that the cluster exists, dimensions are correct, and enhanced monitoring is enabled)")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "no metrics found (verify that the cluster exists, dimensions are correct, and enhanced monitoring is enabled)")
 }
 
 // ─── msk_get_broker_metrics ───────────────────────────────────────────────────
 
 func TestGetBrokerMetrics_Metadata(t *testing.T) {
 	tool := msk.GetBrokerMetricsTool{}
-	assert.Equal(t, "msk_get_broker_metrics", tool.Name())
-	assert.NotEmpty(t, tool.Description())
-	assert.NotEmpty(t, tool.Schema())
+	require.Equal(t, "msk_get_broker_metrics", tool.Name())
+	require.NotEmpty(t, tool.Description())
+	require.NotEmpty(t, tool.Schema())
 }
 
 func TestGetBrokerMetrics_Validate(t *testing.T) {
@@ -271,10 +270,10 @@ func TestGetBrokerMetrics_Validate(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, failEnv := tool.Validate(json.RawMessage(tc.raw))
 			if tc.ok {
-				assert.Nil(t, failEnv)
+				require.Nil(t, failEnv)
 			} else {
 				require.NotNil(t, failEnv)
-				assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+				require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 			}
 		})
 	}
@@ -299,8 +298,8 @@ func TestGetBrokerMetrics_Execute_OK(t *testing.T) {
 
 	env, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "broker metrics retrieved")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "broker metrics retrieved")
 }
 
 // ─── shared metric-tool error/branch paths ────────────────────────────────────
@@ -317,10 +316,10 @@ func TestMetricTools_Validate_PeriodOutOfRange(t *testing.T) {
 	broker := msk.GetBrokerMetricsTool{}
 	_, e1 := lag.Validate(json.RawMessage(cases[0].raw))
 	require.NotNil(t, e1)
-	assert.Equal(t, tools.OutcomeInvalidArgs, e1.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, e1.Outcome)
 	_, e2 := broker.Validate(json.RawMessage(cases[1].raw))
 	require.NotNil(t, e2)
-	assert.Equal(t, tools.OutcomeInvalidArgs, e2.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, e2.Outcome)
 }
 
 func TestGetPartitionLagMetric_Execute_NoCloudWatch(t *testing.T) {
@@ -328,9 +327,9 @@ func TestGetPartitionLagMetric_Execute_NoCloudWatch(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"cluster_name":"demo","consumer_group":"cg1","topic":"orders"}`))
 	env, err := tool.Execute(context.Background(), args, tools.Deps{})
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "requires AWS access")
-	assert.Contains(t, env.Summary, "--enable-msk")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "requires AWS access")
+	require.Contains(t, env.Summary, "--enable-msk")
 }
 
 func TestGetBrokerMetrics_Execute_NoCloudWatch(t *testing.T) {
@@ -338,8 +337,8 @@ func TestGetBrokerMetrics_Execute_NoCloudWatch(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"cluster_name":"demo"}`))
 	env, err := tool.Execute(context.Background(), args, tools.Deps{})
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "requires AWS access")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "requires AWS access")
 }
 
 func TestGetPartitionLagMetric_Execute_FetchError(t *testing.T) {
@@ -348,8 +347,8 @@ func TestGetPartitionLagMetric_Execute_FetchError(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"cluster_name":"demo","consumer_group":"cg1","topic":"orders"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.True(t, env.Retryable)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.True(t, env.Retryable)
 }
 
 func TestGetBrokerMetrics_Execute_ContextCanceled(t *testing.T) {
@@ -358,7 +357,7 @@ func TestGetBrokerMetrics_Execute_ContextCanceled(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"cluster_name":"demo"}`))
 	_, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
 	require.Error(t, err)
-	assert.ErrorIs(t, err, context.Canceled)
+	require.ErrorIs(t, err, context.Canceled)
 }
 
 // ─── msk_describe_cluster error/branch paths ──────────────────────────────────
@@ -379,9 +378,9 @@ func TestDescribeCluster_Execute_BootstrapError(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"cluster_arn":"arn:123"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithClients(k, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "bootstrap brokers unavailable")
-	assert.Contains(t, string(env.Data), "bootstrap_brokers_error")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "bootstrap brokers unavailable")
+	require.Contains(t, string(env.Data), "bootstrap_brokers_error")
 }
 
 func TestDescribeCluster_Execute_ContextCanceled(t *testing.T) {
@@ -390,7 +389,7 @@ func TestDescribeCluster_Execute_ContextCanceled(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"cluster_arn":"arn:123"}`))
 	_, err := tool.Execute(context.Background(), args, depsWithClients(k, nil))
 	require.Error(t, err)
-	assert.ErrorIs(t, err, context.DeadlineExceeded)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
 }
 
 // DescribeCluster succeeds but GetBootstrapBrokers is canceled: the context
@@ -410,7 +409,7 @@ func TestDescribeCluster_Execute_BootstrapContextCanceled(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"cluster_arn":"arn:123"}`))
 	_, err := tool.Execute(context.Background(), args, depsWithClients(k, nil))
 	require.Error(t, err)
-	assert.ErrorIs(t, err, context.Canceled)
+	require.ErrorIs(t, err, context.Canceled)
 }
 
 func TestDescribeCluster_Execute_Truncated(t *testing.T) {
@@ -439,9 +438,9 @@ func TestDescribeCluster_Execute_Truncated(t *testing.T) {
 	}
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.True(t, env.Truncated)
-	assert.Contains(t, env.Summary, "output truncated")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.True(t, env.Truncated)
+	require.Contains(t, env.Summary, "output truncated")
 }
 
 // depsNoBreakers exercises the nil-breaker fallthrough in withMSKBreaker.
@@ -468,8 +467,8 @@ func TestDescribeCluster_Execute_NoBreaker(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"cluster_arn":"arn:123"}`))
 	env, err := tool.Execute(context.Background(), args, depsNoBreakers(k))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "brokers=2")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "brokers=2")
 }
 
 func TestGetPartitionLagMetric_Execute_TopicAndTruncate(t *testing.T) {
@@ -492,9 +491,9 @@ func TestGetPartitionLagMetric_Execute_TopicAndTruncate(t *testing.T) {
 	}
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.True(t, env.Truncated)
-	assert.Contains(t, env.Summary, "output truncated")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.True(t, env.Truncated)
+	require.Contains(t, env.Summary, "output truncated")
 }
 
 func TestGetBrokerMetrics_Execute_BrokerIDAndBadWindow(t *testing.T) {
@@ -505,13 +504,13 @@ func TestGetBrokerMetrics_Execute_BrokerIDAndBadWindow(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"cluster_name":"demo","broker_id":"1"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 
 	// Invalid start_time exercises the ResolveWindow error branch.
 	bad, _ := tool.Validate(json.RawMessage(`{"cluster_name":"demo","broker_id":"1","start_time":"not-a-time"}`))
 	env2, err := tool.Execute(context.Background(), bad, depsWithClients(nil, cw))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env2.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, env2.Outcome)
 }
 
 func TestGetBrokerMetrics_Execute_ClusterScope(t *testing.T) {
@@ -533,6 +532,6 @@ func TestGetBrokerMetrics_Execute_ClusterScope(t *testing.T) {
 
 	env, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "broker metrics retrieved")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "broker metrics retrieved")
 }

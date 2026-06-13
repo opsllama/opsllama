@@ -27,7 +27,6 @@ import (
 	cwtypes "github.com/aws/aws-sdk-go-v2/service/cloudwatch/types"
 	"github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2"
 	elbv2Types "github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2/types"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/clients"
@@ -101,9 +100,9 @@ func depsWithClients(elb clients.ELBv2Describer, cw clients.CloudWatchAPI) tools
 
 func TestDescribeTargetGroupHealth_Metadata(t *testing.T) {
 	tool := elbv2.DescribeTargetGroupHealthTool{}
-	assert.Equal(t, "elbv2_describe_target_group_health", tool.Name())
-	assert.NotEmpty(t, tool.Description())
-	assert.NotEmpty(t, tool.Schema())
+	require.Equal(t, "elbv2_describe_target_group_health", tool.Name())
+	require.NotEmpty(t, tool.Description())
+	require.NotEmpty(t, tool.Schema())
 }
 
 func TestDescribeTargetGroupHealth_Validate(t *testing.T) {
@@ -122,10 +121,10 @@ func TestDescribeTargetGroupHealth_Validate(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, failEnv := tool.Validate(json.RawMessage(tc.raw))
 			if tc.ok {
-				assert.Nil(t, failEnv)
+				require.Nil(t, failEnv)
 			} else {
 				require.NotNil(t, failEnv)
-				assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+				require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 			}
 		})
 	}
@@ -136,8 +135,8 @@ func TestDescribeTargetGroupHealth_Execute_NoClient(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"target_group_arn":"arn:my-tg"}`))
 	env, err := tool.Execute(context.Background(), args, tools.Deps{})
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "requires AWS access")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "requires AWS access")
 }
 
 func TestDescribeTargetGroupHealth_Execute_OK(t *testing.T) {
@@ -176,16 +175,16 @@ func TestDescribeTargetGroupHealth_Execute_OK(t *testing.T) {
 
 	env, err := tool.Execute(context.Background(), args, depsWithClients(fake, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "2 targets (1 unhealthy)")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "2 targets (1 unhealthy)")
 
 	var res []elbv2.TargetHealthSummary
 	require.NoError(t, json.Unmarshal(env.Data, &res))
 	require.Len(t, res, 2)
-	assert.Equal(t, "i-1234567890abcdef0", res[0].TargetID)
-	assert.Equal(t, "healthy", res[0].State)
-	assert.Equal(t, "unhealthy", res[1].State)
-	assert.Equal(t, "Target.FailedHealthChecks", res[1].Reason)
+	require.Equal(t, "i-1234567890abcdef0", res[0].TargetID)
+	require.Equal(t, "healthy", res[0].State)
+	require.Equal(t, "unhealthy", res[1].State)
+	require.Equal(t, "Target.FailedHealthChecks", res[1].Reason)
 }
 
 func TestDescribeTargetGroupHealth_Execute_APIError(t *testing.T) {
@@ -194,17 +193,17 @@ func TestDescribeTargetGroupHealth_Execute_APIError(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"target_group_arn":"arn:my-tg"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithClients(fake, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.True(t, env.Retryable)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.True(t, env.Retryable)
 }
 
 // ─── elbv2_get_5xx_metric ──────────────────────────────────────────
 
 func TestGet5xxMetric_Metadata(t *testing.T) {
 	tool := elbv2.Get5xxMetricTool{}
-	assert.Equal(t, "elbv2_get_5xx_metric", tool.Name())
-	assert.NotEmpty(t, tool.Description())
-	assert.NotEmpty(t, tool.Schema())
+	require.Equal(t, "elbv2_get_5xx_metric", tool.Name())
+	require.NotEmpty(t, tool.Description())
+	require.NotEmpty(t, tool.Schema())
 }
 
 func TestGet5xxMetric_Validate(t *testing.T) {
@@ -223,10 +222,10 @@ func TestGet5xxMetric_Validate(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, failEnv := tool.Validate(json.RawMessage(tc.raw))
 			if tc.ok {
-				assert.Nil(t, failEnv)
+				require.Nil(t, failEnv)
 			} else {
 				require.NotNil(t, failEnv)
-				assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+				require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 			}
 		})
 	}
@@ -261,23 +260,23 @@ func TestGet5xxMetric_Execute_OK(t *testing.T) {
 
 	env, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "Retrieved 5xx metrics")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "Retrieved 5xx metrics")
 
 	var res []cloudwatchtools.MetricSeries
 	require.NoError(t, json.Unmarshal(env.Data, &res))
 	require.Len(t, res, 2) // expects 2 results since we merge target 5xx and ELB 5xx
-	assert.Equal(t, "target_5xx", res[0].ID)
-	assert.Equal(t, "elb_5xx", res[1].ID)
+	require.Equal(t, "target_5xx", res[0].ID)
+	require.Equal(t, "elb_5xx", res[1].ID)
 }
 
 // ─── elbv2_get_latency_metric ──────────────────────────────────────
 
 func TestGetLatencyMetric_Metadata(t *testing.T) {
 	tool := elbv2.GetLatencyMetricTool{}
-	assert.Equal(t, "elbv2_get_latency_metric", tool.Name())
-	assert.NotEmpty(t, tool.Description())
-	assert.NotEmpty(t, tool.Schema())
+	require.Equal(t, "elbv2_get_latency_metric", tool.Name())
+	require.NotEmpty(t, tool.Description())
+	require.NotEmpty(t, tool.Schema())
 }
 
 func TestGetLatencyMetric_Execute_OK(t *testing.T) {
@@ -316,27 +315,27 @@ func TestGetLatencyMetric_Execute_OK(t *testing.T) {
 
 	env, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "Retrieved latency metrics")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "Retrieved latency metrics")
 
 	var res []cloudwatchtools.MetricSeries
 	require.NoError(t, json.Unmarshal(env.Data, &res))
 	require.Len(t, res, 3)
-	assert.Equal(t, "[p50] TargetResponseTime p50", res[0].Label)
-	assert.Equal(t, "p50", res[0].ID)
-	assert.Equal(t, "[p95] TargetResponseTime p95", res[1].Label)
-	assert.Equal(t, "p95", res[1].ID)
-	assert.Equal(t, "[p99] TargetResponseTime p99", res[2].Label)
-	assert.Equal(t, "p99", res[2].ID)
+	require.Equal(t, "[p50] TargetResponseTime p50", res[0].Label)
+	require.Equal(t, "p50", res[0].ID)
+	require.Equal(t, "[p95] TargetResponseTime p95", res[1].Label)
+	require.Equal(t, "p95", res[1].ID)
+	require.Equal(t, "[p99] TargetResponseTime p99", res[2].Label)
+	require.Equal(t, "p99", res[2].ID)
 }
 
 // ─── elbv2_get_connection_metrics ──────────────────────────────────
 
 func TestGetConnectionMetrics_Metadata(t *testing.T) {
 	tool := elbv2.GetConnectionMetricsTool{}
-	assert.Equal(t, "elbv2_get_connection_metrics", tool.Name())
-	assert.NotEmpty(t, tool.Description())
-	assert.NotEmpty(t, tool.Schema())
+	require.Equal(t, "elbv2_get_connection_metrics", tool.Name())
+	require.NotEmpty(t, tool.Description())
+	require.NotEmpty(t, tool.Schema())
 }
 
 func TestGetConnectionMetrics_Execute_OK(t *testing.T) {
@@ -375,23 +374,23 @@ func TestGetConnectionMetrics_Execute_OK(t *testing.T) {
 
 	env, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "Retrieved connection metrics")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "Retrieved connection metrics")
 
 	var res []cloudwatchtools.MetricSeries
 	require.NoError(t, json.Unmarshal(env.Data, &res))
 	require.Len(t, res, 3)
-	assert.Equal(t, "activeConnectionCount", res[0].ID)
-	assert.Equal(t, "rejectedConnectionCount", res[1].ID)
-	assert.Equal(t, "targetConnectionErrorCount", res[2].ID)
+	require.Equal(t, "activeConnectionCount", res[0].ID)
+	require.Equal(t, "rejectedConnectionCount", res[1].ID)
+	require.Equal(t, "targetConnectionErrorCount", res[2].ID)
 
 	require.Len(t, cw.allIns, 1)
-	assert.Equal(t, "ActiveConnectionCount", *cw.allIns[0].MetricDataQueries[0].MetricStat.Metric.MetricName)
-	assert.Equal(t, "Average", *cw.allIns[0].MetricDataQueries[0].MetricStat.Stat)
-	assert.Equal(t, "RejectedConnectionCount", *cw.allIns[0].MetricDataQueries[1].MetricStat.Metric.MetricName)
-	assert.Equal(t, "Sum", *cw.allIns[0].MetricDataQueries[1].MetricStat.Stat)
-	assert.Equal(t, "TargetConnectionErrorCount", *cw.allIns[0].MetricDataQueries[2].MetricStat.Metric.MetricName)
-	assert.Equal(t, "Sum", *cw.allIns[0].MetricDataQueries[2].MetricStat.Stat)
+	require.Equal(t, "ActiveConnectionCount", *cw.allIns[0].MetricDataQueries[0].MetricStat.Metric.MetricName)
+	require.Equal(t, "Average", *cw.allIns[0].MetricDataQueries[0].MetricStat.Stat)
+	require.Equal(t, "RejectedConnectionCount", *cw.allIns[0].MetricDataQueries[1].MetricStat.Metric.MetricName)
+	require.Equal(t, "Sum", *cw.allIns[0].MetricDataQueries[1].MetricStat.Stat)
+	require.Equal(t, "TargetConnectionErrorCount", *cw.allIns[0].MetricDataQueries[2].MetricStat.Metric.MetricName)
+	require.Equal(t, "Sum", *cw.allIns[0].MetricDataQueries[2].MetricStat.Stat)
 }
 
 // ─── Extra Coverage Tests ─────────────────────────────────────────
@@ -403,7 +402,7 @@ func TestDescribeTargetGroupHealth_EdgeCases(t *testing.T) {
 	longArn := "arn:aws:elasticloadbalancing:us-west-2:123456789012:targetgroup/" + strings.Repeat("a", 2000)
 	_, failEnv := tool.Validate(json.RawMessage(`{"target_group_arn":"` + longArn + `"}`))
 	require.NotNil(t, failEnv)
-	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 
 	// 2. Breaker open
 	fake := &fakeELBv2{describeErr: errors.New("some error")}
@@ -414,7 +413,7 @@ func TestDescribeTargetGroupHealth_EdgeCases(t *testing.T) {
 	}
 	env, err := tool.Execute(context.Background(), elbv2.DescribeTargetGroupHealthArgs{TargetGroupArn: "arn:tg"}, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeBreakerOpen, env.Outcome)
+	require.Equal(t, tools.OutcomeBreakerOpen, env.Outcome)
 
 	// 3. Truncation
 	fakeOK := &fakeELBv2{
@@ -433,43 +432,43 @@ func TestDescribeTargetGroupHealth_EdgeCases(t *testing.T) {
 	depsTrunc.Limits.MaxToolBytes = 5 // tiny limit to force truncation
 	envTrunc, err := tool.Execute(context.Background(), elbv2.DescribeTargetGroupHealthArgs{TargetGroupArn: "arn:tg"}, depsTrunc)
 	require.NoError(t, err)
-	assert.True(t, envTrunc.Truncated)
-	assert.Contains(t, envTrunc.Summary, "truncated")
+	require.True(t, envTrunc.Truncated)
+	require.Contains(t, envTrunc.Summary, "truncated")
 }
 
 func TestElbv2_HelperEdgeCases(t *testing.T) {
 	// 1. requireCloudWatch when AWS is nil for all three tools
 	envNoAWS5xx, err := elbv2.Get5xxMetricTool{}.Execute(context.Background(), elbv2.Get5xxMetricArgs{LoadBalancer: "app/lb"}, tools.Deps{})
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, envNoAWS5xx.Outcome)
+	require.Equal(t, tools.OutcomeError, envNoAWS5xx.Outcome)
 
 	envNoAWSCons, err := elbv2.GetConnectionMetricsTool{}.Execute(context.Background(), elbv2.GetConnectionMetricsArgs{LoadBalancer: "app/lb"}, tools.Deps{})
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, envNoAWSCons.Outcome)
+	require.Equal(t, tools.OutcomeError, envNoAWSCons.Outcome)
 
 	envNoAWSLat, err := elbv2.GetLatencyMetricTool{}.Execute(context.Background(), elbv2.GetLatencyMetricArgs{LoadBalancer: "app/lb"}, tools.Deps{})
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, envNoAWSLat.Outcome)
+	require.Equal(t, tools.OutcomeError, envNoAWSLat.Outcome)
 
 	// 2. Validate errors (env != nil) for all three tools
 	_, failVal5xx := elbv2.Get5xxMetricTool{}.Validate(json.RawMessage(`{"load_balancer":"lb","period":45}`))
-	assert.NotNil(t, failVal5xx)
+	require.NotNil(t, failVal5xx)
 
 	_, failValCons := elbv2.GetConnectionMetricsTool{}.Validate(json.RawMessage(`{"load_balancer":"lb","period":45}`))
-	assert.NotNil(t, failValCons)
+	require.NotNil(t, failValCons)
 
 	_, failValLat := elbv2.GetLatencyMetricTool{}.Validate(json.RawMessage(`{"load_balancer":"lb","period":45}`))
-	assert.NotNil(t, failValLat)
+	require.NotNil(t, failValLat)
 
 	// 3. validateMetricParams when loadBalancer is too long
 	_, failEnv1 := elbv2.Get5xxMetricTool{}.Validate(json.RawMessage(`{"load_balancer":"` + strings.Repeat("a", 300) + `"}`))
 	require.NotNil(t, failEnv1)
-	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv1.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, failEnv1.Outcome)
 
 	// 4. validateMetricParams when targetGroup is too long
 	_, failEnv2 := elbv2.Get5xxMetricTool{}.Validate(json.RawMessage(`{"load_balancer":"lb","target_group":"` + strings.Repeat("a", 300) + `"}`))
 	require.NotNil(t, failEnv2)
-	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv2.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, failEnv2.Outcome)
 }
 
 func TestGet5xxMetric_EdgeCases(t *testing.T) {
@@ -495,19 +494,19 @@ func TestGet5xxMetric_EdgeCases(t *testing.T) {
 	args := elbv2.Get5xxMetricArgs{LoadBalancer: "app/lb", TargetGroup: "targetgroup/tg", Period: 60}
 	env, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 
 	require.Len(t, cw.allIns, 1)
 	// Query 1: Target level (HTTPCode_Target_5XX_Count) includes TargetGroup
 	q1Dims := cw.allIns[0].MetricDataQueries[0].MetricStat.Metric.Dimensions
-	assert.Len(t, q1Dims, 2)
-	assert.Equal(t, "LoadBalancer", *q1Dims[0].Name)
-	assert.Equal(t, "TargetGroup", *q1Dims[1].Name)
+	require.Len(t, q1Dims, 2)
+	require.Equal(t, "LoadBalancer", *q1Dims[0].Name)
+	require.Equal(t, "TargetGroup", *q1Dims[1].Name)
 
 	// Query 2: ELB level (HTTPCode_ELB_5XX_Count) excludes TargetGroup
 	q2Dims := cw.allIns[0].MetricDataQueries[1].MetricStat.Metric.Dimensions
-	assert.Len(t, q2Dims, 1)
-	assert.Equal(t, "LoadBalancer", *q2Dims[0].Name)
+	require.Len(t, q2Dims, 1)
+	require.Equal(t, "LoadBalancer", *q2Dims[0].Name)
 
 	// 3. CloudWatch returns error outcome
 	cwQueryFail := &fakeCW{
@@ -515,20 +514,20 @@ func TestGet5xxMetric_EdgeCases(t *testing.T) {
 	}
 	env2, err2 := tool.Execute(context.Background(), args, depsWithClients(nil, cwQueryFail))
 	require.NoError(t, err2)
-	assert.Equal(t, tools.OutcomeError, env2.Outcome)
+	require.Equal(t, tools.OutcomeError, env2.Outcome)
 
 	// 4. Truncated output
 	depsTrunc := depsWithClients(nil, cw)
 	depsTrunc.Limits.MaxToolBytes = 115
 	envTrunc, err := tool.Execute(context.Background(), args, depsTrunc)
 	require.NoError(t, err)
-	assert.True(t, envTrunc.Truncated)
+	require.True(t, envTrunc.Truncated)
 
 	// 4. Go context canceled error path
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	_, errCancel := tool.Execute(ctx, args, depsWithClients(nil, cw))
-	assert.Error(t, errCancel)
+	require.Error(t, errCancel)
 }
 
 func TestGetConnectionMetrics_EdgeCases(t *testing.T) {
@@ -544,7 +543,7 @@ func TestGetConnectionMetrics_EdgeCases(t *testing.T) {
 	}
 	env, err := tool.Execute(context.Background(), elbv2.GetConnectionMetricsArgs{LoadBalancer: "app/lb", Period: 60}, depsWithClients(nil, cwQueryFail))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
 
 	// 3. Truncated output
 	ts := time.Now().UTC().Truncate(time.Second)
@@ -563,13 +562,13 @@ func TestGetConnectionMetrics_EdgeCases(t *testing.T) {
 	depsTrunc.Limits.MaxToolBytes = 180
 	envTrunc, err := tool.Execute(context.Background(), elbv2.GetConnectionMetricsArgs{LoadBalancer: "app/lb", Period: 60}, depsTrunc)
 	require.NoError(t, err)
-	assert.True(t, envTrunc.Truncated)
+	require.True(t, envTrunc.Truncated)
 
 	// 4. Go context canceled error path
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	_, errCancel := tool.Execute(ctx, elbv2.GetConnectionMetricsArgs{LoadBalancer: "app/lb", Period: 60}, depsWithClients(nil, cw))
-	assert.Error(t, errCancel)
+	require.Error(t, errCancel)
 }
 
 func TestGetLatencyMetric_EdgeCases(t *testing.T) {
@@ -585,7 +584,7 @@ func TestGetLatencyMetric_EdgeCases(t *testing.T) {
 	}
 	env, err := tool.Execute(context.Background(), elbv2.GetLatencyMetricArgs{LoadBalancer: "app/lb", Period: 60}, depsWithClients(nil, cwQueryFail))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
 
 	// 3. Truncated output
 	ts := time.Now().UTC().Truncate(time.Second)
@@ -604,13 +603,13 @@ func TestGetLatencyMetric_EdgeCases(t *testing.T) {
 	depsTrunc.Limits.MaxToolBytes = 180
 	envTrunc, err := tool.Execute(context.Background(), elbv2.GetLatencyMetricArgs{LoadBalancer: "app/lb", Period: 60}, depsTrunc)
 	require.NoError(t, err)
-	assert.True(t, envTrunc.Truncated)
+	require.True(t, envTrunc.Truncated)
 
 	// 4. Go context canceled error path
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	_, errCancel := tool.Execute(ctx, elbv2.GetLatencyMetricArgs{LoadBalancer: "app/lb", Period: 60}, depsWithClients(nil, cw))
-	assert.Error(t, errCancel)
+	require.Error(t, errCancel)
 }
 
 func TestWithELBv2Breaker_NilBreakers(t *testing.T) {
@@ -632,8 +631,8 @@ func TestGet5xxMetric_ResolveWindowError(t *testing.T) {
 	deps := depsWithClients(nil, &fakeCW{})
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
-	assert.Contains(t, env.Summary, "start_time")
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Contains(t, env.Summary, "start_time")
 }
 
 func TestGetConnectionMetrics_ResolveWindowError(t *testing.T) {
@@ -642,7 +641,7 @@ func TestGetConnectionMetrics_ResolveWindowError(t *testing.T) {
 	deps := depsWithClients(nil, &fakeCW{})
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 }
 
 func TestGetLatencyMetric_ResolveWindowError(t *testing.T) {
@@ -651,7 +650,7 @@ func TestGetLatencyMetric_ResolveWindowError(t *testing.T) {
 	deps := depsWithClients(nil, &fakeCW{})
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 }
 
 func TestGet5xxMetric_FetchMetricsEnvelope(t *testing.T) {
@@ -677,7 +676,7 @@ func TestGet5xxMetric_FetchMetricsEnvelope(t *testing.T) {
 
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.True(t, env.Truncated)
-	assert.Contains(t, env.Summary, "(output truncated to byte limit)")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.True(t, env.Truncated)
+	require.Contains(t, env.Summary, "(output truncated to byte limit)")
 }

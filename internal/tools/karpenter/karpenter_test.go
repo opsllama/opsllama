@@ -17,10 +17,10 @@ package karpenter_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
@@ -218,12 +218,12 @@ func TestListNodePools_HappyPath(t *testing.T) {
 
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
-	assert.Contains(t, result.Summary, "2")
+	require.Equal(t, tools.OutcomeOK, result.Outcome)
+	require.Contains(t, result.Summary, "2")
 
 	var pools []map[string]any
 	require.NoError(t, json.Unmarshal(result.Data, &pools))
-	assert.Len(t, pools, 2)
+	require.Len(t, pools, 2)
 }
 
 func TestListNodePools_Empty(t *testing.T) {
@@ -234,8 +234,8 @@ func TestListNodePools_Empty(t *testing.T) {
 
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
-	assert.Contains(t, result.Summary, "0")
+	require.Equal(t, tools.OutcomeOK, result.Outcome)
+	require.Contains(t, result.Summary, "0")
 }
 
 func TestListNodePools_CRDAbsent(t *testing.T) {
@@ -246,8 +246,8 @@ func TestListNodePools_CRDAbsent(t *testing.T) {
 
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeNotFound, result.Outcome)
-	assert.Contains(t, result.Summary, "Karpenter NodePool CRD not installed")
+	require.Equal(t, tools.OutcomeNotFound, result.Outcome)
+	require.Contains(t, result.Summary, "Karpenter NodePool CRD not installed")
 }
 
 func TestListNodePools_ReadyStatusInResult(t *testing.T) {
@@ -262,8 +262,8 @@ func TestListNodePools_ReadyStatusInResult(t *testing.T) {
 	var pools []map[string]any
 	require.NoError(t, json.Unmarshal(result.Data, &pools))
 	require.Len(t, pools, 1)
-	assert.Equal(t, "default", pools[0]["name"])
-	assert.Equal(t, "True", pools[0]["ready_status"])
+	require.Equal(t, "default", pools[0]["name"])
+	require.Equal(t, "True", pools[0]["ready_status"])
 }
 
 func TestListNodePools_RequirementsInResult(t *testing.T) {
@@ -280,14 +280,14 @@ func TestListNodePools_RequirementsInResult(t *testing.T) {
 	require.Len(t, pools, 1)
 	reqs, ok := pools[0]["requirements"].([]any)
 	require.True(t, ok, "requirements should be a slice")
-	assert.NotEmpty(t, reqs)
+	require.NotEmpty(t, reqs)
 }
 
 func TestListNodePools_ValidateInvalidJSON(t *testing.T) {
 	tool := karpenter.ListNodePoolsTool{}
 	_, env := tool.Validate([]byte("not json"))
 	require.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 }
 
 // ── karpenter_list_nodeclaims tests ───────────────────────────────────────────
@@ -304,12 +304,12 @@ func TestListNodeClaims_HappyPath(t *testing.T) {
 
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
-	assert.Contains(t, result.Summary, "2")
+	require.Equal(t, tools.OutcomeOK, result.Outcome)
+	require.Contains(t, result.Summary, "2")
 
 	var claims []map[string]any
 	require.NoError(t, json.Unmarshal(result.Data, &claims))
-	assert.Len(t, claims, 2)
+	require.Len(t, claims, 2)
 }
 
 func TestListNodeClaims_Empty(t *testing.T) {
@@ -320,8 +320,8 @@ func TestListNodeClaims_Empty(t *testing.T) {
 
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
-	assert.Contains(t, result.Summary, "0")
+	require.Equal(t, tools.OutcomeOK, result.Outcome)
+	require.Contains(t, result.Summary, "0")
 }
 
 func TestListNodeClaims_CRDAbsent(t *testing.T) {
@@ -332,8 +332,8 @@ func TestListNodeClaims_CRDAbsent(t *testing.T) {
 
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeNotFound, result.Outcome)
-	assert.Contains(t, result.Summary, "Karpenter NodeClaim CRD not installed")
+	require.Equal(t, tools.OutcomeNotFound, result.Outcome)
+	require.Contains(t, result.Summary, "Karpenter NodeClaim CRD not installed")
 }
 
 func TestListNodeClaims_LaunchFailureInResult(t *testing.T) {
@@ -348,8 +348,8 @@ func TestListNodeClaims_LaunchFailureInResult(t *testing.T) {
 	var claims []map[string]any
 	require.NoError(t, json.Unmarshal(result.Data, &claims))
 	require.Len(t, claims, 1)
-	assert.Equal(t, "False", claims[0]["launch_status"])
-	assert.Contains(t, claims[0]["launch_message"], "InsufficientInstanceCapacity")
+	require.Equal(t, "False", claims[0]["launch_status"])
+	require.Contains(t, claims[0]["launch_message"], "InsufficientInstanceCapacity")
 }
 
 func TestListNodeClaims_NodePoolFilter(t *testing.T) {
@@ -364,35 +364,35 @@ func TestListNodeClaims_NodePoolFilter(t *testing.T) {
 
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	require.Equal(t, tools.OutcomeOK, result.Outcome)
 
 	var claims []map[string]any
 	require.NoError(t, json.Unmarshal(result.Data, &claims))
 	require.Len(t, claims, 1)
-	assert.Equal(t, "nc-match", claims[0]["name"])
+	require.Equal(t, "nc-match", claims[0]["name"])
 }
 
 func TestListNodeClaims_ValidateInvalidJSON(t *testing.T) {
 	tool := karpenter.ListNodeClaimsTool{}
 	_, env := tool.Validate([]byte("not json"))
 	require.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 }
 
 func TestListNodeClaims_ValidateInvalidNodePool(t *testing.T) {
 	tool := karpenter.ListNodeClaimsTool{}
 	_, env := tool.Validate([]byte(`{"node_pool":"INVALID POOL!"}`))
 	require.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
-	assert.Contains(t, env.Summary, "node_pool")
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Contains(t, env.Summary, "node_pool")
 }
 
 func TestListNodeClaims_ValidateNodePoolUpperCase(t *testing.T) {
 	tool := karpenter.ListNodeClaimsTool{}
 	_, env := tool.Validate([]byte(`{"node_pool":"MyPool"}`))
 	require.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
-	assert.Contains(t, env.Summary, "node_pool")
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Contains(t, env.Summary, "node_pool")
 }
 
 func TestListNodeClaims_ValidateNodePoolTooLong(t *testing.T) {
@@ -401,8 +401,8 @@ func TestListNodeClaims_ValidateNodePoolTooLong(t *testing.T) {
 	name64 := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	_, env := tool.Validate([]byte(`{"node_pool":"` + name64 + `"}`))
 	require.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
-	assert.Contains(t, env.Summary, "node_pool")
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Contains(t, env.Summary, "node_pool")
 }
 
 // ── karpenter_get_nodepool tests ──────────────────────────────────────────────
@@ -416,8 +416,8 @@ func TestGetNodePool_HappyPath(t *testing.T) {
 
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
-	assert.Contains(t, result.Summary, "default")
+	require.Equal(t, tools.OutcomeOK, result.Outcome)
+	require.Contains(t, result.Summary, "default")
 }
 
 func TestGetNodePool_NotFound(t *testing.T) {
@@ -429,7 +429,7 @@ func TestGetNodePool_NotFound(t *testing.T) {
 
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeNotFound, result.Outcome)
+	require.Equal(t, tools.OutcomeNotFound, result.Outcome)
 }
 
 func TestGetNodePool_CRDAbsent(t *testing.T) {
@@ -440,8 +440,8 @@ func TestGetNodePool_CRDAbsent(t *testing.T) {
 
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeNotFound, result.Outcome)
-	assert.Contains(t, result.Summary, "Karpenter NodePool CRD not installed")
+	require.Equal(t, tools.OutcomeNotFound, result.Outcome)
+	require.Contains(t, result.Summary, "Karpenter NodePool CRD not installed")
 }
 
 func TestGetNodePool_ValidateRequiresName(t *testing.T) {
@@ -449,26 +449,26 @@ func TestGetNodePool_ValidateRequiresName(t *testing.T) {
 
 	_, env := tool.Validate([]byte(`{}`))
 	require.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 
 	_, env = tool.Validate([]byte(`{"name":""}`))
 	require.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 }
 
 func TestGetNodePool_ValidateInvalidDNSName(t *testing.T) {
 	tool := karpenter.GetNodePoolTool{}
 	_, env := tool.Validate([]byte(`{"name":"INVALID_NAME!"}`))
 	require.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
-	assert.Contains(t, env.Summary, "RFC 1123")
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Contains(t, env.Summary, "RFC 1123")
 }
 
 func TestGetNodePool_ValidateInvalidJSON(t *testing.T) {
 	tool := karpenter.GetNodePoolTool{}
 	_, env := tool.Validate([]byte("not json"))
 	require.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 }
 
 // ── metadata tests ────────────────────────────────────────────────────────────
@@ -487,10 +487,10 @@ func TestToolMetadata(t *testing.T) {
 	}
 	for _, s := range subjects {
 		name := s.Name()
-		assert.NotEmpty(t, name)
-		assert.NotEmpty(t, s.Description())
+		require.NotEmpty(t, name)
+		require.NotEmpty(t, s.Description())
 		raw := s.Schema()
-		assert.NotEmpty(t, raw)
+		require.NotEmpty(t, raw)
 		var schemaObj map[string]any
 		require.NoError(t, json.Unmarshal(raw, &schemaObj), "tool %s schema must be valid JSON", name)
 	}
@@ -504,7 +504,7 @@ func TestListNodePools_DefaultMaxItems(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{}`))
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	require.Equal(t, tools.OutcomeOK, result.Outcome)
 }
 
 func TestListNodePools_ByteTruncated(t *testing.T) {
@@ -514,9 +514,9 @@ func TestListNodePools_ByteTruncated(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{}`))
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
-	assert.True(t, result.Truncated)
-	assert.Contains(t, result.Summary, "truncated")
+	require.Equal(t, tools.OutcomeOK, result.Outcome)
+	require.True(t, result.Truncated)
+	require.Contains(t, result.Summary, "truncated")
 }
 
 func TestListNodePools_Forbidden(t *testing.T) {
@@ -535,7 +535,7 @@ func TestListNodePools_Forbidden(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{}`))
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeBlocked, result.Outcome)
+	require.Equal(t, tools.OutcomeBlocked, result.Outcome)
 }
 
 func TestListNodePools_ContextCanceled(t *testing.T) {
@@ -547,7 +547,7 @@ func TestListNodePools_ContextCanceled(t *testing.T) {
 	tool := karpenter.ListNodePoolsTool{}
 	args, _ := tool.Validate([]byte(`{}`))
 	_, err := tool.Execute(context.Background(), args, deps)
-	assert.ErrorIs(t, err, context.Canceled)
+	require.ErrorIs(t, err, context.Canceled)
 }
 
 func TestListNodePools_WithBreaker(t *testing.T) {
@@ -557,20 +557,20 @@ func TestListNodePools_WithBreaker(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{}`))
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	require.Equal(t, tools.OutcomeOK, result.Outcome)
 }
 
 func TestListNodePools_BreakerOpen(t *testing.T) {
 	deps := makeNodePoolDeps(makeNodePool("default", true))
 	deps.Breakers = guard.NewBreakers()
 	for i := 0; i < 5; i++ {
-		_, _ = deps.Breakers.Kubernetes.Execute(func() (any, error) { return nil, assert.AnError })
+		_, _ = deps.Breakers.Kubernetes.Execute(func() (any, error) { return nil, errors.New("assert.AnError") })
 	}
 	tool := karpenter.ListNodePoolsTool{}
 	args, _ := tool.Validate([]byte(`{}`))
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeBreakerOpen, result.Outcome)
+	require.Equal(t, tools.OutcomeBreakerOpen, result.Outcome)
 }
 
 func TestListNodePools_ResourcesInStatus(t *testing.T) {
@@ -599,7 +599,7 @@ func TestListNodePools_ResourcesInStatus(t *testing.T) {
 	var pools []map[string]any
 	require.NoError(t, json.Unmarshal(result.Data, &pools))
 	require.Len(t, pools, 1)
-	assert.NotNil(t, pools[0]["resources"])
+	require.NotNil(t, pools[0]["resources"])
 }
 
 func TestListNodePools_ItemTruncated(t *testing.T) {
@@ -620,8 +620,8 @@ func TestListNodePools_ItemTruncated(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{}`))
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
-	assert.True(t, result.Truncated)
+	require.Equal(t, tools.OutcomeOK, result.Outcome)
+	require.True(t, result.Truncated)
 }
 
 func TestListNodePools_ItemTruncatedExactPage(t *testing.T) {
@@ -638,8 +638,8 @@ func TestListNodePools_ItemTruncatedExactPage(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{}`))
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
-	assert.True(t, result.Truncated)
+	require.Equal(t, tools.OutcomeOK, result.Outcome)
+	require.True(t, result.Truncated)
 }
 
 func TestListNodePools_MinimalSpec(t *testing.T) {
@@ -653,11 +653,11 @@ func TestListNodePools_MinimalSpec(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{}`))
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	require.Equal(t, tools.OutcomeOK, result.Outcome)
 	var pools []map[string]any
 	require.NoError(t, json.Unmarshal(result.Data, &pools))
 	require.Len(t, pools, 1)
-	assert.Nil(t, pools[0]["requirements"])
+	require.Nil(t, pools[0]["requirements"])
 }
 
 func TestListNodePools_TemplateNoSpec(t *testing.T) {
@@ -671,7 +671,7 @@ func TestListNodePools_TemplateNoSpec(t *testing.T) {
 		"status": map[string]any{},
 	})
 	pools := listNodePoolsWithNP(t, np)
-	assert.Nil(t, pools[0]["requirements"])
+	require.Nil(t, pools[0]["requirements"])
 }
 
 func TestListNodePools_RequirementsNotSlice(t *testing.T) {
@@ -689,7 +689,7 @@ func TestListNodePools_RequirementsNotSlice(t *testing.T) {
 		"status": map[string]any{},
 	})
 	pools := listNodePoolsWithNP(t, np)
-	assert.Nil(t, pools[0]["requirements"])
+	require.Nil(t, pools[0]["requirements"])
 }
 
 func TestListNodePools_NonSliceConditions(t *testing.T) {
@@ -707,7 +707,7 @@ func TestListNodePools_NonSliceConditions(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{}`))
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	require.Equal(t, tools.OutcomeOK, result.Outcome)
 }
 
 func TestListNodePools_WeightAsFloat(t *testing.T) {
@@ -719,7 +719,7 @@ func TestListNodePools_WeightAsFloat(t *testing.T) {
 		"status":     map[string]any{},
 	})
 	pools := listNodePoolsWithNP(t, np)
-	assert.EqualValues(t, 20, pools[0]["weight"])
+	require.EqualValues(t, 20, pools[0]["weight"])
 }
 
 func TestListNodePools_WeightAsInt(t *testing.T) {
@@ -745,7 +745,7 @@ func TestListNodePools_WeightAsInt(t *testing.T) {
 	var pools []map[string]any
 	require.NoError(t, json.Unmarshal(result.Data, &pools))
 	require.Len(t, pools, 1)
-	assert.EqualValues(t, 15, pools[0]["weight"])
+	require.EqualValues(t, 15, pools[0]["weight"])
 }
 
 func TestListNodePools_WeightUnsupportedType(t *testing.T) {
@@ -768,7 +768,7 @@ func TestListNodePools_WeightUnsupportedType(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{}`))
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	require.Equal(t, tools.OutcomeOK, result.Outcome)
 }
 
 func TestListNodePools_MultiPage(t *testing.T) {
@@ -794,10 +794,10 @@ func TestListNodePools_MultiPage(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{}`))
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	require.Equal(t, tools.OutcomeOK, result.Outcome)
 	var pools []map[string]any
 	require.NoError(t, json.Unmarshal(result.Data, &pools))
-	assert.Len(t, pools, 2)
+	require.Len(t, pools, 2)
 }
 
 // ── karpenter_list_nodeclaims additional coverage ─────────────────────────────
@@ -811,7 +811,7 @@ func TestListNodeClaims_ContextCanceled(t *testing.T) {
 	tool := karpenter.ListNodeClaimsTool{}
 	args, _ := tool.Validate([]byte(`{}`))
 	_, err := tool.Execute(context.Background(), args, deps)
-	assert.ErrorIs(t, err, context.Canceled)
+	require.ErrorIs(t, err, context.Canceled)
 }
 
 func TestListNodeClaims_ItemTruncated(t *testing.T) {
@@ -832,8 +832,8 @@ func TestListNodeClaims_ItemTruncated(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{}`))
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
-	assert.True(t, result.Truncated)
+	require.Equal(t, tools.OutcomeOK, result.Outcome)
+	require.True(t, result.Truncated)
 }
 
 func TestListNodeClaims_NilStatus(t *testing.T) {
@@ -847,11 +847,11 @@ func TestListNodeClaims_NilStatus(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{}`))
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	require.Equal(t, tools.OutcomeOK, result.Outcome)
 	var claims []map[string]any
 	require.NoError(t, json.Unmarshal(result.Data, &claims))
 	require.Len(t, claims, 1)
-	assert.Empty(t, claims[0]["phase"])
+	require.Empty(t, claims[0]["phase"])
 }
 
 func TestListNodeClaims_MultiPage(t *testing.T) {
@@ -877,10 +877,10 @@ func TestListNodeClaims_MultiPage(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{}`))
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	require.Equal(t, tools.OutcomeOK, result.Outcome)
 	var claims []map[string]any
 	require.NoError(t, json.Unmarshal(result.Data, &claims))
-	assert.Len(t, claims, 2)
+	require.Len(t, claims, 2)
 }
 
 func TestListNodeClaims_NonMapConditionEntry(t *testing.T) {
@@ -902,7 +902,7 @@ func TestListNodeClaims_NonMapConditionEntry(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{}`))
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	require.Equal(t, tools.OutcomeOK, result.Outcome)
 }
 
 // ── karpenter_get_nodepool additional coverage ────────────────────────────────
@@ -916,20 +916,20 @@ func TestGetNodePool_ContextCanceled(t *testing.T) {
 	tool := karpenter.GetNodePoolTool{}
 	args, _ := tool.Validate([]byte(`{"name":"default"}`))
 	_, err := tool.Execute(context.Background(), args, deps)
-	assert.ErrorIs(t, err, context.Canceled)
+	require.ErrorIs(t, err, context.Canceled)
 }
 
 func TestGetNodePool_BreakerOpen(t *testing.T) {
 	deps := makeNodePoolDeps(makeNodePool("default", true))
 	deps.Breakers = guard.NewBreakers()
 	for i := 0; i < 5; i++ {
-		_, _ = deps.Breakers.Kubernetes.Execute(func() (any, error) { return nil, assert.AnError })
+		_, _ = deps.Breakers.Kubernetes.Execute(func() (any, error) { return nil, errors.New("assert.AnError") })
 	}
 	tool := karpenter.GetNodePoolTool{}
 	args, _ := tool.Validate([]byte(`{"name":"default"}`))
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeBreakerOpen, result.Outcome)
+	require.Equal(t, tools.OutcomeBreakerOpen, result.Outcome)
 }
 
 func TestGetNodePool_ByteTruncated(t *testing.T) {
@@ -939,9 +939,9 @@ func TestGetNodePool_ByteTruncated(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"name":"default"}`))
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
-	assert.True(t, result.Truncated)
-	assert.Contains(t, result.Summary, "truncated")
+	require.Equal(t, tools.OutcomeOK, result.Outcome)
+	require.True(t, result.Truncated)
+	require.Contains(t, result.Summary, "truncated")
 }
 
 func TestGetNodePool_MarshalError(t *testing.T) {
@@ -957,6 +957,6 @@ func TestGetNodePool_MarshalError(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"name":"default"}`))
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, result.Outcome)
-	assert.Contains(t, result.Summary, "failed to marshal")
+	require.Equal(t, tools.OutcomeError, result.Outcome)
+	require.Contains(t, result.Summary, "failed to marshal")
 }

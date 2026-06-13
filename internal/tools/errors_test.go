@@ -23,7 +23,7 @@ import (
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
-	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/assert" //nolint:depguard
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/tools"
@@ -111,21 +111,21 @@ func TestTryMapKubeError(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			env, err := tools.TryMapKubeError(tt.err)
 			if tt.wantErr != nil {
-				assert.Empty(t, env.Outcome)
-				assert.ErrorIs(t, err, tt.wantErr)
+				require.Empty(t, env.Outcome)
+				require.ErrorIs(t, err, tt.wantErr)
 				return
 			}
 			require.NoError(t, err)
 			if tt.wantEmptyOutcome {
-				assert.Empty(t, env.Outcome)
+				require.Empty(t, env.Outcome)
 				return
 			}
-			assert.Equal(t, tt.wantOutcome, env.Outcome)
+			require.Equal(t, tt.wantOutcome, env.Outcome)
 			if tt.wantRetryable != nil {
-				assert.Equal(t, *tt.wantRetryable, env.Retryable)
+				require.Equal(t, *tt.wantRetryable, env.Retryable)
 			}
 			if tt.wantSummary != "" {
-				assert.Contains(t, env.Summary, tt.wantSummary)
+				require.Contains(t, env.Summary, tt.wantSummary)
 			}
 		})
 	}
@@ -154,7 +154,7 @@ func TestMapKubeError(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			env := tools.MapKubeError(tt.err)
-			assert.Equal(t, tt.wantOutcome, env.Outcome)
+			require.Equal(t, tt.wantOutcome, env.Outcome)
 		})
 	}
 }

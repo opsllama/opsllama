@@ -28,7 +28,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/eks"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/clients"
@@ -41,16 +40,16 @@ import (
 
 func TestListClusters_Metadata(t *testing.T) {
 	tool := ekstools.ListClustersTool{}
-	assert.Equal(t, "eks_list_clusters", tool.Name())
-	assert.NotEmpty(t, tool.Description())
-	assert.NotEmpty(t, tool.Schema())
+	require.Equal(t, "eks_list_clusters", tool.Name())
+	require.NotEmpty(t, tool.Description())
+	require.NotEmpty(t, tool.Schema())
 }
 
 func TestListClusters_Validate_AlwaysOK(t *testing.T) {
 	tool := ekstools.ListClustersTool{}
 	args, failEnv := tool.Validate(json.RawMessage(`{}`))
-	assert.Nil(t, failEnv)
-	assert.NotNil(t, args)
+	require.Nil(t, failEnv)
+	require.NotNil(t, args)
 }
 
 func TestListClusters_Execute_NoAWSClient(t *testing.T) {
@@ -58,31 +57,31 @@ func TestListClusters_Execute_NoAWSClient(t *testing.T) {
 	deps := tools.Deps{} // no AWS client
 	env, err := tool.Execute(context.Background(), struct{}{}, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "no AWS client is configured")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "no AWS client is configured")
 }
 
 // ─── DescribeClusterTool ──────────────────────────────────────────────────────
 
 func TestDescribeCluster_Metadata(t *testing.T) {
 	tool := ekstools.DescribeClusterTool{}
-	assert.Equal(t, "eks_describe_cluster", tool.Name())
-	assert.NotEmpty(t, tool.Description())
-	assert.NotEmpty(t, tool.Schema())
+	require.Equal(t, "eks_describe_cluster", tool.Name())
+	require.NotEmpty(t, tool.Description())
+	require.NotEmpty(t, tool.Schema())
 }
 
 func TestDescribeCluster_Validate_MissingName(t *testing.T) {
 	tool := ekstools.DescribeClusterTool{}
 	_, failEnv := tool.Validate(json.RawMessage(`{}`))
 	require.NotNil(t, failEnv)
-	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 }
 
 func TestDescribeCluster_Validate_InvalidJSON(t *testing.T) {
 	tool := ekstools.DescribeClusterTool{}
 	_, failEnv := tool.Validate(json.RawMessage(`not-json`))
 	require.NotNil(t, failEnv)
-	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 }
 
 func TestDescribeCluster_Validate_ValidName(t *testing.T) {
@@ -90,7 +89,7 @@ func TestDescribeCluster_Validate_ValidName(t *testing.T) {
 	args, failEnv := tool.Validate(json.RawMessage(`{"name":"my-cluster"}`))
 	require.Nil(t, failEnv)
 	a := args.(ekstools.DescribeClusterArgs)
-	assert.Equal(t, "my-cluster", a.Name)
+	require.Equal(t, "my-cluster", a.Name)
 }
 
 func TestDescribeCluster_Execute_NoAWSClient(t *testing.T) {
@@ -99,8 +98,8 @@ func TestDescribeCluster_Execute_NoAWSClient(t *testing.T) {
 	deps := tools.Deps{} // no AWS client
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "no AWS client is configured")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "no AWS client is configured")
 }
 
 // ─── guard integration: breaker open ─────────────────────────────────────────
@@ -108,7 +107,7 @@ func TestDescribeCluster_Execute_NoAWSClient(t *testing.T) {
 func TestListClusters_Execute_BreakerOpen(t *testing.T) {
 	// Exhaust the EKS breaker so the next call sees ErrOpenState.
 	breakers := guard.NewBreakers()
-	permErr := assert.AnError
+	permErr := errors.New("assert.AnError")
 	for i := 0; i < 5; i++ {
 		_, _ = breakers.EKS.Execute(func() (any, error) { return nil, permErr })
 	}
@@ -122,7 +121,7 @@ func TestListClusters_Execute_BreakerOpen(t *testing.T) {
 	env, err := tool.Execute(context.Background(), struct{}{}, deps)
 	require.NoError(t, err)
 	// no AWS → OutcomeError from the nil guard (not from the breaker)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
 }
 
 // ─── withEKSBreaker via open-circuit with non-nil AWS ─────────────────────────
@@ -145,7 +144,7 @@ func TestListClusters_Execute_OpenBreaker_NonNilAWS(t *testing.T) {
 	tool := ekstools.ListClustersTool{}
 	env, err := tool.Execute(context.Background(), struct{}{}, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeBreakerOpen, env.Outcome)
+	require.Equal(t, tools.OutcomeBreakerOpen, env.Outcome)
 }
 
 func newTestAWSClients(t *testing.T, srv *httptest.Server) *clients.AWSClients {
@@ -192,10 +191,10 @@ func TestListClusters_Execute_MockAWS_OK(t *testing.T) {
 	}
 	env, err := tool.Execute(context.Background(), struct{}{}, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "2 cluster")
-	assert.Contains(t, env.Summary, "us-west-2")
-	assert.False(t, env.Truncated)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "2 cluster")
+	require.Contains(t, env.Summary, "us-west-2")
+	require.False(t, env.Truncated)
 }
 
 func TestListClusters_Execute_MockAWS_Truncated(t *testing.T) {
@@ -222,9 +221,9 @@ func TestListClusters_Execute_MockAWS_Truncated(t *testing.T) {
 	}
 	env, err := tool.Execute(context.Background(), struct{}{}, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.True(t, env.Truncated)
-	assert.Contains(t, env.Summary, "truncated")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.True(t, env.Truncated)
+	require.Contains(t, env.Summary, "truncated")
 }
 
 func TestDescribeCluster_Execute_MockAWS_OK(t *testing.T) {
@@ -253,10 +252,10 @@ func TestDescribeCluster_Execute_MockAWS_OK(t *testing.T) {
 	deps := tools.Deps{AWS: newTestAWSClients(t, srv)}
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "my-cluster")
-	assert.Contains(t, env.Summary, "ACTIVE")
-	assert.Contains(t, env.Summary, "1.28")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "my-cluster")
+	require.Contains(t, env.Summary, "ACTIVE")
+	require.Contains(t, env.Summary, "1.28")
 }
 
 func TestDescribeCluster_Execute_OpenBreaker_NonNilAWS(t *testing.T) {
@@ -273,5 +272,5 @@ func TestDescribeCluster_Execute_OpenBreaker_NonNilAWS(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"name":"test-cluster"}`))
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeBreakerOpen, env.Outcome)
+	require.Equal(t, tools.OutcomeBreakerOpen, env.Outcome)
 }

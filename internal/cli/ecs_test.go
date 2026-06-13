@@ -22,7 +22,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/clients"
@@ -66,7 +65,7 @@ func TestInitRunContext_ECSStandalone_BuildsClient(t *testing.T) {
 	rc, err := initRunContext(context.Background(), cfg, "test-run", nil, tel, slog.Default())
 	require.NoError(t, err)
 	require.NotNil(t, rc)
-	assert.True(t, called, "newAWSClients must be called to build the standalone ECS client")
+	require.True(t, called, "newAWSClients must be called to build the standalone ECS client")
 }
 
 // TestInitRunContext_ECSStandalone_Error covers the error branch when
@@ -100,7 +99,7 @@ func TestInitRunContext_ECSStandalone_Error(t *testing.T) {
 
 	_, err := initRunContext(context.Background(), cfg, "test-run", nil, tel, slog.Default())
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "aws:")
+	require.Contains(t, err.Error(), "aws:")
 }
 
 // TestInitRunContext_AWSStandalone_BothEnabledError covers the error branch when
@@ -135,5 +134,5 @@ func TestInitRunContext_AWSStandalone_BothEnabledError(t *testing.T) {
 
 	_, err := initRunContext(context.Background(), cfg, "test-run", nil, tel, slog.Default())
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "aws:")
+	require.Contains(t, err.Error(), "aws:")
 }

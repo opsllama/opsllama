@@ -25,7 +25,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/agent"
@@ -119,14 +118,14 @@ func TestLoop_ContextSummarizationFlow(t *testing.T) {
 	}
 
 	require.NoError(t, runErr)
-	assert.Equal(t, agent.StatusNoFindings, report.Status)
+	require.Equal(t, agent.StatusNoFindings, report.Status)
 
 	// 3. Verify turn progress output format and comma formatting
 	output := out.String()
-	assert.Contains(t, output, "[turn 1/10 | 0 / 800 tokens]")
-	assert.Contains(t, output, "[turn 2/10 | 431 / 800 tokens]")
-	assert.Contains(t, output, "[turn 3/10 | 731 / 800 tokens]")
-	assert.Contains(t, output, "[turn 3/10 | summarising history...]")
+	require.Contains(t, output, "[turn 1/10 | 0 / 800 tokens]")
+	require.Contains(t, output, "[turn 2/10 | 431 / 800 tokens]")
+	require.Contains(t, output, "[turn 3/10 | 731 / 800 tokens]")
+	require.Contains(t, output, "[turn 3/10 | summarising history...]")
 
 	// 4. Assert that the context summarisation audit event was emitted
 	auditor := deps.Audit.(*testfakes.CaptureAudit)
@@ -135,12 +134,12 @@ func TestLoop_ContextSummarizationFlow(t *testing.T) {
 	for _, ev := range auditor.Events {
 		if ev.Action == "context_summarisation" {
 			foundSummarisation = true
-			assert.Equal(t, "ok", ev.Outcome)
-			assert.Equal(t, "test-run-123", ev.RunID)
-			assert.Equal(t, "test", ev.Cluster)
+			require.Equal(t, "ok", ev.Outcome)
+			require.Equal(t, "test-run-123", ev.RunID)
+			require.Equal(t, "test", ev.Cluster)
 		}
 	}
-	assert.True(t, foundSummarisation, "Should have emitted a context_summarisation audit event")
+	require.True(t, foundSummarisation, "Should have emitted a context_summarisation audit event")
 }
 
 func TestLoop_NoContextSummarizationFlag(t *testing.T) {
@@ -183,8 +182,8 @@ func TestLoop_NoContextSummarizationFlag(t *testing.T) {
 
 	report, runErr := agent.Run(context.Background(), cfg, client, reg, deps)
 	require.NoError(t, runErr)
-	assert.Equal(t, agent.StatusBudgetExhausted, report.Status)
-	assert.Contains(t, report.Summary, "context tokens")
+	require.Equal(t, agent.StatusBudgetExhausted, report.Status)
+	require.Contains(t, report.Summary, "context tokens")
 }
 
 // TestLoop_NoContextSummarization_PreCallContextExhaustion drives the pre-call
@@ -224,8 +223,8 @@ func TestLoop_NoContextSummarization_PreCallContextExhaustion(t *testing.T) {
 
 	report, runErr := agent.Run(context.Background(), cfg, client, reg, deps)
 	require.NoError(t, runErr)
-	assert.Equal(t, agent.StatusBudgetExhausted, report.Status)
-	assert.Contains(t, report.Summary, "context tokens")
+	require.Equal(t, agent.StatusBudgetExhausted, report.Status)
+	require.Contains(t, report.Summary, "context tokens")
 }
 
 func TestLoop_ContextSummarizationJSONOutput(t *testing.T) {
@@ -245,10 +244,10 @@ func TestLoop_ContextSummarizationJSONOutput(t *testing.T) {
 
 	report, runErr := agent.Run(context.Background(), cfg, client, reg, deps)
 	require.NoError(t, runErr)
-	assert.Equal(t, agent.StatusNoFindings, report.Status)
+	require.Equal(t, agent.StatusNoFindings, report.Status)
 
 	// Since JSONOutput is true, out should remain completely clean
-	assert.Empty(t, out.String(), "Out should be empty under JSONOutput=true to avoid breaking parser consumers")
+	require.Empty(t, out.String(), "Out should be empty under JSONOutput=true to avoid breaking parser consumers")
 }
 
 type summarizationTestParams struct {
@@ -294,16 +293,16 @@ func assertSummarizationWarning(t *testing.T, params summarizationTestParams, ex
 	t.Helper()
 	report, captureH, runErr := runSummarizationTest(t, params)
 	require.NoError(t, runErr)
-	assert.Equal(t, agent.StatusNoFindings, report.Status)
+	require.Equal(t, agent.StatusNoFindings, report.Status)
 
 	var foundWarning bool
 	for _, rec := range captureH.Records() {
 		if rec.Message == "failed to summarise history; proceeding without compression" {
 			foundWarning = true
-			assert.Contains(t, rec.Attrs["error"].(error).Error(), expectedWarningSubstring)
+			require.Contains(t, rec.Attrs["error"].(error).Error(), expectedWarningSubstring)
 		}
 	}
-	assert.True(t, foundWarning, "expected warning to contain: "+expectedWarningSubstring)
+	require.True(t, foundWarning, "expected warning to contain: "+expectedWarningSubstring)
 }
 
 func TestLoop_Summarization_SingleAssistant(t *testing.T) {
@@ -333,7 +332,7 @@ func TestLoop_Summarization_SingleAssistant(t *testing.T) {
 		Threshold: 0.5,
 	})
 	require.NoError(t, runErr)
-	assert.Equal(t, agent.StatusNoFindings, report.Status)
+	require.Equal(t, agent.StatusNoFindings, report.Status)
 
 	// Verify "context summarisation completed" debug log was written
 	var foundSummarisation bool
@@ -342,7 +341,7 @@ func TestLoop_Summarization_SingleAssistant(t *testing.T) {
 			foundSummarisation = true
 		}
 	}
-	assert.True(t, foundSummarisation, "summarization should have triggered and completed on a single assistant message")
+	require.True(t, foundSummarisation, "summarization should have triggered and completed on a single assistant message")
 }
 
 func TestLoop_Summarization_ChatError(t *testing.T) {
@@ -365,16 +364,16 @@ func TestLoop_Summarization_ChatError(t *testing.T) {
 		Threshold: 0.8,
 	})
 	require.NoError(t, runErr)
-	assert.Equal(t, agent.StatusBlocked, report.Status)
+	require.Equal(t, agent.StatusBlocked, report.Status)
 
 	var foundWarning bool
 	for _, rec := range captureH.Records() {
 		if rec.Message == "failed to summarise history; proceeding without compression" {
 			foundWarning = true
-			assert.Contains(t, rec.Attrs["error"].(error).Error(), "no more turns programmed")
+			require.Contains(t, rec.Attrs["error"].(error).Error(), "no more turns programmed")
 		}
 	}
-	assert.True(t, foundWarning, "expected warning about summarization client.Chat failure")
+	require.True(t, foundWarning, "expected warning about summarization client.Chat failure")
 }
 
 func TestLoop_Summarization_LargeSummaryCallDoesNotExhaustBudget(t *testing.T) {
@@ -411,8 +410,8 @@ func TestLoop_Summarization_LargeSummaryCallDoesNotExhaustBudget(t *testing.T) {
 		Threshold: 0.5,
 	})
 	require.NoError(t, runErr)
-	assert.Equal(t, agent.StatusNoFindings, report.Status)
-	assert.NotContains(t, report.Summary, "max context tokens")
+	require.Equal(t, agent.StatusNoFindings, report.Status)
+	require.NotContains(t, report.Summary, "max context tokens")
 
 	var foundSummarisation bool
 	for _, rec := range captureH.Records() {
@@ -420,7 +419,7 @@ func TestLoop_Summarization_LargeSummaryCallDoesNotExhaustBudget(t *testing.T) {
 			foundSummarisation = true
 		}
 	}
-	assert.True(t, foundSummarisation, "summarization should complete even when the summarisation call itself is large")
+	require.True(t, foundSummarisation, "summarization should complete even when the summarisation call itself is large")
 }
 
 func TestLoop_Summarization_CompressedHistoryStillOverBudget(t *testing.T) {
@@ -456,9 +455,9 @@ func TestLoop_Summarization_CompressedHistoryStillOverBudget(t *testing.T) {
 		Threshold: 0.5,
 	})
 	require.NoError(t, runErr)
-	assert.Equal(t, agent.StatusBudgetExhausted, report.Status)
-	assert.Contains(t, report.Summary, "after summarisation")
-	assert.Contains(t, report.Summary, "summary output")
+	require.Equal(t, agent.StatusBudgetExhausted, report.Status)
+	require.Contains(t, report.Summary, "after summarisation")
+	require.Contains(t, report.Summary, "summary output")
 }
 
 func TestLoop_Summarization_EstimatedOverBudgetSkipsExtraCall(t *testing.T) {
@@ -528,14 +527,14 @@ func TestLoop_Summarization_EstimatedOverBudgetSkipsExtraCall(t *testing.T) {
 	report, runErr := agent.Run(context.Background(), cfg, client, reg, deps)
 	require.NoError(t, runErr)
 
-	assert.Equal(t, agent.StatusBudgetExhausted, report.Status)
-	assert.Contains(t, report.Summary, "still exceeded after summarisation")
-	assert.Contains(t, report.Summary, "estimated active")
+	require.Equal(t, agent.StatusBudgetExhausted, report.Status)
+	require.Contains(t, report.Summary, "still exceeded after summarisation")
+	require.Contains(t, report.Summary, "estimated active")
 
 	// Exactly two chat turns — the initial tool call and the summarisation call —
 	// must have been consumed. A third turn would mean an extra over-budget LLM
 	// round-trip, which is precisely what issue #231 asks us to avoid.
-	assert.Equal(t, 2, srv.TurnsConsumed(),
+	require.Equal(t, 2, srv.TurnsConsumed(),
 		"no extra LLM call must be issued after an estimated over-budget summarisation")
 }
 
@@ -604,7 +603,7 @@ func TestLoop_ContextSummarizationRecovery(t *testing.T) {
 		MaxContextTokens: 500,
 	})
 	require.NoError(t, runErr)
-	assert.Equal(t, agent.StatusNoFindings, report.Status)
+	require.Equal(t, agent.StatusNoFindings, report.Status)
 
 	var foundRecoveryMsg, foundRetryMsg bool
 	for _, rec := range captureH.Records() {
@@ -615,8 +614,8 @@ func TestLoop_ContextSummarizationRecovery(t *testing.T) {
 			foundRetryMsg = true
 		}
 	}
-	assert.True(t, foundRecoveryMsg, "expected log message about attempting recovery")
-	assert.True(t, foundRetryMsg, "expected log message about retrying agent turn")
+	require.True(t, foundRecoveryMsg, "expected log message about attempting recovery")
+	require.True(t, foundRetryMsg, "expected log message about retrying agent turn")
 }
 
 func TestLoop_ContextSummarizationRecovery_NoHistory(t *testing.T) {
@@ -636,7 +635,7 @@ func TestLoop_ContextSummarizationRecovery_NoHistory(t *testing.T) {
 		MaxContextTokens: 100,
 	})
 	require.NoError(t, runErr)
-	assert.Equal(t, agent.StatusBudgetExhausted, report.Status)
+	require.Equal(t, agent.StatusBudgetExhausted, report.Status)
 
 	var foundNoHistoryMsg bool
 	for _, rec := range captureH.Records() {
@@ -644,7 +643,7 @@ func TestLoop_ContextSummarizationRecovery_NoHistory(t *testing.T) {
 			foundNoHistoryMsg = true
 		}
 	}
-	assert.True(t, foundNoHistoryMsg, "expected warning log about no history available for recovery")
+	require.True(t, foundNoHistoryMsg, "expected warning log about no history available for recovery")
 }
 
 func TestLoop_ContextSummarizationRecovery_SummarizationError(t *testing.T) {
@@ -668,7 +667,7 @@ func TestLoop_ContextSummarizationRecovery_SummarizationError(t *testing.T) {
 		MaxContextTokens: 500,
 	})
 	require.NoError(t, runErr)
-	assert.Equal(t, agent.StatusBudgetExhausted, report.Status)
+	require.Equal(t, agent.StatusBudgetExhausted, report.Status)
 
 	var foundSumErrorMsg bool
 	for _, rec := range captureH.Records() {
@@ -676,7 +675,7 @@ func TestLoop_ContextSummarizationRecovery_SummarizationError(t *testing.T) {
 			foundSumErrorMsg = true
 		}
 	}
-	assert.True(t, foundSumErrorMsg, "expected warning log about failed history summarization during recovery")
+	require.True(t, foundSumErrorMsg, "expected warning log about failed history summarization during recovery")
 }
 
 func TestLoop_ContextSummarizationRecovery_ChatRetryError(t *testing.T) {
@@ -686,7 +685,7 @@ func TestLoop_ContextSummarizationRecovery_ChatRetryError(t *testing.T) {
 		MaxContextTokens: 500,
 	})
 	require.NoError(t, runErr)
-	assert.Equal(t, agent.StatusBlocked, report.Status)
+	require.Equal(t, agent.StatusBlocked, report.Status)
 
 	var foundRetryErrorMsg bool
 	for _, rec := range captureH.Records() {
@@ -694,7 +693,7 @@ func TestLoop_ContextSummarizationRecovery_ChatRetryError(t *testing.T) {
 			foundRetryErrorMsg = true
 		}
 	}
-	assert.True(t, foundRetryErrorMsg, "expected error log about ollama chat error on retry")
+	require.True(t, foundRetryErrorMsg, "expected error log about ollama chat error on retry")
 }
 
 func TestLoop_ContextSummarizationRecovery_AddTokensRetryError(t *testing.T) {
@@ -710,7 +709,7 @@ func TestLoop_ContextSummarizationRecovery_AddTokensRetryError(t *testing.T) {
 		MaxContextTokens: 500,
 	})
 	require.NoError(t, runErr)
-	assert.Equal(t, agent.StatusBudgetExhausted, report.Status)
+	require.Equal(t, agent.StatusBudgetExhausted, report.Status)
 }
 
 func handleMockChatRequest(
@@ -852,7 +851,7 @@ func runCancellationTest(t *testing.T, cancelAtChatTurn int) {
 
 	report, runErr := agent.Run(ctx, cfg, client, reg, deps)
 	t.Logf("CANCELLATION TEST (cancelAt=%d) REPORT: %+v, ERROR: %v", cancelAtChatTurn, report, runErr)
-	assert.ErrorIs(t, runErr, context.Canceled)
+	require.ErrorIs(t, runErr, context.Canceled)
 }
 
 func TestLoop_ContextSummarizationRecovery_SummarizationCancel(t *testing.T) {
@@ -884,6 +883,6 @@ func TestLoop_ContextSummarizationRecovery_SummarizationIterationBudget(t *testi
 		MaxIterations:    2,
 	})
 	require.NoError(t, runErr)
-	assert.Equal(t, agent.StatusBudgetExhausted, report.Status)
-	assert.Contains(t, report.Summary, "max iterations (2) reached")
+	require.Equal(t, agent.StatusBudgetExhausted, report.Status)
+	require.Contains(t, report.Summary, "max iterations (2) reached")
 }

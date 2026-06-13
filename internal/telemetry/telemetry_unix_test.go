@@ -24,7 +24,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
 
@@ -45,12 +44,12 @@ func TestSetup_LogFile_Symlink_Rejected(t *testing.T) {
 		LogFile: link,
 		Writer:  &buf,
 	})
-	assert.NotNil(t, p.Logger)
+	require.NotNil(t, p.Logger)
 	p.Shutdown(context.Background())
 
 	out := buf.String()
-	assert.Contains(t, out, "log-file: failed to open")
-	assert.Contains(t, out, "is a symlink")
+	require.Contains(t, out, "log-file: failed to open")
+	require.Contains(t, out, "is a symlink")
 }
 
 func TestSetup_LogFile_FIFO_Rejected(t *testing.T) {
@@ -65,15 +64,15 @@ func TestSetup_LogFile_FIFO_Rejected(t *testing.T) {
 		LogFile: fifoPath,
 		Writer:  &buf,
 	})
-	assert.NotNil(t, p.Logger)
+	require.NotNil(t, p.Logger)
 	p.Shutdown(context.Background())
 
 	out := buf.String()
-	assert.Contains(t, out, "log-file: failed to open")
+	require.Contains(t, out, "log-file: failed to open")
 	// On macOS/BSD, O_WRONLY|O_NONBLOCK on a FIFO returns ENXIO ("device not configured") during Open.
 	// On Linux, O_WRONLY|O_NONBLOCK on a FIFO returns ENXIO ("no such device or address") during Open.
 	// We also assert "not a regular file" and "enxio" for comprehensive and bulletproof platform safety.
-	assert.True(t, strings.Contains(out, "not a regular file") ||
+	require.True(t, strings.Contains(out, "not a regular file") ||
 		strings.Contains(out, "device not configured") ||
 		strings.Contains(out, "no such device or address") ||
 		strings.Contains(out, "enxio"))

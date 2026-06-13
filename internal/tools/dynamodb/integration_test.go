@@ -27,7 +27,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/cloudwatch"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	ddbtypes "github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/clients"
@@ -80,8 +79,8 @@ func TestDescribeTable_RealSDK_OK(t *testing.T) {
 
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "Table my-table")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "Table my-table")
 }
 
 func newTestDDBClient(t *testing.T, srv *httptest.Server) *dynamodb.Client {
@@ -121,12 +120,12 @@ func assertMetricExecuteErrors(t *testing.T, tool tools.Tool, raw string) {
 	// 1. No AWS client.
 	env, err := tool.Execute(context.Background(), args, tools.Deps{})
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
 
 	// 2. CloudWatch error (mapped to OutcomeError, err == nil).
 	env, err = tool.Execute(context.Background(), args, depsWithClients(nil, &fakeCW{getErr: errors.New("cloudwatch failure")}))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
 
 	// 3. Context canceled (propagated as a non-nil error).
 	_, err = tool.Execute(context.Background(), args, depsWithClients(nil, &fakeCW{getErr: context.Canceled}))
@@ -157,8 +156,8 @@ func TestGetThrottleMetrics_Execute_BreakerOpen(t *testing.T) {
 		Limits:   tools.Limits{MaxToolBytes: 1024},
 	}
 	env := testfakes.ExecuteTool(t, ddbtools.GetThrottleMetricsTool{}, `{"table_name":"my-table"}`, deps)
-	assert.Equal(t, tools.OutcomeBreakerOpen, env.Outcome)
-	assert.Contains(t, env.Summary, "table my-table")
+	require.Equal(t, tools.OutcomeBreakerOpen, env.Outcome)
+	require.Contains(t, env.Summary, "table my-table")
 }
 
 // TestGetLatencyMetrics_Execute_Truncated drives the truncation paths: a tiny
@@ -178,9 +177,9 @@ func TestGetLatencyMetrics_Execute_Truncated(t *testing.T) {
 	}
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.True(t, env.Truncated)
-	assert.Contains(t, env.Summary, "truncated")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.True(t, env.Truncated)
+	require.Contains(t, env.Summary, "truncated")
 }
 
 // TestGetThrottleMetrics_Execute_DatapointCap exercises the shared spec
@@ -196,9 +195,9 @@ func TestGetThrottleMetrics_Execute_DatapointCap(t *testing.T) {
 	cw := &sequenceCW{} // no responses: any GetMetricData call would fail the test
 	env, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
-	assert.Equal(t, 0, cw.callCount)
-	assert.NotEmpty(t, env.NextTools)
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Equal(t, 0, cw.callCount)
+	require.NotEmpty(t, env.NextTools)
 }
 
 func TestGetLatencyMetrics_Execute_InvalidTimes(t *testing.T) {
@@ -207,7 +206,7 @@ func TestGetLatencyMetrics_Execute_InvalidTimes(t *testing.T) {
 	cw := &fakeCW{}
 	env, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 }
 
 func TestDescribeTable_Execute_NilTable(t *testing.T) {
@@ -223,8 +222,8 @@ func TestDescribeTable_Execute_NilTable(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"table_name":"my-table"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithClients(ddb, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "returned empty table details")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "returned empty table details")
 }
 
 type sequenceCW struct {
@@ -271,23 +270,23 @@ func assertSingleBatchedCall(t *testing.T, tool tools.Tool, raw string) {
 		cw := oneResponse(nil, context.Canceled)
 		_, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
 		require.ErrorIs(t, err, context.Canceled)
-		assert.Equal(t, 1, cw.callCount)
+		require.Equal(t, 1, cw.callCount)
 	})
 
 	t.Run("APIError", func(t *testing.T) {
 		cw := oneResponse(nil, errors.New("api error"))
 		env, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
 		require.NoError(t, err)
-		assert.Equal(t, tools.OutcomeError, env.Outcome)
-		assert.Equal(t, 1, cw.callCount)
+		require.Equal(t, tools.OutcomeError, env.Outcome)
+		require.Equal(t, 1, cw.callCount)
 	})
 
 	t.Run("Success", func(t *testing.T) {
 		cw := oneResponse(&cloudwatch.GetMetricDataOutput{}, nil)
 		env, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
 		require.NoError(t, err)
-		assert.Equal(t, tools.OutcomeOK, env.Outcome)
-		assert.Equal(t, 1, cw.callCount)
+		require.Equal(t, tools.OutcomeOK, env.Outcome)
+		require.Equal(t, 1, cw.callCount)
 	})
 }
 

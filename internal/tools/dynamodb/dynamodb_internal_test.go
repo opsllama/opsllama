@@ -4,7 +4,6 @@ import (
 	"context"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/tools"
@@ -19,6 +18,6 @@ func TestExecuteSimpleMetricTool_MismatchedSlices(t *testing.T) {
 	}
 	env, err := executeSimpleMetricTool(context.Background(), deps, req)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "internal tool bug: metricNames and stats slices must have the same length")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "internal tool bug: metricNames and stats slices must have the same length")
 }

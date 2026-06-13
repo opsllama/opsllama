@@ -23,7 +23,6 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/cli"
@@ -34,7 +33,7 @@ import (
 func TestRootCmd_UsesPositionalArg(t *testing.T) {
 	root := cli.NewRootCmd()
 
-	assert.Equal(t, "opsllama <task>", root.Use)
+	require.Equal(t, "opsllama <task>", root.Use)
 
 	var configCmd *cobra.Command
 	names := make(map[string]bool)
@@ -45,15 +44,15 @@ func TestRootCmd_UsesPositionalArg(t *testing.T) {
 		}
 	}
 	require.NotNil(t, configCmd, "root should have a config subcommand")
-	assert.True(t, names["poll"], "root should have a poll subcommand")
+	require.True(t, names["poll"], "root should have a poll subcommand")
 
 	subs := make(map[string]bool)
 	for _, c := range configCmd.Commands() {
 		subs[c.Name()] = true
 	}
-	assert.True(t, subs["init"], "config should have an init subcommand")
-	assert.True(t, subs["show"], "config should have a show subcommand")
-	assert.True(t, subs["path"], "config should have a path subcommand")
+	require.True(t, subs["init"], "config should have an init subcommand")
+	require.True(t, subs["show"], "config should have a show subcommand")
+	require.True(t, subs["path"], "config should have a path subcommand")
 }
 
 func TestRootCmd_DefaultFlags(t *testing.T) {
@@ -62,35 +61,35 @@ func TestRootCmd_DefaultFlags(t *testing.T) {
 
 	rollout, err := f.GetBool("enable-rollout-restart")
 	require.NoError(t, err)
-	assert.False(t, rollout, "--enable-rollout-restart must default to false")
+	require.False(t, rollout, "--enable-rollout-restart must default to false")
 
 	rolloutUndo, err := f.GetBool("enable-rollout-undo")
 	require.NoError(t, err)
-	assert.False(t, rolloutUndo, "--enable-rollout-undo must default to false")
+	require.False(t, rolloutUndo, "--enable-rollout-undo must default to false")
 
 	keda, err := f.GetBool("enable-keda")
 	require.NoError(t, err)
-	assert.False(t, keda, "--enable-keda must default to false")
+	require.False(t, keda, "--enable-keda must default to false")
 
 	helmRollback, err := f.GetBool("enable-helm-rollback")
 	require.NoError(t, err)
-	assert.False(t, helmRollback, "--enable-helm-rollback must default to false")
+	require.False(t, helmRollback, "--enable-helm-rollback must default to false")
 
 	logFmt, err := f.GetString("log-format")
 	require.NoError(t, err)
-	assert.Equal(t, "json", logFmt, "--log-format must default to json")
+	require.Equal(t, "json", logFmt, "--log-format must default to json")
 
 	logLevel, err := f.GetString("log-level")
 	require.NoError(t, err)
-	assert.Equal(t, "info", logLevel, "--log-level must default to info")
+	require.Equal(t, "info", logLevel, "--log-level must default to info")
 
 	logFile, err := f.GetString("log-file")
 	require.NoError(t, err)
-	assert.Empty(t, logFile, "--log-file must default to empty")
+	require.Empty(t, logFile, "--log-file must default to empty")
 
 	logBodies, err := f.GetBool("log-tool-bodies")
 	require.NoError(t, err)
-	assert.False(t, logBodies, "--log-tool-bodies must default to false")
+	require.False(t, logBodies, "--log-tool-bodies must default to false")
 }
 
 // ---------------------------------------------------------------------------
@@ -104,7 +103,7 @@ func TestPollCmd_InvalidUUID(t *testing.T) {
 	root.SetArgs([]string{"poll", "not-a-uuid"})
 	err := root.Execute()
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "must be a UUID")
+	require.Contains(t, err.Error(), "must be a UUID")
 }
 
 func TestPollCmd_NotFound(t *testing.T) {
@@ -116,7 +115,7 @@ func TestPollCmd_NotFound(t *testing.T) {
 	root.SetArgs([]string{"poll", "cccccccc-dddd-eeee-ffff-000000000000"})
 	err := root.Execute()
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "not found")
+	require.Contains(t, err.Error(), "not found")
 }
 
 func TestPollCmd_RunningState(t *testing.T) {
@@ -146,15 +145,15 @@ func TestPollCmd_RunningState(t *testing.T) {
 	root.SetArgs([]string{"poll", id})
 	err = root.Execute()
 	require.Error(t, err, "running state should be reported as interrupted")
-	assert.Contains(t, err.Error(), "interrupted")
+	require.Contains(t, err.Error(), "interrupted")
 
 	// Verify the file was repaired to "failed" so future polls return a terminal state.
 	repaired, readErr := os.ReadFile(jobPath) //nolint:gosec // G304: test-only path from t.TempDir()
 	require.NoError(t, readErr)
 	var repairedJF jobs.JobFile
 	require.NoError(t, json.Unmarshal(repaired, &repairedJF))
-	assert.Equal(t, "failed", repairedJF.State)
-	assert.False(t, repairedJF.ExpiresAt.IsZero(), "repaired file should have a TTL")
+	require.Equal(t, "failed", repairedJF.State)
+	require.False(t, repairedJF.ExpiresAt.IsZero(), "repaired file should have a TTL")
 }
 
 func TestPollCmd_DoneState(t *testing.T) {
@@ -185,9 +184,9 @@ func TestPollCmd_DoneState(t *testing.T) {
 
 	var got jobs.JobFile
 	require.NoError(t, json.Unmarshal(buf.Bytes(), &got))
-	assert.Equal(t, "done", got.State)
+	require.Equal(t, "done", got.State)
 	require.NotNil(t, got.Result)
-	assert.Equal(t, tools.OutcomeOK, got.Result.Outcome)
+	require.Equal(t, tools.OutcomeOK, got.Result.Outcome)
 }
 
 func TestPollCmd_CorruptFile(t *testing.T) {
@@ -210,7 +209,7 @@ func TestPollCmd_CorruptFile(t *testing.T) {
 	root.SetArgs([]string{"poll", id})
 	err := root.Execute()
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "corrupt")
+	require.Contains(t, err.Error(), "corrupt")
 }
 
 func TestPollCmd_UnreadableFile(t *testing.T) {
@@ -236,7 +235,7 @@ func TestPollCmd_UnreadableFile(t *testing.T) {
 	err := root.Execute()
 	require.Error(t, err, "unreadable file should produce an error")
 	// The error should not be a "not found" message — it's a permission error.
-	assert.NotContains(t, err.Error(), "not found")
+	require.NotContains(t, err.Error(), "not found")
 }
 
 func TestPollCmd_IDMismatch(t *testing.T) {
@@ -263,7 +262,7 @@ func TestPollCmd_IDMismatch(t *testing.T) {
 	root.SetArgs([]string{"poll", requestedID})
 	err = root.Execute()
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "mismatch")
+	require.Contains(t, err.Error(), "mismatch")
 }
 
 func TestPollCmd_Expired(t *testing.T) {
@@ -290,7 +289,7 @@ func TestPollCmd_Expired(t *testing.T) {
 	root.SetArgs([]string{"poll", id})
 	err = root.Execute()
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "expired")
+	require.Contains(t, err.Error(), "expired")
 }
 
 func TestRootCmd_HasRequiredFlags(t *testing.T) {
@@ -310,7 +309,7 @@ func TestRootCmd_HasRequiredFlags(t *testing.T) {
 		"context-summarization-threshold", "no-context-summarization",
 	}
 	for _, name := range expected {
-		assert.NotNil(t, f.Lookup(name), "flag --%s should be registered", name)
+		require.NotNil(t, f.Lookup(name), "flag --%s should be registered", name)
 	}
 }
 
@@ -321,7 +320,7 @@ func TestRootCmd_ArgsChecking(t *testing.T) {
 		root.SetArgs([]string{"task1", "task2"})
 		err := root.Execute()
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "accepts at most 1 task argument")
+		require.Contains(t, err.Error(), "accepts at most 1 task argument")
 	})
 
 	t.Run("ZeroArgsHelp", func(t *testing.T) {
@@ -330,7 +329,7 @@ func TestRootCmd_ArgsChecking(t *testing.T) {
 		root.SetOut(buf)
 		root.SetArgs([]string{})
 		require.NoError(t, root.Execute())
-		assert.Contains(t, buf.String(), "opsllama <task>")
+		require.Contains(t, buf.String(), "opsllama <task>")
 	})
 }
 
@@ -341,7 +340,7 @@ func TestRootCmd_InstructionsErrors(t *testing.T) {
 		root.SetArgs([]string{"do something", "--instructions", "/nonexistent/path/here"})
 		err := root.Execute()
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "instructions:")
+		require.Contains(t, err.Error(), "instructions:")
 	})
 
 	t.Run("FrontMatterError", func(t *testing.T) {
@@ -357,6 +356,6 @@ Task description`), 0o600))
 		root.SetArgs([]string{"do something", "--instructions", instrPath})
 		err := root.Execute()
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "instructions")
+		require.Contains(t, err.Error(), "instructions")
 	})
 }

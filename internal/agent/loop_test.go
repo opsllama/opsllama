@@ -27,7 +27,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
 	metricsfake "k8s.io/metrics/pkg/client/clientset/versioned/fake"
@@ -143,11 +142,11 @@ func assertToolOutcome(t *testing.T, recs []testfakes.LogRecord, toolName string
 	var found bool
 	for _, rec := range recs {
 		if rec.Message == "tool executed" && rec.Attrs["tool_name"] == toolName {
-			assert.Equal(t, want, rec.Attrs["outcome"])
+			require.Equal(t, want, rec.Attrs["outcome"])
 			found = true
 		}
 	}
-	assert.True(t, found, "expected 'tool executed' log entry for %s", toolName)
+	require.True(t, found, "expected 'tool executed' log entry for %s", toolName)
 }
 
 func assertPanicLogged(t *testing.T, recs []testfakes.LogRecord) {
@@ -207,8 +206,8 @@ func TestLoop_DirectFinalReport(t *testing.T) {
 	}, reg, buildDeps(), minBudget())
 
 	require.NoError(t, err)
-	assert.Equal(t, agent.StatusNoFindings, report.Status)
-	assert.Equal(t, "All clear", report.Summary)
+	require.Equal(t, agent.StatusNoFindings, report.Status)
+	require.Equal(t, "All clear", report.Summary)
 }
 
 func TestLoop_MultiToolThenFinalReport(t *testing.T) {
@@ -222,7 +221,7 @@ func TestLoop_MultiToolThenFinalReport(t *testing.T) {
 	}, reg, buildDeps(), minBudget())
 
 	require.NoError(t, err)
-	assert.Equal(t, agent.StatusNoFindings, report.Status)
+	require.Equal(t, agent.StatusNoFindings, report.Status)
 }
 
 func TestLoop_NoToolCallsExhaustsBudget(t *testing.T) {
@@ -239,7 +238,7 @@ func TestLoop_NoToolCallsExhaustsBudget(t *testing.T) {
 
 	report, err := runLoop(t, plainTextTurns, reg, buildDeps(), budget)
 	require.NoError(t, err)
-	assert.Equal(t, agent.StatusBudgetExhausted, report.Status)
+	require.Equal(t, agent.StatusBudgetExhausted, report.Status)
 }
 
 func TestLoop_FinalReportNotAlone_ForceClose(t *testing.T) {
@@ -256,7 +255,7 @@ func TestLoop_FinalReportNotAlone_ForceClose(t *testing.T) {
 
 	report, err := runLoop(t, []testfakes.OllamaTurn{notAlone, notAlone, notAlone}, reg, buildDeps(), minBudget())
 	require.NoError(t, err)
-	assert.Equal(t, agent.StatusInconclusive, report.Status)
+	require.Equal(t, agent.StatusInconclusive, report.Status)
 }
 
 func TestLoop_FinalReportNotAlone_ThenCorrect(t *testing.T) {
@@ -275,7 +274,7 @@ func TestLoop_FinalReportNotAlone_ThenCorrect(t *testing.T) {
 	}, reg, buildDeps(), minBudget())
 
 	require.NoError(t, err)
-	assert.Equal(t, agent.StatusNoFindings, report.Status)
+	require.Equal(t, agent.StatusNoFindings, report.Status)
 }
 
 func TestLoop_SchemaRetry_ThenOK(t *testing.T) {
@@ -295,7 +294,7 @@ func TestLoop_SchemaRetry_ThenOK(t *testing.T) {
 	}, reg, buildDeps(), minBudget())
 
 	require.NoError(t, err)
-	assert.Equal(t, agent.StatusNoFindings, report.Status)
+	require.Equal(t, agent.StatusNoFindings, report.Status)
 }
 
 // TestLoop_SchemaRetry_StillInvalid_ForceCloses covers the force-close branch of
@@ -316,8 +315,8 @@ func TestLoop_SchemaRetry_StillInvalid_ForceCloses(t *testing.T) {
 	report, err := runLoop(t, []testfakes.OllamaTurn{invalid, invalid}, reg, buildDeps(), minBudget())
 
 	require.NoError(t, err)
-	assert.Equal(t, agent.StatusInconclusive, report.Status)
-	assert.Contains(t, report.Summary, "schema invalid after retry")
+	require.Equal(t, agent.StatusInconclusive, report.Status)
+	require.Contains(t, report.Summary, "schema invalid after retry")
 }
 
 func TestLoop_SplitRetryBudgets(t *testing.T) {
@@ -342,7 +341,7 @@ func TestLoop_SplitRetryBudgets(t *testing.T) {
 	}, reg, buildDeps(), minBudget())
 
 	require.NoError(t, err)
-	assert.Equal(t, agent.StatusNoFindings, report.Status,
+	require.Equal(t, agent.StatusNoFindings, report.Status,
 		"independent retry budgets: hitting one mode should not exhaust the other")
 }
 
@@ -363,7 +362,7 @@ func TestLoop_BudgetExhaustion(t *testing.T) {
 
 	report, err := runLoop(t, turns, reg, buildDeps(), budget)
 	require.NoError(t, err)
-	assert.Equal(t, agent.StatusBudgetExhausted, report.Status)
+	require.Equal(t, agent.StatusBudgetExhausted, report.Status)
 }
 
 func TestLoop_NudgeShortCircuitsWhenBudgetCritical(t *testing.T) {
@@ -378,8 +377,8 @@ func TestLoop_NudgeShortCircuitsWhenBudgetCritical(t *testing.T) {
 	}, reg, buildDeps(), budget)
 
 	require.NoError(t, err)
-	assert.Equal(t, agent.StatusBudgetExhausted, report.Status)
-	assert.Contains(t, report.Summary, "investigated")
+	require.Equal(t, agent.StatusBudgetExhausted, report.Status)
+	require.Contains(t, report.Summary, "investigated")
 }
 
 func TestLoop_NudgeShortCircuitsEmptyContent(t *testing.T) {
@@ -394,8 +393,8 @@ func TestLoop_NudgeShortCircuitsEmptyContent(t *testing.T) {
 	}, reg, buildDeps(), budget)
 
 	require.NoError(t, err)
-	assert.Equal(t, agent.StatusBudgetExhausted, report.Status)
-	assert.Equal(t, "Budget exhausted before final_report was called.", report.Summary)
+	require.Equal(t, agent.StatusBudgetExhausted, report.Status)
+	require.Equal(t, "Budget exhausted before final_report was called.", report.Summary)
 }
 
 func TestLoop_NudgeFiresWhenBudgetNonCritical(t *testing.T) {
@@ -411,7 +410,7 @@ func TestLoop_NudgeFiresWhenBudgetNonCritical(t *testing.T) {
 	}, reg, buildDeps(), budget)
 
 	require.NoError(t, err)
-	assert.Equal(t, agent.StatusNoFindings, report.Status)
+	require.Equal(t, agent.StatusNoFindings, report.Status)
 }
 
 func TestLoop_UnknownToolEnvelope(t *testing.T) {
@@ -424,7 +423,7 @@ func TestLoop_UnknownToolEnvelope(t *testing.T) {
 	}, reg, buildDeps(), minBudget())
 
 	require.NoError(t, err)
-	assert.Equal(t, agent.StatusNoFindings, report.Status)
+	require.Equal(t, agent.StatusNoFindings, report.Status)
 }
 
 func TestLoop_PanicToolReturnsErrorEnvelope(t *testing.T) {
@@ -438,7 +437,7 @@ func TestLoop_PanicToolReturnsErrorEnvelope(t *testing.T) {
 	}, reg, buildDeps(), minBudget())
 
 	require.NoError(t, err)
-	assert.Equal(t, agent.StatusNoFindings, report.Status)
+	require.Equal(t, agent.StatusNoFindings, report.Status)
 	assertToolOutcome(t, captureH.Records(), "panic_tool", tools.OutcomeError)
 }
 
@@ -465,20 +464,20 @@ func TestLoop_PanicToolLongMessage_ContinuesLoop(t *testing.T) {
 	}, reg, buildDeps(), minBudget())
 
 	require.NoError(t, err)
-	assert.Equal(t, agent.StatusNoFindings, report.Status)
+	require.Equal(t, agent.StatusNoFindings, report.Status)
 
 	recs := captureH.Records()
 	assertPanicLogged(t, recs)
 	for _, rec := range recs {
 		if rec.Message == "tool panicked" {
 			panicAttr, _ := rec.Attrs["panic"].(string)
-			assert.Len(t, panicAttr, 150, "panic value under log cap must be logged in full")
+			require.Len(t, panicAttr, 150, "panic value under log cap must be logged in full")
 		}
 		if rec.Message == "tool executed" && rec.Attrs["tool_name"] == "long_panic_tool" {
 			summary, _ := rec.Attrs["summary"].(string)
-			assert.Contains(t, summary, "(type: string)", "summary must include the panic value type")
-			assert.NotContains(t, summary, strings.Repeat("x", 150), "summary must not contain the raw panic payload")
-			assert.LessOrEqual(t, utf8.RuneCountInString(summary), agent.MaxPanicSummaryLen,
+			require.Contains(t, summary, "(type: string)", "summary must include the panic value type")
+			require.NotContains(t, summary, strings.Repeat("x", 150), "summary must not contain the raw panic payload")
+			require.LessOrEqual(t, utf8.RuneCountInString(summary), agent.MaxPanicSummaryLen,
 				"panic summary must not exceed the declared cap")
 		}
 	}
@@ -516,7 +515,7 @@ func TestLoop_PanicToolNilLogger_UsesDefault(t *testing.T) {
 	}
 	report, runErr := agent.Run(context.Background(), cfg, client, reg, deps)
 	require.NoError(t, runErr)
-	assert.Equal(t, agent.StatusNoFindings, report.Status)
+	require.Equal(t, agent.StatusNoFindings, report.Status)
 
 	assertPanicLogged(t, captureH.Records())
 }
@@ -532,7 +531,7 @@ func TestLoop_PanicNilReturnsErrorEnvelope(t *testing.T) {
 	}, reg, buildDeps(), minBudget())
 
 	require.NoError(t, err)
-	assert.Equal(t, agent.StatusNoFindings, report.Status)
+	require.Equal(t, agent.StatusNoFindings, report.Status)
 	assertToolOutcome(t, captureH.Records(), "panic_nil_tool", tools.OutcomeError)
 }
 
@@ -547,7 +546,7 @@ func TestLoop_ValidatePanicReturnsErrorEnvelope(t *testing.T) {
 	}, reg, buildDeps(), minBudget())
 
 	require.NoError(t, err)
-	assert.Equal(t, agent.StatusNoFindings, report.Status)
+	require.Equal(t, agent.StatusNoFindings, report.Status)
 }
 
 func TestLoop_LogToolBodies_EmitsDebugEntries(t *testing.T) {
@@ -586,8 +585,8 @@ func TestLoop_LogToolBodies_EmitsDebugEntries(t *testing.T) {
 			outputSeen = true
 		}
 	}
-	assert.True(t, inputSeen, "expected 'tool input' debug log entry")
-	assert.True(t, outputSeen, "expected 'tool output' debug log entry")
+	require.True(t, inputSeen, "expected 'tool input' debug log entry")
+	require.True(t, outputSeen, "expected 'tool output' debug log entry")
 }
 
 func TestLoop_ToolExecutedSummaryTruncation(t *testing.T) {
@@ -630,17 +629,17 @@ func TestLoop_ToolExecutedSummaryTruncation(t *testing.T) {
 	for _, rec := range capture.Records() {
 		if rec.Message == "tool executed" && rec.Attrs["tool_name"] == "long_summary_tool" {
 			summary, ok := rec.Attrs["summary"].(string)
-			assert.True(t, ok)
+			require.True(t, ok)
 			// Verify that the secret was scrubbed
-			assert.Contains(t, summary, "password=[REDACTED]")
-			assert.NotContains(t, summary, "s3cr3tP@ss")
+			require.Contains(t, summary, "password=[REDACTED]")
+			require.NotContains(t, summary, "s3cr3tP@ss")
 			// Verify truncation
-			assert.Contains(t, summary, "bytes truncated")
-			assert.Contains(t, summary, "…")
+			require.Contains(t, summary, "bytes truncated")
+			require.Contains(t, summary, "…")
 			found = true
 		}
 	}
-	assert.True(t, found, "expected 'tool executed' log entry for long_summary_tool")
+	require.True(t, found, "expected 'tool executed' log entry for long_summary_tool")
 }
 
 func slowStubTool(name string, delay time.Duration, summary string) stubTool {
@@ -683,9 +682,9 @@ func TestLoop_ParallelToolBatch(t *testing.T) {
 	elapsed := time.Since(start)
 
 	require.NoError(t, err)
-	assert.Equal(t, agent.StatusNoFindings, report.Status)
+	require.Equal(t, agent.StatusNoFindings, report.Status)
 	sequentialBudget := time.Duration(toolCount) * toolDelay
-	assert.Less(t, elapsed, sequentialBudget,
+	require.Less(t, elapsed, sequentialBudget,
 		"parallel batch should finish faster than sequential (%s vs budget %s)", elapsed, sequentialBudget)
 }
 
@@ -737,7 +736,7 @@ func TestLoop_ParallelToolBatch_PreservesOrder(t *testing.T) {
 		}
 	}
 	require.Len(t, summaries, 3)
-	assert.Equal(t, []string{"result-0", "result-1", "result-2"}, summaries)
+	require.Equal(t, []string{"result-0", "result-1", "result-2"}, summaries)
 }
 
 // TestLoop_ParallelToolBatch_ContextErrorAborts verifies a context error from
@@ -760,7 +759,7 @@ func TestLoop_ParallelToolBatch_ContextErrorAborts(t *testing.T) {
 		}},
 	}, reg, buildDeps(), minBudget())
 	require.Error(t, err)
-	assert.ErrorIs(t, err, context.Canceled)
+	require.ErrorIs(t, err, context.Canceled)
 }
 
 // TestLoop_ParallelToolBatch_BudgetExhausted verifies concurrent tool starts
@@ -783,7 +782,7 @@ func TestLoop_ParallelToolBatch_BudgetExhausted(t *testing.T) {
 		}},
 	}, reg, buildDeps(), budget)
 	require.NoError(t, err)
-	assert.Equal(t, agent.StatusBudgetExhausted, report.Status)
+	require.Equal(t, agent.StatusBudgetExhausted, report.Status)
 }
 
 func TestLoop_MultiChunkIncrementalToolDispatch(t *testing.T) {

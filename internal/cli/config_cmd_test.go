@@ -26,7 +26,6 @@ import (
 	"time"
 
 	"github.com/spf13/viper"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/cli"
@@ -66,7 +65,7 @@ func TestConfigInit_WritesValidRoundTrippableJSON(t *testing.T) {
 
 	out, err := runCmd(t, "config", "init")
 	require.NoError(t, err)
-	assert.Contains(t, out, "Wrote default config")
+	require.Contains(t, out, "Wrote default config")
 
 	path := config.UserConfigPath(home)
 	require.FileExists(t, path)
@@ -80,8 +79,8 @@ func TestConfigInit_WritesValidRoundTrippableJSON(t *testing.T) {
 	// Round-trip through MergeFiles: defaults must come back, including duration.
 	v := viper.New()
 	require.NoError(t, config.MergeFiles(v, config.DiscoverFiles(home, t.TempDir())))
-	assert.Equal(t, config.DefaultModel, v.GetString("model"))
-	assert.Equal(t, 15*time.Minute, v.GetDuration("max-duration"))
+	require.Equal(t, config.DefaultModel, v.GetString("model"))
+	require.Equal(t, 15*time.Minute, v.GetDuration("max-duration"))
 }
 
 func TestConfigInit_ErrorsWhenExistsWithoutForce(t *testing.T) {
@@ -93,7 +92,7 @@ func TestConfigInit_ErrorsWhenExistsWithoutForce(t *testing.T) {
 
 	_, err = runCmd(t, "config", "init")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "--force")
+	require.Contains(t, err.Error(), "--force")
 }
 
 func TestConfigInit_OverwritesWithForce(t *testing.T) {
@@ -114,11 +113,11 @@ func TestConfigInit_OverwritesWithForce(t *testing.T) {
 
 	raw, err := os.ReadFile(filepath.Clean(path))
 	require.NoError(t, err)
-	assert.Contains(t, string(raw), config.DefaultModel)
+	require.Contains(t, string(raw), config.DefaultModel)
 
 	info, err := os.Stat(path)
 	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm(), "overwritten config must be 0600")
+	require.Equal(t, os.FileMode(0o600), info.Mode().Perm(), "overwritten config must be 0600")
 }
 
 func TestConfigCmd_NoSubcommandShowsHelp(t *testing.T) {
@@ -127,8 +126,8 @@ func TestConfigCmd_NoSubcommandShowsHelp(t *testing.T) {
 
 	out, err := runCmd(t, "config")
 	require.NoError(t, err)
-	assert.Contains(t, out, "Manage the opsllama configuration file.")
-	assert.Contains(t, out, "Available Commands:")
+	require.Contains(t, out, "Manage the opsllama configuration file.")
+	require.Contains(t, out, "Available Commands:")
 }
 
 func TestConfigCmd_UnknownSubcommandErrors(t *testing.T) {
@@ -151,7 +150,7 @@ func TestConfigCmds_ErrorWhenHomeUnresolvable(t *testing.T) {
 	} {
 		_, err := runCmd(t, args...)
 		require.Error(t, err, "args=%v", args)
-		assert.Contains(t, err.Error(), "home directory", "args=%v", args)
+		require.Contains(t, err.Error(), "home directory", "args=%v", args)
 	}
 }
 
@@ -170,7 +169,7 @@ func TestConfigInit_TightensDirPermissions(t *testing.T) {
 
 	info, err := os.Stat(dir)
 	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0o700), info.Mode().Perm(), "config dir must be 0700")
+	require.Equal(t, os.FileMode(0o700), info.Mode().Perm(), "config dir must be 0700")
 }
 
 func TestConfigCmds_OutputWriteErrorsPropagate(t *testing.T) {
@@ -198,7 +197,7 @@ func TestConfigInit_ErrorsWhenDirPathIsFile(t *testing.T) {
 
 	_, err := runCmd(t, "config", "init")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "config directory")
+	require.Contains(t, err.Error(), "config directory")
 }
 
 func TestConfigInit_ErrorsWhenConfigPathIsDir(t *testing.T) {
@@ -209,7 +208,7 @@ func TestConfigInit_ErrorsWhenConfigPathIsDir(t *testing.T) {
 
 	_, err := runCmd(t, "config", "init", "--force")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "cannot write config")
+	require.Contains(t, err.Error(), "cannot write config")
 }
 
 func TestConfigShow_AnnotatesSources(t *testing.T) {
@@ -218,8 +217,8 @@ func TestConfigShow_AnnotatesSources(t *testing.T) {
 
 	out, err := runCmd(t, "config", "show")
 	require.NoError(t, err)
-	assert.Contains(t, out, "model")
-	assert.Contains(t, out, "[default]")
+	require.Contains(t, out, "model")
+	require.Contains(t, out, "[default]")
 }
 
 func TestConfigShow_JSON(t *testing.T) {
@@ -231,7 +230,7 @@ func TestConfigShow_JSON(t *testing.T) {
 
 	var resolved []config.Resolved
 	require.NoError(t, json.Unmarshal([]byte(out), &resolved))
-	assert.NotEmpty(t, resolved)
+	require.NotEmpty(t, resolved)
 }
 
 func TestConfigShow_RedactsSecretHeaders(t *testing.T) {
@@ -243,8 +242,8 @@ func TestConfigShow_RedactsSecretHeaders(t *testing.T) {
 
 	out, err := runCmd(t, "config", "show")
 	require.NoError(t, err)
-	assert.Contains(t, out, "[REDACTED]")
-	assert.NotContains(t, out, "topsecret")
+	require.Contains(t, out, "[REDACTED]")
+	require.NotContains(t, out, "topsecret")
 }
 
 func TestConfigShow_MalformedConfigErrors(t *testing.T) {
@@ -256,7 +255,7 @@ func TestConfigShow_MalformedConfigErrors(t *testing.T) {
 
 	_, err := runCmd(t, "config", "show")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "config")
+	require.Contains(t, err.Error(), "config")
 }
 
 func TestRun_MalformedConfigSurfacesOnTaskPath(t *testing.T) {
@@ -270,7 +269,7 @@ func TestRun_MalformedConfigSurfacesOnTaskPath(t *testing.T) {
 	// silently running with defaults.
 	_, err := runCmd(t, "some diagnostic task")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "config")
+	require.Contains(t, err.Error(), "config")
 }
 
 func TestConfigPath_MarksExistingFile(t *testing.T) {
@@ -280,15 +279,15 @@ func TestConfigPath_MarksExistingFile(t *testing.T) {
 	// No file yet: everything not found.
 	out, err := runCmd(t, "config", "path")
 	require.NoError(t, err)
-	assert.Contains(t, out, "not found")
+	require.Contains(t, out, "not found")
 
 	_, err = runCmd(t, "config", "init")
 	require.NoError(t, err)
 
 	out, err = runCmd(t, "config", "path")
 	require.NoError(t, err)
-	assert.Contains(t, out, "found")
-	assert.Contains(t, out, config.UserConfigPath(home))
+	require.Contains(t, out, "found")
+	require.Contains(t, out, config.UserConfigPath(home))
 }
 
 func TestConfigPath_JSON(t *testing.T) {
@@ -316,12 +315,12 @@ func TestConfigPath_JSON(t *testing.T) {
 	for _, e := range entries {
 		if e.Path == config.UserConfigPath(home) {
 			found = true
-			assert.True(t, e.Exists)
-			assert.Equal(t, "json", e.Format)
-			assert.Equal(t, "user", e.Scope)
+			require.True(t, e.Exists)
+			require.Equal(t, "json", e.Format)
+			require.Equal(t, "user", e.Scope)
 		}
 	}
-	assert.True(t, found, "user config path present in output")
+	require.True(t, found, "user config path present in output")
 }
 
 func TestConfigShow_SecretsFileError(t *testing.T) {
@@ -341,6 +340,6 @@ func TestConfigShow_SecretsFileError(t *testing.T) {
 
 		_, err := runCmd(t, "config", "show")
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "must have 0600 permissions")
+		require.Contains(t, err.Error(), "must have 0600 permissions")
 	}
 }

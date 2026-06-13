@@ -25,7 +25,6 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/clients"
@@ -75,12 +74,12 @@ func TestLogsQuery_RealSDK_OK(t *testing.T) {
 	require.Nil(t, failEnv)
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 
 	var rows []map[string]string
 	require.NoError(t, json.Unmarshal(env.Data, &rows))
 	require.Len(t, rows, 1)
-	assert.Equal(t, "request completed", rows[0]["@message"])
+	require.Equal(t, "request completed", rows[0]["@message"])
 }
 
 func newTestLogsClient(t *testing.T, srv *httptest.Server) *cloudwatchlogs.Client {

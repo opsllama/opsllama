@@ -21,7 +21,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/agent"
@@ -145,7 +144,7 @@ func TestLoop_AutoPoll_ResolvesToFinalResult(t *testing.T) {
 	// auto-poll loop does not need to wait.
 	report, err := runWatchAndResolvePoll(t, pastPollAfter())
 	require.NoError(t, err)
-	assert.Equal(t, agent.StatusNoFindings, report.Status)
+	require.Equal(t, agent.StatusNoFindings, report.Status)
 }
 
 func TestLoop_AutoPoll_MultiplePolls_ThenDone(t *testing.T) {
@@ -200,8 +199,8 @@ func TestLoop_AutoPoll_MultiplePolls_ThenDone(t *testing.T) {
 	}, reg, buildAsyncDeps(newFakeAsyncStore()), minBudget())
 
 	require.NoError(t, err)
-	assert.Equal(t, agent.StatusNoFindings, report.Status)
-	assert.GreaterOrEqual(t, pollCount.Load(), int32(2), "should have polled at least twice")
+	require.Equal(t, agent.StatusNoFindings, report.Status)
+	require.GreaterOrEqual(t, pollCount.Load(), int32(2), "should have polled at least twice")
 }
 
 func TestLoop_AutoPoll_BudgetExhaustedDuringPoll(t *testing.T) {
@@ -252,7 +251,7 @@ func TestLoop_AutoPoll_BudgetExhaustedDuringPoll(t *testing.T) {
 	}, reg, buildAsyncDeps(newFakeAsyncStore()), budget)
 
 	require.NoError(t, err)
-	assert.Equal(t, agent.StatusBudgetExhausted, report.Status)
+	require.Equal(t, agent.StatusBudgetExhausted, report.Status)
 }
 
 func TestLoop_AutoPoll_ContextCancelledDuringWait(t *testing.T) {
@@ -289,7 +288,7 @@ func TestLoop_AutoPoll_ContextCancelledDuringWait(t *testing.T) {
 		{ToolCalls: []testfakes.OllamaToolCall{{Name: "watch_tool", Arguments: map[string]any{}}}},
 	}, reg, buildAsyncDeps(newFakeAsyncStore()), minBudget())
 
-	assert.ErrorIs(t, err, context.Canceled)
+	require.ErrorIs(t, err, context.Canceled)
 }
 
 func TestLoop_AutoPoll_MalformedNextPollAfter(t *testing.T) {
@@ -320,7 +319,7 @@ func TestLoop_AutoPoll_MalformedNextPollAfter(t *testing.T) {
 	}, reg, buildDeps(), minBudget())
 
 	require.NoError(t, err)
-	assert.Equal(t, agent.StatusNoFindings, report.Status)
+	require.Equal(t, agent.StatusNoFindings, report.Status)
 }
 
 func TestLoop_AutoPoll_PollToolExecError(t *testing.T) {
@@ -366,7 +365,7 @@ func TestLoop_AutoPoll_PollToolExecError(t *testing.T) {
 	}, reg, buildDeps(), minBudget())
 
 	require.Error(t, err)
-	assert.ErrorIs(t, err, context.Canceled)
+	require.ErrorIs(t, err, context.Canceled)
 }
 
 func TestLoop_AutoPoll_ShortTimerFires(t *testing.T) {
@@ -381,7 +380,7 @@ func TestLoop_AutoPoll_ShortTimerFires(t *testing.T) {
 	future := time.Now().Add(100 * time.Millisecond).UTC().Format(time.RFC3339)
 	report, err := runWatchAndResolvePoll(t, future)
 	require.NoError(t, err)
-	assert.Equal(t, agent.StatusNoFindings, report.Status)
+	require.Equal(t, agent.StatusNoFindings, report.Status)
 }
 
 // Ensure guard is imported (used by minBudget which is defined in loop_test.go).

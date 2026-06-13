@@ -19,7 +19,6 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	helmstorage "helm.sh/helm/v3/pkg/storage"
 
@@ -48,9 +47,9 @@ func TestWriteScopeConfinement_HelmRollback(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"namespace":"kube-system","release":"myapp"}`))
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeBlocked, env.Outcome)
-	assert.Contains(t, env.Summary, `refusing to mutate namespace "kube-system"`)
-	assert.False(t, storeCalled, "helm store must not be opened for out-of-scope namespace")
+	require.Equal(t, tools.OutcomeBlocked, env.Outcome)
+	require.Contains(t, env.Summary, `refusing to mutate namespace "kube-system"`)
+	require.False(t, storeCalled, "helm store must not be opened for out-of-scope namespace")
 	require.Len(t, auditSink.Events, 1)
-	assert.Equal(t, "blocked", auditSink.Events[0].Outcome)
+	require.Equal(t, "blocked", auditSink.Events[0].Outcome)
 }

@@ -18,7 +18,6 @@ import (
 	"context"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/clients"
@@ -43,8 +42,8 @@ func TestListScaledObjects_UnknownCluster_Execute(t *testing.T) {
 	env, err := keda.ListScaledObjectsTool{}.Execute(context.Background(),
 		keda.ListScaledObjectsArgs{Cluster: "staging"}, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
-	assert.Contains(t, env.Summary, "staging")
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Contains(t, env.Summary, "staging")
 }
 
 func TestListScaledJobs_UnknownCluster_Execute(t *testing.T) {
@@ -52,8 +51,8 @@ func TestListScaledJobs_UnknownCluster_Execute(t *testing.T) {
 	env, err := keda.ListScaledJobsTool{}.Execute(context.Background(),
 		keda.ListScaledJobsArgs{Cluster: "staging"}, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
-	assert.Contains(t, env.Summary, "staging")
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Contains(t, env.Summary, "staging")
 }
 
 func TestGetScaledObject_UnknownCluster_Execute(t *testing.T) {
@@ -61,6 +60,6 @@ func TestGetScaledObject_UnknownCluster_Execute(t *testing.T) {
 	env, err := keda.GetScaledObjectTool{}.Execute(context.Background(),
 		keda.GetScaledObjectArgs{Namespace: "default", Name: "my-so", Cluster: "staging"}, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
-	assert.Contains(t, env.Summary, "staging")
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Contains(t, env.Summary, "staging")
 }

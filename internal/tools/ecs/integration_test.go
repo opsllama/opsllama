@@ -29,7 +29,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	awsecs "github.com/aws/aws-sdk-go-v2/service/ecs"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/clients"
@@ -127,8 +126,8 @@ func TestECS_Integration_DescribeService_DescribeTask_RealSDK(t *testing.T) {
 	require.Nil(t, failS)
 	envS, err := serviceTool.Execute(context.Background(), serviceArgs, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, envS.Outcome)
-	assert.Contains(t, envS.Summary, "api-service")
+	require.Equal(t, tools.OutcomeOK, envS.Outcome)
+	require.Contains(t, envS.Summary, "api-service")
 
 	// 2. Test ecs_describe_task
 	taskTool := ecstools.DescribeTaskTool{}
@@ -136,9 +135,9 @@ func TestECS_Integration_DescribeService_DescribeTask_RealSDK(t *testing.T) {
 	require.Nil(t, failT)
 	envT, err := taskTool.Execute(context.Background(), taskArgs, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, envT.Outcome)
-	assert.Contains(t, envT.Summary, "Described 1 tasks")
-	assert.Contains(t, string(envT.Data), "CannotPullContainer")
+	require.Equal(t, tools.OutcomeOK, envT.Outcome)
+	require.Contains(t, envT.Summary, "Described 1 tasks")
+	require.Contains(t, string(envT.Data), "CannotPullContainer")
 }
 
 func newTestECSClient(t *testing.T, srv *httptest.Server) *awsecs.Client {

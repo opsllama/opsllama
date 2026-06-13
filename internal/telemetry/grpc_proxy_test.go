@@ -36,7 +36,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
@@ -50,25 +49,25 @@ import (
 func TestGRPCDialOptions_EmptyProxy(t *testing.T) {
 	opts, err := grpcDialOptions("")
 	require.NoError(t, err)
-	assert.Nil(t, opts)
+	require.Nil(t, opts)
 }
 
 func TestGRPCDialOptions_InvalidScheme(t *testing.T) {
 	_, err := grpcDialOptions("ftp://proxy:21")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "unsupported scheme")
+	require.Contains(t, err.Error(), "unsupported scheme")
 }
 
 func TestGRPCDialOptions_InvalidURLParse(t *testing.T) {
 	_, err := grpcDialOptions("http://%")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "malformed URL")
+	require.Contains(t, err.Error(), "malformed URL")
 }
 
 func TestGRPCDialOptions_MissingHost(t *testing.T) {
 	_, err := grpcDialOptions("http://")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "missing host")
+	require.Contains(t, err.Error(), "missing host")
 }
 
 func TestGRPCDialOptions_ValidProxy(t *testing.T) {
@@ -91,8 +90,8 @@ func TestGRPCContextDialer_HTTPDefaultPort(t *testing.T) {
 	defer cancel()
 	_, err = dialer(ctx, "127.0.0.1:9")
 	require.Error(t, err)
-	assert.Equal(t, "127.0.0.1:80", dialedAddr)
-	assert.Contains(t, err.Error(), "proxy dial")
+	require.Equal(t, "127.0.0.1:80", dialedAddr)
+	require.Contains(t, err.Error(), "proxy dial")
 }
 
 func TestGRPCContextDialer_HTTPSDefaultPort(t *testing.T) {
@@ -109,8 +108,8 @@ func TestGRPCContextDialer_HTTPSDefaultPort(t *testing.T) {
 	defer cancel()
 	_, err = dialer(ctx, "127.0.0.1:9")
 	require.Error(t, err)
-	assert.Equal(t, "127.0.0.1:443", dialedAddr)
-	assert.Contains(t, err.Error(), "proxy dial")
+	require.Equal(t, "127.0.0.1:443", dialedAddr)
+	require.Contains(t, err.Error(), "proxy dial")
 }
 
 func TestGRPCContextDialer_SOCKS5DefaultPort(t *testing.T) {
@@ -149,7 +148,7 @@ func TestGRPCContextDialer_CONNECTWriteError(t *testing.T) {
 	defer cancel()
 	_, err = dialer(ctx, "127.0.0.1:9")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "CONNECT write")
+	require.Contains(t, err.Error(), "CONNECT write")
 }
 
 func TestGRPCContextDialer_CONNECTRespectsContextCancel(t *testing.T) {
@@ -180,7 +179,7 @@ func TestGRPCContextDialer_CONNECTRespectsContextCancel(t *testing.T) {
 	}()
 	_, err = dialer(ctx, "127.0.0.1:9")
 	require.Error(t, err)
-	assert.ErrorIs(t, err, context.Canceled)
+	require.ErrorIs(t, err, context.Canceled)
 }
 
 func TestSocks5ProxyDialer_DialUnreachable(t *testing.T) {
@@ -215,7 +214,7 @@ func TestGRPCContextDialer_CONNECTMalformedResponse(t *testing.T) {
 	defer cancel()
 	_, err = dialer(ctx, "127.0.0.1:9")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "CONNECT response")
+	require.Contains(t, err.Error(), "CONNECT response")
 }
 
 func TestGRPCContextDialer_CONNECTBadGateway(t *testing.T) {
@@ -241,7 +240,7 @@ func TestGRPCContextDialer_CONNECTBadGateway(t *testing.T) {
 	defer cancel()
 	_, err = dialer(ctx, "127.0.0.1:9")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "502")
+	require.Contains(t, err.Error(), "502")
 }
 
 func TestGRPCContextDialer_HTTPProxy_CONNECT(t *testing.T) {
@@ -268,7 +267,7 @@ func TestGRPCContextDialer_HTTPProxy_CONNECT(t *testing.T) {
 	buf := make([]byte, 4)
 	_, err = io.ReadFull(conn, buf)
 	require.NoError(t, err)
-	assert.Equal(t, "ping", string(buf))
+	require.Equal(t, "ping", string(buf))
 }
 
 func TestGRPCContextDialer_HTTPProxy_AuthUserOnly(t *testing.T) {
@@ -288,7 +287,7 @@ func TestGRPCContextDialer_HTTPProxy_AuthUserOnly(t *testing.T) {
 	defer cancel()
 	_, err = dialer(ctx, echoLn.Addr().String())
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "407")
+	require.Contains(t, err.Error(), "407")
 }
 
 func TestGRPCContextDialer_HTTPProxy_Auth(t *testing.T) {
@@ -326,7 +325,7 @@ func TestGRPCContextDialer_HTTPProxy_AuthRejected(t *testing.T) {
 	defer cancel()
 	_, err = dialer(ctx, echoLn.Addr().String())
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "407")
+	require.Contains(t, err.Error(), "407")
 }
 
 func TestGRPCContextDialer_UppercaseHTTPSScheme(t *testing.T) {
@@ -386,7 +385,7 @@ func TestGRPCContextDialer_HTTPSProxy_CONNECT(t *testing.T) {
 	buf := make([]byte, 3)
 	_, err = io.ReadFull(conn, buf)
 	require.NoError(t, err)
-	assert.Equal(t, "tls", string(buf))
+	require.Equal(t, "tls", string(buf))
 }
 
 func TestGRPCContextDialer_SOCKS5(t *testing.T) {
@@ -412,7 +411,7 @@ func TestGRPCContextDialer_SOCKS5(t *testing.T) {
 	buf := make([]byte, 4)
 	_, err = io.ReadFull(conn, buf)
 	require.NoError(t, err)
-	assert.Equal(t, "sock", string(buf))
+	require.Equal(t, "sock", string(buf))
 }
 
 func TestGRPCContextDialer_SOCKS5WithAuth(t *testing.T) {
@@ -575,10 +574,10 @@ func TestSetup_InvalidProxyURLDisablesOTel(t *testing.T) {
 	})
 	require.NotNil(t, p.Tracer)
 	out := buf.String()
-	assert.Contains(t, out, "invalid proxy URL; traces disabled")
-	assert.Contains(t, out, "invalid proxy URL; metrics disabled")
-	assert.Contains(t, out, "invalid proxy URL; OTel logs disabled")
-	assert.Contains(t, out, "unsupported scheme")
+	require.Contains(t, out, "invalid proxy URL; traces disabled")
+	require.Contains(t, out, "invalid proxy URL; metrics disabled")
+	require.Contains(t, out, "invalid proxy URL; OTel logs disabled")
+	require.Contains(t, out, "unsupported scheme")
 }
 
 func TestSetup_UnknownProtocolFallsBackToGRPC(t *testing.T) {
@@ -591,7 +590,7 @@ func TestSetup_UnknownProtocolFallsBackToGRPC(t *testing.T) {
 		Writer:       &buf,
 	})
 	require.NotNil(t, p.Tracer)
-	assert.Contains(t, buf.String(), "unknown protocol; falling back to grpc")
+	require.Contains(t, buf.String(), "unknown protocol; falling back to grpc")
 }
 
 func TestBuildTracerProvider_GRPC_InvalidProxyWithHeaders(t *testing.T) {
@@ -604,9 +603,9 @@ func TestBuildTracerProvider_GRPC_InvalidProxyWithHeaders(t *testing.T) {
 		Headers:      map[string]string{"x-test": "1"},
 		ProxyURL:     "ftp://proxy:21",
 	}, resource.Default(), logger)
-	assert.Nil(t, shutdown)
-	assert.Contains(t, buf.String(), "invalid proxy URL; traces disabled")
-	assert.Contains(t, buf.String(), "unsupported scheme")
+	require.Nil(t, shutdown)
+	require.Contains(t, buf.String(), "invalid proxy URL; traces disabled")
+	require.Contains(t, buf.String(), "unsupported scheme")
 }
 
 func TestBuildMeterProvider_GRPC_InvalidProxyWithHeaders(t *testing.T) {
@@ -619,8 +618,8 @@ func TestBuildMeterProvider_GRPC_InvalidProxyWithHeaders(t *testing.T) {
 		Headers:      map[string]string{"x-test": "1"},
 		ProxyURL:     "ftp://proxy:21",
 	}, resource.Default(), logger)
-	assert.Nil(t, shutdown)
-	assert.Contains(t, buf.String(), "invalid proxy URL; metrics disabled")
+	require.Nil(t, shutdown)
+	require.Contains(t, buf.String(), "invalid proxy URL; metrics disabled")
 }
 
 func TestBuildLogProvider_GRPC_InvalidProxyWithHeaders(t *testing.T) {
@@ -633,9 +632,9 @@ func TestBuildLogProvider_GRPC_InvalidProxyWithHeaders(t *testing.T) {
 		Headers:      map[string]string{"x-test": "1"},
 		ProxyURL:     "ftp://proxy:21",
 	}, resource.Default(), logger)
-	assert.Nil(t, lp)
-	assert.Nil(t, shutdown)
-	assert.Contains(t, buf.String(), "invalid proxy URL; OTel logs disabled")
+	require.Nil(t, lp)
+	require.Nil(t, shutdown)
+	require.Contains(t, buf.String(), "invalid proxy URL; OTel logs disabled")
 }
 
 func TestBuildTracerProvider_InvalidProxyReturnsFreshNoop(t *testing.T) {
@@ -653,9 +652,9 @@ func TestBuildTracerProvider_InvalidProxyReturnsFreshNoop(t *testing.T) {
 		Protocol:     protocolGRPC,
 		ProxyURL:     "ftp://proxy:21",
 	}, resource.Default(), logger)
-	assert.Nil(t, shutdown)
+	require.Nil(t, shutdown)
 	require.NotEqual(t, exporting, tp)
-	assert.Equal(t, tp, otel.GetTracerProvider())
+	require.Equal(t, tp, otel.GetTracerProvider())
 }
 
 func TestBuildMeterProvider_InvalidProxyReturnsFreshNoop(t *testing.T) {
@@ -673,9 +672,9 @@ func TestBuildMeterProvider_InvalidProxyReturnsFreshNoop(t *testing.T) {
 		Protocol:     protocolGRPC,
 		ProxyURL:     "ftp://proxy:21",
 	}, resource.Default(), logger)
-	assert.Nil(t, shutdown)
+	require.Nil(t, shutdown)
 	require.NotEqual(t, exporting, mp)
-	assert.Equal(t, mp, otel.GetMeterProvider())
+	require.Equal(t, mp, otel.GetMeterProvider())
 }
 
 type staticSocks5Dialer struct{}
@@ -689,7 +688,7 @@ func TestSocks5ProxyDialer_ConstructorError(t *testing.T) {
 	defer restore()
 	_, err := socks5ProxyDialer(&url.URL{Scheme: "socks5", Host: "127.0.0.1:1080"})
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "socks5 init failed")
+	require.Contains(t, err.Error(), "socks5 init failed")
 }
 
 func TestSocks5ProxyDialer_NotContextDialer(t *testing.T) {
@@ -699,7 +698,7 @@ func TestSocks5ProxyDialer_NotContextDialer(t *testing.T) {
 	defer restore()
 	_, err := socks5ProxyDialer(&url.URL{Scheme: "socks5", Host: "127.0.0.1:1080"})
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "context dialer not supported")
+	require.Contains(t, err.Error(), "context dialer not supported")
 }
 
 func setProxyTCPDialContextForTest(fn func(context.Context, string, string) (net.Conn, error)) func() {

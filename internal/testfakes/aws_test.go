@@ -20,7 +20,7 @@ import (
 	"testing"
 
 	"github.com/sony/gobreaker/v2"
-	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
@@ -54,15 +54,15 @@ func (m mockTool) Execute(_ context.Context, _ any, deps tools.Deps) (tools.Enve
 
 func TestAWSHelpers(t *testing.T) {
 	cfg := AWSTestConfig(t)
-	assert.NotNil(t, cfg)
-	assert.Equal(t, "us-east-1", cfg.Region)
+	require.NotNil(t, cfg)
+	require.Equal(t, "us-east-1", cfg.Region)
 
 	br := gobreaker.NewCircuitBreaker[any](gobreaker.Settings{Name: "mock", MaxRequests: 1})
 	TripBreaker(br)
 
 	deps := tools.Deps{}
 	env := ExecuteTool(t, mockTool{}, "{}", deps)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 
 	AssertToolNoClient(t, mockTool{expectNoClient: true}, "{}", "mock")
 

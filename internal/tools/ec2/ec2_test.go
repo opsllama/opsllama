@@ -28,7 +28,6 @@ import (
 	cwtypes "github.com/aws/aws-sdk-go-v2/service/cloudwatch/types"
 	awsec2 "github.com/aws/aws-sdk-go-v2/service/ec2"
 	ec2types "github.com/aws/aws-sdk-go-v2/service/ec2/types"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/clients"
@@ -106,9 +105,9 @@ func deps(ec clients.EC2API, cw clients.CloudWatchAPI) tools.Deps {
 
 func TestDescribeInstance_Metadata(t *testing.T) {
 	tool := ec2tools.DescribeInstanceTool{}
-	assert.Equal(t, "ec2_describe_instance", tool.Name())
-	assert.NotEmpty(t, tool.Description())
-	assert.NotEmpty(t, tool.Schema())
+	require.Equal(t, "ec2_describe_instance", tool.Name())
+	require.NotEmpty(t, tool.Description())
+	require.NotEmpty(t, tool.Schema())
 }
 
 func TestDescribeInstance_Validate(t *testing.T) {
@@ -131,10 +130,10 @@ func TestDescribeInstance_Validate(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, failEnv := tool.Validate(json.RawMessage(tc.raw))
 			if tc.ok {
-				assert.Nil(t, failEnv)
+				require.Nil(t, failEnv)
 			} else {
 				require.NotNil(t, failEnv)
-				assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+				require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 			}
 		})
 	}
@@ -145,9 +144,9 @@ func TestDescribeInstance_Execute_NoClient(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"instance_id":"i-0123456789abcdef0"}`))
 	env, err := tool.Execute(context.Background(), args, tools.Deps{})
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "requires AWS access")
-	assert.Contains(t, env.Summary, "--enable-ec2")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "requires AWS access")
+	require.Contains(t, env.Summary, "--enable-ec2")
 }
 
 func TestDescribeInstance_Execute_OK(t *testing.T) {
@@ -170,16 +169,16 @@ func TestDescribeInstance_Execute_OK(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"instance_id":"i-0123456789abcdef0"}`))
 	env, err := tool.Execute(context.Background(), args, deps(ec, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "running")
-	assert.Contains(t, env.Summary, "spot")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "running")
+	require.Contains(t, env.Summary, "spot")
 	require.NotNil(t, ec.lastInstance)
 	require.Len(t, ec.lastInstance.InstanceIds, 1)
-	assert.Equal(t, testInstanceID, ec.lastInstance.InstanceIds[0])
+	require.Equal(t, testInstanceID, ec.lastInstance.InstanceIds[0])
 	var got map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &got))
-	assert.Equal(t, "running", got["state"])
-	assert.Equal(t, "us-east-1a", got["availability_zone"])
+	require.Equal(t, "running", got["state"])
+	require.Equal(t, "us-east-1a", got["availability_zone"])
 }
 
 func TestDescribeInstance_Execute_OnDemandDefault(t *testing.T) {
@@ -195,8 +194,8 @@ func TestDescribeInstance_Execute_OnDemandDefault(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"instance_id":"i-0123456789abcdef0"}`))
 	env, err := tool.Execute(context.Background(), args, deps(ec, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "lifecycle=on-demand")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "lifecycle=on-demand")
 }
 
 func TestDescribeInstance_Execute_NotFound(t *testing.T) {
@@ -205,8 +204,8 @@ func TestDescribeInstance_Execute_NotFound(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"instance_id":"i-0123456789abcdef0"}`))
 	env, err := tool.Execute(context.Background(), args, deps(ec, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
-	assert.Contains(t, env.Summary, "no EC2 instance found")
+	require.Equal(t, tools.OutcomeNotFound, env.Outcome)
+	require.Contains(t, env.Summary, "no EC2 instance found")
 }
 
 func TestDescribeInstance_Execute_APIError(t *testing.T) {
@@ -215,8 +214,8 @@ func TestDescribeInstance_Execute_APIError(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"instance_id":"i-0123456789abcdef0"}`))
 	env, err := tool.Execute(context.Background(), args, deps(ec, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.True(t, env.Retryable)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.True(t, env.Retryable)
 }
 
 func TestDescribeInstance_Execute_ByteTruncated(t *testing.T) {
@@ -239,17 +238,17 @@ func TestDescribeInstance_Execute_ByteTruncated(t *testing.T) {
 	d.Limits.MaxToolBytes = 256
 	env, err := tool.Execute(context.Background(), args, d)
 	require.NoError(t, err)
-	assert.True(t, env.Truncated)
-	assert.Contains(t, env.Summary, "truncated to byte limit")
+	require.True(t, env.Truncated)
+	require.Contains(t, env.Summary, "truncated to byte limit")
 }
 
 // ─── ec2_get_instance_status ────────────────────────────────────────────────
 
 func TestGetInstanceStatus_Metadata(t *testing.T) {
 	tool := ec2tools.GetInstanceStatusTool{}
-	assert.Equal(t, "ec2_get_instance_status", tool.Name())
-	assert.NotEmpty(t, tool.Description())
-	assert.NotEmpty(t, tool.Schema())
+	require.Equal(t, "ec2_get_instance_status", tool.Name())
+	require.NotEmpty(t, tool.Description())
+	require.NotEmpty(t, tool.Schema())
 }
 
 func TestGetInstanceStatus_Execute_OK(t *testing.T) {
@@ -282,16 +281,16 @@ func TestGetInstanceStatus_Execute_OK(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"instance_id":"i-0123456789abcdef0"}`))
 	env, err := tool.Execute(context.Background(), args, deps(ec, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "instance=impaired")
-	assert.Contains(t, env.Summary, "1 scheduled event")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "instance=impaired")
+	require.Contains(t, env.Summary, "1 scheduled event")
 	// IncludeAllInstances must be requested so non-running hosts report status.
 	require.NotNil(t, ec.lastStatus)
-	assert.True(t, aws.ToBool(ec.lastStatus.IncludeAllInstances))
+	require.True(t, aws.ToBool(ec.lastStatus.IncludeAllInstances))
 	var got map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &got))
-	assert.NotNil(t, got["system_status"])
-	assert.NotNil(t, got["attached_ebs_status"])
+	require.NotNil(t, got["system_status"])
+	require.NotNil(t, got["attached_ebs_status"])
 }
 
 func TestGetInstanceStatus_Execute_NotFound(t *testing.T) {
@@ -300,7 +299,7 @@ func TestGetInstanceStatus_Execute_NotFound(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"instance_id":"i-0123456789abcdef0"}`))
 	env, err := tool.Execute(context.Background(), args, deps(ec, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
+	require.Equal(t, tools.OutcomeNotFound, env.Outcome)
 }
 
 func TestGetInstanceStatus_Execute_APIError(t *testing.T) {
@@ -309,8 +308,8 @@ func TestGetInstanceStatus_Execute_APIError(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"instance_id":"i-0123456789abcdef0"}`))
 	env, err := tool.Execute(context.Background(), args, deps(ec, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.True(t, env.Retryable)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.True(t, env.Retryable)
 }
 
 func TestGetInstanceStatus_Execute_NoClient(t *testing.T) {
@@ -318,17 +317,17 @@ func TestGetInstanceStatus_Execute_NoClient(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"instance_id":"i-0123456789abcdef0"}`))
 	env, err := tool.Execute(context.Background(), args, tools.Deps{})
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "--enable-ec2")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "--enable-ec2")
 }
 
 // ─── ec2_get_console_output ─────────────────────────────────────────────────
 
 func TestGetConsoleOutput_Metadata(t *testing.T) {
 	tool := ec2tools.GetConsoleOutputTool{}
-	assert.Equal(t, "ec2_get_console_output", tool.Name())
-	assert.NotEmpty(t, tool.Description())
-	assert.NotEmpty(t, tool.Schema())
+	require.Equal(t, "ec2_get_console_output", tool.Name())
+	require.NotEmpty(t, tool.Description())
+	require.NotEmpty(t, tool.Schema())
 }
 
 func TestGetConsoleOutput_Execute_OK_DecodesAndScrubs(t *testing.T) {
@@ -343,16 +342,16 @@ func TestGetConsoleOutput_Execute_OK_DecodesAndScrubs(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"instance_id":"i-0123456789abcdef0"}`))
 	env, err := tool.Execute(context.Background(), args, deps(ec, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 	require.NotNil(t, ec.lastConsole)
-	assert.True(t, aws.ToBool(ec.lastConsole.Latest))
+	require.True(t, aws.ToBool(ec.lastConsole.Latest))
 	var got map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &got))
 	out := got["output"].(string)
-	assert.Contains(t, out, "boot ok")
-	assert.Contains(t, out, "[REDACTED]")
-	assert.NotContains(t, out, "hunter2")
-	assert.NotContains(t, out, "AKIAIOSFODNN7EXAMPLE")
+	require.Contains(t, out, "boot ok")
+	require.Contains(t, out, "[REDACTED]")
+	require.NotContains(t, out, "hunter2")
+	require.NotContains(t, out, "AKIAIOSFODNN7EXAMPLE")
 }
 
 func TestGetConsoleOutput_Execute_HardCap(t *testing.T) {
@@ -366,16 +365,16 @@ func TestGetConsoleOutput_Execute_HardCap(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"instance_id":"i-0123456789abcdef0"}`))
 	env, err := tool.Execute(context.Background(), args, deps(ec, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.True(t, env.Truncated)
-	assert.Contains(t, env.Summary, "hard-capped")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.True(t, env.Truncated)
+	require.Contains(t, env.Summary, "hard-capped")
 	var got map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &got))
-	assert.Equal(t, true, got["capped"])
+	require.Equal(t, true, got["capped"])
 	out := got["output"].(string)
 	// The banner is counted against the cap, so the total stays within 16KB.
-	assert.LessOrEqual(t, len(out), 16*1024)
-	assert.Contains(t, out, "earlier output truncated")
+	require.LessOrEqual(t, len(out), 16*1024)
+	require.Contains(t, out, "earlier output truncated")
 }
 
 func TestGetConsoleOutput_Execute_Empty(t *testing.T) {
@@ -384,8 +383,8 @@ func TestGetConsoleOutput_Execute_Empty(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"instance_id":"i-0123456789abcdef0"}`))
 	env, err := tool.Execute(context.Background(), args, deps(ec, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "No console output")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "No console output")
 }
 
 func TestGetConsoleOutput_Execute_NonBase64Fallback(t *testing.T) {
@@ -398,10 +397,10 @@ func TestGetConsoleOutput_Execute_NonBase64Fallback(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"instance_id":"i-0123456789abcdef0"}`))
 	env, err := tool.Execute(context.Background(), args, deps(ec, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 	var got map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &got))
-	assert.Contains(t, got["output"].(string), "kernel panic")
+	require.Contains(t, got["output"].(string), "kernel panic")
 }
 
 func TestGetConsoleOutput_Execute_APIError(t *testing.T) {
@@ -410,7 +409,7 @@ func TestGetConsoleOutput_Execute_APIError(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"instance_id":"i-0123456789abcdef0"}`))
 	env, err := tool.Execute(context.Background(), args, deps(ec, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
 }
 
 func TestGetConsoleOutput_Execute_NoClient(t *testing.T) {
@@ -418,16 +417,16 @@ func TestGetConsoleOutput_Execute_NoClient(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"instance_id":"i-0123456789abcdef0"}`))
 	env, err := tool.Execute(context.Background(), args, tools.Deps{})
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "--enable-ec2")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "--enable-ec2")
 }
 
 // ─── ec2_get_metrics ────────────────────────────────────────────────────────
 
 func TestGetMetrics_Metadata(t *testing.T) {
 	tool := ec2tools.GetMetricsTool{}
-	assert.Equal(t, "ec2_get_metrics", tool.Name())
-	assert.NotEmpty(t, tool.Description())
+	require.Equal(t, "ec2_get_metrics", tool.Name())
+	require.NotEmpty(t, tool.Description())
 	var m map[string]any
 	require.NoError(t, json.Unmarshal(tool.Schema(), &m))
 }
@@ -449,19 +448,19 @@ func TestGetMetrics_Execute_OK(t *testing.T) {
 	require.Nil(t, failEnv)
 	env, err := tool.Execute(context.Background(), args, deps(nil, cw))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 	require.NotNil(t, cw.lastGetIn)
 	require.Len(t, cw.lastGetIn.MetricDataQueries, 5)
 	names := map[string]bool{}
 	for _, q := range cw.lastGetIn.MetricDataQueries {
 		names[aws.ToString(q.MetricStat.Metric.MetricName)] = true
-		assert.Equal(t, "AWS/EC2", aws.ToString(q.MetricStat.Metric.Namespace))
+		require.Equal(t, "AWS/EC2", aws.ToString(q.MetricStat.Metric.Namespace))
 		require.Len(t, q.MetricStat.Metric.Dimensions, 1)
-		assert.Equal(t, "InstanceId", aws.ToString(q.MetricStat.Metric.Dimensions[0].Name))
-		assert.Equal(t, testInstanceID, aws.ToString(q.MetricStat.Metric.Dimensions[0].Value))
+		require.Equal(t, "InstanceId", aws.ToString(q.MetricStat.Metric.Dimensions[0].Name))
+		require.Equal(t, testInstanceID, aws.ToString(q.MetricStat.Metric.Dimensions[0].Value))
 	}
 	for _, want := range []string{"CPUUtilization", "NetworkIn", "NetworkOut", "StatusCheckFailed_System", "StatusCheckFailed_Instance"} {
-		assert.True(t, names[want], "expected metric %q", want)
+		require.True(t, names[want], "expected metric %q", want)
 	}
 }
 
@@ -484,10 +483,10 @@ func TestGetMetrics_Validate_Table(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, failEnv := tool.Validate(json.RawMessage(tc.raw))
 			if tc.ok {
-				assert.Nil(t, failEnv)
+				require.Nil(t, failEnv)
 			} else {
 				require.NotNil(t, failEnv)
-				assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+				require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 			}
 		})
 	}
@@ -498,8 +497,8 @@ func TestGetMetrics_Execute_NoClient(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"instance_id":"i-0123456789abcdef0"}`))
 	env, err := tool.Execute(context.Background(), args, tools.Deps{})
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "--enable-ec2")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "--enable-ec2")
 }
 
 func TestGetMetrics_Execute_WindowTooLarge(t *testing.T) {
@@ -507,8 +506,8 @@ func TestGetMetrics_Execute_WindowTooLarge(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"instance_id":"i-0123456789abcdef0","start_time":"2026-05-01T00:00:00Z","end_time":"2026-05-10T00:00:00Z"}`))
 	env, err := tool.Execute(context.Background(), args, deps(nil, &fakeCW{}))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
-	assert.Contains(t, env.Summary, "maximum")
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Contains(t, env.Summary, "maximum")
 }
 
 func TestGetMetrics_Execute_APIError(t *testing.T) {
@@ -516,8 +515,8 @@ func TestGetMetrics_Execute_APIError(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"instance_id":"i-0123456789abcdef0"}`))
 	env, err := tool.Execute(context.Background(), args, deps(nil, &fakeCW{getErr: errors.New("boom")}))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.True(t, env.Retryable)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.True(t, env.Retryable)
 }
 
 func TestGetMetrics_Execute_ContextCancelled(t *testing.T) {
@@ -533,9 +532,9 @@ func TestGetMetrics_Execute_ContextCancelled(t *testing.T) {
 
 func TestDescribeSpot_Metadata(t *testing.T) {
 	tool := ec2tools.DescribeSpotInterruptionsTool{}
-	assert.Equal(t, "ec2_describe_spot_interruptions", tool.Name())
-	assert.NotEmpty(t, tool.Description())
-	assert.NotEmpty(t, tool.Schema())
+	require.Equal(t, "ec2_describe_spot_interruptions", tool.Name())
+	require.NotEmpty(t, tool.Description())
+	require.NotEmpty(t, tool.Schema())
 }
 
 func TestDescribeSpot_Execute_OK(t *testing.T) {
@@ -559,17 +558,17 @@ func TestDescribeSpot_Execute_OK(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"instance_id":"i-0123456789abcdef0"}`))
 	env, err := tool.Execute(context.Background(), args, deps(ec, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "marked-for-termination")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "marked-for-termination")
 	// Must filter by instance-id.
 	require.NotNil(t, ec.lastSpot)
 	require.Len(t, ec.lastSpot.Filters, 1)
-	assert.Equal(t, "instance-id", aws.ToString(ec.lastSpot.Filters[0].Name))
-	assert.Equal(t, testInstanceID, ec.lastSpot.Filters[0].Values[0])
+	require.Equal(t, "instance-id", aws.ToString(ec.lastSpot.Filters[0].Name))
+	require.Equal(t, testInstanceID, ec.lastSpot.Filters[0].Values[0])
 	var rows []map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &rows))
 	require.Len(t, rows, 1)
-	assert.Equal(t, "marked-for-termination", rows[0]["status_code"])
+	require.Equal(t, "marked-for-termination", rows[0]["status_code"])
 }
 
 func TestDescribeSpot_Execute_NotFound(t *testing.T) {
@@ -578,8 +577,8 @@ func TestDescribeSpot_Execute_NotFound(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"instance_id":"i-0123456789abcdef0"}`))
 	env, err := tool.Execute(context.Background(), args, deps(ec, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
-	assert.Contains(t, env.Summary, "on-demand")
+	require.Equal(t, tools.OutcomeNotFound, env.Outcome)
+	require.Contains(t, env.Summary, "on-demand")
 }
 
 func TestDescribeSpot_Execute_APIError(t *testing.T) {
@@ -588,8 +587,8 @@ func TestDescribeSpot_Execute_APIError(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"instance_id":"i-0123456789abcdef0"}`))
 	env, err := tool.Execute(context.Background(), args, deps(ec, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.True(t, env.Retryable)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.True(t, env.Retryable)
 }
 
 func TestDescribeSpot_Execute_NoClient(t *testing.T) {
@@ -597,8 +596,8 @@ func TestDescribeSpot_Execute_NoClient(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"instance_id":"i-0123456789abcdef0"}`))
 	env, err := tool.Execute(context.Background(), args, tools.Deps{})
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "--enable-ec2")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "--enable-ec2")
 }
 
 // ─── shared validate coverage ───────────────────────────────────────────────
@@ -617,7 +616,7 @@ func TestValidate_BadJSON_AllTools(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			_, failEnv := v.Validate(json.RawMessage(`nope`))
 			require.NotNil(t, failEnv)
-			assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+			require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 		})
 	}
 }
@@ -632,7 +631,7 @@ func TestValidate_BadShape_AllTools(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			_, failEnv := v.Validate(json.RawMessage(`{"instance_id":"not-an-id"}`))
 			require.NotNil(t, failEnv)
-			assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+			require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 		})
 	}
 }
@@ -664,7 +663,7 @@ func TestSchemas_IncludeInstanceIDPattern(t *testing.T) {
 				} `json:"properties"`
 			}
 			require.NoError(t, json.Unmarshal(tool.Schema(), &m))
-			assert.Equal(t, wantPattern, m.Properties.InstanceID.Pattern,
+			require.Equal(t, wantPattern, m.Properties.InstanceID.Pattern,
 				"%s schema must declare the instance_id shape pattern", name)
 		})
 	}
@@ -688,7 +687,7 @@ func TestDescribeInstance_Execute_StateReason(t *testing.T) {
 	require.NoError(t, err)
 	var got map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &got))
-	assert.Equal(t, "Client.UserInitiatedShutdown", got["state_reason"])
+	require.Equal(t, "Client.UserInitiatedShutdown", got["state_reason"])
 }
 
 func TestGetInstanceStatus_Execute_NilChecksAndEventTimes(t *testing.T) {
@@ -711,16 +710,16 @@ func TestGetInstanceStatus_Execute_NilChecksAndEventTimes(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"instance_id":"i-0123456789abcdef0"}`))
 	env, err := tool.Execute(context.Background(), args, deps(ec, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "system=n/a instance=n/a ebs=n/a")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "system=n/a instance=n/a ebs=n/a")
 	var got map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &got))
-	assert.Nil(t, got["system_status"])
+	require.Nil(t, got["system_status"])
 	events := got["scheduled_events"].([]any)
 	require.Len(t, events, 1)
 	ev := events[0].(map[string]any)
-	assert.Equal(t, "2026-06-06T00:00:00Z", ev["not_after"])
-	assert.Equal(t, "2026-06-07T00:00:00Z", ev["not_before_deadline"])
+	require.Equal(t, "2026-06-06T00:00:00Z", ev["not_after"])
+	require.Equal(t, "2026-06-07T00:00:00Z", ev["not_before_deadline"])
 }
 
 func TestDescribeSpot_Execute_FaultAndCreateTimeAndNilStatus(t *testing.T) {
@@ -743,13 +742,13 @@ func TestDescribeSpot_Execute_FaultAndCreateTimeAndNilStatus(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"instance_id":"i-0123456789abcdef0"}`))
 	env, err := tool.Execute(context.Background(), args, deps(ec, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "status=none")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "status=none")
 	var rows []map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &rows))
 	require.Len(t, rows, 1)
-	assert.Equal(t, "instance-terminated-by-price", rows[0]["fault_code"])
-	assert.Equal(t, "2026-05-30T00:00:00Z", rows[0]["create_time"])
+	require.Equal(t, "instance-terminated-by-price", rows[0]["fault_code"])
+	require.Equal(t, "2026-05-30T00:00:00Z", rows[0]["create_time"])
 }
 
 // TestWithEC2Breaker_NilBreakersFallback exercises the direct-call path taken
@@ -772,7 +771,7 @@ func TestWithEC2Breaker_NilBreakersFallback(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"instance_id":"i-0123456789abcdef0"}`))
 	env, err := tool.Execute(context.Background(), args, d)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 }
 
 // ─── breaker integration ────────────────────────────────────────────────────
@@ -791,5 +790,5 @@ func TestDescribeInstance_Execute_BreakerOpen(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"instance_id":"i-0123456789abcdef0"}`))
 	env, err := tool.Execute(context.Background(), args, d)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeBreakerOpen, env.Outcome)
+	require.Equal(t, tools.OutcomeBreakerOpen, env.Outcome)
 }

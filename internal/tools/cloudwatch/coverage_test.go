@@ -27,7 +27,6 @@ import (
 	cwtypes "github.com/aws/aws-sdk-go-v2/service/cloudwatch/types"
 	"github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs"
 	cwltypes "github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs/types"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/clients"
@@ -43,8 +42,8 @@ func TestGetMetric_Execute_InvalidStartTime(t *testing.T) {
 	require.Nil(t, failEnv)
 	env, err := tool.Execute(context.Background(), args, depsWithCW(&fakeCW{}, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
-	assert.Contains(t, env.Summary, "start_time")
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Contains(t, env.Summary, "start_time")
 }
 
 func TestGetMetric_Execute_InvalidEndTime(t *testing.T) {
@@ -53,8 +52,8 @@ func TestGetMetric_Execute_InvalidEndTime(t *testing.T) {
 	require.Nil(t, failEnv)
 	env, err := tool.Execute(context.Background(), args, depsWithCW(&fakeCW{}, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
-	assert.Contains(t, env.Summary, "end_time")
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Contains(t, env.Summary, "end_time")
 }
 
 func TestGetMetric_Execute_EndBeforeStart(t *testing.T) {
@@ -63,8 +62,8 @@ func TestGetMetric_Execute_EndBeforeStart(t *testing.T) {
 	require.Nil(t, failEnv)
 	env, err := tool.Execute(context.Background(), args, depsWithCW(&fakeCW{}, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
-	assert.Contains(t, env.Summary, "after")
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Contains(t, env.Summary, "after")
 }
 
 // TestGetMetric_Execute_WithClock exercises the deps.Clock branch of
@@ -84,11 +83,11 @@ func TestGetMetric_Execute_WithClock_MismatchedValues(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"namespace":"n","metric_name":"x","dimensions":[{"name":"a","value":"b"}],"statistic":"Average","period":60}`))
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 	var results []map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &results))
 	pts := results[0]["points"].([]any)
-	assert.Len(t, pts, 1)
+	require.Len(t, pts, 1)
 }
 
 func TestGetMetric_Execute_Truncated(t *testing.T) {
@@ -108,23 +107,23 @@ func TestGetMetric_Execute_Truncated(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"namespace":"n","metric_name":"x","dimensions":[{"name":"a","value":"b"}],"statistic":"Average","period":60,"start_time":"2026-05-31T00:00:00Z","end_time":"2026-05-31T02:00:00Z"}`))
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.True(t, env.Truncated)
-	assert.Contains(t, env.Summary, "truncated")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.True(t, env.Truncated)
+	require.Contains(t, env.Summary, "truncated")
 }
 
 func TestGetMetric_Validate_EmptyDimensionName(t *testing.T) {
 	tool := cwtools.GetMetricTool{}
 	_, failEnv := tool.Validate(json.RawMessage(`{"namespace":"n","metric_name":"x","dimensions":[{"name":"  ","value":"b"}],"statistic":"Average","period":60}`))
 	require.NotNil(t, failEnv)
-	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 }
 
 func TestGetMetric_Validate_MissingMetricName(t *testing.T) {
 	tool := cwtools.GetMetricTool{}
 	_, failEnv := tool.Validate(json.RawMessage(`{"namespace":"n","dimensions":[{"name":"a","value":"b"}],"statistic":"Average","period":60}`))
 	require.NotNil(t, failEnv)
-	assert.Contains(t, failEnv.Summary, "metric_name")
+	require.Contains(t, failEnv.Summary, "metric_name")
 }
 
 // TestGetMetric_Validate_Bounds enforces the limits the runtime does NOT derive
@@ -149,7 +148,7 @@ func TestGetMetric_Validate_Bounds(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			_, failEnv := tool.Validate(json.RawMessage(raw))
 			require.NotNil(t, failEnv)
-			assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+			require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 		})
 	}
 }
@@ -165,7 +164,7 @@ func TestGetMetric_Execute_NoBreakers(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"namespace":"n","metric_name":"x","dimensions":[{"name":"a","value":"b"}],"statistic":"Average","period":60}`))
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 }
 
 // Context errors propagate as a returned error (not a retryable envelope) so
@@ -183,7 +182,7 @@ func TestDescribeAlarms_Validate_InvalidJSON(t *testing.T) {
 	tool := cwtools.DescribeAlarmsTool{}
 	_, failEnv := tool.Validate(json.RawMessage(`{bad`))
 	require.NotNil(t, failEnv)
-	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 }
 
 func TestDescribeAlarms_Execute_PrefixAndTruncate(t *testing.T) {
@@ -203,9 +202,9 @@ func TestDescribeAlarms_Execute_PrefixAndTruncate(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"alarm_name_prefix":"alarm-"}`))
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.True(t, env.Truncated)
-	assert.Equal(t, "alarm-", aws.ToString(cw.lastAlarms.AlarmNamePrefix))
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.True(t, env.Truncated)
+	require.Equal(t, "alarm-", aws.ToString(cw.lastAlarms.AlarmNamePrefix))
 }
 
 func TestDescribeAlarms_Validate_PrefixTooLong(t *testing.T) {
@@ -213,7 +212,7 @@ func TestDescribeAlarms_Validate_PrefixTooLong(t *testing.T) {
 	raw, _ := json.Marshal(map[string]any{"alarm_name_prefix": strings.Repeat("p", 300)})
 	_, failEnv := tool.Validate(raw)
 	require.NotNil(t, failEnv)
-	assert.Contains(t, failEnv.Summary, "alarm_name_prefix")
+	require.Contains(t, failEnv.Summary, "alarm_name_prefix")
 }
 
 func TestDescribeAlarms_Execute_MorePages(t *testing.T) {
@@ -225,9 +224,9 @@ func TestDescribeAlarms_Execute_MorePages(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{}`))
 	env, err := tool.Execute(context.Background(), args, depsWithCW(cw, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.True(t, env.Truncated)
-	assert.Contains(t, env.Summary, "more alarms exist")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.True(t, env.Truncated)
+	require.Contains(t, env.Summary, "more alarms exist")
 }
 
 func TestDescribeAlarms_Execute_APIError(t *testing.T) {
@@ -235,8 +234,8 @@ func TestDescribeAlarms_Execute_APIError(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{}`))
 	env, err := tool.Execute(context.Background(), args, depsWithCW(&fakeCW{alarmsErr: errors.New("throttled")}, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.True(t, env.Retryable)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.True(t, env.Retryable)
 }
 
 // ─── logs_query validation branches ─────────────────────────────────────────
@@ -245,7 +244,7 @@ func TestLogsQuery_Validate_InvalidJSON(t *testing.T) {
 	tool := cwtools.LogsQueryTool{}
 	_, failEnv := tool.Validate(json.RawMessage(`{nope`))
 	require.NotNil(t, failEnv)
-	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 }
 
 func TestLogsQuery_Validate_TooManyGroups(t *testing.T) {
@@ -257,7 +256,7 @@ func TestLogsQuery_Validate_TooManyGroups(t *testing.T) {
 	raw, _ := json.Marshal(map[string]any{"log_group_names": groups, "query_string": "x"})
 	_, failEnv := tool.Validate(raw)
 	require.NotNil(t, failEnv)
-	assert.Contains(t, failEnv.Summary, "at most")
+	require.Contains(t, failEnv.Summary, "at most")
 }
 
 func TestLogsQuery_Validate_SkipsBlankGroups(t *testing.T) {
@@ -265,7 +264,7 @@ func TestLogsQuery_Validate_SkipsBlankGroups(t *testing.T) {
 	args, failEnv := tool.Validate(json.RawMessage(`{"log_group_names":["  ","/aws/lambda/fn"],"query_string":"x"}`))
 	require.Nil(t, failEnv)
 	a := args.(cwtools.LogsQueryArgs)
-	assert.Equal(t, []string{"/aws/lambda/fn"}, a.LogGroupNames)
+	require.Equal(t, []string{"/aws/lambda/fn"}, a.LogGroupNames)
 }
 
 func TestLogsQuery_Validate_GroupNameTooLong(t *testing.T) {
@@ -273,7 +272,7 @@ func TestLogsQuery_Validate_GroupNameTooLong(t *testing.T) {
 	raw, _ := json.Marshal(map[string]any{"log_group_names": []string{strings.Repeat("g", 600)}, "query_string": "x"})
 	_, failEnv := tool.Validate(raw)
 	require.NotNil(t, failEnv)
-	assert.Contains(t, failEnv.Summary, "log group name")
+	require.Contains(t, failEnv.Summary, "log group name")
 }
 
 func TestLogsQuery_Validate_QueryTooLong(t *testing.T) {
@@ -281,7 +280,7 @@ func TestLogsQuery_Validate_QueryTooLong(t *testing.T) {
 	raw, _ := json.Marshal(map[string]any{"log_group_names": []string{"g"}, "query_string": strings.Repeat("a", 5000)})
 	_, failEnv := tool.Validate(raw)
 	require.NotNil(t, failEnv)
-	assert.Contains(t, failEnv.Summary, "maximum length")
+	require.Contains(t, failEnv.Summary, "maximum length")
 }
 
 // ─── logs_query execution branches ──────────────────────────────────────────
@@ -292,8 +291,8 @@ func TestLogsQuery_Execute_InvalidWindow(t *testing.T) {
 	require.Nil(t, failEnv)
 	env, err := tool.Execute(context.Background(), args, depsWithCW(nil, &fakeCWL{}))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
-	assert.Contains(t, env.Summary, "start_time")
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Contains(t, env.Summary, "start_time")
 }
 
 func TestLogsQuery_Execute_Truncated(t *testing.T) {
@@ -312,9 +311,9 @@ func TestLogsQuery_Execute_Truncated(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"log_group_names":["g"],"query_string":"x"}`))
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.True(t, env.Truncated)
-	assert.Contains(t, env.Summary, "truncated")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.True(t, env.Truncated)
+	require.Contains(t, env.Summary, "truncated")
 }
 
 func TestLogsQuery_Execute_StartQueryError(t *testing.T) {
@@ -323,8 +322,8 @@ func TestLogsQuery_Execute_StartQueryError(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"log_group_names":["g"],"query_string":"x"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithCW(nil, cwl))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.True(t, env.Retryable)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.True(t, env.Retryable)
 }
 
 func TestLogsQuery_Execute_GetResultsError(t *testing.T) {
@@ -336,7 +335,7 @@ func TestLogsQuery_Execute_GetResultsError(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"log_group_names":["g"],"query_string":"x"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithCW(nil, cwl))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
 }
 
 func TestLogsQuery_Execute_Cancelled(t *testing.T) {
@@ -348,8 +347,8 @@ func TestLogsQuery_Execute_Cancelled(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"log_group_names":["g"],"query_string":"x"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithCW(nil, cwl))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "cancelled")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "cancelled")
 }
 
 func TestLogsQuery_Execute_Timeout(t *testing.T) {
@@ -362,7 +361,7 @@ func TestLogsQuery_Execute_Timeout(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"log_group_names":["g"],"query_string":"x"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithCW(nil, cwl))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "timed out")
-	assert.True(t, cwl.stopCalled)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "timed out")
+	require.True(t, cwl.stopCalled)
 }

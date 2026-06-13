@@ -30,7 +30,6 @@ import (
 	cwtypes "github.com/aws/aws-sdk-go-v2/service/cloudwatch/types"
 	"github.com/aws/aws-sdk-go-v2/service/opensearch"
 	ostypes "github.com/aws/aws-sdk-go-v2/service/opensearch/types"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/clients"
@@ -109,9 +108,9 @@ func domainStatus() *ostypes.DomainStatus {
 
 func TestDescribeDomain_Metadata(t *testing.T) {
 	tool := DescribeDomainTool{}
-	assert.Equal(t, "opensearch_describe_domain", tool.Name())
-	assert.NotEmpty(t, tool.Description())
-	assert.NotEmpty(t, tool.Schema())
+	require.Equal(t, "opensearch_describe_domain", tool.Name())
+	require.NotEmpty(t, tool.Description())
+	require.NotEmpty(t, tool.Schema())
 }
 
 func TestDescribeDomain_Success(t *testing.T) {
@@ -121,19 +120,19 @@ func TestDescribeDomain_Success(t *testing.T) {
 	require.Nil(t, env)
 	res, err := tool.Execute(context.Background(), args, osDeps(os, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, res.Outcome)
-	assert.Equal(t, "prod-logs", aws.ToString(os.last.DomainName))
-	assert.Contains(t, res.Summary, "engine=OpenSearch_2.13")
-	assert.Contains(t, res.NextTools, "opensearch_get_cluster_health")
+	require.Equal(t, tools.OutcomeOK, res.Outcome)
+	require.Equal(t, "prod-logs", aws.ToString(os.last.DomainName))
+	require.Contains(t, res.Summary, "engine=OpenSearch_2.13")
+	require.Contains(t, res.NextTools, "opensearch_get_cluster_health")
 
 	var info domainInfo
 	require.NoError(t, json.Unmarshal(res.Data, &info))
-	assert.Equal(t, "prod-logs", info.Name)
+	require.Equal(t, "prod-logs", info.Name)
 	require.NotNil(t, info.Cluster)
-	assert.Equal(t, int32(4), info.Cluster.InstanceCount)
-	assert.True(t, info.Cluster.DedicatedMasterEnabled)
+	require.Equal(t, int32(4), info.Cluster.InstanceCount)
+	require.True(t, info.Cluster.DedicatedMasterEnabled)
 	require.NotNil(t, info.EBS)
-	assert.Equal(t, int32(100), info.EBS.VolumeSize)
+	require.Equal(t, int32(100), info.EBS.VolumeSize)
 }
 
 func TestDescribeDomain_NotFound(t *testing.T) {
@@ -144,8 +143,8 @@ func TestDescribeDomain_NotFound(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"domain_name":"missing"}`))
 	res, err := tool.Execute(context.Background(), args, osDeps(os, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, res.Outcome)
-	assert.Contains(t, res.Summary, "No OpenSearch domain found")
+	require.Equal(t, tools.OutcomeOK, res.Outcome)
+	require.Contains(t, res.Summary, "No OpenSearch domain found")
 }
 
 func TestDescribeDomain_NilStatusDefensive(t *testing.T) {
@@ -155,8 +154,8 @@ func TestDescribeDomain_NilStatusDefensive(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"domain_name":"missing"}`))
 	res, err := tool.Execute(context.Background(), args, osDeps(os, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, res.Outcome)
-	assert.Contains(t, res.Summary, "No OpenSearch domain found")
+	require.Equal(t, tools.OutcomeOK, res.Outcome)
+	require.Contains(t, res.Summary, "No OpenSearch domain found")
 }
 
 func TestDescribeDomain_RequiresClient(t *testing.T) {
@@ -164,8 +163,8 @@ func TestDescribeDomain_RequiresClient(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"domain_name":"prod-logs"}`))
 	res, err := tool.Execute(context.Background(), args, tools.Deps{Breakers: guard.NewBreakers()})
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, res.Outcome)
-	assert.Contains(t, res.Summary, "--enable-opensearch")
+	require.Equal(t, tools.OutcomeError, res.Outcome)
+	require.Contains(t, res.Summary, "--enable-opensearch")
 }
 
 func TestDescribeDomain_SDKError(t *testing.T) {
@@ -174,31 +173,31 @@ func TestDescribeDomain_SDKError(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"domain_name":"prod-logs"}`))
 	res, err := tool.Execute(context.Background(), args, osDeps(os, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, res.Outcome)
+	require.Equal(t, tools.OutcomeError, res.Outcome)
 }
 
 func TestDescribeDomain_ValidateErrors(t *testing.T) {
 	tool := DescribeDomainTool{}
 	_, env := tool.Validate(json.RawMessage(`{"domain_name":"  "}`))
 	require.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 
 	_, env = tool.Validate(json.RawMessage(`{"domain_name":"` + strings.Repeat("x", 29) + `"}`))
 	require.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 
 	_, env = tool.Validate(json.RawMessage(`{`))
 	require.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 }
 
 // ─── opensearch_get_cluster_health ──────────────────────────────────────────
 
 func TestGetClusterHealth_Metadata(t *testing.T) {
 	tool := GetClusterHealthTool{}
-	assert.Equal(t, "opensearch_get_cluster_health", tool.Name())
-	assert.NotEmpty(t, tool.Description())
-	assert.NotEmpty(t, tool.Schema())
+	require.Equal(t, "opensearch_get_cluster_health", tool.Name())
+	require.NotEmpty(t, tool.Description())
+	require.NotEmpty(t, tool.Schema())
 }
 
 func TestGetClusterHealth_Success(t *testing.T) {
@@ -218,15 +217,15 @@ func TestGetClusterHealth_Success(t *testing.T) {
 	require.Nil(t, env)
 	res, err := tool.Execute(context.Background(), args, osDeps(osc, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, res.Outcome)
-	assert.Equal(t, "search-prod-logs-abc123.us-east-1.es.amazonaws.com", capturedEndpoint)
-	assert.Contains(t, res.Summary, "health=green")
+	require.Equal(t, tools.OutcomeOK, res.Outcome)
+	require.Equal(t, "search-prod-logs-abc123.us-east-1.es.amazonaws.com", capturedEndpoint)
+	require.Contains(t, res.Summary, "health=green")
 
 	var health clusterHealth
 	require.NoError(t, json.Unmarshal(res.Data, &health))
-	assert.Equal(t, "green", health.Status)
-	assert.Equal(t, 6, health.NumberOfNodes)
-	assert.InDelta(t, 100.0, health.ActiveShardsPercent, 0.0001)
+	require.Equal(t, "green", health.Status)
+	require.Equal(t, 6, health.NumberOfNodes)
+	require.InDelta(t, 100.0, health.ActiveShardsPercent, 0.0001)
 }
 
 func TestGetClusterHealth_NoEndpoint(t *testing.T) {
@@ -238,8 +237,8 @@ func TestGetClusterHealth_NoEndpoint(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"domain_name":"prod-logs"}`))
 	res, err := tool.Execute(context.Background(), args, osDeps(osc, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, res.Outcome)
-	assert.Contains(t, res.Summary, "no reachable endpoint")
+	require.Equal(t, tools.OutcomeError, res.Outcome)
+	require.Contains(t, res.Summary, "no reachable endpoint")
 }
 
 func TestGetClusterHealth_VPCEndpointFallback(t *testing.T) {
@@ -259,9 +258,9 @@ func TestGetClusterHealth_VPCEndpointFallback(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"domain_name":"prod-logs"}`))
 	res, err := tool.Execute(context.Background(), args, osDeps(osc, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, res.Outcome)
-	assert.Equal(t, "vpc-prod-logs-xyz.us-east-1.es.amazonaws.com", capturedEndpoint)
-	assert.Contains(t, res.Summary, "health=yellow")
+	require.Equal(t, tools.OutcomeOK, res.Outcome)
+	require.Equal(t, "vpc-prod-logs-xyz.us-east-1.es.amazonaws.com", capturedEndpoint)
+	require.Contains(t, res.Summary, "health=yellow")
 }
 
 func TestGetClusterHealth_HTTPError(t *testing.T) {
@@ -275,7 +274,7 @@ func TestGetClusterHealth_HTTPError(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"domain_name":"prod-logs"}`))
 	res, err := tool.Execute(context.Background(), args, osDeps(osc, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeBlocked, res.Outcome)
+	require.Equal(t, tools.OutcomeBlocked, res.Outcome)
 }
 
 func TestGetClusterHealth_ServerError(t *testing.T) {
@@ -290,8 +289,8 @@ func TestGetClusterHealth_ServerError(t *testing.T) {
 	res, err := tool.Execute(context.Background(), args, osDeps(osc, nil))
 	// A 5xx must be wrapped into a retryable envelope, not bubble out as an error.
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, res.Outcome)
-	assert.True(t, res.Retryable)
+	require.Equal(t, tools.OutcomeError, res.Outcome)
+	require.True(t, res.Retryable)
 }
 
 func TestGetClusterHealth_BadJSON(t *testing.T) {
@@ -305,8 +304,8 @@ func TestGetClusterHealth_BadJSON(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"domain_name":"prod-logs"}`))
 	res, err := tool.Execute(context.Background(), args, osDeps(osc, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, res.Outcome)
-	assert.Contains(t, res.Summary, "could not be parsed")
+	require.Equal(t, tools.OutcomeError, res.Outcome)
+	require.Contains(t, res.Summary, "could not be parsed")
 }
 
 func TestGetClusterHealth_NotFound(t *testing.T) {
@@ -315,17 +314,17 @@ func TestGetClusterHealth_NotFound(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"domain_name":"missing"}`))
 	res, err := tool.Execute(context.Background(), args, osDeps(osc, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, res.Outcome)
-	assert.Contains(t, res.Summary, "No OpenSearch domain found")
+	require.Equal(t, tools.OutcomeOK, res.Outcome)
+	require.Contains(t, res.Summary, "No OpenSearch domain found")
 }
 
 // ─── opensearch_get_capacity_metrics ────────────────────────────────────────
 
 func TestGetCapacityMetrics_Metadata(t *testing.T) {
 	tool := GetCapacityMetricsTool{}
-	assert.Equal(t, "opensearch_get_capacity_metrics", tool.Name())
-	assert.NotEmpty(t, tool.Description())
-	assert.NotEmpty(t, tool.Schema())
+	require.Equal(t, "opensearch_get_capacity_metrics", tool.Name())
+	require.NotEmpty(t, tool.Description())
+	require.NotEmpty(t, tool.Schema())
 }
 
 func TestGetCapacityMetrics_Success(t *testing.T) {
@@ -342,7 +341,7 @@ func TestGetCapacityMetrics_Success(t *testing.T) {
 	require.Nil(t, env)
 	res, err := tool.Execute(context.Background(), args, osDeps(osc, cw))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, res.Outcome)
+	require.Equal(t, tools.OutcomeOK, res.Outcome)
 
 	// ClientId dimension must be derived from the domain ARN, not model-supplied.
 	require.NotNil(t, cw.lastGetIn)
@@ -357,9 +356,9 @@ func TestGetCapacityMetrics_Success(t *testing.T) {
 			domainName = aws.ToString(d.Value)
 		}
 	}
-	assert.Equal(t, "123456789012", clientID)
-	assert.Equal(t, "prod-logs", domainName)
-	assert.Equal(t, "AWS/ES", aws.ToString(cw.lastGetIn.MetricDataQueries[0].MetricStat.Metric.Namespace))
+	require.Equal(t, "123456789012", clientID)
+	require.Equal(t, "prod-logs", domainName)
+	require.Equal(t, "AWS/ES", aws.ToString(cw.lastGetIn.MetricDataQueries[0].MetricStat.Metric.Namespace))
 }
 
 func TestGetCapacityMetrics_RequiresCloudWatch(t *testing.T) {
@@ -369,20 +368,20 @@ func TestGetCapacityMetrics_RequiresCloudWatch(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"domain_name":"prod-logs"}`))
 	res, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, res.Outcome)
-	assert.Contains(t, res.Summary, "--enable-opensearch")
+	require.Equal(t, tools.OutcomeError, res.Outcome)
+	require.Contains(t, res.Summary, "--enable-opensearch")
 }
 
 func TestGetCapacityMetrics_PeriodValidation(t *testing.T) {
 	tool := GetCapacityMetricsTool{}
 	_, env := tool.Validate(json.RawMessage(`{"domain_name":"prod-logs","period":45}`))
 	require.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 
 	// 0 defaults to 60.
 	args, env := tool.Validate(json.RawMessage(`{"domain_name":"prod-logs"}`))
 	require.Nil(t, env)
-	assert.Equal(t, int32(defaultMetricPeriod), args.(GetCapacityMetricsArgs).Period)
+	require.Equal(t, int32(defaultMetricPeriod), args.(GetCapacityMetricsArgs).Period)
 }
 
 func TestGetClusterHealth_RequiresClient(t *testing.T) {
@@ -390,8 +389,8 @@ func TestGetClusterHealth_RequiresClient(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"domain_name":"prod-logs"}`))
 	res, err := tool.Execute(context.Background(), args, tools.Deps{Breakers: guard.NewBreakers()})
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, res.Outcome)
-	assert.Contains(t, res.Summary, "--enable-opensearch")
+	require.Equal(t, tools.OutcomeError, res.Outcome)
+	require.Contains(t, res.Summary, "--enable-opensearch")
 }
 
 func TestGetClusterHealth_SDKError(t *testing.T) {
@@ -400,7 +399,7 @@ func TestGetClusterHealth_SDKError(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"domain_name":"prod-logs"}`))
 	res, err := tool.Execute(context.Background(), args, osDeps(osc, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, res.Outcome)
+	require.Equal(t, tools.OutcomeError, res.Outcome)
 }
 
 func TestGetClusterHealth_FetcherError(t *testing.T) {
@@ -414,8 +413,8 @@ func TestGetClusterHealth_FetcherError(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"domain_name":"prod-logs"}`))
 	res, err := tool.Execute(context.Background(), args, osDeps(osc, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, res.Outcome)
-	assert.Contains(t, res.Summary, "_cluster/health request failed")
+	require.Equal(t, tools.OutcomeError, res.Outcome)
+	require.Contains(t, res.Summary, "_cluster/health request failed")
 }
 
 func TestGetCapacityMetrics_NotFound(t *testing.T) {
@@ -425,8 +424,8 @@ func TestGetCapacityMetrics_NotFound(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"domain_name":"missing"}`))
 	res, err := tool.Execute(context.Background(), args, osDeps(osc, cw))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, res.Outcome)
-	assert.Contains(t, res.Summary, "No OpenSearch domain found")
+	require.Equal(t, tools.OutcomeOK, res.Outcome)
+	require.Contains(t, res.Summary, "No OpenSearch domain found")
 }
 
 func TestGetCapacityMetrics_SDKError(t *testing.T) {
@@ -436,7 +435,7 @@ func TestGetCapacityMetrics_SDKError(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"domain_name":"prod-logs"}`))
 	res, err := tool.Execute(context.Background(), args, osDeps(osc, cw))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, res.Outcome)
+	require.Equal(t, tools.OutcomeError, res.Outcome)
 }
 
 func TestGetCapacityMetrics_BadARN(t *testing.T) {
@@ -448,8 +447,8 @@ func TestGetCapacityMetrics_BadARN(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"domain_name":"prod-logs"}`))
 	res, err := tool.Execute(context.Background(), args, osDeps(osc, cw))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, res.Outcome)
-	assert.Contains(t, res.Summary, "could not resolve account id")
+	require.Equal(t, tools.OutcomeError, res.Outcome)
+	require.Contains(t, res.Summary, "could not resolve account id")
 }
 
 func TestGetCapacityMetrics_CloudWatchError(t *testing.T) {
@@ -459,7 +458,7 @@ func TestGetCapacityMetrics_CloudWatchError(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"domain_name":"prod-logs"}`))
 	res, err := tool.Execute(context.Background(), args, osDeps(osc, cw))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, res.Outcome)
+	require.Equal(t, tools.OutcomeError, res.Outcome)
 }
 
 func TestGetCapacityMetrics_BadWindow(t *testing.T) {
@@ -469,7 +468,7 @@ func TestGetCapacityMetrics_BadWindow(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"domain_name":"prod-logs","start_time":"not-a-time"}`))
 	res, err := tool.Execute(context.Background(), args, osDeps(osc, cw))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeInvalidArgs, res.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, res.Outcome)
 }
 
 func TestDescribeDomain_ContextCanceled(t *testing.T) {
@@ -488,22 +487,22 @@ func TestDescribeDomain_Truncated(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"domain_name":"prod-logs"}`))
 	res, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.True(t, res.Truncated)
-	assert.Contains(t, res.Summary, "truncated")
+	require.True(t, res.Truncated)
+	require.Contains(t, res.Summary, "truncated")
 }
 
 func TestGetCapacityMetrics_ValidateBadDomain(t *testing.T) {
 	tool := GetCapacityMetricsTool{}
 	_, env := tool.Validate(json.RawMessage(`{"domain_name":"ab"}`))
 	require.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 }
 
 func TestGetClusterHealth_ValidateBadJSON(t *testing.T) {
 	tool := GetClusterHealthTool{}
 	_, env := tool.Validate(json.RawMessage(`{`))
 	require.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 }
 
 // TestDescribeDomain_MinimalNoBreakers exercises the no-breaker fallback in
@@ -523,8 +522,8 @@ func TestDescribeDomain_MinimalNoBreakers(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"domain_name":"prod-logs"}`))
 	res, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, res.Outcome)
-	assert.Contains(t, res.Summary, "nodes=0")
+	require.Equal(t, tools.OutcomeOK, res.Outcome)
+	require.Contains(t, res.Summary, "nodes=0")
 }
 
 func TestSignedClusterHealthGet_NetworkError(t *testing.T) {
@@ -547,7 +546,7 @@ func TestBuildSignedHealthRequest_CredsError(t *testing.T) {
 	cfg := aws.Config{Region: "us-east-1", Credentials: errCredsProvider{}}
 	_, err := buildSignedHealthRequest(context.Background(), cfg, "search-x.us-east-1.es.amazonaws.com")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "credentials")
+	require.Contains(t, err.Error(), "credentials")
 }
 
 func TestGetClusterHealth_ContextCanceled(t *testing.T) {
@@ -571,8 +570,8 @@ func TestGetClusterHealth_Truncated(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"domain_name":"prod-logs"}`))
 	res, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.True(t, res.Truncated)
-	assert.Contains(t, res.Summary, "truncated")
+	require.True(t, res.Truncated)
+	require.Contains(t, res.Summary, "truncated")
 }
 
 func TestGetCapacityMetrics_RequiresOpenSearchClient(t *testing.T) {
@@ -581,8 +580,8 @@ func TestGetCapacityMetrics_RequiresOpenSearchClient(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"domain_name":"prod-logs"}`))
 	res, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, res.Outcome)
-	assert.Contains(t, res.Summary, "--enable-opensearch")
+	require.Equal(t, tools.OutcomeError, res.Outcome)
+	require.Contains(t, res.Summary, "--enable-opensearch")
 }
 
 func TestGetCapacityMetrics_ContextCanceled(t *testing.T) {
@@ -608,7 +607,7 @@ func TestGetCapacityMetrics_DatapointCapExceeded(t *testing.T) {
 	require.Nil(t, env)
 	res, err := tool.Execute(context.Background(), args, osDeps(osc, cw))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeInvalidArgs, res.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, res.Outcome)
 }
 
 func TestGetCapacityMetrics_Truncated(t *testing.T) {
@@ -626,8 +625,8 @@ func TestGetCapacityMetrics_Truncated(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"domain_name":"prod-logs"}`))
 	res, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.True(t, res.Truncated)
-	assert.Contains(t, res.Summary, "truncated")
+	require.True(t, res.Truncated)
+	require.Contains(t, res.Summary, "truncated")
 }
 
 func TestSignedClusterHealthGet_BuildError(t *testing.T) {
@@ -650,35 +649,35 @@ func TestBuildSignedHealthRequest_BadEndpoint(t *testing.T) {
 func TestValidateDomainName_MinLength(t *testing.T) {
 	_, env := validateDomainName("ab")
 	require.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
-	assert.Contains(t, env.Summary, "between 3 and 28")
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Contains(t, env.Summary, "between 3 and 28")
 
 	name, env := validateDomainName("  abc  ")
 	require.Nil(t, env)
-	assert.Equal(t, "abc", name)
+	require.Equal(t, "abc", name)
 }
 
 func TestAccountIDFromARN(t *testing.T) {
-	assert.Equal(t, "123456789012", accountIDFromARN("arn:aws:es:us-east-1:123456789012:domain/prod-logs"))
-	assert.Empty(t, accountIDFromARN("not-an-arn"))
-	assert.Empty(t, accountIDFromARN(""))
+	require.Equal(t, "123456789012", accountIDFromARN("arn:aws:es:us-east-1:123456789012:domain/prod-logs"))
+	require.Empty(t, accountIDFromARN("not-an-arn"))
+	require.Empty(t, accountIDFromARN(""))
 	// Partial ARN missing the resource component must not yield a ClientId.
-	assert.Empty(t, accountIDFromARN("arn:aws:es:us-east-1:123456789012"))
+	require.Empty(t, accountIDFromARN("arn:aws:es:us-east-1:123456789012"))
 	// Full segment count but empty resource / account id.
-	assert.Empty(t, accountIDFromARN("arn:aws:es:us-east-1:123456789012:"))
-	assert.Empty(t, accountIDFromARN("arn:aws:es:us-east-1::domain/prod-logs"))
+	require.Empty(t, accountIDFromARN("arn:aws:es:us-east-1:123456789012:"))
+	require.Empty(t, accountIDFromARN("arn:aws:es:us-east-1::domain/prod-logs"))
 }
 
 func TestBuildSignedHealthRequest_SignsWithES(t *testing.T) {
 	deps := osDeps(nil, nil)
 	req, err := buildSignedHealthRequest(context.Background(), deps.AWS.Config, "search-prod-logs-abc123.us-east-1.es.amazonaws.com")
 	require.NoError(t, err)
-	assert.Equal(t, "https://search-prod-logs-abc123.us-east-1.es.amazonaws.com/_cluster/health", req.URL.String())
+	require.Equal(t, "https://search-prod-logs-abc123.us-east-1.es.amazonaws.com/_cluster/health", req.URL.String())
 	auth := req.Header.Get("Authorization")
 	require.NotEmpty(t, auth)
 	// SigV4 credential scope must target the OpenSearch ("es") service in-region.
-	assert.Contains(t, auth, "AWS4-HMAC-SHA256")
-	assert.Contains(t, auth, "/us-east-1/es/aws4_request")
+	require.Contains(t, auth, "AWS4-HMAC-SHA256")
+	require.Contains(t, auth, "/us-east-1/es/aws4_request")
 }
 
 // stubHealthFetcher swaps the package-level clusterHealthFetcher for the test

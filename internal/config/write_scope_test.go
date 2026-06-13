@@ -17,7 +17,6 @@ package config_test
 import (
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/config"
@@ -38,7 +37,7 @@ func TestResolveWriteScope(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			got := config.ResolveWriteScope(tc.namespace, tc.writeNamespaces)
-			assert.Equal(t, tc.want, got)
+			require.Equal(t, tc.want, got)
 		})
 	}
 }
@@ -47,5 +46,5 @@ func TestValidateWriteScope_InvalidLabel(t *testing.T) {
 	cfg := &config.Config{WriteScope: []string{"INVALID"}}
 	err := cfg.Validate()
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "write scope namespace")
+	require.Contains(t, err.Error(), "write scope namespace")
 }

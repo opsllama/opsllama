@@ -20,7 +20,6 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
@@ -137,8 +136,8 @@ func TestListScaledObjects_Empty(t *testing.T) {
 
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
-	assert.Contains(t, result.Summary, "0")
+	require.Equal(t, tools.OutcomeOK, result.Outcome)
+	require.Contains(t, result.Summary, "0")
 }
 
 func TestListScaledObjects_HappyPath(t *testing.T) {
@@ -156,15 +155,15 @@ func TestListScaledObjects_HappyPath(t *testing.T) {
 
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
-	assert.Contains(t, result.Summary, "1")
+	require.Equal(t, tools.OutcomeOK, result.Outcome)
+	require.Contains(t, result.Summary, "1")
 
 	var items []map[string]any
 	require.NoError(t, json.Unmarshal(result.Data, &items))
 	require.Len(t, items, 1)
-	assert.Equal(t, "app-so", items[0]["name"])
-	assert.InDelta(t, float64(10), items[0]["max_replicas"], 0.0001)
-	assert.InDelta(t, float64(3), items[0]["current_replicas"], 0.0001)
+	require.Equal(t, "app-so", items[0]["name"])
+	require.InDelta(t, float64(10), items[0]["max_replicas"], 0.0001)
+	require.InDelta(t, float64(3), items[0]["current_replicas"], 0.0001)
 }
 
 func TestListScaledObjects_AllNamespaces(t *testing.T) {
@@ -179,8 +178,8 @@ func TestListScaledObjects_AllNamespaces(t *testing.T) {
 
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
-	assert.Contains(t, result.Summary, "2")
+	require.Equal(t, tools.OutcomeOK, result.Outcome)
+	require.Contains(t, result.Summary, "2")
 }
 
 func TestListScaledObjects_CRDAbsent(t *testing.T) {
@@ -191,8 +190,8 @@ func TestListScaledObjects_CRDAbsent(t *testing.T) {
 
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeNotFound, result.Outcome)
-	assert.Contains(t, result.Summary, "KEDA ScaledObject CRD not installed")
+	require.Equal(t, tools.OutcomeNotFound, result.Outcome)
+	require.Contains(t, result.Summary, "KEDA ScaledObject CRD not installed")
 }
 
 // keda_list_scaledjobs tests
@@ -205,8 +204,8 @@ func TestListScaledJobs_Empty(t *testing.T) {
 
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
-	assert.Contains(t, result.Summary, "0")
+	require.Equal(t, tools.OutcomeOK, result.Outcome)
+	require.Contains(t, result.Summary, "0")
 }
 
 func TestListScaledJobs_HappyPath(t *testing.T) {
@@ -232,16 +231,15 @@ func TestListScaledJobs_HappyPath(t *testing.T) {
 
 	res, runErr := tool.Execute(context.Background(), sjArgs, deps)
 	require.NoError(t, runErr)
-	assert.Equal(t, tools.OutcomeOK, res.Outcome)
-	assert.Contains(t, res.Summary, "1")
+	require.Equal(t, tools.OutcomeOK, res.Outcome)
+	require.Contains(t, res.Summary, "1")
 
 	var parsedJobs []map[string]any
 	unmarshalErr := json.Unmarshal(res.Data, &parsedJobs)
 	require.NoError(t, unmarshalErr)
-	if assert.Len(t, parsedJobs, 1) {
-		assert.Equal(t, "batch-job", parsedJobs[0]["name"])
-		assert.Equal(t, "2026-01-01T00:00:00Z", parsedJobs[0]["last_active_time"])
-	}
+	require.Len(t, parsedJobs, 1)
+	require.Equal(t, "batch-job", parsedJobs[0]["name"])
+	require.Equal(t, "2026-01-01T00:00:00Z", parsedJobs[0]["last_active_time"])
 }
 
 func TestListScaledJobs_CRDAbsent(t *testing.T) {
@@ -252,8 +250,8 @@ func TestListScaledJobs_CRDAbsent(t *testing.T) {
 
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeNotFound, result.Outcome)
-	assert.Contains(t, result.Summary, "KEDA ScaledJob CRD not installed")
+	require.Equal(t, tools.OutcomeNotFound, result.Outcome)
+	require.Contains(t, result.Summary, "KEDA ScaledJob CRD not installed")
 }
 
 // keda_get_scaledobject tests
@@ -274,19 +272,19 @@ func TestGetScaledObject_HappyPath(t *testing.T) {
 
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
-	assert.Contains(t, result.Summary, "prod/api-so")
+	require.Equal(t, tools.OutcomeOK, result.Outcome)
+	require.Contains(t, result.Summary, "prod/api-so")
 
 	var detail map[string]any
 	require.NoError(t, json.Unmarshal(result.Data, &detail))
-	assert.Equal(t, "api-so", detail["name"])
-	assert.Equal(t, "prod", detail["namespace"])
-	assert.InDelta(t, float64(1), detail["min_replicas"], 0.0001)
-	assert.InDelta(t, float64(20), detail["max_replicas"], 0.0001)
+	require.Equal(t, "api-so", detail["name"])
+	require.Equal(t, "prod", detail["namespace"])
+	require.InDelta(t, float64(1), detail["min_replicas"], 0.0001)
+	require.InDelta(t, float64(20), detail["max_replicas"], 0.0001)
 
 	gotConds, ok := detail["conditions"].([]any)
 	require.True(t, ok)
-	assert.Len(t, gotConds, 3)
+	require.Len(t, gotConds, 3)
 }
 
 func TestGetScaledObject_NotFound(t *testing.T) {
@@ -298,7 +296,7 @@ func TestGetScaledObject_NotFound(t *testing.T) {
 
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeNotFound, result.Outcome)
+	require.Equal(t, tools.OutcomeNotFound, result.Outcome)
 }
 
 func TestGetScaledObject_CRDAbsent(t *testing.T) {
@@ -310,8 +308,8 @@ func TestGetScaledObject_CRDAbsent(t *testing.T) {
 
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeNotFound, result.Outcome)
-	assert.Contains(t, result.Summary, "KEDA ScaledObject CRD not installed")
+	require.Equal(t, tools.OutcomeNotFound, result.Outcome)
+	require.Contains(t, result.Summary, "KEDA ScaledObject CRD not installed")
 }
 
 func TestGetScaledObject_ValidateRequiresFields(t *testing.T) {
@@ -319,11 +317,11 @@ func TestGetScaledObject_ValidateRequiresFields(t *testing.T) {
 
 	_, env := tool.Validate([]byte(`{"namespace":"default"}`))
 	require.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 
 	_, env = tool.Validate([]byte(`{"name":"so"}`))
 	require.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 }
 
 // Metadata and validation tests
@@ -342,10 +340,10 @@ func TestToolMetadata(t *testing.T) {
 	}
 	for _, subject := range subjects {
 		name := subject.Name()
-		assert.NotEmpty(t, name)
-		assert.NotEmpty(t, subject.Description())
+		require.NotEmpty(t, name)
+		require.NotEmpty(t, subject.Description())
 		rawSchema := subject.Schema()
-		assert.NotEmpty(t, rawSchema)
+		require.NotEmpty(t, rawSchema)
 		var schemaObj map[string]any
 		require.NoError(t, json.Unmarshal(rawSchema, &schemaObj), "tool %s schema is not valid JSON", name)
 	}
@@ -364,7 +362,7 @@ func TestValidateInvalidJSON(t *testing.T) {
 	for _, subject := range subjects {
 		_, env := subject.Validate([]byte("not json"))
 		require.NotNil(t, env)
-		assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+		require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 	}
 }
 
@@ -413,7 +411,7 @@ func TestKEDATools_Redaction(t *testing.T) {
 
 		result, err := tool.Execute(context.Background(), args, deps)
 		require.NoError(t, err)
-		assert.Equal(t, tools.OutcomeOK, result.Outcome)
+		require.Equal(t, tools.OutcomeOK, result.Outcome)
 
 		var items []map[string]any
 		require.NoError(t, json.Unmarshal(result.Data, &items))
@@ -424,10 +422,10 @@ func TestKEDATools_Redaction(t *testing.T) {
 		require.Len(t, gotConds, 1)
 
 		cond := gotConds[0].(map[string]any)
-		assert.NotContains(t, cond["reason"].(string), "AKIAIOSFODNN7EXAMPLE")
-		assert.Contains(t, cond["reason"].(string), "[REDACTED]")
-		assert.NotContains(t, cond["message"].(string), "s3cr3tP@ss")
-		assert.Contains(t, cond["message"].(string), "[REDACTED]")
+		require.NotContains(t, cond["reason"].(string), "AKIAIOSFODNN7EXAMPLE")
+		require.Contains(t, cond["reason"].(string), "[REDACTED]")
+		require.NotContains(t, cond["message"].(string), "s3cr3tP@ss")
+		require.Contains(t, cond["message"].(string), "[REDACTED]")
 	})
 
 	t.Run("GetScaledObject redacts condition and trigger metadata fields", func(t *testing.T) {
@@ -437,21 +435,21 @@ func TestKEDATools_Redaction(t *testing.T) {
 
 		result, err := tool.Execute(context.Background(), args, deps)
 		require.NoError(t, err)
-		assert.Equal(t, tools.OutcomeOK, result.Outcome)
+		require.Equal(t, tools.OutcomeOK, result.Outcome)
 
 		var detail map[string]any
 		require.NoError(t, json.Unmarshal(result.Data, &detail))
-		assert.Equal(t, "api-so", detail["name"])
+		require.Equal(t, "api-so", detail["name"])
 
 		gotConds, ok := detail["conditions"].([]any)
 		require.True(t, ok)
 		require.Len(t, gotConds, 1)
 
 		cond := gotConds[0].(map[string]any)
-		assert.NotContains(t, cond["reason"].(string), "AKIAIOSFODNN7EXAMPLE")
-		assert.Contains(t, cond["reason"].(string), "[REDACTED]")
-		assert.NotContains(t, cond["message"].(string), "s3cr3tP@ss")
-		assert.Contains(t, cond["message"].(string), "[REDACTED]")
+		require.NotContains(t, cond["reason"].(string), "AKIAIOSFODNN7EXAMPLE")
+		require.Contains(t, cond["reason"].(string), "[REDACTED]")
+		require.NotContains(t, cond["message"].(string), "s3cr3tP@ss")
+		require.Contains(t, cond["message"].(string), "[REDACTED]")
 
 		gotTriggers, ok := detail["triggers"].([]any)
 		require.True(t, ok)
@@ -459,8 +457,8 @@ func TestKEDATools_Redaction(t *testing.T) {
 
 		trig := gotTriggers[0].(map[string]any)
 		metaStr := trig["metadata"].(string)
-		assert.NotContains(t, metaStr, "AKIAIOSFODNN7EXAMPLE")
-		assert.Contains(t, metaStr, "[REDACTED]")
+		require.NotContains(t, metaStr, "AKIAIOSFODNN7EXAMPLE")
+		require.Contains(t, metaStr, "[REDACTED]")
 	})
 }
 
@@ -474,7 +472,7 @@ func runCircuitBreakerTest(t *testing.T, verb, resource string, tool tools.Tool,
 	args, _ := tool.Validate(validateJSON)
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeBreakerOpen, result.Outcome)
+	require.Equal(t, tools.OutcomeBreakerOpen, result.Outcome)
 }
 
 func runTruncationTest(t *testing.T, resource, kind string, tool tools.Tool, makeDeps func(objs ...runtime.Object) tools.Deps) {
@@ -509,8 +507,8 @@ func runTruncationTest(t *testing.T, resource, kind string, tool tools.Tool, mak
 	args, _ := tool.Validate([]byte(`{}`))
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
-	assert.True(t, result.Truncated)
+	require.Equal(t, tools.OutcomeOK, result.Outcome)
+	require.True(t, result.Truncated)
 }
 
 func runContextErrorTest(t *testing.T, verb, resource string, tool tools.Tool, makeDeps func(objs ...runtime.Object) tools.Deps, validateJSON []byte) {
@@ -522,7 +520,7 @@ func runContextErrorTest(t *testing.T, verb, resource string, tool tools.Tool, m
 
 	args, _ := tool.Validate(validateJSON)
 	_, err := tool.Execute(context.Background(), args, deps)
-	assert.ErrorIs(t, err, context.DeadlineExceeded)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
 }
 
 func runPaginationLoopTest(t *testing.T, resource, kind string, tool tools.Tool, makeDeps func(objs ...runtime.Object) tools.Deps) {
@@ -582,13 +580,13 @@ func runPaginationLoopTest(t *testing.T, resource, kind string, tool tools.Tool,
 	args, _ := tool.Validate([]byte(`{}`))
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	require.Equal(t, tools.OutcomeOK, result.Outcome)
 
 	var items []map[string]any
 	require.NoError(t, json.Unmarshal(result.Data, &items))
-	assert.Len(t, items, 2)
-	assert.Equal(t, "item-page-1", items[0]["name"])
-	assert.Equal(t, "item-page-2", items[1]["name"])
+	require.Len(t, items, 2)
+	require.Equal(t, "item-page-1", items[0]["name"])
+	require.Equal(t, "item-page-2", items[1]["name"])
 }
 
 func TestListScaledObjects_CircuitBreaker(t *testing.T) {
@@ -617,8 +615,8 @@ func TestGetScaledObject_Truncation(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default","name":"so"}`))
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
-	assert.True(t, result.Truncated)
+	require.Equal(t, tools.OutcomeOK, result.Outcome)
+	require.True(t, result.Truncated)
 }
 
 func TestListScaledObjects_ContextError(t *testing.T) {
@@ -663,9 +661,9 @@ func TestGetScaledObject_InvalidTrigger(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"prod","name":"api-so"}`))
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	require.Equal(t, tools.OutcomeOK, result.Outcome)
 
 	var detail map[string]any
 	require.NoError(t, json.Unmarshal(result.Data, &detail))
-	assert.Empty(t, detail["triggers"])
+	require.Empty(t, detail["triggers"])
 }

@@ -20,7 +20,6 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/runtime"
 	version "k8s.io/apimachinery/pkg/version"
@@ -42,17 +41,17 @@ func nonNilAWSClients() *clients.AWSClients {
 
 func TestTargetPreflight_NameAndSchema(t *testing.T) {
 	tool := preflight.Tool{}
-	assert.Equal(t, "target_preflight", tool.Name())
-	assert.NotEmpty(t, tool.Description())
+	require.Equal(t, "target_preflight", tool.Name())
+	require.NotEmpty(t, tool.Description())
 	schema := tool.Schema()
-	assert.NotEmpty(t, schema)
+	require.NotEmpty(t, schema)
 }
 
 func TestTargetPreflight_Validate(t *testing.T) {
 	tool := preflight.Tool{}
 	args, failEnv := tool.Validate(nil)
-	assert.Nil(t, failEnv)
-	assert.NotNil(t, args)
+	require.Nil(t, failEnv)
+	require.NotNil(t, args)
 }
 
 func TestTargetPreflight_Execute_WithMetrics(t *testing.T) {
@@ -71,15 +70,15 @@ func TestTargetPreflight_Execute_WithMetrics(t *testing.T) {
 	env, err := tool.Execute(context.Background(), args, deps)
 
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "prod")
-	assert.Contains(t, env.Summary, "us-east-1")
-	assert.Contains(t, env.Summary, "kubeconfig")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "prod")
+	require.Contains(t, env.Summary, "us-east-1")
+	require.Contains(t, env.Summary, "kubeconfig")
 
 	// Metrics availability must be propagated to state.
 	avail, ok := state.CachedMetricsAvailable()
 	require.True(t, ok)
-	assert.True(t, avail)
+	require.True(t, avail)
 }
 
 func TestTargetPreflight_Execute_NoMetricsClient(t *testing.T) {
@@ -94,8 +93,8 @@ func TestTargetPreflight_Execute_NoMetricsClient(t *testing.T) {
 	env, err := tool.Execute(context.Background(), args, deps)
 
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "metrics=false")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "metrics=false")
 }
 
 func TestTargetPreflight_Execute_EmptyNamespaceCoalesces(t *testing.T) {
@@ -110,7 +109,7 @@ func TestTargetPreflight_Execute_EmptyNamespaceCoalesces(t *testing.T) {
 	env, err := tool.Execute(context.Background(), args, deps)
 
 	require.NoError(t, err)
-	assert.Contains(t, env.Summary, "all namespaces")
+	require.Contains(t, env.Summary, "all namespaces")
 }
 
 func TestTargetPreflight_Execute_SourceKubeconfig(t *testing.T) {
@@ -125,7 +124,7 @@ func TestTargetPreflight_Execute_SourceKubeconfig(t *testing.T) {
 	env, err := tool.Execute(context.Background(), args, deps)
 
 	require.NoError(t, err)
-	assert.Contains(t, env.Summary, "kubeconfig")
+	require.Contains(t, env.Summary, "kubeconfig")
 }
 
 func TestTargetPreflight_Execute_NilKube(t *testing.T) {
@@ -138,7 +137,7 @@ func TestTargetPreflight_Execute_NilKube(t *testing.T) {
 	env, err := tool.Execute(context.Background(), args, deps)
 
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 }
 
 func TestTargetPreflight_MultiCluster(t *testing.T) {
@@ -164,9 +163,9 @@ func TestTargetPreflight_MultiCluster(t *testing.T) {
 	env, err := tool.Execute(context.Background(), args, deps)
 
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 	// Summary must mention multi-cluster count.
-	assert.Contains(t, env.Summary, "clusters=2")
+	require.Contains(t, env.Summary, "clusters=2")
 
 	// Data must include the Clusters slice with both entries.
 	var result preflight.Result
@@ -177,8 +176,8 @@ func TestTargetPreflight_MultiCluster(t *testing.T) {
 	for _, ci := range result.Clusters {
 		names[ci.Name] = true
 	}
-	assert.True(t, names["prod"])
-	assert.True(t, names["staging"])
+	require.True(t, names["prod"])
+	require.True(t, names["staging"])
 }
 
 func TestTargetPreflight_EKS_Source(t *testing.T) {
@@ -193,8 +192,8 @@ func TestTargetPreflight_EKS_Source(t *testing.T) {
 	args, _ := tool.Validate(nil)
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "eks")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "eks")
 }
 
 func TestTargetPreflight_ContextCancelled_Metrics(_ *testing.T) {
@@ -235,7 +234,7 @@ func TestTargetPreflight_MultiCluster_UnknownCluster(t *testing.T) {
 	args, _ := tool.Validate(nil)
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 
 	var result preflight.Result
 	require.NoError(t, json.Unmarshal(env.Data, &result))
@@ -247,7 +246,7 @@ func TestTargetPreflight_MultiCluster_UnknownCluster(t *testing.T) {
 			stagingInfo = ci
 		}
 	}
-	assert.NotEmpty(t, stagingInfo.Error)
+	require.NotEmpty(t, stagingInfo.Error)
 }
 
 type errorDiscovery struct {
@@ -277,11 +276,11 @@ func TestTargetPreflight_DiscoveryError(t *testing.T) {
 	args, _ := tool.Validate(nil)
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 
 	var result preflight.Result
 	require.NoError(t, json.Unmarshal(env.Data, &result))
-	assert.Empty(t, result.APIServerVersion)
+	require.Empty(t, result.APIServerVersion)
 }
 
 func TestTargetPreflight_Execute_MetricsContextCancelled(t *testing.T) {
@@ -300,7 +299,7 @@ func TestTargetPreflight_Execute_MetricsContextCancelled(t *testing.T) {
 	tool := preflight.Tool{}
 	args, _ := tool.Validate(nil)
 	_, err := tool.Execute(context.Background(), args, deps)
-	assert.ErrorIs(t, err, context.Canceled)
+	require.ErrorIs(t, err, context.Canceled)
 }
 
 func TestTargetPreflight_MultiCluster_KubernetesNullOrError(t *testing.T) {
@@ -325,7 +324,7 @@ func TestTargetPreflight_MultiCluster_KubernetesNullOrError(t *testing.T) {
 	args, _ := tool.Validate(nil)
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 
 	var result preflight.Result
 	require.NoError(t, json.Unmarshal(env.Data, &result))
@@ -340,6 +339,6 @@ func TestTargetPreflight_MultiCluster_KubernetesNullOrError(t *testing.T) {
 			devInfo = ci
 		}
 	}
-	assert.Empty(t, stagingInfo.APIServerVersion)
-	assert.NotEmpty(t, devInfo.Error)
+	require.Empty(t, stagingInfo.APIServerVersion)
+	require.NotEmpty(t, devInfo.Error)
 }

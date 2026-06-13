@@ -24,7 +24,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -58,8 +57,8 @@ func TestOpenLogFileWriter_OSNewFile_Nil(t *testing.T) {
 
 	_, _, err, chmodErr := openLogFileWriter(Config{LogFile: logPath}, &buf, cleanup)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "invalid file descriptor")
-	assert.NoError(t, chmodErr)
+	require.Contains(t, err.Error(), "invalid file descriptor")
+	require.NoError(t, chmodErr)
 }
 
 func TestOpenLogFileWriter_FileStat_Error(t *testing.T) {
@@ -76,8 +75,8 @@ func TestOpenLogFileWriter_FileStat_Error(t *testing.T) {
 
 	_, _, err, chmodErr := openLogFileWriter(Config{LogFile: logPath}, &buf, cleanup)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "forced stat error")
-	assert.NoError(t, chmodErr)
+	require.Contains(t, err.Error(), "forced stat error")
+	require.NoError(t, chmodErr)
 }
 
 func TestOpenLogFileWriter_NotRegular(t *testing.T) {
@@ -94,8 +93,8 @@ func TestOpenLogFileWriter_NotRegular(t *testing.T) {
 
 	_, _, err, chmodErr := openLogFileWriter(Config{LogFile: logPath}, &buf, cleanup)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "not a regular file")
-	assert.NoError(t, chmodErr)
+	require.Contains(t, err.Error(), "not a regular file")
+	require.NoError(t, chmodErr)
 }
 
 func TestOpenLogFileWriter_SetNonblock_Error(t *testing.T) {
@@ -112,6 +111,6 @@ func TestOpenLogFileWriter_SetNonblock_Error(t *testing.T) {
 
 	_, _, err, chmodErr := openLogFileWriter(Config{LogFile: logPath}, &buf, cleanup)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "forced setnonblock error")
-	assert.NoError(t, chmodErr)
+	require.Contains(t, err.Error(), "forced setnonblock error")
+	require.NoError(t, chmodErr)
 }

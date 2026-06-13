@@ -24,7 +24,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/guard"
@@ -34,9 +33,9 @@ import (
 
 func TestNRQLQueryTool_Metadata(t *testing.T) {
 	tool := newrelic.NRQLQueryTool{}
-	assert.Equal(t, "newrelic_nrql_query", tool.Name())
-	assert.NotEmpty(t, tool.Description())
-	assert.NotEmpty(t, tool.Schema())
+	require.Equal(t, "newrelic_nrql_query", tool.Name())
+	require.NotEmpty(t, tool.Description())
+	require.NotEmpty(t, tool.Schema())
 }
 
 func TestNRQLQueryTool_Validate(t *testing.T) {
@@ -45,28 +44,28 @@ func TestNRQLQueryTool_Validate(t *testing.T) {
 	// Valid args
 	raw := json.RawMessage(`{"query":"SELECT * FROM SystemSample","account_id":12345}`)
 	args, env := tool.Validate(raw)
-	assert.Nil(t, env)
-	assert.NotNil(t, args)
+	require.Nil(t, env)
+	require.NotNil(t, args)
 
 	// Missing query
 	rawInvalid := json.RawMessage(`{"account_id":12345}`)
 	_, env = tool.Validate(rawInvalid)
-	assert.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.NotNil(t, env)
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 
 	// Invalid account_id
 	rawBadAcc := json.RawMessage(`{"query":"SELECT * FROM SystemSample","account_id":-1}`)
 	_, env = tool.Validate(rawBadAcc)
-	assert.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.NotNil(t, env)
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 
 	// query too long
 	longQuery := "SELECT * FROM SystemSample WHERE " + strings.Repeat("a", 2000)
 	rawTooLong := json.RawMessage(fmt.Sprintf(`{"query":%q,"account_id":12345}`, longQuery))
 	_, env = tool.Validate(rawTooLong)
-	assert.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
-	assert.Contains(t, env.Summary, "exceeds maximum length")
+	require.NotNil(t, env)
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Contains(t, env.Summary, "exceeds maximum length")
 }
 
 func TestNRQLQueryTool_Execute_NotConfigured(t *testing.T) {
@@ -79,8 +78,8 @@ func TestNRQLQueryTool_Execute_NotConfigured(t *testing.T) {
 
 	resEnv, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, resEnv.Outcome)
-	assert.Contains(t, resEnv.Summary, "NewRelic not configured")
+	require.Equal(t, tools.OutcomeError, resEnv.Outcome)
+	require.Contains(t, resEnv.Summary, "NewRelic not configured")
 }
 
 // newNRQLDeps builds a Deps wired to a test server with the given API key.
@@ -118,24 +117,37 @@ func mustValidateNRQL(t *testing.T, tool newrelic.NRQLQueryTool) any {
 
 func TestNRQLQueryTool_Execute_Success(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, "POST", r.Method)
-		assert.Equal(t, "my-user-key", r.Header.Get("API-Key"))
+		if r.Method != http.MethodPost {
+			t.Errorf("Method: got %s, want POST", r.Method)
+		}
+		if key := r.Header.Get("API-Key"); key != "my-user-key" {
+			t.Errorf("API-Key: got %s, want my-user-key", key)
+		}
 
 		body, err := io.ReadAll(r.Body)
-		if !assert.NoError(t, err) {
+		if err != nil {
+			t.Errorf("ReadAll failed: %v", err)
 			return
 		}
 
 		var payload map[string]any
-		if err := json.Unmarshal(body, &payload); !assert.NoError(t, err) {
+		if err := json.Unmarshal(body, &payload); err != nil {
+			t.Errorf("Unmarshal failed: %v", err)
 			return
 		}
 
-		assert.Contains(t, payload["query"], "nrql(query: $nrql)")
+		query, _ := payload["query"].(string)
+		if !strings.Contains(query, "nrql(query: $nrql)") {
+			t.Errorf("query: got %s, want it to contain 'nrql(query: $nrql)'", query)
+		}
 
-		vars := payload["variables"].(map[string]any)
-		assert.InDelta(t, float64(12345), vars["accountId"], 0.0001)
-		assert.Equal(t, "SELECT * FROM SystemSample", vars["nrql"])
+		vars, _ := payload["variables"].(map[string]any)
+		if accID, _ := vars["accountId"].(float64); accID != 12345.0 {
+			t.Errorf("accountId: got %f, want 12345.0", accID)
+		}
+		if nrql, _ := vars["nrql"].(string); nrql != "SELECT * FROM SystemSample" {
+			t.Errorf("nrql: got %s, want 'SELECT * FROM SystemSample'", nrql)
+		}
 
 		response := map[string]any{
 			"data": map[string]any{
@@ -165,14 +177,14 @@ func TestNRQLQueryTool_Execute_Success(t *testing.T) {
 
 	resEnv, err := tool.Execute(context.Background(), mustValidateNRQL(t, tool), deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, resEnv.Outcome)
-	assert.Contains(t, resEnv.Summary, "NRQL query returned 1 row(s)")
+	require.Equal(t, tools.OutcomeOK, resEnv.Outcome)
+	require.Contains(t, resEnv.Summary, "NRQL query returned 1 row(s)")
 
 	var data []map[string]any
 	err = json.Unmarshal(resEnv.Data, &data)
 	require.NoError(t, err)
 	require.Len(t, data, 1)
-	assert.InDelta(t, 18.3, data[0]["average.cpuPercent"], 0.0001)
+	require.InDelta(t, 18.3, data[0]["average.cpuPercent"], 0.0001)
 }
 
 func TestNRQLQueryTool_Execute_GraphQLErrors(t *testing.T) {
@@ -189,9 +201,9 @@ func TestNRQLQueryTool_Execute_GraphQLErrors(t *testing.T) {
 	defer ts.Close()
 
 	resEnv := runNRQL(t, newNRQLDeps(ts.URL, "my-user-key"))
-	assert.Equal(t, tools.OutcomeError, resEnv.Outcome)
-	assert.Contains(t, resEnv.Summary, "NewRelic GraphQL error")
-	assert.Contains(t, resEnv.Error, "Your query is syntactically invalid")
+	require.Equal(t, tools.OutcomeError, resEnv.Outcome)
+	require.Contains(t, resEnv.Summary, "NewRelic GraphQL error")
+	require.Contains(t, resEnv.Error, "Your query is syntactically invalid")
 }
 
 func TestNRQLQueryTool_Execute_AuthError(t *testing.T) {
@@ -202,8 +214,8 @@ func TestNRQLQueryTool_Execute_AuthError(t *testing.T) {
 	defer ts.Close()
 
 	resEnv := runNRQL(t, newNRQLDeps(ts.URL, "invalid"))
-	assert.Equal(t, tools.OutcomeBlocked, resEnv.Outcome)
-	assert.Contains(t, resEnv.Summary, "access denied")
+	require.Equal(t, tools.OutcomeBlocked, resEnv.Outcome)
+	require.Contains(t, resEnv.Summary, "access denied")
 }
 
 func TestNRQLQueryTool_Execute_ContextCanceled(t *testing.T) {
@@ -225,7 +237,7 @@ func TestNRQLQueryTool_Execute_ContextCanceled(t *testing.T) {
 
 	_, err := tool.Execute(ctx, args, deps)
 	require.Error(t, err)
-	assert.ErrorIs(t, err, context.Canceled)
+	require.ErrorIs(t, err, context.Canceled)
 }
 
 // TestNRQLQueryTool_Execute_SensitiveKeyRedaction verifies that NRQL result
@@ -276,15 +288,15 @@ func TestNRQLQueryTool_Execute_SensitiveKeyRedaction(t *testing.T) {
 
 	resEnv, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, resEnv.Outcome)
+	require.Equal(t, tools.OutcomeOK, resEnv.Outcome)
 
 	var data []map[string]any
 	require.NoError(t, json.Unmarshal(resEnv.Data, &data))
 	require.Len(t, data, 1)
 
 	// Sensitive fields must be [REDACTED] regardless of value format.
-	assert.Equal(t, "[REDACTED]", data[0]["apiKey"], "apiKey should be key-redacted")
-	assert.Equal(t, "[REDACTED]", data[0]["db_password"], "db_password should be key-redacted")
+	require.Equal(t, "[REDACTED]", data[0]["apiKey"], "apiKey should be key-redacted")
+	require.Equal(t, "[REDACTED]", data[0]["db_password"], "db_password should be key-redacted")
 	// Non-sensitive field must pass through unchanged.
-	assert.Equal(t, "web-01", data[0]["host"])
+	require.Equal(t, "web-01", data[0]["host"])
 }

@@ -25,7 +25,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -86,8 +85,8 @@ func TestGetPodEvents_EmptyNamespace(t *testing.T) {
 	require.Nil(t, failEnv)
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "0 event(s)")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "0 event(s)")
 }
 
 func TestGetPodEvents_WithV1Events(t *testing.T) {
@@ -105,8 +104,8 @@ func TestGetPodEvents_WithV1Events(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default","pod":"mypod"}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "1 event(s)")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "1 event(s)")
 }
 
 func TestGetPodEvents_Truncated(t *testing.T) {
@@ -126,8 +125,8 @@ func TestGetPodEvents_Truncated(t *testing.T) {
 	deps.Limits.MaxToolBytes = 10
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.True(t, env.Truncated)
-	assert.Contains(t, env.Summary, "truncated")
+	require.True(t, env.Truncated)
+	require.Contains(t, env.Summary, "truncated")
 }
 
 func TestGetPodEvents_DefaultLimit(t *testing.T) {
@@ -135,14 +134,14 @@ func TestGetPodEvents_DefaultLimit(t *testing.T) {
 	args, failEnv := tool.Validate([]byte(`{"namespace":"default","pod":"mypod"}`))
 	require.Nil(t, failEnv)
 	a := args.(k8stools.GetPodEventsArgs)
-	assert.Equal(t, 30, a.Limit)
+	require.Equal(t, 30, a.Limit)
 }
 
 func TestGetPodEvents_InvalidArgs(t *testing.T) {
 	tool := k8stools.GetPodEventsTool{}
 	_, failEnv := tool.Validate([]byte(`{"namespace":""}`))
 	require.NotNil(t, failEnv)
-	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 }
 
 // ─── k8s_list_warning_events ─────────────────────────────────────────────────
@@ -153,8 +152,8 @@ func TestListWarningEvents_Empty(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "0 warning event(s)")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "0 warning event(s)")
 }
 
 func TestListWarningEvents_WithWarning(t *testing.T) {
@@ -172,8 +171,8 @@ func TestListWarningEvents_WithWarning(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "1 warning event(s)")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "1 warning event(s)")
 }
 
 func TestListWarningEvents_DefaultLimit(t *testing.T) {
@@ -181,7 +180,7 @@ func TestListWarningEvents_DefaultLimit(t *testing.T) {
 	args, failEnv := tool.Validate([]byte(`{}`))
 	require.Nil(t, failEnv)
 	a := args.(k8stools.ListWarningEventsArgs)
-	assert.Equal(t, 50, a.Limit)
+	require.Equal(t, 50, a.Limit)
 }
 
 func TestListWarningEvents_AllNamespaces(t *testing.T) {
@@ -190,9 +189,9 @@ func TestListWarningEvents_AllNamespaces(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 	// Empty namespace summary should mention "(all)"
-	assert.Contains(t, env.Summary, "warning event(s)")
+	require.Contains(t, env.Summary, "warning event(s)")
 }
 
 // ─── k8s_get_pod_restart_evidence ────────────────────────────────────────────
@@ -204,7 +203,7 @@ func TestGetPodRestartEvidence_NotFound(t *testing.T) {
 	require.Nil(t, failEnv)
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
+	require.Equal(t, tools.OutcomeNotFound, env.Outcome)
 }
 
 func TestGetPodRestartEvidence_PodExists(t *testing.T) {
@@ -233,15 +232,15 @@ func TestGetPodRestartEvidence_PodExists(t *testing.T) {
 	require.Nil(t, failEnv)
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "oom-pod")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "oom-pod")
 }
 
 func TestGetPodRestartEvidence_InvalidArgs(t *testing.T) {
 	tool := k8stools.GetPodRestartEvidenceTool{}
 	_, failEnv := tool.Validate([]byte(`{"namespace":"default"}`))
 	require.NotNil(t, failEnv)
-	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 }
 
 func TestGetPodRestartEvidence_WithContainer(t *testing.T) {
@@ -259,8 +258,8 @@ func TestGetPodRestartEvidence_WithContainer(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default","pod":"multi","container":"main"}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, `"main"`)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, `"main"`)
 }
 
 // ─── k8s_get_pod_logs ─────────────────────────────────────────────────────────
@@ -277,7 +276,7 @@ func TestGetPodLogs_Execute_PodNotFound(t *testing.T) {
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	// fake client's GetLogs().Stream() fails → TryMapKubeError
 	require.NoError(t, err)
-	assert.NotEmpty(t, env.Outcome)
+	require.NotEmpty(t, env.Outcome)
 }
 
 func TestGetPodLogs_Validate_SinceSecondsPreventsTailDefault(t *testing.T) {
@@ -285,7 +284,7 @@ func TestGetPodLogs_Validate_SinceSecondsPreventsTailDefault(t *testing.T) {
 	args, failEnv := tool.Validate([]byte(`{"namespace":"default","pod":"app","since_seconds":300}`))
 	require.Nil(t, failEnv)
 	a := args.(k8stools.GetPodLogsArgs)
-	assert.Equal(t, int64(0), a.TailLines) // since_seconds takes precedence; no default tail
+	require.Equal(t, int64(0), a.TailLines) // since_seconds takes precedence; no default tail
 }
 
 func TestGetPodLogs_Validate_TailCapAt500(t *testing.T) {
@@ -293,14 +292,14 @@ func TestGetPodLogs_Validate_TailCapAt500(t *testing.T) {
 	args, failEnv := tool.Validate([]byte(`{"namespace":"default","pod":"app","tail_lines":1000}`))
 	require.Nil(t, failEnv)
 	a := args.(k8stools.GetPodLogsArgs)
-	assert.Equal(t, int64(500), a.TailLines)
+	require.Equal(t, int64(500), a.TailLines)
 }
 
 func TestGetPodLogs_Validate_MissingPod(t *testing.T) {
 	tool := k8stools.GetPodLogsTool{}
 	_, failEnv := tool.Validate([]byte(`{"namespace":"default"}`))
 	require.NotNil(t, failEnv)
-	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 }
 
 // ─── k8s_get_workload_status helpers ─────────────────────────────────────────
@@ -346,9 +345,9 @@ func TestGetWorkloadStatus_Deployment(t *testing.T) {
 	require.Nil(t, failEnv)
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "desired=3")
-	assert.Contains(t, env.Summary, "ready=2")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "desired=3")
+	require.Contains(t, env.Summary, "ready=2")
 }
 
 func TestGetWorkloadStatus_DaemonSet(t *testing.T) {
@@ -365,8 +364,8 @@ func TestGetWorkloadStatus_DaemonSet(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"monitoring","kind":"DaemonSet","name":"agent"}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "desired=5")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "desired=5")
 }
 
 func TestGetWorkloadStatus_StatefulSet(t *testing.T) {
@@ -383,8 +382,8 @@ func TestGetWorkloadStatus_StatefulSet(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"data","kind":"StatefulSet","name":"db"}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "desired=2")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "desired=2")
 }
 
 func TestGetWorkloadStatus_NotFound(t *testing.T) {
@@ -393,7 +392,7 @@ func TestGetWorkloadStatus_NotFound(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default","kind":"Deployment","name":"missing"}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
+	require.Equal(t, tools.OutcomeNotFound, env.Outcome)
 }
 
 func TestGetWorkloadStatus_DerefInt32_Nil(t *testing.T) {
@@ -405,15 +404,15 @@ func TestGetWorkloadStatus_DerefInt32_Nil(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default","kind":"Deployment","name":"d"}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "desired=0")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "desired=0")
 }
 
 func TestGetWorkloadStatus_Validate_MissingName(t *testing.T) {
 	tool := k8stools.GetWorkloadStatusTool{}
 	_, failEnv := tool.Validate([]byte(`{"namespace":"default","kind":"Deployment"}`))
 	require.NotNil(t, failEnv)
-	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 }
 
 func TestGetWorkloadStatus_Deployment_StuckRollout(t *testing.T) {
@@ -437,14 +436,14 @@ func TestGetWorkloadStatus_Deployment_StuckRollout(t *testing.T) {
 		},
 	})
 	env := runGetWorkloadStatus(t, kube, "Deployment", "default", "web")
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "conditions=2")
-	assert.Contains(t, env.Summary, "unhealthy=1")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "conditions=2")
+	require.Contains(t, env.Summary, "unhealthy=1")
 	conds := conditionsFromEnvelope(t, env)
 	require.Len(t, conds, 2)
-	assert.Equal(t, "Progressing", conds[0]["type"])
-	assert.Equal(t, "False", conds[0]["status"])
-	assert.Equal(t, "ProgressDeadlineExceeded", conds[0]["reason"])
+	require.Equal(t, "Progressing", conds[0]["type"])
+	require.Equal(t, "False", conds[0]["status"])
+	require.Equal(t, "ProgressDeadlineExceeded", conds[0]["reason"])
 }
 
 func TestGetWorkloadStatus_Deployment_Healthy_NoUnhealthy(t *testing.T) {
@@ -463,9 +462,9 @@ func TestGetWorkloadStatus_Deployment_Healthy_NoUnhealthy(t *testing.T) {
 		},
 	})
 	env := runGetWorkloadStatus(t, kube, "Deployment", "prod", "api")
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "conditions=2")
-	assert.Contains(t, env.Summary, "unhealthy=0")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "conditions=2")
+	require.Contains(t, env.Summary, "unhealthy=0")
 }
 
 func TestGetWorkloadStatus_StatefulSet_WithConditions(t *testing.T) {
@@ -482,9 +481,9 @@ func TestGetWorkloadStatus_StatefulSet_WithConditions(t *testing.T) {
 		},
 	})
 	env := runGetWorkloadStatus(t, kube, "StatefulSet", "data", "db")
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "conditions=1")
-	assert.Contains(t, env.Summary, "unhealthy=1")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "conditions=1")
+	require.Contains(t, env.Summary, "unhealthy=1")
 }
 
 func TestGetWorkloadStatus_DaemonSet_ReplicaFailure(t *testing.T) {
@@ -501,12 +500,12 @@ func TestGetWorkloadStatus_DaemonSet_ReplicaFailure(t *testing.T) {
 		},
 	})
 	env := runGetWorkloadStatus(t, kube, "DaemonSet", "monitoring", "agent")
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "conditions=1")
-	assert.Contains(t, env.Summary, "unhealthy=1")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "conditions=1")
+	require.Contains(t, env.Summary, "unhealthy=1")
 	conds := conditionsFromEnvelope(t, env)
-	assert.Equal(t, "ReplicaFailure", conds[0]["type"])
-	assert.Equal(t, "True", conds[0]["status"])
+	require.Equal(t, "ReplicaFailure", conds[0]["type"])
+	require.Equal(t, "True", conds[0]["status"])
 }
 
 func TestGetWorkloadStatus_Deployment_LastTransitionTime_Formatted(t *testing.T) {
@@ -523,9 +522,9 @@ func TestGetWorkloadStatus_Deployment_LastTransitionTime_Formatted(t *testing.T)
 		},
 	})
 	env := runGetWorkloadStatus(t, kube, "Deployment", "default", "web")
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 	conds := conditionsFromEnvelope(t, env)
-	assert.Equal(t, "2026-01-15T10:30:00Z", conds[0]["last_transition_time"])
+	require.Equal(t, "2026-01-15T10:30:00Z", conds[0]["last_transition_time"])
 }
 
 func TestGetWorkloadStatus_UnknownConditionStatus(t *testing.T) {
@@ -541,8 +540,8 @@ func TestGetWorkloadStatus_UnknownConditionStatus(t *testing.T) {
 		},
 	})
 	env := runGetWorkloadStatus(t, kube, "Deployment", "default", "web")
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "unhealthy=1")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "unhealthy=1")
 }
 
 func TestGetWorkloadStatus_NoConditions(t *testing.T) {
@@ -553,12 +552,12 @@ func TestGetWorkloadStatus_NoConditions(t *testing.T) {
 		Status:     appsv1.DeploymentStatus{ReadyReplicas: 1},
 	})
 	env := runGetWorkloadStatus(t, kube, "Deployment", "default", "minimal")
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "conditions=0")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "conditions=0")
 	var data map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &data))
 	_, hasConditions := data["conditions"]
-	assert.False(t, hasConditions, "conditions key should be omitted when empty")
+	require.False(t, hasConditions, "conditions key should be omitted when empty")
 }
 
 // ─── k8s_top_nodes ────────────────────────────────────────────────────────────
@@ -577,8 +576,8 @@ func TestTopNodes_MetricsUnavailable(t *testing.T) {
 	args, _ := tool.Validate(nil)
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "not available")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "not available")
 }
 
 func TestTopNodes_MetricsAvailable_EmptyList(t *testing.T) {
@@ -588,8 +587,8 @@ func TestTopNodes_MetricsAvailable_EmptyList(t *testing.T) {
 	args, _ := tool.Validate(nil)
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "0 node metric(s)")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "0 node metric(s)")
 }
 
 func TestTopNodes_CachedMetricsAvailableFalse(t *testing.T) {
@@ -606,14 +605,14 @@ func TestTopNodes_CachedMetricsAvailableFalse(t *testing.T) {
 	args, _ := tool.Validate(nil)
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Contains(t, env.Summary, "not available")
+	require.Contains(t, env.Summary, "not available")
 }
 
 func TestTopNodes_NameAndSchema(t *testing.T) {
 	tool := k8stools.TopNodesTool{}
-	assert.Equal(t, "k8s_top_nodes", tool.Name())
-	assert.NotEmpty(t, tool.Description())
-	assert.NotEmpty(t, tool.Schema())
+	require.Equal(t, "k8s_top_nodes", tool.Name())
+	require.NotEmpty(t, tool.Description())
+	require.NotEmpty(t, tool.Schema())
 }
 
 // ─── k8s_top_pods ────────────────────────────────────────────────────────────
@@ -631,7 +630,7 @@ func TestTopPods_MetricsUnavailable(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Contains(t, env.Summary, "not available")
+	require.Contains(t, env.Summary, "not available")
 }
 
 func TestTopPods_MetricsAvailable_EmptyList(t *testing.T) {
@@ -641,8 +640,8 @@ func TestTopPods_MetricsAvailable_EmptyList(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "0 pod metric(s)")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "0 pod metric(s)")
 }
 
 func TestTopPods_DefaultLimit(t *testing.T) {
@@ -650,7 +649,7 @@ func TestTopPods_DefaultLimit(t *testing.T) {
 	args, failEnv := tool.Validate([]byte(`{}`))
 	require.Nil(t, failEnv)
 	a := args.(k8stools.TopPodsArgs)
-	assert.Equal(t, 50, a.Limit)
+	require.Equal(t, 50, a.Limit)
 }
 
 // ─── k8s_rollout_restart ─────────────────────────────────────────────────────
@@ -664,8 +663,8 @@ func TestRolloutRestart_Deployment_Success(t *testing.T) {
 	require.Nil(t, failEnv)
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "Rollout restart triggered")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "Rollout restart triggered")
 }
 
 func TestRolloutRestart_DaemonSet_NotFound(t *testing.T) {
@@ -674,7 +673,7 @@ func TestRolloutRestart_DaemonSet_NotFound(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default","kind":"DaemonSet","name":"missing"}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
+	require.Equal(t, tools.OutcomeNotFound, env.Outcome)
 }
 
 func TestRolloutRestart_StatefulSet_Success(t *testing.T) {
@@ -687,14 +686,14 @@ func TestRolloutRestart_StatefulSet_Success(t *testing.T) {
 	deps.Target.WriteNamespaces = []string{"data"}
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 }
 
 func TestRolloutRestart_Validate_MissingKind(t *testing.T) {
 	tool := k8stools.RolloutRestartTool{}
 	_, failEnv := tool.Validate([]byte(`{"namespace":"default","kind":"CronJob","name":"x"}`))
 	require.NotNil(t, failEnv)
-	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 }
 
 // ─── k8s_watch_rollout_status ─────────────────────────────────────────────────
@@ -703,7 +702,7 @@ func TestWatchRolloutStatus_Validate_InvalidKind(t *testing.T) {
 	tool := k8stools.WatchRolloutStatusTool{}
 	_, failEnv := tool.Validate([]byte(`{"namespace":"default","kind":"Job","name":"myjob"}`))
 	require.NotNil(t, failEnv)
-	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 }
 
 func TestWatchRolloutStatus_Validate_MaxLengthNamespace(t *testing.T) {
@@ -711,7 +710,7 @@ func TestWatchRolloutStatus_Validate_MaxLengthNamespace(t *testing.T) {
 	long := strings.Repeat("a", 254)
 	_, failEnv := tool.Validate([]byte(`{"namespace":"` + long + `","kind":"Deployment","name":"web"}`))
 	require.NotNil(t, failEnv)
-	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 }
 
 func TestWatchRolloutStatus_Validate_DefaultTimeouts(t *testing.T) {
@@ -719,8 +718,8 @@ func TestWatchRolloutStatus_Validate_DefaultTimeouts(t *testing.T) {
 	args, failEnv := tool.Validate([]byte(`{"namespace":"default","kind":"Deployment","name":"web"}`))
 	require.Nil(t, failEnv)
 	a := args.(k8stools.WatchRolloutStatusArgs)
-	assert.Equal(t, 120, a.TimeoutSecs)
-	assert.Equal(t, 5, a.PollIntervalSecs)
+	require.Equal(t, 120, a.TimeoutSecs)
+	require.Equal(t, 5, a.PollIntervalSecs)
 }
 
 func TestWatchRolloutStatus_Deployment_NotFound_ReturnsImmediately(t *testing.T) {
@@ -730,7 +729,7 @@ func TestWatchRolloutStatus_Deployment_NotFound_ReturnsImmediately(t *testing.T)
 	args, _ := tool.Validate([]byte(`{"namespace":"default","kind":"Deployment","name":"missing","timeout_seconds":5}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
+	require.Equal(t, tools.OutcomeNotFound, env.Outcome)
 }
 
 func TestWatchRolloutStatus_Deployment_ReadyImmediately(t *testing.T) {
@@ -743,8 +742,8 @@ func TestWatchRolloutStatus_Deployment_ReadyImmediately(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default","kind":"Deployment","name":"web","timeout_seconds":5}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "rollout complete")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "rollout complete")
 }
 
 func TestWatchRolloutStatus_DaemonSet_ReadyImmediately(t *testing.T) {
@@ -760,7 +759,7 @@ func TestWatchRolloutStatus_DaemonSet_ReadyImmediately(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"monitoring","kind":"DaemonSet","name":"agent","timeout_seconds":5}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 }
 
 func TestWatchRolloutStatus_StatefulSet_NotFound(t *testing.T) {
@@ -769,7 +768,7 @@ func TestWatchRolloutStatus_StatefulSet_NotFound(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default","kind":"StatefulSet","name":"missing","timeout_seconds":5}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
+	require.Equal(t, tools.OutcomeNotFound, env.Outcome)
 }
 
 // ─── podHealthSummary (via ListUnhealthyPods) ─────────────────────────────────
@@ -786,8 +785,8 @@ func TestListUnhealthyPods_UnknownPhase(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "1 unhealthy")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "1 unhealthy")
 }
 
 func TestListUnhealthyPods_FailedPhase(t *testing.T) {
@@ -802,8 +801,8 @@ func TestListUnhealthyPods_FailedPhase(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "1 unhealthy")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "1 unhealthy")
 }
 
 // ─── GetPod (podDetail paths) ─────────────────────────────────────────────────
@@ -824,7 +823,7 @@ func TestGetPod_Running(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default","name":"running"}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 }
 
 func TestGetPod_Waiting(t *testing.T) {
@@ -844,7 +843,7 @@ func TestGetPod_Waiting(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default","name":"waiting"}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 }
 
 func TestGetPod_Terminated(t *testing.T) {
@@ -875,7 +874,7 @@ func TestGetPod_Terminated(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default","name":"crashed"}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 }
 
 // ─── RolloutRestart audit path ────────────────────────────────────────────────
@@ -892,7 +891,7 @@ func TestRolloutRestart_WithAudit_Success(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default","kind":"Deployment","name":"web"}`))
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 }
 
 func TestRolloutRestart_WithAudit_NotFound(t *testing.T) {
@@ -904,7 +903,7 @@ func TestRolloutRestart_WithAudit_NotFound(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default","kind":"DaemonSet","name":"missing"}`))
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
+	require.Equal(t, tools.OutcomeNotFound, env.Outcome)
 }
 
 // auditNop is a no-op audit.Emitter for tests that just need the audit path exercised.
@@ -943,9 +942,9 @@ func TestAllK8sToolsMetadata(t *testing.T) {
 	}
 	for _, tool := range toolList {
 		t.Run(tool.Name(), func(t *testing.T) {
-			assert.NotEmpty(t, tool.Name())
-			assert.NotEmpty(t, tool.Description())
-			assert.NotEmpty(t, tool.Schema())
+			require.NotEmpty(t, tool.Name())
+			require.NotEmpty(t, tool.Description())
+			require.NotEmpty(t, tool.Schema())
 		})
 	}
 }
@@ -1005,7 +1004,7 @@ func TestGetPodLogs_Execute_ContextCancelledMidStream(t *testing.T) {
 	select {
 	case r := <-resultCh:
 		require.ErrorIs(t, r.err, context.Canceled)
-		assert.Equal(t, tools.Envelope{}, r.env)
+		require.Equal(t, tools.Envelope{}, r.env)
 	case <-time.After(timeout):
 		t.Fatal("timed out waiting for Execute to return after cancellation")
 	}
@@ -1031,8 +1030,8 @@ func TestGetPodLogs_Execute_Success(t *testing.T) {
 
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.False(t, env.Truncated)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.False(t, env.Truncated)
 }
 
 func TestGetPodLogs_Execute_StreamReadError(t *testing.T) {
@@ -1061,8 +1060,8 @@ func TestGetPodLogs_Execute_StreamReadError(t *testing.T) {
 
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.True(t, env.Retryable)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.True(t, env.Retryable)
 }
 
 // readErrorTransport wraps a RoundTripper and replaces every response body
@@ -1100,8 +1099,8 @@ func TestGetPodEvents_ZeroEventTime(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default","pod":"mypod"}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "1 event(s)")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "1 event(s)")
 }
 
 func TestListWarningEvents_ZeroTimestamps(t *testing.T) {
@@ -1117,8 +1116,8 @@ func TestListWarningEvents_ZeroTimestamps(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "1 warning event(s)")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "1 warning event(s)")
 }
 
 func TestListWarningEvents_CreationTimestampFallback(t *testing.T) {
@@ -1140,7 +1139,7 @@ func TestListWarningEvents_CreationTimestampFallback(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 
 	var entries []struct {
 		FirstTime *time.Time `json:"first_time"`
@@ -1149,17 +1148,17 @@ func TestListWarningEvents_CreationTimestampFallback(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(env.Data, &entries))
 	require.Len(t, entries, 1)
-	assert.Nil(t, entries[0].FirstTime, "first_time must be absent when FirstTimestamp is zero")
-	assert.Nil(t, entries[0].LastTime, "last_time must be absent when LastTimestamp is zero")
+	require.Nil(t, entries[0].FirstTime, "first_time must be absent when FirstTimestamp is zero")
+	require.Nil(t, entries[0].LastTime, "last_time must be absent when LastTimestamp is zero")
 	require.NotNil(t, entries[0].CreatedAt, "created_at must be set from CreationTimestamp")
-	assert.WithinDuration(t, created, *entries[0].CreatedAt, time.Second)
+	require.WithinDuration(t, created, *entries[0].CreatedAt, time.Second)
 }
 
 func TestListWarningEvents_Validate_InvalidNamespace(t *testing.T) {
 	tool := k8stools.ListWarningEventsTool{}
 	_, failEnv := tool.Validate([]byte(`{"namespace":"-bad"}`))
 	require.NotNil(t, failEnv)
-	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 }
 
 // ─── metrics.go branch coverage ──────────────────────────────────────────────
@@ -1179,14 +1178,14 @@ func TestTopNodes_MetricsAvailable_NilState(t *testing.T) {
 	args, _ := tool.Validate(nil)
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 }
 
 func TestTopPods_Validate_InvalidNamespace(t *testing.T) {
 	tool := k8stools.TopPodsTool{}
 	_, failEnv := tool.Validate([]byte(`{"namespace":"-bad"}`))
 	require.NotNil(t, failEnv)
-	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 }
 
 func TestTopPods_Execute_NoNamespaceAtAll(t *testing.T) {
@@ -1204,7 +1203,7 @@ func TestTopPods_Execute_NoNamespaceAtAll(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{}`))
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 }
 
 // ─── workload_status.go NotFound for DaemonSet/StatefulSet ───────────────────
@@ -1215,7 +1214,7 @@ func TestGetWorkloadStatus_DaemonSetNotFound(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default","kind":"DaemonSet","name":"missing"}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
+	require.Equal(t, tools.OutcomeNotFound, env.Outcome)
 }
 
 func TestGetWorkloadStatus_StatefulSetNotFound(t *testing.T) {
@@ -1224,7 +1223,7 @@ func TestGetWorkloadStatus_StatefulSetNotFound(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default","kind":"StatefulSet","name":"missing"}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
+	require.Equal(t, tools.OutcomeNotFound, env.Outcome)
 }
 
 // ─── pods.go branch coverage ─────────────────────────────────────────────────
@@ -1246,22 +1245,22 @@ func TestListUnhealthyPods_HealthyRunningPod(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "0 unhealthy")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "0 unhealthy")
 }
 
 func TestListUnhealthyPods_Validate_InvalidNamespace(t *testing.T) {
 	tool := k8stools.ListUnhealthyPodsTool{}
 	_, failEnv := tool.Validate([]byte(`{"namespace":"-bad"}`))
 	require.NotNil(t, failEnv)
-	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 }
 
 func TestListRestartedPods_Validate_InvalidNamespace(t *testing.T) {
 	tool := k8stools.ListRestartedPodsTool{}
 	_, failEnv := tool.Validate([]byte(`{"namespace":"-bad"}`))
 	require.NotNil(t, failEnv)
-	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 }
 
 func TestListRestartedPods_SinceMinutes_FiltersOldRestarts(t *testing.T) {
@@ -1288,15 +1287,15 @@ func TestListRestartedPods_SinceMinutes_FiltersOldRestarts(t *testing.T) {
 	require.Nil(t, failEnv)
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "0 container(s)")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "0 container(s)")
 }
 
 func TestGetPod_Validate_InvalidNamespace(t *testing.T) {
 	tool := k8stools.GetPodTool{}
 	_, failEnv := tool.Validate([]byte(`{"namespace":"-bad","name":"pod"}`))
 	require.NotNil(t, failEnv)
-	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 }
 
 func TestListUnhealthyPods_ImagePullBackOff(t *testing.T) {
@@ -1316,7 +1315,7 @@ func TestListUnhealthyPods_ImagePullBackOff(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Contains(t, env.Summary, "1 unhealthy")
+	require.Contains(t, env.Summary, "1 unhealthy")
 }
 
 // ─── WatchRolloutStatus validate edge cases ───────────────────────────────────
@@ -1327,7 +1326,7 @@ func TestWatchRolloutStatus_Validate_PollIntervalExceedsTimeout(t *testing.T) {
 	args, failEnv := tool.Validate([]byte(`{"namespace":"default","kind":"Deployment","name":"web","timeout_seconds":10,"poll_interval_seconds":60}`))
 	require.Nil(t, failEnv)
 	a := args.(k8stools.WatchRolloutStatusArgs)
-	assert.Equal(t, 10, a.PollIntervalSecs)
+	require.Equal(t, 10, a.PollIntervalSecs)
 }
 
 func TestWatchRolloutStatus_Validate_MaxTimeoutClamped(t *testing.T) {
@@ -1335,7 +1334,7 @@ func TestWatchRolloutStatus_Validate_MaxTimeoutClamped(t *testing.T) {
 	args, failEnv := tool.Validate([]byte(`{"namespace":"default","kind":"Deployment","name":"web","timeout_seconds":9999}`))
 	require.Nil(t, failEnv)
 	a := args.(k8stools.WatchRolloutStatusArgs)
-	assert.Equal(t, 300, a.TimeoutSecs)
+	require.Equal(t, 300, a.TimeoutSecs)
 }
 
 func TestWatchRolloutStatus_Validate_MaxPollIntervalClamped(t *testing.T) {
@@ -1343,7 +1342,7 @@ func TestWatchRolloutStatus_Validate_MaxPollIntervalClamped(t *testing.T) {
 	args, failEnv := tool.Validate([]byte(`{"namespace":"default","kind":"Deployment","name":"web","timeout_seconds":300,"poll_interval_seconds":999}`))
 	require.Nil(t, failEnv)
 	a := args.(k8stools.WatchRolloutStatusArgs)
-	assert.Equal(t, 60, a.PollIntervalSecs)
+	require.Equal(t, 60, a.PollIntervalSecs)
 }
 
 // ─── WatchRolloutStatus Execute: deadline and ctx.Done paths ─────────────────
@@ -1385,8 +1384,8 @@ func TestWatchRolloutStatus_TimeoutExceeded(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default","kind":"Deployment","name":"web","timeout_seconds":10,"poll_interval_seconds":1}`))
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "not complete after")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "not complete after")
 }
 
 func TestWatchRolloutStatus_ContextCanceled(t *testing.T) {
@@ -1434,9 +1433,9 @@ func TestGetPodEvents_EventsV1Fails_FallsBackToCoreV1(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default","pod":"mypod"}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "1 event(s)")
-	assert.Contains(t, env.Summary, "core/v1")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "1 event(s)")
+	require.Contains(t, env.Summary, "core/v1")
 }
 
 // ─── buildRestartEvidence: evErr != nil path ─────────────────────────────────
@@ -1456,9 +1455,9 @@ func TestGetPodRestartEvidence_EventsAPIFails_PopulatesEventsNote(t *testing.T) 
 	args, _ := tool.Validate([]byte(`{"namespace":"default","pod":"mypod"}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 	// EventsNote should be present in the JSON data.
-	assert.Contains(t, string(env.Data), "events unavailable")
+	require.Contains(t, string(env.Data), "events unavailable")
 }
 
 // ─── ownerKind / ownerName: truthy branch ────────────────────────────────────
@@ -1486,9 +1485,9 @@ func TestListRestartedPods_WithOwnerReference(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default","min_restarts":1}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, string(env.Data), "ReplicaSet")
-	assert.Contains(t, string(env.Data), "web-abc123")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, string(env.Data), "ReplicaSet")
+	require.Contains(t, string(env.Data), "web-abc123")
 }
 
 // ─── TopPods: namespace fallback from deps.Target ────────────────────────────
@@ -1504,8 +1503,8 @@ func TestTopPods_NamespaceFromTarget(t *testing.T) {
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
 	// Should succeed (uses "default" from Target) and report 0 pod metrics.
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "0 pod metric(s)")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "0 pod metric(s)")
 }
 
 // ─── getWorkloadConditions: DaemonSet/StatefulSet error paths ────────────────
@@ -1533,7 +1532,7 @@ func TestGetWorkloadStatus_DaemonSet_ConditionsFetchFails(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default","kind":"DaemonSet","name":"agent"}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.NotEqual(t, tools.OutcomeOK, env.Outcome)
+	require.NotEqual(t, tools.OutcomeOK, env.Outcome)
 }
 
 func TestGetWorkloadStatus_StatefulSet_ConditionsFetchFails(t *testing.T) {
@@ -1555,7 +1554,7 @@ func TestGetWorkloadStatus_StatefulSet_ConditionsFetchFails(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default","kind":"StatefulSet","name":"db"}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.NotEqual(t, tools.OutcomeOK, env.Outcome)
+	require.NotEqual(t, tools.OutcomeOK, env.Outcome)
 }
 
 // ─── TopNodes / TopPods error and loop-body paths ────────────────────────────
@@ -1588,7 +1587,7 @@ func TestTopNodes_ListFails(t *testing.T) {
 	args, _ := tool.Validate(nil)
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.NotEqual(t, tools.OutcomeOK, env.Outcome)
+	require.NotEqual(t, tools.OutcomeOK, env.Outcome)
 }
 
 func TestTopPods_InvalidTargetNamespace(t *testing.T) {
@@ -1600,7 +1599,7 @@ func TestTopPods_InvalidTargetNamespace(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{}`))
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 }
 
 func TestTopNodes_WithNodeMetrics(t *testing.T) {
@@ -1630,9 +1629,9 @@ func TestTopNodes_WithNodeMetrics(t *testing.T) {
 	args, _ := tool.Validate(nil)
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "1 node metric(s)")
-	assert.Contains(t, string(env.Data), "node1")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "1 node metric(s)")
+	require.Contains(t, string(env.Data), "node1")
 }
 
 func TestTopPods_MetricsAvailable_ContextCanceled(t *testing.T) {
@@ -1661,7 +1660,7 @@ func TestTopPods_ListFails(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.NotEqual(t, tools.OutcomeOK, env.Outcome)
+	require.NotEqual(t, tools.OutcomeOK, env.Outcome)
 }
 
 func TestTopPods_WithContainerMetrics(t *testing.T) {
@@ -1694,7 +1693,7 @@ func TestTopPods_WithContainerMetrics(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "1 pod metric(s)")
-	assert.Contains(t, string(env.Data), "app")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "1 pod metric(s)")
+	require.Contains(t, string(env.Data), "app")
 }

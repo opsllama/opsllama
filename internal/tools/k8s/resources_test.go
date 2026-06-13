@@ -20,7 +20,6 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	corev1 "k8s.io/api/core/v1"
@@ -45,8 +44,8 @@ func runListPendingPVCs(t *testing.T, kube *fake.Clientset) []map[string]any {
 	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "1 Pending/Lost")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "1 Pending/Lost")
 
 	var entries []map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &entries))
@@ -60,19 +59,19 @@ func verifyCheckEndpointsAllNamespaces(t *testing.T, kube *fake.Clientset) {
 	require.Nil(t, failEnv)
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "my-svc")
-	assert.Contains(t, env.Summary, "2 namespace(s)")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "my-svc")
+	require.Contains(t, env.Summary, "2 namespace(s)")
 
 	var entries []map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &entries))
-	assert.Len(t, entries, 2)
+	require.Len(t, entries, 2)
 	nsSeen := map[string]bool{}
 	for _, e := range entries {
 		nsSeen[e["namespace"].(string)] = true
 	}
-	assert.True(t, nsSeen["ns1"], "ns1 should be present")
-	assert.True(t, nsSeen["ns2"], "ns2 should be present")
+	require.True(t, nsSeen["ns1"], "ns1 should be present")
+	require.True(t, nsSeen["ns2"], "ns2 should be present")
 }
 
 func assertCheckEndpointsBlocked(t *testing.T, kube *fake.Clientset, inputJSON string) {
@@ -81,7 +80,7 @@ func assertCheckEndpointsBlocked(t *testing.T, kube *fake.Clientset, inputJSON s
 	args, _ := tool.Validate([]byte(inputJSON))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeBlocked, env.Outcome)
+	require.Equal(t, tools.OutcomeBlocked, env.Outcome)
 }
 
 // ─── k8s_get_resource_quotas ─────────────────────────────────────────────────
@@ -104,7 +103,7 @@ func runQuotaTool(t *testing.T, quota *corev1.ResourceQuota) (tools.Envelope, []
 	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 
 	var entries []map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &entries))
@@ -129,8 +128,8 @@ func TestGetResourceQuotas_ShowsUsage(t *testing.T) {
 		},
 	}
 	env, entries := runQuotaTool(t, quota)
-	assert.Contains(t, env.Summary, "1 quota(s)")
-	assert.Equal(t, "compute-quota", entries[0]["name"])
+	require.Contains(t, env.Summary, "1 quota(s)")
+	require.Equal(t, "compute-quota", entries[0]["name"])
 
 	resources, ok := entries[0]["resources"].([]any)
 	require.True(t, ok)
@@ -138,13 +137,13 @@ func TestGetResourceQuotas_ShowsUsage(t *testing.T) {
 	for _, r := range resources {
 		rm := r.(map[string]any)
 		if rm["name"] == "cpu" {
-			assert.Equal(t, "4", rm["hard"])
-			assert.Equal(t, "1", rm["used"])
-			assert.Equal(t, "25%", rm["pct_used"])
+			require.Equal(t, "4", rm["hard"])
+			require.Equal(t, "1", rm["used"])
+			require.Equal(t, "25%", rm["pct_used"])
 			found = true
 		}
 	}
-	assert.True(t, found, "cpu resource not found in quota response")
+	require.True(t, found, "cpu resource not found in quota response")
 }
 
 func TestGetResourceQuotas_SpecAndStatusMerge(t *testing.T) {
@@ -180,25 +179,25 @@ func TestGetResourceQuotas_SpecAndStatusMerge(t *testing.T) {
 		rm := r.(map[string]any)
 		switch rm["name"] {
 		case "cpu":
-			assert.Equal(t, "6", rm["hard"])
-			assert.Equal(t, "2", rm["used"])
-			assert.Equal(t, "33%", rm["pct_used"])
+			require.Equal(t, "6", rm["hard"])
+			require.Equal(t, "2", rm["used"])
+			require.Equal(t, "33%", rm["pct_used"])
 			foundCPU = true
 		case "memory":
-			assert.Equal(t, "12Gi", rm["hard"])
-			assert.Equal(t, "3Gi", rm["used"])
-			assert.Equal(t, "25%", rm["pct_used"])
+			require.Equal(t, "12Gi", rm["hard"])
+			require.Equal(t, "3Gi", rm["used"])
+			require.Equal(t, "25%", rm["pct_used"])
 			foundMemory = true
 		case "pods":
-			assert.Equal(t, "0", rm["hard"])
-			assert.Equal(t, "1", rm["used"])
-			assert.Nil(t, rm["pct_used"])
+			require.Equal(t, "0", rm["hard"])
+			require.Equal(t, "1", rm["used"])
+			require.Nil(t, rm["pct_used"])
 			foundPods = true
 		}
 	}
-	assert.True(t, foundCPU, "cpu resource not found")
-	assert.True(t, foundMemory, "memory resource not found")
-	assert.True(t, foundPods, "pods resource not found")
+	require.True(t, foundCPU, "cpu resource not found")
+	require.True(t, foundMemory, "memory resource not found")
+	require.True(t, foundPods, "pods resource not found")
 }
 
 func TestGetResourceQuotas_RBACDenied(t *testing.T) {
@@ -238,9 +237,9 @@ func TestListPendingPVCs_SkipsBoundPVCs(t *testing.T) {
 	kube := fake.NewSimpleClientset(pvcBound, pvcPending)
 	entries := runListPendingPVCs(t, kube)
 	require.Len(t, entries, 1)
-	assert.Equal(t, "pvc-pending", entries[0]["name"])
-	assert.Equal(t, "Pending", entries[0]["phase"])
-	assert.Equal(t, "5Gi", entries[0]["requested_storage"])
+	require.Equal(t, "pvc-pending", entries[0]["name"])
+	require.Equal(t, "Pending", entries[0]["phase"])
+	require.Equal(t, "5Gi", entries[0]["requested_storage"])
 }
 
 func TestListPendingPVCs_LostPhase(t *testing.T) {
@@ -251,7 +250,7 @@ func TestListPendingPVCs_LostPhase(t *testing.T) {
 	kube := fake.NewSimpleClientset(pvcLost)
 	entries := runListPendingPVCs(t, kube)
 	require.Len(t, entries, 1)
-	assert.Equal(t, "Lost", entries[0]["phase"])
+	require.Equal(t, "Lost", entries[0]["phase"])
 }
 
 func TestListPendingPVCs_AllNamespaces(t *testing.T) {
@@ -311,13 +310,13 @@ func TestCheckEndpoints_ListFiltersHealthy(t *testing.T) {
 	require.Nil(t, failEnv)
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "2 service(s) with zero ready endpoints")
-	assert.Contains(t, env.Summary, "out of 3 total")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "2 service(s) with zero ready endpoints")
+	require.Contains(t, env.Summary, "out of 3 total")
 
 	var entries []map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &entries))
-	assert.Len(t, entries, 2)
+	require.Len(t, entries, 2)
 }
 
 func TestCheckEndpoints_SpecificService(t *testing.T) {
@@ -330,20 +329,20 @@ func TestCheckEndpoints_SpecificService(t *testing.T) {
 	require.Nil(t, failEnv)
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "3 ready")
-	assert.Contains(t, env.Summary, "1 not-ready")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "3 ready")
+	require.Contains(t, env.Summary, "1 not-ready")
 
 	var entry map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &entry))
-	assert.InDelta(t, float64(3), entry["ready_addresses"], 0.0001)
-	assert.InDelta(t, float64(1), entry["not_ready_addresses"], 0.0001)
+	require.InDelta(t, float64(3), entry["ready_addresses"], 0.0001)
+	require.InDelta(t, float64(1), entry["not_ready_addresses"], 0.0001)
 	readyIPs, ok := entry["ready_ips"].([]any)
 	require.True(t, ok, "ready_ips must be present in specific-service response")
-	assert.Len(t, readyIPs, 3)
+	require.Len(t, readyIPs, 3)
 	notReadyIPs, ok := entry["not_ready_ips"].([]any)
 	require.True(t, ok, "not_ready_ips must be present in specific-service response")
-	assert.Len(t, notReadyIPs, 1)
+	require.Len(t, notReadyIPs, 1)
 }
 
 func TestCheckEndpoints_SpecificServiceAllNamespaces(t *testing.T) {
@@ -365,9 +364,9 @@ func TestCheckEndpoints_SpecificServiceTruncated(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default","service":"my-svc"}`))
 	env, err := tool.Execute(context.Background(), args, makeDepsWithLimit(kube, 1))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.True(t, env.Truncated)
-	assert.Contains(t, env.Summary, "truncated")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.True(t, env.Truncated)
+	require.Contains(t, env.Summary, "truncated")
 }
 
 func TestCheckEndpoints_ServiceNotFound(t *testing.T) {
@@ -376,7 +375,7 @@ func TestCheckEndpoints_ServiceNotFound(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default","service":"missing-svc"}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
+	require.Equal(t, tools.OutcomeNotFound, env.Outcome)
 }
 
 func TestCheckEndpoints_RBACDeniedList(t *testing.T) {
@@ -391,7 +390,7 @@ func TestCheckEndpoints_InvalidServiceName(t *testing.T) {
 	tool := k8stools.CheckEndpointsTool{}
 	_, failEnv := tool.Validate([]byte(`{"namespace":"default","service":"INVALID_SVC"}`))
 	require.NotNil(t, failEnv)
-	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 }
 
 func TestCheckEndpoints_AllNamespaces(t *testing.T) {
@@ -404,29 +403,29 @@ func TestCheckEndpoints_AllNamespaces(t *testing.T) {
 	require.Nil(t, failEnv)
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "1 service(s) with zero ready endpoints")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "1 service(s) with zero ready endpoints")
 }
 
 // ─── metadata & validation errors ────────────────────────────────────────────
 
 func testToolMetadata(t *testing.T, tool tools.Tool, expectedName string) {
-	assert.Equal(t, expectedName, tool.Name())
-	assert.NotEmpty(t, tool.Description())
-	assert.True(t, json.Valid(tool.Schema()))
+	require.Equal(t, expectedName, tool.Name())
+	require.NotEmpty(t, tool.Description())
+	require.True(t, json.Valid(tool.Schema()))
 }
 
 func testToolValidationErrors(t *testing.T, tool tools.Tool) {
 	t.Run("InvalidJSON", func(t *testing.T) {
 		_, failEnv := tool.Validate([]byte(`{not-json`))
 		require.NotNil(t, failEnv)
-		assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+		require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 	})
 
 	t.Run("InvalidNamespace", func(t *testing.T) {
 		_, failEnv := tool.Validate([]byte(`{"namespace":"INVALID_NS"}`))
 		require.NotNil(t, failEnv)
-		assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+		require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 	})
 }
 
@@ -436,8 +435,8 @@ func testToolEmpty(t *testing.T, tool tools.Tool, expectedSummary string) {
 	require.Nil(t, failEnv)
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, expectedSummary)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, expectedSummary)
 }
 
 func testToolAllNamespaces(t *testing.T, tool tools.Tool) {
@@ -446,7 +445,7 @@ func testToolAllNamespaces(t *testing.T, tool tools.Tool) {
 	require.Nil(t, failEnv)
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 }
 
 func testToolRBACDenied(t *testing.T, tool tools.Tool, resource string) {
@@ -457,7 +456,7 @@ func testToolRBACDenied(t *testing.T, tool tools.Tool, resource string) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeBlocked, env.Outcome)
+	require.Equal(t, tools.OutcomeBlocked, env.Outcome)
 }
 
 func testToolTruncated(t *testing.T, tool tools.Tool, seed ...runtime.Object) {
@@ -465,9 +464,9 @@ func testToolTruncated(t *testing.T, tool tools.Tool, seed ...runtime.Object) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
 	env, err := tool.Execute(context.Background(), args, makeDepsWithLimit(kube, 1))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.True(t, env.Truncated)
-	assert.Contains(t, env.Summary, "truncated")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.True(t, env.Truncated)
+	require.Contains(t, env.Summary, "truncated")
 }
 
 func TestToolMetadataAndValidation(t *testing.T) {
@@ -540,8 +539,8 @@ func TestCheckEndpoints_NoLabelFallback(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "1 service(s) with zero ready endpoints")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "1 service(s) with zero ready endpoints")
 }
 
 // ─── RBAC denied specific service ────────────────────────────────────────────
@@ -564,13 +563,13 @@ func TestCheckEndpoints_ServiceExistsNoSlices(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default","service":"ghost-svc"}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "ghost-svc")
-	assert.Contains(t, env.Summary, "0 ready")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "ghost-svc")
+	require.Contains(t, env.Summary, "0 ready")
 
 	var entry map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &entry))
-	assert.InDelta(t, float64(0), entry["ready_addresses"], 0.0001)
+	require.InDelta(t, float64(0), entry["ready_addresses"], 0.0001)
 }
 
 func TestCheckEndpoints_ListIncludesServiceWithNoSlices(t *testing.T) {
@@ -583,14 +582,14 @@ func TestCheckEndpoints_ListIncludesServiceWithNoSlices(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "1 service(s) with zero ready endpoints")
-	assert.Contains(t, env.Summary, "out of 2 total")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "1 service(s) with zero ready endpoints")
+	require.Contains(t, env.Summary, "out of 2 total")
 
 	var entries []map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &entries))
 	require.Len(t, entries, 1)
-	assert.Equal(t, "svc-no-slices", entries[0]["name"])
+	require.Equal(t, "svc-no-slices", entries[0]["name"])
 }
 
 func TestCheckEndpoints_RBACDeniedServiceList(t *testing.T) {
@@ -610,13 +609,13 @@ func TestCheckEndpoints_ServiceExistsNoSlicesAllNamespaces(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"service":"ghost-svc"}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "ghost-svc")
-	assert.Contains(t, env.Summary, "2 namespace(s)")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "ghost-svc")
+	require.Contains(t, env.Summary, "2 namespace(s)")
 
 	var entries []map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &entries))
-	assert.Len(t, entries, 2)
+	require.Len(t, entries, 2)
 }
 
 func TestCheckEndpoints_ServiceNotFoundAllNamespaces(t *testing.T) {
@@ -625,7 +624,7 @@ func TestCheckEndpoints_ServiceNotFoundAllNamespaces(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"service":"missing-svc"}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
+	require.Equal(t, tools.OutcomeNotFound, env.Outcome)
 }
 
 func TestCheckEndpoints_AllNamespacesServiceListRBACDenied(t *testing.T) {
@@ -652,8 +651,8 @@ func TestCheckEndpoints_ServiceExistsNoSlicesTruncated(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default","service":"ghost-svc"}`))
 	env, err := tool.Execute(context.Background(), args, makeDepsWithLimit(kube, 1))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.True(t, env.Truncated)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.True(t, env.Truncated)
 }
 
 func TestCheckEndpoints_ServiceExistsNoSlicesAllNamespacesTruncated(t *testing.T) {
@@ -664,8 +663,8 @@ func TestCheckEndpoints_ServiceExistsNoSlicesAllNamespacesTruncated(t *testing.T
 	args, _ := tool.Validate([]byte(`{"service":"ghost-svc"}`))
 	env, err := tool.Execute(context.Background(), args, makeDepsWithLimit(kube, 1))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.True(t, env.Truncated)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.True(t, env.Truncated)
 }
 
 func TestCheckEndpoints_SpecificServiceAllNamespacesTruncated(t *testing.T) {
@@ -677,8 +676,8 @@ func TestCheckEndpoints_SpecificServiceAllNamespacesTruncated(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"service":"my-svc"}`))
 	env, err := tool.Execute(context.Background(), args, makeDepsWithLimit(kube, 1))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.True(t, env.Truncated)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.True(t, env.Truncated)
 }
 
 func TestCheckEndpoints_ExternalNameExcluded(t *testing.T) {
@@ -694,13 +693,13 @@ func TestCheckEndpoints_ExternalNameExcluded(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "out of 1 total")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "out of 1 total")
 
 	var entries []map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &entries))
 	for _, e := range entries {
-		assert.NotEqual(t, "svc-external", e["name"], "ExternalName service must not appear in results")
+		require.NotEqual(t, "svc-external", e["name"], "ExternalName service must not appear in results")
 	}
 }
 
@@ -715,9 +714,9 @@ func TestCheckEndpoints_SpecificServiceAllNamespacesExternalName(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"service":"ext-svc"}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome, "ExternalName service in all-namespaces mode must not return NotFound")
-	assert.Contains(t, env.Summary, "1 namespace(s)")
-	assert.Contains(t, string(env.Data), "example.com", "ExternalName entry must carry external_name marker")
+	require.Equal(t, tools.OutcomeOK, env.Outcome, "ExternalName service in all-namespaces mode must not return NotFound")
+	require.Contains(t, env.Summary, "1 namespace(s)")
+	require.Contains(t, string(env.Data), "example.com", "ExternalName entry must carry external_name marker")
 }
 
 func TestCheckEndpoints_SpecificServiceExternalName(t *testing.T) {
@@ -731,9 +730,9 @@ func TestCheckEndpoints_SpecificServiceExternalName(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default","service":"my-ext-svc"}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "ExternalName service pointing to google.com")
-	assert.Contains(t, string(env.Data), "google.com", "ExternalName entry must carry external_name marker")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "ExternalName service pointing to google.com")
+	require.Contains(t, string(env.Data), "google.com", "ExternalName entry must carry external_name marker")
 }
 
 func TestCheckEndpoints_OrphanedSliceIgnored(t *testing.T) {
@@ -744,7 +743,7 @@ func TestCheckEndpoints_OrphanedSliceIgnored(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default","service":"my-svc"}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
+	require.Equal(t, tools.OutcomeNotFound, env.Outcome)
 }
 
 func TestCheckEndpoints_OrphanedSliceIgnoredAllNamespaces(t *testing.T) {
@@ -756,13 +755,13 @@ func TestCheckEndpoints_OrphanedSliceIgnoredAllNamespaces(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"service":"my-svc"}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "1 namespace(s)")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "1 namespace(s)")
 
 	var entries []map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &entries))
 	require.Len(t, entries, 1)
-	assert.Equal(t, "ns2", entries[0]["namespace"])
+	require.Equal(t, "ns2", entries[0]["namespace"])
 }
 
 func TestListPendingPVCs_EmptyPhaseExcluded(t *testing.T) {
@@ -777,7 +776,7 @@ func TestListPendingPVCs_EmptyPhaseExcluded(t *testing.T) {
 	kube := fake.NewSimpleClientset(pvcEmptyPhase, pvcPending)
 	entries := runListPendingPVCs(t, kube)
 	require.Len(t, entries, 1)
-	assert.Equal(t, "pvc-pending", entries[0]["name"])
+	require.Equal(t, "pvc-pending", entries[0]["name"])
 }
 
 func TestCheckEndpoints_NilReadyTreatedAsNotReady(t *testing.T) {
@@ -800,12 +799,12 @@ func TestCheckEndpoints_NilReadyTreatedAsNotReady(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default","service":"nil-svc"}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 
 	var entry map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &entry))
-	assert.InDelta(t, float64(0), entry["ready_addresses"], 0.0001, "nil Ready must not be counted as ready")
-	assert.InDelta(t, float64(1), entry["not_ready_addresses"], 0.0001, "nil Ready must be counted as not-ready")
+	require.InDelta(t, float64(0), entry["ready_addresses"], 0.0001, "nil Ready must not be counted as ready")
+	require.InDelta(t, float64(1), entry["not_ready_addresses"], 0.0001, "nil Ready must be counted as not-ready")
 }
 
 func TestCheckEndpoints_AllNamespacesServiceWithAndWithoutSlices(t *testing.T) {

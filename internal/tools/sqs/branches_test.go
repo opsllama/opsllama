@@ -21,7 +21,6 @@ import (
 	"testing"
 
 	awssqs "github.com/aws/aws-sdk-go-v2/service/sqs"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/clients"
@@ -47,9 +46,9 @@ func TestGetQueueDepth_Truncated_NoBreaker(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"queue_url":"` + testQueueURL + `"}`))
 	got, err := tool.Execute(context.Background(), args, depsTiny(sqs, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, got.Outcome)
-	assert.True(t, got.Truncated)
-	assert.Contains(t, got.Summary, "truncated")
+	require.Equal(t, tools.OutcomeOK, got.Outcome)
+	require.True(t, got.Truncated)
+	require.Contains(t, got.Summary, "truncated")
 }
 
 func TestGetAgeOfOldest_Truncated_NoBreaker(t *testing.T) {
@@ -58,8 +57,8 @@ func TestGetAgeOfOldest_Truncated_NoBreaker(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"queue_url":"` + testQueueURL + `"}`))
 	got, err := tool.Execute(context.Background(), args, depsTiny(&fakeSQS{}, cw))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, got.Outcome)
-	assert.True(t, got.Truncated)
+	require.Equal(t, tools.OutcomeOK, got.Outcome)
+	require.True(t, got.Truncated)
 }
 
 func TestGetThroughput_Truncated_NoBreaker(t *testing.T) {
@@ -68,8 +67,8 @@ func TestGetThroughput_Truncated_NoBreaker(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"queue_url":"` + testQueueURL + `"}`))
 	got, err := tool.Execute(context.Background(), args, depsTiny(&fakeSQS{}, cw))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, got.Outcome)
-	assert.True(t, got.Truncated)
+	require.Equal(t, tools.OutcomeOK, got.Outcome)
+	require.True(t, got.Truncated)
 }
 
 func TestDescribeDLQ_Truncated_NoBreaker(t *testing.T) {
@@ -81,9 +80,9 @@ func TestDescribeDLQ_Truncated_NoBreaker(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"queue_url":"` + testQueueURL + `"}`))
 	got, err := tool.Execute(context.Background(), args, depsTiny(sqs, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, got.Outcome)
-	assert.True(t, got.Truncated)
-	assert.Contains(t, got.Summary, "truncated")
+	require.Equal(t, tools.OutcomeOK, got.Outcome)
+	require.True(t, got.Truncated)
+	require.Contains(t, got.Summary, "truncated")
 }
 
 // DLQ source queue whose RedrivePolicy omits maxReceiveCount exercises the
@@ -101,8 +100,8 @@ func TestDescribeDLQ_RedrivePolicyNoMaxReceive(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"queue_url":"` + testQueueURL + `"}`))
 	got, err := tool.Execute(context.Background(), args, deps(sqs, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, got.Outcome)
-	assert.Contains(t, got.Summary, "the configured number of")
+	require.Equal(t, tools.OutcomeOK, got.Outcome)
+	require.Contains(t, got.Summary, "the configured number of")
 }
 
 // Non-numeric SQS attributes exercise the attrInt parse-failure branch.
@@ -114,13 +113,13 @@ func TestGetQueueDepth_NonNumericAttrs(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"queue_url":"` + testQueueURL + `"}`))
 	got, err := tool.Execute(context.Background(), args, deps(sqs, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, got.Outcome)
+	require.Equal(t, tools.OutcomeOK, got.Outcome)
 
 	var d struct {
 		Visible int64 `json:"visible"`
 	}
 	require.NoError(t, json.Unmarshal(got.Data, &d))
-	assert.Equal(t, int64(0), d.Visible)
+	require.Equal(t, int64(0), d.Visible)
 }
 
 // Age with only unparseable datapoints exercises maxValue's continue + not-found
@@ -135,15 +134,15 @@ func TestGetAgeOfOldest_AllUnparseable(t *testing.T) {
 		MaxAgeSeconds string `json:"max_age_seconds"`
 	}
 	require.NoError(t, json.Unmarshal(got.Data, &r))
-	assert.Equal(t, "0", r.MaxAgeSeconds)
-	assert.Contains(t, got.Summary, "0s")
+	require.Equal(t, "0", r.MaxAgeSeconds)
+	require.Contains(t, got.Summary, "0s")
 }
 
 func TestGetQueueDepth_InvalidJSON(t *testing.T) {
 	tool := sqstools.GetQueueDepthTool{}
 	_, env := tool.Validate(json.RawMessage(`{bad`))
 	require.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 }
 
 // Over-length queue identifiers exercise validateQueueArgs's length guard.
@@ -154,5 +153,5 @@ func TestValidateQueueArgs_TooLong(t *testing.T) {
 	require.NoError(t, err)
 	_, env := tool.Validate(raw)
 	require.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 }

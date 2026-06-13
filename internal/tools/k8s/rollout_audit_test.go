@@ -19,7 +19,6 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
@@ -45,7 +44,7 @@ func TestRolloutRestart_AuditEmitted(t *testing.T) {
 
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeNotFound, env.Outcome, "expected not_found for missing deployment")
+	require.Equal(t, tools.OutcomeNotFound, env.Outcome, "expected not_found for missing deployment")
 
 	assertAuditEvent(t, auditSink, audit.Event{
 		Action:    "k8s_rollout_restart",
@@ -56,8 +55,8 @@ func TestRolloutRestart_AuditEmitted(t *testing.T) {
 		RunID:     "run-abc123",
 	})
 	ev := auditSink.Events[0]
-	assert.Empty(t, ev.TraceID)
-	assert.Empty(t, ev.SpanID)
+	require.Empty(t, ev.TraceID)
+	require.Empty(t, ev.SpanID)
 }
 
 func TestRolloutRestart_AuditEmitted_WithSpan(t *testing.T) {
@@ -78,9 +77,9 @@ func TestRolloutRestart_AuditEmitted_WithSpan(t *testing.T) {
 
 	require.Len(t, auditSink.Events, 1)
 	ev := auditSink.Events[0]
-	assert.NotEmpty(t, ev.TraceID, "trace_id should be set when an active span exists")
-	assert.NotEmpty(t, ev.SpanID, "span_id should be set when an active span exists")
-	assert.Equal(t, "run-abc123", ev.RunID)
+	require.NotEmpty(t, ev.TraceID, "trace_id should be set when an active span exists")
+	require.NotEmpty(t, ev.SpanID, "span_id should be set when an active span exists")
+	require.Equal(t, "run-abc123", ev.RunID)
 }
 
 func TestRolloutRestart_NoAuditWithNilEmitter(t *testing.T) {
@@ -113,5 +112,5 @@ func TestMetricsAvailability_CachedInState(t *testing.T) {
 
 	avail, ok := state.CachedMetricsAvailable()
 	require.True(t, ok, "MetricsAvailable should be cached in State after first call")
-	assert.True(t, avail, "fake metrics client should probe as available")
+	require.True(t, avail, "fake metrics client should probe as available")
 }

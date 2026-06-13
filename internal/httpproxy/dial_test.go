@@ -20,7 +20,6 @@ import (
 	"net"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -33,5 +32,5 @@ func (legacyDialer) Dial(network, addr string) (net.Conn, error) {
 func TestDialContext_LegacyDialer(t *testing.T) {
 	_, err := dialContext(legacyDialer{}, context.Background(), "tcp", "127.0.0.1:1")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "legacy dialer")
+	require.Contains(t, err.Error(), "legacy dialer")
 }

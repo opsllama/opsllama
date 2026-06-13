@@ -30,7 +30,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/cloudwatch"
 	cwtypes "github.com/aws/aws-sdk-go-v2/service/cloudwatch/types"
 	ollamaapi "github.com/ollama/ollama/api"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/metric/noop"
@@ -55,10 +54,10 @@ func TestHandlePanic_SummaryWithinCap_LongName(t *testing.T) {
 	name := strings.Repeat("n", maxPanicSummaryLen+50)
 	env, err := handlePanic(context.Background(), name, tools.Deps{}, "boom")
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.LessOrEqual(t, utf8.RuneCountInString(env.Summary), maxPanicSummaryLen,
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.LessOrEqual(t, utf8.RuneCountInString(env.Summary), maxPanicSummaryLen,
 		"truncated panic summary must not exceed the rune cap")
-	assert.True(t, strings.HasSuffix(env.Summary, "…"),
+	require.True(t, strings.HasSuffix(env.Summary, "…"),
 		"an over-long summary must be marked as truncated")
 }
 
@@ -69,46 +68,46 @@ func TestHandlePanic_ExactCap_NotTruncated(t *testing.T) {
 	name := strings.Repeat("n", maxPanicSummaryLen-base)
 	env, err := handlePanic(context.Background(), name, tools.Deps{}, "x")
 	require.NoError(t, err)
-	assert.Equal(t, maxPanicSummaryLen, utf8.RuneCountInString(env.Summary),
+	require.Equal(t, maxPanicSummaryLen, utf8.RuneCountInString(env.Summary),
 		"summary should be exactly at the cap")
-	assert.False(t, strings.HasSuffix(env.Summary, "…"),
+	require.False(t, strings.HasSuffix(env.Summary, "…"),
 		"a summary exactly at the cap must not be truncated")
 }
 
 func TestTruncateLogBody_ShortContent(t *testing.T) {
-	assert.JSONEq(t, `{"key":"value"}`, truncateLogBody(`{"key":"value"}`))
+	require.JSONEq(t, `{"key":"value"}`, truncateLogBody(`{"key":"value"}`))
 }
 
 func TestTruncateLogBody_Empty(t *testing.T) {
-	assert.Empty(t, truncateLogBody(""))
+	require.Empty(t, truncateLogBody(""))
 }
 
 func TestTruncateLogBody_AtLimit(t *testing.T) {
 	s := strings.Repeat("a", maxLogBodyBytes)
-	assert.Equal(t, s, truncateLogBody(s))
+	require.Equal(t, s, truncateLogBody(s))
 }
 
 func TestTruncateLogBody_OverLimit(t *testing.T) {
 	const extra = 1000
 	s := strings.Repeat("a", maxLogBodyBytes+extra)
 	result := truncateLogBody(s)
-	assert.Contains(t, result, "bytes truncated")
-	assert.Less(t, len(result), len(s))
+	require.Contains(t, result, "bytes truncated")
+	require.Less(t, len(result), len(s))
 }
 
 func TestTruncateLogBody_AlwaysTruncates(t *testing.T) {
 	s := strings.Repeat("a", maxLogBodyBytes+1)
 	result := truncateLogBody(s)
-	assert.NotEqual(t, s, result)
-	assert.Contains(t, result, "bytes truncated")
+	require.NotEqual(t, s, result)
+	require.Contains(t, result, "bytes truncated")
 }
 
 func TestTruncateLogBody_RuneBoundary(t *testing.T) {
 	prefix := strings.Repeat("a", maxLogBodyBytes-1)
 	s := prefix + "é" + strings.Repeat("b", 100)
 	result := truncateLogBody(s)
-	assert.LessOrEqual(t, len(result), maxLogBodyBytes+50, "result should be near cap")
-	assert.Contains(t, result, "bytes truncated")
+	require.LessOrEqual(t, len(result), maxLogBodyBytes+50, "result should be near cap")
+	require.Contains(t, result, "bytes truncated")
 }
 
 // TestTruncateLogBody_NeverExceedsCap verifies the returned string, including
@@ -118,9 +117,9 @@ func TestTruncateLogBody_NeverExceedsCap(t *testing.T) {
 	for _, extra := range []int{1, 100, 1000, 1_000_000} {
 		s := strings.Repeat("a", maxLogBodyBytes+extra)
 		result := truncateLogBody(s)
-		assert.LessOrEqualf(t, len(result), maxLogBodyBytes,
+		require.LessOrEqualf(t, len(result), maxLogBodyBytes,
 			"result (incl. suffix) must stay within cap for extra=%d", extra)
-		assert.Contains(t, result, "bytes truncated")
+		require.Contains(t, result, "bytes truncated")
 	}
 }
 
@@ -129,8 +128,8 @@ func TestTruncateLogBody_NeverExceedsCap(t *testing.T) {
 func TestScrubLogBody_CapsOversizedBody(t *testing.T) {
 	s := strings.Repeat("a", maxLogBodyBytes+scrubMarginBytes+5000)
 	result := scrubLogBody(s)
-	assert.LessOrEqual(t, len(result), maxLogBodyBytes)
-	assert.Contains(t, result, "bytes truncated")
+	require.LessOrEqual(t, len(result), maxLogBodyBytes)
+	require.Contains(t, result, "bytes truncated")
 }
 
 // TestScrubLogBody_RedactsSecretWithinWindow verifies a secret comfortably
@@ -144,9 +143,9 @@ func TestScrubLogBody_RedactsSecretWithinWindow(t *testing.T) {
 
 	result := scrubLogBody(body)
 
-	assert.NotContains(t, result, secret, "raw secret must not leak")
-	assert.Contains(t, result, "[REDACTED]", "secret should be redacted")
-	assert.LessOrEqual(t, len(result), maxLogBodyBytes)
+	require.NotContains(t, result, secret, "raw secret must not leak")
+	require.Contains(t, result, "[REDACTED]", "secret should be redacted")
+	require.LessOrEqual(t, len(result), maxLogBodyBytes)
 }
 
 // TestScrubLogBody_SecretNeverLeaksAcrossBoundary sweeps a secret across the
@@ -168,9 +167,9 @@ func TestScrubLogBody_SecretNeverLeaksAcrossBoundary(t *testing.T) {
 			strings.Repeat("b", scrubMarginBytes+2000)
 		result := scrubLogBody(body)
 
-		assert.NotContainsf(t, result, secret, "raw secret leaked at start=%d", start)
-		assert.NotContainsf(t, result, rawPrefix, "raw secret prefix leaked at start=%d", start)
-		assert.LessOrEqualf(t, len(result), maxLogBodyBytes, "cap exceeded at start=%d", start)
+		require.NotContainsf(t, result, secret, "raw secret leaked at start=%d", start)
+		require.NotContainsf(t, result, rawPrefix, "raw secret prefix leaked at start=%d", start)
+		require.LessOrEqualf(t, len(result), maxLogBodyBytes, "cap exceeded at start=%d", start)
 	}
 }
 
@@ -178,25 +177,25 @@ func TestScrubLogBody_SecretNeverLeaksAcrossBoundary(t *testing.T) {
 // helper directly, including the defensive bounds the body-path cap never hits.
 func TestTruncateLogStringOrig_Branches(t *testing.T) {
 	// Nothing dropped: returned unchanged.
-	assert.Equal(t, "hello", truncateLogStringOrig("hello", 4096, 5))
+	require.Equal(t, "hello", truncateLogStringOrig("hello", 4096, 5))
 
 	// Scrubbed window shorter than the reserved cut, but the original body was
 	// larger (tail dropped before scrubbing): keep all of s, report against orig.
 	got := truncateLogStringOrig("short", 4096, 100_000)
-	assert.True(t, strings.HasPrefix(got, "short"))
-	assert.Contains(t, got, "[99995 bytes truncated]")
+	require.True(t, strings.HasPrefix(got, "short"))
+	require.Contains(t, got, "[99995 bytes truncated]")
 
 	// limit smaller than the suffix forces cut to clamp at 0.
 	got = truncateLogStringOrig("hello world", 5, 100)
-	assert.Equal(t, "…[100 bytes truncated]", got)
+	require.Equal(t, "…[100 bytes truncated]", got)
 
 	// Cut landing on a multibyte rune steps back to the UTF-8 boundary so no
 	// partial rune is emitted. The suffix for origLen=100 reserves 24 bytes, so a
 	// limit of 30 leaves cut=6 — the second byte of "é" — forcing a step back to 5.
 	s := strings.Repeat("a", 5) + "é" + strings.Repeat("b", 1000)
 	got = truncateLogStringOrig(s, 30, 100)
-	assert.True(t, utf8.ValidString(got), "result must be valid UTF-8")
-	assert.True(t, strings.HasPrefix(got, "aaaaa…["), "should cut before the é")
+	require.True(t, utf8.ValidString(got), "result must be valid UTF-8")
+	require.True(t, strings.HasPrefix(got, "aaaaa…["), "should cut before the é")
 }
 
 // TestScrubLogBody_JWTNeverLeaksAcrossBoundary covers the non-prefix JWT matcher:
@@ -215,9 +214,9 @@ func TestScrubLogBody_JWTNeverLeaksAcrossBoundary(t *testing.T) {
 	body := strings.Repeat("a", maxLogBodyBytes-32) + jwt
 	result := scrubLogBody(body)
 
-	assert.NotContains(t, result, rawSegPrefix, "raw JWT segment leaked")
-	assert.Contains(t, result, "[REDACTED]", "JWT should be redacted")
-	assert.LessOrEqual(t, len(result), maxLogBodyBytes)
+	require.NotContains(t, result, rawSegPrefix, "raw JWT segment leaked")
+	require.Contains(t, result, "[REDACTED]", "JWT should be redacted")
+	require.LessOrEqual(t, len(result), maxLogBodyBytes)
 }
 
 // TestScrubLogBody_SuffixReportsOriginalSize verifies the truncation suffix
@@ -230,13 +229,13 @@ func TestScrubLogBody_SuffixReportsOriginalSize(t *testing.T) {
 	result := scrubLogBody(body)
 
 	require.Contains(t, result, "bytes truncated")
-	assert.LessOrEqual(t, len(result), maxLogBodyBytes)
+	require.LessOrEqual(t, len(result), maxLogBodyBytes)
 
 	var omitted int
 	_, err := fmt.Sscanf(result[strings.LastIndex(result, "…"):], "…[%d bytes truncated]", &omitted)
 	require.NoError(t, err)
 	// Must reflect the original ~400 KB body, far beyond the scrub window size.
-	assert.Greater(t, omitted, len(body)-maxLogBodyBytes-scrubMarginBytes-100,
+	require.Greater(t, omitted, len(body)-maxLogBodyBytes-scrubMarginBytes-100,
 		"omitted count should be relative to the original body")
 }
 
@@ -312,7 +311,7 @@ func TestNewAgentMetrics_InstrumentErrors(t *testing.T) {
 			m := &countingMeter{failOn: i}
 			am, err := newAgentMetrics(m, "test-model", nil)
 			require.Error(t, err)
-			assert.Nil(t, am)
+			require.Nil(t, am)
 		})
 	}
 }
@@ -376,7 +375,7 @@ func TestMetrics_ExpectedInstrumentNames(t *testing.T) {
 	}
 
 	for _, want := range expected {
-		assert.True(t, names[want], "expected metric %q to be emitted", want)
+		require.True(t, names[want], "expected metric %q to be emitted", want)
 	}
 }
 
@@ -387,7 +386,7 @@ func TestFirstToolBatchError_PrefersConcreteFailure(t *testing.T) {
 		{err: boom},
 		{err: context.Canceled},
 	}
-	assert.Equal(t, boom, firstToolBatchError(outcomes, context.Canceled))
+	require.Equal(t, boom, firstToolBatchError(outcomes, context.Canceled))
 }
 
 func TestFirstToolBatchError_FallsBackToSubmissionOrder(t *testing.T) {
@@ -397,18 +396,18 @@ func TestFirstToolBatchError_FallsBackToSubmissionOrder(t *testing.T) {
 		{err: first},
 		{err: second},
 	}
-	assert.Equal(t, first, firstToolBatchError(outcomes, context.Canceled))
+	require.Equal(t, first, firstToolBatchError(outcomes, context.Canceled))
 }
 
 func TestFirstToolBatchError_UsesWaitErrWhenNoOutcomes(t *testing.T) {
 	waitErr := errors.New("wait")
-	assert.Equal(t, waitErr, firstToolBatchError(nil, waitErr))
+	require.Equal(t, waitErr, firstToolBatchError(nil, waitErr))
 }
 
 func TestIsContextErr(t *testing.T) {
-	assert.True(t, isContextErr(context.Canceled))
-	assert.True(t, isContextErr(context.DeadlineExceeded))
-	assert.False(t, isContextErr(errors.New("boom")))
+	require.True(t, isContextErr(context.Canceled))
+	require.True(t, isContextErr(context.DeadlineExceeded))
+	require.False(t, isContextErr(errors.New("boom")))
 }
 
 func TestCloseUnfinalizedToolSpans_SkipsErroredTerminalAndNil(t *testing.T) {
@@ -433,7 +432,7 @@ func TestCloseUnfinalizedToolSpans_EndsOpenSpan(t *testing.T) {
 
 	spans := exp.GetSpans()
 	require.Len(t, spans, 1)
-	assert.False(t, spans[0].EndTime.IsZero())
+	require.False(t, spans[0].EndTime.IsZero())
 }
 
 type batchTestTool struct {
@@ -489,7 +488,7 @@ func TestExecuteToolBatch_EmptyCalls(t *testing.T) {
 		Message: ollamaapi.Message{Role: "assistant", ToolCalls: nil},
 	})
 	require.NoError(t, err)
-	assert.False(t, done)
+	require.False(t, done)
 }
 
 func TestAssistantMessageWithOnlyFinalReport(t *testing.T) {
@@ -677,7 +676,7 @@ func TestExecuteToolBatch_GWaitNonContextError(t *testing.T) {
 		}},
 	})
 	require.ErrorIs(t, err, boom)
-	assert.True(t, done)
+	require.True(t, done)
 }
 
 type metricPrefetchCW struct {
@@ -721,9 +720,9 @@ func TestExecuteToolBatch_PrefetchesMetricCalls(t *testing.T) {
 		}}},
 	})
 	require.NoError(t, err)
-	assert.False(t, done)
-	assert.Equal(t, 1, cw.calls)
-	assert.True(t, cwtools.TurnBatchActive(s.deps))
+	require.False(t, done)
+	require.Equal(t, 1, cw.calls)
+	require.True(t, cwtools.TurnBatchActive(s.deps))
 }
 
 func TestExecuteToolBatch_SkipsMetricPrefetchOnCacheHit(t *testing.T) {
@@ -754,8 +753,8 @@ func TestExecuteToolBatch_SkipsMetricPrefetchOnCacheHit(t *testing.T) {
 		}}},
 	})
 	require.NoError(t, err)
-	assert.False(t, done)
-	assert.Equal(t, 0, cw.calls)
+	require.False(t, done)
+	require.Equal(t, 0, cw.calls)
 }
 
 type fakeDroppedEventsReporter struct {

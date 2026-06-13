@@ -22,7 +22,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -96,8 +95,8 @@ func TestListUnhealthyPods_EmptyCluster(t *testing.T) {
 	require.Nil(t, failEnv)
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "0 unhealthy")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "0 unhealthy")
 }
 
 func TestListUnhealthyPods_FindsCrashLoop(t *testing.T) {
@@ -117,8 +116,8 @@ func TestListUnhealthyPods_FindsCrashLoop(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "1 unhealthy")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "1 unhealthy")
 }
 
 func TestListUnhealthyPods_PaginatesMultiplePages(t *testing.T) {
@@ -128,13 +127,13 @@ func TestListUnhealthyPods_PaginatesMultiplePages(t *testing.T) {
 		la := action.(k8stesting.ListActionImpl)
 		calls++
 		if calls == 1 {
-			assert.Empty(t, la.ListOptions.Continue)
+			require.Empty(t, la.ListOptions.Continue)
 			return true, &corev1.PodList{
 				ListMeta: metav1.ListMeta{Continue: "page2"},
 				Items:    []corev1.Pod{makeCrashLoopPod("pod1"), makeCrashLoopPod("pod2")},
 			}, nil
 		}
-		assert.Equal(t, "page2", la.ListOptions.Continue)
+		require.Equal(t, "page2", la.ListOptions.Continue)
 		if la.ListOptions.Continue == "page2" {
 			return true, &corev1.PodList{Items: []corev1.Pod{makeCrashLoopPod("pod3")}}, nil
 		}
@@ -144,9 +143,9 @@ func TestListUnhealthyPods_PaginatesMultiplePages(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default","limit":50}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "3 unhealthy")
-	assert.Equal(t, 2, calls)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "3 unhealthy")
+	require.Equal(t, 2, calls)
 }
 
 func TestListUnhealthyPods_StopsAtLimit(t *testing.T) {
@@ -155,7 +154,7 @@ func TestListUnhealthyPods_StopsAtLimit(t *testing.T) {
 	kube.PrependReactor("list", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
 		la := action.(k8stesting.ListActionImpl)
 		calls++
-		assert.Equal(t, int64(500), la.ListOptions.Limit)
+		require.Equal(t, int64(500), la.ListOptions.Limit)
 		return true, &corev1.PodList{
 			ListMeta: metav1.ListMeta{Continue: "more"},
 			Items:    []corev1.Pod{makeCrashLoopPod("pod1"), makeCrashLoopPod("pod2")},
@@ -165,8 +164,8 @@ func TestListUnhealthyPods_StopsAtLimit(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default","limit":2}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Contains(t, env.Summary, "2 unhealthy")
-	assert.Equal(t, 1, calls)
+	require.Contains(t, env.Summary, "2 unhealthy")
+	require.Equal(t, 1, calls)
 }
 
 // TestListUnhealthyPods_SparseNamespaceFixedPageSize verifies the API page size
@@ -178,7 +177,7 @@ func TestListUnhealthyPods_SparseNamespaceFixedPageSize(t *testing.T) {
 	kube.PrependReactor("list", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
 		la := action.(k8stesting.ListActionImpl)
 		calls++
-		assert.Equal(t, int64(500), la.ListOptions.Limit)
+		require.Equal(t, int64(500), la.ListOptions.Limit)
 		if calls == 1 {
 			// A full page of healthy pods: no matches, must page again.
 			return true, &corev1.PodList{
@@ -194,8 +193,8 @@ func TestListUnhealthyPods_SparseNamespaceFixedPageSize(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default","limit":5}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Contains(t, env.Summary, "1 unhealthy")
-	assert.Equal(t, 2, calls)
+	require.Contains(t, env.Summary, "1 unhealthy")
+	require.Equal(t, 2, calls)
 }
 
 // ─── k8s_list_restarted_pods ─────────────────────────────────────────────────.
@@ -221,8 +220,8 @@ func TestListRestartedPods_FindsRestarts(t *testing.T) {
 	require.Nil(t, failEnv)
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "1 container(s)")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "1 container(s)")
 }
 
 func TestListRestartedPods_PaginatesMultiplePages(t *testing.T) {
@@ -232,13 +231,13 @@ func TestListRestartedPods_PaginatesMultiplePages(t *testing.T) {
 		la := action.(k8stesting.ListActionImpl)
 		calls++
 		if calls == 1 {
-			assert.Empty(t, la.ListOptions.Continue)
+			require.Empty(t, la.ListOptions.Continue)
 			return true, &corev1.PodList{
 				ListMeta: metav1.ListMeta{Continue: "page2"},
 				Items:    []corev1.Pod{makeRestartedPod("pod1")},
 			}, nil
 		}
-		assert.Equal(t, "page2", la.ListOptions.Continue)
+		require.Equal(t, "page2", la.ListOptions.Continue)
 		if la.ListOptions.Continue == "page2" {
 			return true, &corev1.PodList{Items: []corev1.Pod{makeRestartedPod("pod2")}}, nil
 		}
@@ -248,9 +247,9 @@ func TestListRestartedPods_PaginatesMultiplePages(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default","min_restarts":1,"limit":50}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "2 container(s)")
-	assert.Equal(t, 2, calls)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "2 container(s)")
+	require.Equal(t, 2, calls)
 }
 
 func TestListRestartedPods_StopsAtLimit(t *testing.T) {
@@ -259,7 +258,7 @@ func TestListRestartedPods_StopsAtLimit(t *testing.T) {
 	kube.PrependReactor("list", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
 		la := action.(k8stesting.ListActionImpl)
 		calls++
-		assert.Equal(t, int64(500), la.ListOptions.Limit)
+		require.Equal(t, int64(500), la.ListOptions.Limit)
 		return true, &corev1.PodList{
 			ListMeta: metav1.ListMeta{Continue: "more"},
 			Items:    []corev1.Pod{makeRestartedPod("pod1"), makeRestartedPod("pod2")},
@@ -269,8 +268,8 @@ func TestListRestartedPods_StopsAtLimit(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default","min_restarts":1,"limit":2}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Contains(t, env.Summary, "2 container(s)")
-	assert.Equal(t, 1, calls)
+	require.Contains(t, env.Summary, "2 container(s)")
+	require.Equal(t, 1, calls)
 }
 
 // TestListRestartedPods_SparseNamespaceFixedPageSize verifies the API page size
@@ -282,7 +281,7 @@ func TestListRestartedPods_SparseNamespaceFixedPageSize(t *testing.T) {
 	kube.PrependReactor("list", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
 		la := action.(k8stesting.ListActionImpl)
 		calls++
-		assert.Equal(t, int64(500), la.ListOptions.Limit)
+		require.Equal(t, int64(500), la.ListOptions.Limit)
 		if calls < 3 {
 			return true, &corev1.PodList{
 				ListMeta: metav1.ListMeta{Continue: fmt.Sprintf("page%d", calls+1)},
@@ -297,8 +296,8 @@ func TestListRestartedPods_SparseNamespaceFixedPageSize(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default","min_restarts":1,"limit":50}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Contains(t, env.Summary, "3 container(s)")
-	assert.Equal(t, 3, calls)
+	require.Contains(t, env.Summary, "3 container(s)")
+	require.Equal(t, 3, calls)
 }
 
 // ─── k8s_get_pod ─────────────────────────────────────────────────────────────.
@@ -310,7 +309,7 @@ func TestGetPod_NotFound(t *testing.T) {
 	require.Nil(t, failEnv)
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
+	require.Equal(t, tools.OutcomeNotFound, env.Outcome)
 }
 
 // ─── Validate tests ───────────────────────────────────────────────────────────.
@@ -321,14 +320,14 @@ func TestGetPodLogs_DefaultsTo100Lines(t *testing.T) {
 	args, failEnv := tool.Validate([]byte(`{"namespace":"default","pod":"app"}`))
 	require.Nil(t, failEnv)
 	a := args.(k8stools.GetPodLogsArgs)
-	assert.Equal(t, int64(100), a.TailLines)
+	require.Equal(t, int64(100), a.TailLines)
 }
 
 func TestGetWorkloadStatus_InvalidKind(t *testing.T) {
 	tool := k8stools.GetWorkloadStatusTool{}
 	_, failEnv := tool.Validate([]byte(`{"namespace":"default","kind":"Job","name":"myjob"}`))
 	require.NotNil(t, failEnv)
-	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 }
 
 func TestListRestartedPods_DefaultMinRestarts(t *testing.T) {
@@ -336,7 +335,7 @@ func TestListRestartedPods_DefaultMinRestarts(t *testing.T) {
 	args, failEnv := tool.Validate([]byte(`{}`))
 	require.Nil(t, failEnv)
 	a := args.(k8stools.ListRestartedPodsArgs)
-	assert.Equal(t, 1, a.MinRestarts)
+	require.Equal(t, 1, a.MinRestarts)
 }
 
 // ─── k8s_list_failing_workloads ──────────────────────────────────────────────.
@@ -372,7 +371,7 @@ func TestListFailingWorkloads_Validate_NamespaceTooLong(t *testing.T) {
 	tool := k8stools.ListFailingWorkloadsTool{}
 	_, failEnv := tool.Validate([]byte(`{"namespace":"` + strings.Repeat("a", 64) + `"}`))
 	require.NotNil(t, failEnv)
-	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 }
 
 func TestListFailingWorkloads_AllHealthy(t *testing.T) {
@@ -386,8 +385,8 @@ func TestListFailingWorkloads_AllHealthy(t *testing.T) {
 	require.Nil(t, failEnv)
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "0 failing")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "0 failing")
 }
 
 func TestListFailingWorkloads_FailingKinds(t *testing.T) {
@@ -426,13 +425,13 @@ func TestListFailingWorkloads_FailingKinds(t *testing.T) {
 			args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
 			env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 			require.NoError(t, err)
-			assert.Equal(t, tools.OutcomeOK, env.Outcome)
-			assert.Contains(t, env.Summary, "1 failing")
+			require.Equal(t, tools.OutcomeOK, env.Outcome)
+			require.Contains(t, env.Summary, "1 failing")
 			var result []map[string]any
 			require.NoError(t, json.Unmarshal(env.Data, &result))
 			require.Len(t, result, 1)
-			assert.Equal(t, tc.kind, result[0]["kind"])
-			assert.Equal(t, tc.wkName, result[0]["name"])
+			require.Equal(t, tc.kind, result[0]["kind"])
+			require.Equal(t, tc.wkName, result[0]["name"])
 		})
 	}
 }
@@ -447,9 +446,9 @@ func TestListFailingWorkloads_AllNamespaces(t *testing.T) {
 	require.Nil(t, failEnv)
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "2 failing")
-	assert.Contains(t, env.Summary, `"all"`)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "2 failing")
+	require.Contains(t, env.Summary, `"all"`)
 }
 
 func TestListFailingWorkloads_RespectsLimit(t *testing.T) {
@@ -464,21 +463,21 @@ func TestListFailingWorkloads_RespectsLimit(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default","limit":2}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Contains(t, env.Summary, "2 failing")
+	require.Contains(t, env.Summary, "2 failing")
 }
 
 func TestListFailingWorkloadsTool_Interface(t *testing.T) {
 	tool := k8stools.ListFailingWorkloadsTool{}
-	assert.Equal(t, "k8s_list_failing_workloads", tool.Name())
-	assert.NotEmpty(t, tool.Description())
-	assert.NotEmpty(t, tool.Schema())
+	require.Equal(t, "k8s_list_failing_workloads", tool.Name())
+	require.NotEmpty(t, tool.Description())
+	require.NotEmpty(t, tool.Schema())
 }
 
 func TestListFailingWorkloads_Validate_InvalidJSON(t *testing.T) {
 	tool := k8stools.ListFailingWorkloadsTool{}
 	_, failEnv := tool.Validate([]byte(`{bad json`))
 	require.NotNil(t, failEnv)
-	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 }
 
 func TestListFailingWorkloads_Execute_KubeErrors(t *testing.T) {
@@ -492,7 +491,7 @@ func TestListFailingWorkloads_Execute_KubeErrors(t *testing.T) {
 			args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
 			env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 			require.NoError(t, err)
-			assert.Equal(t, tools.OutcomeError, env.Outcome)
+			require.Equal(t, tools.OutcomeError, env.Outcome)
 		})
 	}
 }
@@ -510,8 +509,8 @@ func TestListFailingWorkloads_Truncated(t *testing.T) {
 	}
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.True(t, env.Truncated)
-	assert.Contains(t, env.Summary, "truncated")
+	require.True(t, env.Truncated)
+	require.Contains(t, env.Summary, "truncated")
 }
 
 func TestListFailingWorkloads_Pagination(t *testing.T) {
@@ -521,13 +520,13 @@ func TestListFailingWorkloads_Pagination(t *testing.T) {
 		la := action.(k8stesting.ListActionImpl)
 		calls++
 		if calls == 1 {
-			assert.Empty(t, la.ListOptions.Continue)
+			require.Empty(t, la.ListOptions.Continue)
 			return true, &appsv1.DeploymentList{
 				ListMeta: metav1.ListMeta{Continue: "page2"},
 				Items:    []appsv1.Deployment{*makeFailingDeployment("bad-1", "default", 2, 0)},
 			}, nil
 		}
-		assert.Equal(t, "page2", la.ListOptions.Continue)
+		require.Equal(t, "page2", la.ListOptions.Continue)
 		return true, &appsv1.DeploymentList{
 			Items: []appsv1.Deployment{*makeFailingDeployment("bad-2", "default", 2, 0)},
 		}, nil
@@ -536,7 +535,7 @@ func TestListFailingWorkloads_Pagination(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default","limit":50}`))
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "2 failing")
-	assert.Equal(t, 2, calls)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "2 failing")
+	require.Equal(t, 2, calls)
 }
