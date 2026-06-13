@@ -60,15 +60,15 @@ func TryMapKubeError(err error) (Envelope, error) {
 
 func mapKubeErrorInner(err error) Envelope {
 	if k8serrors.IsForbidden(err) || k8serrors.IsUnauthorized(err) {
-		return Envelope{Outcome: OutcomeBlocked, Summary: "access denied", Error: err.Error(), Retryable: false}
+		return Envelope{Outcome: OutcomeBlocked, Summary: "access denied", Error: ScrubRedact(err.Error()), Retryable: false}
 	}
 	if k8serrors.IsNotFound(err) {
-		return Envelope{Outcome: OutcomeNotFound, Summary: "resource not found", Error: err.Error(), Retryable: false}
+		return Envelope{Outcome: OutcomeNotFound, Summary: "resource not found", Error: ScrubRedact(err.Error()), Retryable: false}
 	}
 	if isTransient(err) {
-		return Envelope{Outcome: OutcomeError, Summary: "transient error", Error: err.Error(), Retryable: true}
+		return Envelope{Outcome: OutcomeError, Summary: "transient error", Error: ScrubRedact(err.Error()), Retryable: true}
 	}
-	return Envelope{Outcome: OutcomeError, Summary: "kubernetes error", Error: err.Error(), Retryable: false}
+	return Envelope{Outcome: OutcomeError, Summary: "kubernetes error", Error: ScrubRedact(err.Error()), Retryable: false}
 }
 
 // isTransient returns true for network, throttling, or 5xx errors.
