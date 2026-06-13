@@ -52,7 +52,18 @@ type WorkloadKey struct {
 var (
 	_ Emitter = (*Writer)(nil)
 	_ Emitter = Nop{}
+
+	marshalJSON = json.Marshal
 )
+
+// SetMarshalJSONForTest allows tests in other packages to override the json marshal function.
+func SetMarshalJSONForTest(f func(any) ([]byte, error)) {
+	if f == nil {
+		marshalJSON = json.Marshal
+	} else {
+		marshalJSON = f
+	}
+}
 
 // Writer emits audit events as JSONL to stderr and optionally to a file.
 type Writer struct {
@@ -94,7 +105,7 @@ func (w *Writer) Emit(ev *Event) {
 	// Copy the event to prevent mutation side-effects on the caller's struct;
 	evCopy := *ev
 	evCopy.Timestamp = time.Now().UTC()
-	line, err := json.Marshal(evCopy)
+	line, err := marshalJSON(evCopy)
 	if err != nil {
 		w.mu.Lock()
 		w.dropped++

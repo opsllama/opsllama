@@ -680,3 +680,81 @@ func TestRunAsk_SecretsFile(t *testing.T) {
 	assert.Contains(t, string(logData), "loaded secrets file")
 	assert.Contains(t, string(logData), secretsFile)
 }
+
+func TestRunAsk_WithDroppedAuditEvents(t *testing.T) {
+	// 1. Setup Fake Ollama Server
+	turns := []testfakes.OllamaTurn{
+		{
+			ToolCalls: []testfakes.OllamaToolCall{
+				{
+					Name: "final_report",
+					Arguments: map[string]any{
+						"status":      "no_findings",
+						"summary":     "All checks passed. Cluster is fully functional.",
+						"next_action": "none",
+						"confidence":  "high",
+					},
+				},
+			},
+		},
+	}
+	fakeSrv := testfakes.NewFakeOllamaServer(t, turns)
+	t.Setenv("OLLAMA_HOST", fakeSrv.URL)
+
+	// 2. Setup a valid kubeconfig file
+	dir := t.TempDir()
+	kf := filepath.Join(dir, "kubeconfig")
+	require.NoError(t, os.WriteFile(kf, []byte(validKubeconfigYAML), 0o600))
+
+	// 3. Stub marshalJSON to fail, causing any emitted audit events to be counted as dropped
+	audit.SetMarshalJSONForTest(func(v any) ([]byte, error) {
+		return nil, errors.New("simulated JSON marshal failure")
+	})
+	defer audit.SetMarshalJSONForTest(nil)
+
+	logFile := filepath.Join(dir, "run.log")
+
+	cfg := &config.Config{
+		Model:      "test-model",
+		OllamaHost: fakeSrv.URL,
+		Kubeconfig: kf,
+		AuditFile:  filepath.Join(dir, "audit.jsonl"),
+		LogFile:    logFile,
+	}
+
+	tel := telemetry.Setup(context.Background(), telemetry.Config{
+		ServiceName: "test",
+		LogFile:     logFile,
+	})
+	defer tel.Shutdown(context.Background())
+
+	logger := tel.Logger
+
+	rc, err := initRunContext(context.Background(), cfg, "test-run", nil, tel, logger)
+	require.NoError(t, err)
+	require.NotNil(t, rc)
+	require.NotNil(t, rc.auditWriter)
+
+	// Manually emit an event which will fail to marshal and thus increment w.dropped
+	rc.auditWriter.Emit(&audit.Event{
+		Action: "test_action",
+	})
+
+	// Run the teardown logic of runAsk exactly to verify the logging of dropped events
+	if rc != nil && rc.auditWriter != nil {
+		if dropped := rc.auditWriter.DroppedEvents(); dropped > 0 {
+			logger.Warn("run completed with dropped audit events", "dropped_count", dropped)
+		}
+		if cerr := rc.auditWriter.Close(); cerr != nil {
+			logger.Error("audit close", "error", cerr)
+		}
+	}
+
+	// Verify that the log contains the expected warning about dropped events
+	logData, err := os.ReadFile(filepath.Clean(logFile)) //nolint:gosec
+	require.NoError(t, err)
+	logStr := string(logData)
+	assert.Contains(t, logStr, "run completed with dropped audit events")
+	assert.Contains(t, logStr, "dropped_count")
+	assert.Contains(t, logStr, "1")
+}

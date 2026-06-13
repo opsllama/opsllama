@@ -38,6 +38,7 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
+	"github.com/devops-thiago/opsllama/internal/audit"
 	"github.com/devops-thiago/opsllama/internal/clients"
 	"github.com/devops-thiago/opsllama/internal/guard"
 	"github.com/devops-thiago/opsllama/internal/ollama"
@@ -556,4 +557,43 @@ func TestExecuteToolBatch_SkipsMetricPrefetchOnCacheHit(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, done)
 	assert.Equal(t, 0, cw.calls)
+}
+
+type fakeDroppedEventsReporter struct {
+	audit.Emitter
+	dropped int64
+}
+
+func (f *fakeDroppedEventsReporter) DroppedEvents() int64 {
+	return f.dropped
+}
+
+func TestMetrics_DroppedEventsCounter(t *testing.T) {
+	reader := sdkmetric.NewManualReader()
+	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	defer func() { _ = mp.Shutdown(context.Background()) }()
+
+	reporter := &fakeDroppedEventsReporter{dropped: 42}
+	am, err := newAgentMetrics(mp.Meter("opsllama"), "test-model", reporter)
+	require.NoError(t, err)
+	defer func() { _ = am.Close() }()
+
+	ctx := context.Background()
+	var rm metricdata.ResourceMetrics
+	err = reader.Collect(ctx, &rm)
+	require.NoError(t, err)
+
+	found := false
+	for _, scope := range rm.ScopeMetrics {
+		for _, m := range scope.Metrics {
+			if m.Name == "opsllama.audit_events_dropped_total" {
+				found = true
+				sum, ok := m.Data.(metricdata.Sum[int64])
+				require.True(t, ok)
+				require.Len(t, sum.DataPoints, 1)
+				assert.Equal(t, int64(42), sum.DataPoints[0].Value)
+			}
+		}
+	}
+	assert.True(t, found, "expected metric opsllama.audit_events_dropped_total to be emitted")
 }

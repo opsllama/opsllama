@@ -40,3 +40,50 @@ func TestWriter_FailingWriterDroppedEvents(t *testing.T) {
 	require.Error(t, w.Close())
 	assert.Equal(t, int64(1), w.DroppedEvents())
 }
+
+func TestWriter_MarshalFailure(t *testing.T) {
+	// Temporarily swap marshalJSON with a failing function
+	oldMarshal := marshalJSON
+	defer func() { marshalJSON = oldMarshal }()
+
+	var marshalCalls int
+	marshalJSON = func(v any) ([]byte, error) {
+		marshalCalls++
+		return nil, assert.AnError
+	}
+
+	w, err := NewWriter(t.TempDir() + "/marshal-fail.jsonl")
+	require.NoError(t, err)
+	defer func() { _ = w.Close() }()
+
+	// Emit 100 events to trigger both droppedCount == 1 and droppedCount % 100 == 0 branches
+	for i := 0; i < 100; i++ {
+		w.Emit(&Event{
+			Action:  "test-marshal-failure",
+			Outcome: "error",
+		})
+	}
+
+	assert.Equal(t, int64(100), w.DroppedEvents())
+	assert.Equal(t, 100, marshalCalls)
+}
+
+func TestWriter_RateLimitedFileWriteFailure(t *testing.T) {
+	w, err := NewWriter(t.TempDir() + "/write-fail.jsonl")
+	require.NoError(t, err)
+
+	// Close the file descriptor directly to force write errors
+	err = w.file.Close()
+	require.NoError(t, err)
+
+	// Emit 100 events to trigger both droppedCount == 1 and droppedCount % 100 == 0 branches
+	for i := 0; i < 100; i++ {
+		w.Emit(&Event{
+			Action:  "test-write-failure",
+			Outcome: "error",
+		})
+	}
+
+	assert.Equal(t, int64(100), w.DroppedEvents())
+	require.Error(t, w.Close())
+}
