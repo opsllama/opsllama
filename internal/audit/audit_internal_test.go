@@ -87,3 +87,26 @@ func TestWriter_RateLimitedFileWriteFailure(t *testing.T) {
 	assert.Equal(t, int64(100), w.DroppedEvents())
 	require.Error(t, w.Close())
 }
+
+func TestSetMarshalJSONForTestAndNop(t *testing.T) {
+	// Test SetMarshalJSONForTest override and reset
+	original := marshalJSON
+	defer func() { marshalJSON = original }()
+
+	called := false
+	SetMarshalJSONForTest(func(v any) ([]byte, error) {
+		called = true
+		return []byte("{}"), nil
+	})
+	_, _ = marshalJSON(nil)
+	assert.True(t, called)
+
+	SetMarshalJSONForTest(nil)
+	called = false
+	_, _ = marshalJSON(nil)
+	assert.False(t, called)
+
+	// Test Nop.Close coverage
+	var nop Nop
+	assert.NoError(t, nop.Close())
+}
