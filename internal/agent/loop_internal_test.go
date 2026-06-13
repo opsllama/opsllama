@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -596,4 +597,22 @@ func TestMetrics_DroppedEventsCounter(t *testing.T) {
 		}
 	}
 	assert.True(t, found, "expected metric opsllama.audit_events_dropped_total to be emitted")
+}
+
+func TestAgentMetrics_UncoveredBranches(t *testing.T) {
+	// 1. Cover Close when am.reg is nil
+	am := &agentMetrics{}
+	require.NoError(t, am.Close())
+
+	// 2. Cover setGauges else branches when limits are not configured
+	am = &agentMetrics{}
+
+	// Create budget with zero limits (unlimited, i.e., <= 0)
+	budget := guard.NewBudget(guard.BudgetConfig{})
+
+	// setGauges should hit both else branches
+	am.setGauges(context.Background(), budget)
+
+	assert.Equal(t, int64(math.MaxInt64), am.contextTokensRemaining.Load())
+	assert.Equal(t, int64(math.MaxInt64), am.iterationsRemaining.Load())
 }

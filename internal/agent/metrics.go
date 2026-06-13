@@ -31,6 +31,11 @@ import (
 // unitToken is the OTel unit string for token-count instruments.
 const unitToken = "{token}"
 
+// DroppedEventsReporter defines the interface to report dropped audit events.
+type DroppedEventsReporter interface {
+	DroppedEvents() int64
+}
+
 // agentMetrics holds all OTel metric instruments for a single agent run.
 // Use newAgentMetrics to construct; all instruments are no-op safe when
 // deps.Meter is nil.
@@ -60,6 +65,8 @@ type agentMetrics struct {
 	contextTokensUsed      atomic.Int64
 	toolBytesAccumulated   atomic.Int64
 	iterationsRemaining    atomic.Int64
+
+	droppedReporter DroppedEventsReporter
 }
 
 // newAgentMetrics creates metric instruments under m tagged with model.
@@ -155,13 +162,10 @@ func newAgentMetrics(m metric.Meter, model string, auditWriter audit.Emitter) (*
 	if err != nil {
 		return nil, err
 	}
-
-	type DroppedEventsReporter interface {
-		DroppedEvents() int64
-	}
-
+	var droppedReporter DroppedEventsReporter
 	var auditEventsDropped metric.Int64ObservableCounter
-	if _, ok := auditWriter.(DroppedEventsReporter); ok {
+	if reporter, ok := auditWriter.(DroppedEventsReporter); ok {
+		droppedReporter = reporter
 		var err error
 		auditEventsDropped, err = m.Int64ObservableCounter("opsllama.audit_events_dropped_total",
 			metric.WithDescription("Number of audit events dropped due to write or marshal failures"))
@@ -181,6 +185,7 @@ func newAgentMetrics(m metric.Meter, model string, auditWriter audit.Emitter) (*
 		llmCallDuration:  llmCallDuration,
 		llmEvalCount:     llmEvalCount,
 		toolOutputBytes:  toolOutputBytes,
+		droppedReporter:  droppedReporter,
 	}
 
 	// Initialize atomic values
@@ -202,9 +207,7 @@ func newAgentMetrics(m metric.Meter, model string, auditWriter audit.Emitter) (*
 		obs.ObserveInt64(toolBytesAccumulated, am.toolBytesAccumulated.Load())
 		obs.ObserveInt64(iterationsRemaining, am.iterationsRemaining.Load())
 		if auditEventsDropped != nil {
-			if reporter, ok := auditWriter.(DroppedEventsReporter); ok {
-				obs.ObserveInt64(auditEventsDropped, reporter.DroppedEvents())
-			}
+			obs.ObserveInt64(auditEventsDropped, am.droppedReporter.DroppedEvents())
 		}
 		return nil
 	}, instruments...)

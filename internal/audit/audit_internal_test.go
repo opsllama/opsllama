@@ -15,6 +15,7 @@
 package audit
 
 import (
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -109,4 +110,39 @@ func TestSetMarshalJSONForTestAndNop(t *testing.T) {
 	// Test Nop.Close coverage
 	var nop Nop
 	assert.NoError(t, nop.Close())
+}
+
+func TestWriter_NewWriterStatError(t *testing.T) {
+	oldOpen := openAuditFile
+	defer func() { openAuditFile = oldOpen }()
+
+	openAuditFile = func(path string) (*os.File, error) {
+		return os.NewFile(^uintptr(0), "invalid"), nil
+	}
+
+	w, err := NewWriter("some-path")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "audit: stat")
+	assert.Nil(t, w)
+}
+
+func TestWriter_NewWriterNonRegularFile(t *testing.T) {
+	w, err := NewWriter(os.DevNull)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "is not a regular file")
+	assert.Nil(t, w)
+}
+
+func TestWriter_EmitAfterClose(t *testing.T) {
+	w, err := NewWriter(t.TempDir() + "/closed-emit.jsonl")
+	require.NoError(t, err)
+
+	err = w.Close()
+	require.NoError(t, err)
+
+	// Emit after close should return early and not panic or write
+	w.Emit(&Event{
+		Action:  "test-closed-emit",
+		Outcome: "ok",
+	})
 }

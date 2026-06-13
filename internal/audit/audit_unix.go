@@ -22,7 +22,7 @@ import (
 	"syscall"
 )
 
-func openAuditFile(path string) (*os.File, error) {
+func openAuditFileImpl(path string) (*os.File, error) {
 	fd, err := syscall.Open(path, syscall.O_WRONLY|syscall.O_CREAT|syscall.O_APPEND|syscall.O_NONBLOCK|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0o600) //nolint:gosec // G304: user-configured audit path; O_NOFOLLOW rejects symlinks atomically, O_NONBLOCK prevents FIFO hang
 	if err != nil {
 		return nil, fmt.Errorf("audit: open file %q: %w", path, err)

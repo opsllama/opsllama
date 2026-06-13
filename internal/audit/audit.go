@@ -53,7 +53,12 @@ var (
 	_ Emitter = (*Writer)(nil)
 	_ Emitter = Nop{}
 
-	marshalJSON = json.Marshal
+	marshalJSON   = json.Marshal
+	openAuditFile = openAuditFileImpl
+	// OnWriterCreated is a package-level hook for tests to intercept created Writers.
+	OnWriterCreated func(*Writer)
+	// CloseErrForTest is a package-level hook for tests to force close errors.
+	CloseErrForTest error
 )
 
 // SetMarshalJSONForTest allows tests in other packages to override the json marshal function.
@@ -92,6 +97,9 @@ func NewWriter(fileOut string) (*Writer, error) {
 			return nil, fmt.Errorf("audit: %q is not a regular file", fileOut)
 		}
 		w.file = f
+	}
+	if OnWriterCreated != nil {
+		OnWriterCreated(w)
 	}
 	return w, nil
 }
@@ -153,6 +161,9 @@ func (w *Writer) Close() error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.closed = true
+	if CloseErrForTest != nil {
+		return CloseErrForTest
+	}
 	if w.file != nil {
 		return w.file.Close()
 	}

@@ -22,7 +22,7 @@ import (
 	"syscall"
 )
 
-func openAuditFile(path string) (*os.File, error) {
+func openAuditFileImpl(path string) (*os.File, error) {
 	pathPtr, err := syscall.UTF16PtrFromString(path)
 	if err != nil {
 		return nil, fmt.Errorf("audit: invalid path %q: %w", path, err)
