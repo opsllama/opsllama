@@ -19,7 +19,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/opensearch v1.70.8
 	github.com/aws/aws-sdk-go-v2/service/pi v1.37.3
 	github.com/aws/aws-sdk-go-v2/service/rds v1.118.4
-	github.com/aws/aws-sdk-go-v2/service/sqs v1.43.2
+	github.com/aws/aws-sdk-go-v2/service/sqs v1.44.0
 	github.com/aws/aws-sdk-go-v2/service/sts v1.43.3
 	github.com/aws/smithy-go v1.27.2
 	github.com/google/uuid v1.6.0
