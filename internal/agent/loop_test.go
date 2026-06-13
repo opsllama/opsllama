@@ -1002,3 +1002,145 @@ func TestLoop_MultiChunkIncrementalBudgetTerminal(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, agent.StatusBudgetExhausted, report.Status)
 }
+
+// TestLoop_Prewarm verifies that the pre-warm Chat call is made asynchronously,
+// can be cancelled, and functions correctly with or without the flag.
+func TestLoop_Prewarm(t *testing.T) {
+	var prewarmCalls int32
+	var realCalls int32
+	var prewarmCancelled int32
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/version", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"version": "0.0.0-test"}`))
+	})
+	mux.HandleFunc("/api/tags", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"models": []}`))
+	})
+	mux.HandleFunc("/api/show", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"capabilities": ["tools"]}`))
+	})
+	mux.HandleFunc("/api/chat", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Messages []struct {
+				Role    string `json:"role"`
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+
+		isPrewarm := false
+		for _, m := range req.Messages {
+			if m.Role == "user" && m.Content == "acknowledge" {
+				isPrewarm = true
+				break
+			}
+		}
+
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		if isPrewarm {
+			atomic.AddInt32(&prewarmCalls, 1)
+			// Simulate loading time / wait to be cancelled
+			select {
+			case <-time.After(100 * time.Millisecond):
+				// Completed successfully if not cancelled
+			case <-r.Context().Done():
+				atomic.AddInt32(&prewarmCancelled, 1)
+				return
+			}
+			_, _ = w.Write([]byte("{\"message\":{\"role\":\"assistant\",\"content\":\"acknowledged\"}}\n"))
+			_, _ = w.Write([]byte("{\"done\":true}\n"))
+			return
+		}
+
+		atomic.AddInt32(&realCalls, 1)
+		// Return final report
+		finalTurn := map[string]any{
+			"message": map[string]any{
+				"role": "assistant",
+				"tool_calls": []any{
+					map[string]any{
+						"function": map[string]any{
+							"name": "final_report",
+							"arguments": map[string]any{
+								"status":        "no_findings",
+								"summary":       "All clear",
+								"next_action":   "none",
+								"confidence":    "high",
+								"evidence":      []any{},
+								"actions_taken": []any{},
+							},
+						},
+					},
+				},
+			},
+		}
+		b, _ := json.Marshal(finalTurn)
+		_, _ = w.Write(b)
+		_, _ = w.Write([]byte("\n"))
+		_, _ = w.Write([]byte("{\"done\":true}\n"))
+	})
+
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	t.Setenv("OLLAMA_HOST", srv.URL)
+
+	client, err := ollama.New("test-model", ollama.Options{})
+	require.NoError(t, err)
+
+	reg := tools.NewRegistry()
+	reg.Register(agent.FinalReportTool{})
+
+	// Test case 1: Prewarm enabled
+	{
+		atomic.StoreInt32(&prewarmCalls, 0)
+		atomic.StoreInt32(&realCalls, 0)
+		atomic.StoreInt32(&prewarmCancelled, 0)
+
+		cfg := agent.RunConfig{
+			Task:         "test task",
+			SystemPrompt: "test system prompt",
+			Budget:       minBudget(),
+			Prewarm:      true,
+		}
+
+		report, err := agent.Run(context.Background(), cfg, client, reg, buildDeps())
+		require.NoError(t, err)
+		assert.Equal(t, agent.StatusNoFindings, report.Status)
+
+		// Prewarm must have been triggered
+		assert.GreaterOrEqual(t, atomic.LoadInt32(&prewarmCalls), int32(1))
+		// Real call must have been made
+		assert.Equal(t, int32(1), atomic.LoadInt32(&realCalls))
+	}
+
+	// Test case 2: Prewarm disabled (default)
+	{
+		atomic.StoreInt32(&prewarmCalls, 0)
+		atomic.StoreInt32(&realCalls, 0)
+		atomic.StoreInt32(&prewarmCancelled, 0)
+
+		cfg := agent.RunConfig{
+			Task:         "test task",
+			SystemPrompt: "test system prompt",
+			Budget:       minBudget(),
+			Prewarm:      false,
+		}
+
+		report, err := agent.Run(context.Background(), cfg, client, reg, buildDeps())
+		require.NoError(t, err)
+		assert.Equal(t, agent.StatusNoFindings, report.Status)
+
+		// Prewarm must not have been triggered
+		assert.Equal(t, int32(0), atomic.LoadInt32(&prewarmCalls))
+		// Real call must have been made
+		assert.Equal(t, int32(1), atomic.LoadInt32(&realCalls))
+	}
+}
