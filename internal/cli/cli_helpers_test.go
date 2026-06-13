@@ -740,14 +740,11 @@ func TestRunAsk_WithDroppedAuditEvents(t *testing.T) {
 		Action: "test_action",
 	})
 
-	// Run the teardown logic of runAsk exactly to verify the logging of dropped events
-	if rc != nil && rc.auditWriter != nil {
-		if dropped := rc.auditWriter.DroppedEvents(); dropped > 0 {
-			logger.Warn("run completed with dropped audit events", "dropped_count", dropped)
-		}
-		if cerr := rc.auditWriter.Close(); cerr != nil {
-			logger.Error("audit close", "error", cerr)
-		}
+	if dropped := rc.auditWriter.DroppedEvents(); dropped > 0 {
+		logger.Warn("run completed with dropped audit events", "dropped_count", dropped)
+	}
+	if cerr := rc.auditWriter.Close(); cerr != nil {
+		logger.Error("audit close", "error", cerr)
 	}
 
 	// Verify that the log contains the expected warning about dropped events

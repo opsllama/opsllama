@@ -288,9 +288,9 @@ func initRunContext(
 			if dropped := auditWriter.DroppedEvents(); dropped > 0 {
 				logger.Warn("run completed with dropped audit events", "dropped_count", dropped)
 			}
-		}
-		if cerr := auditWriter.Close(); cerr != nil {
-			logger.Error("audit close during initialization failure", "error", cerr)
+			if cerr := auditWriter.Close(); cerr != nil {
+				logger.Error("audit close during initialization failure", "error", cerr)
+			}
 		}
 		if jobStore != nil {
 			jobStore.Close()
