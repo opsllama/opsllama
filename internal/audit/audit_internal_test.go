@@ -146,3 +146,21 @@ func TestWriter_EmitAfterClose(t *testing.T) {
 		Outcome: "ok",
 	})
 }
+
+func TestWriter_Hooks(t *testing.T) {
+	var created *Writer
+	OnWriterCreated = func(w *Writer) {
+		created = w
+	}
+	defer func() { OnWriterCreated = nil }()
+
+	w, err := NewWriter(t.TempDir() + "/hooks-test.jsonl")
+	require.NoError(t, err)
+	assert.Equal(t, w, created)
+
+	CloseErrForTest = assert.AnError
+	defer func() { CloseErrForTest = nil }()
+
+	err = w.Close()
+	assert.ErrorIs(t, err, assert.AnError)
+}

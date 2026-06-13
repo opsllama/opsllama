@@ -27,10 +27,5 @@ func openAuditFileImpl(path string) (*os.File, error) {
 	if err != nil {
 		return nil, fmt.Errorf("audit: open file %q: %w", path, err)
 	}
-	f := os.NewFile(uintptr(fd), path)
-	if f == nil {
-		_ = syscall.Close(fd)
-		return nil, fmt.Errorf("audit: open file %q: invalid file descriptor", path)
-	}
-	return f, nil
+	return os.NewFile(uintptr(fd), path), nil
 }

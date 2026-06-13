@@ -287,6 +287,13 @@ func (m *countingMeter) Int64ObservableGauge(name string, opts ...metric.Int64Ob
 	return m.Meter.Int64ObservableGauge(name, opts...)
 }
 
+func (m *countingMeter) Int64ObservableCounter(name string, opts ...metric.Int64ObservableCounterOption) (metric.Int64ObservableCounter, error) {
+	if err := m.next(); err != nil {
+		return nil, err
+	}
+	return m.Meter.Int64ObservableCounter(name, opts...)
+}
+
 func (m *countingMeter) RegisterCallback(f metric.Callback, instruments ...metric.Observable) (metric.Registration, error) {
 	if err := m.next(); err != nil {
 		return nil, err
@@ -307,6 +314,17 @@ func TestNewAgentMetrics_InstrumentErrors(t *testing.T) {
 			assert.Nil(t, am)
 		})
 	}
+}
+
+func TestNewAgentMetrics_AuditDroppedEventsInstrumentError(t *testing.T) {
+	// With the fakeDroppedEventsReporter present, there are 15 creation points (14 instruments + 1 register callback).
+	// If it fails on the 14th point (which is opsllama.audit_events_dropped_total), newAgentMetrics should return an error.
+	m := &countingMeter{failOn: 14}
+	reporter := &fakeDroppedEventsReporter{}
+	am, err := newAgentMetrics(m, "test-model", reporter)
+	require.Error(t, err)
+	assert.Nil(t, am)
+	assert.Contains(t, err.Error(), "simulated meter error at instrument #14")
 }
 
 // TestMetrics_ExpectedInstrumentNames verifies that all 12 expected instruments
