@@ -300,7 +300,7 @@ func TestNewAgentMetrics_InstrumentErrors(t *testing.T) {
 	for i := 1; i <= 14; i++ {
 		t.Run(fmt.Sprintf("fail_at_instrument_%d", i), func(t *testing.T) {
 			m := &countingMeter{failOn: i}
-			am, err := newAgentMetrics(m, "test-model")
+			am, err := newAgentMetrics(m, "test-model", nil)
 			require.Error(t, err)
 			assert.Nil(t, am)
 		})
@@ -314,7 +314,7 @@ func TestMetrics_ExpectedInstrumentNames(t *testing.T) {
 	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
 	defer func() { _ = mp.Shutdown(context.Background()) }()
 
-	am, err := newAgentMetrics(mp.Meter("opsllama"), "test-model")
+	am, err := newAgentMetrics(mp.Meter("opsllama"), "test-model", nil)
 	require.NoError(t, err)
 	defer func() { _ = am.Close() }()
 
@@ -431,7 +431,7 @@ func (batchTestTool) Execute(_ context.Context, _ any, _ tools.Deps) (tools.Enve
 
 func newBatchTestRunState(t *testing.T, reg *tools.Registry) *runState {
 	t.Helper()
-	am, err := newAgentMetrics(noop.NewMeterProvider().Meter("test"), "test-model")
+	am, err := newAgentMetrics(noop.NewMeterProvider().Meter("test"), "test-model", nil)
 	require.NoError(t, err)
 	logger := slog.New(slog.DiscardHandler)
 	return &runState{

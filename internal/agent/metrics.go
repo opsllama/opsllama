@@ -24,6 +24,7 @@ import (
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/metric/noop"
 
+	"github.com/devops-thiago/opsllama/internal/audit"
 	"github.com/devops-thiago/opsllama/internal/guard"
 )
 
@@ -64,7 +65,7 @@ type agentMetrics struct {
 // newAgentMetrics creates metric instruments under m tagged with model.
 // If m is nil a noop meter is used, so callers without an OTel provider
 // incur no panics or errors.
-func newAgentMetrics(m metric.Meter, model string) (*agentMetrics, error) {
+func newAgentMetrics(m metric.Meter, model string, auditWriter audit.Emitter) (*agentMetrics, error) {
 	if m == nil {
 		m = noop.NewMeterProvider().Meter("")
 	}
@@ -155,6 +156,20 @@ func newAgentMetrics(m metric.Meter, model string) (*agentMetrics, error) {
 		return nil, err
 	}
 
+	type DroppedEventsReporter interface {
+		DroppedEvents() int64
+	}
+
+	var auditEventsDropped metric.Int64ObservableCounter
+	if _, ok := auditWriter.(DroppedEventsReporter); ok {
+		var err error
+		auditEventsDropped, err = m.Int64ObservableCounter("opsllama.audit_events_dropped_total",
+			metric.WithDescription("Number of audit events dropped due to write or marshal failures"))
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	am := &agentMetrics{
 		model:            model,
 		iterations:       iterations,
@@ -174,14 +189,25 @@ func newAgentMetrics(m metric.Meter, model string) (*agentMetrics, error) {
 	am.toolBytesAccumulated.Store(0)
 	am.iterationsRemaining.Store(math.MaxInt64)
 
-	// Register multi-instrument callback for asynchronous gauges
+	// Register multi-instrument callback for asynchronous gauges/counters
+	var instruments []metric.Observable
+	instruments = append(instruments, contextTokensRemaining, contextTokensUsed, toolBytesAccumulated, iterationsRemaining)
+	if auditEventsDropped != nil {
+		instruments = append(instruments, auditEventsDropped)
+	}
+
 	reg, err := m.RegisterCallback(func(_ context.Context, obs metric.Observer) error {
 		obs.ObserveInt64(contextTokensRemaining, am.contextTokensRemaining.Load())
 		obs.ObserveInt64(contextTokensUsed, am.contextTokensUsed.Load())
 		obs.ObserveInt64(toolBytesAccumulated, am.toolBytesAccumulated.Load())
 		obs.ObserveInt64(iterationsRemaining, am.iterationsRemaining.Load())
+		if auditEventsDropped != nil {
+			if reporter, ok := auditWriter.(DroppedEventsReporter); ok {
+				obs.ObserveInt64(auditEventsDropped, reporter.DroppedEvents())
+			}
+		}
 		return nil
-	}, contextTokensRemaining, contextTokensUsed, toolBytesAccumulated, iterationsRemaining)
+	}, instruments...)
 	if err != nil {
 		return nil, err
 	}
