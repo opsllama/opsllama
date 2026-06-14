@@ -120,8 +120,10 @@ func TestAsyncToolDispatch_WorkerSkipsJobsAfterCancel(t *testing.T) {
 func TestAsyncToolDispatch_DrainsQueueAfterHandlerError(t *testing.T) {
 	var calls atomic.Int32
 	handlerErr := errors.New("boom")
+	hold := make(chan struct{})
 	dispatch := newAsyncToolDispatch(context.Background(), func(_ context.Context, _ ollamaapi.ToolCall) error {
 		calls.Add(1)
+		<-hold
 		return handlerErr
 	})
 	tc := ollamaapi.ToolCall{Function: ollamaapi.ToolCallFunction{Name: "x"}}
@@ -129,6 +131,7 @@ func TestAsyncToolDispatch_DrainsQueueAfterHandlerError(t *testing.T) {
 	require.NoError(t, dispatch.onComplete(tc))
 	require.NoError(t, dispatch.onComplete(tc))
 	require.NoError(t, dispatch.onComplete(tc))
+	close(hold)
 	err := dispatch.wait()
 	require.ErrorIs(t, err, handlerErr)
 	assert.Equal(t, int32(1), calls.Load())
