@@ -36,6 +36,7 @@ func TestScrubRedact(t *testing.T) {
 		{"validpart1here.validpart2here.short", "validpart1here.validpart2here.short"},
 		{"validpart1here.validpart2here.invalid suf prefix", "validpart1here.validpart2here.invalid suf prefix"},
 		{"password=AKIAIOSFODNN7EXAMPLE", "password=[REDACTED]"},
+		{"Bearer supersecrettoken", "Bearer [REDACTED]"},
 	}
 
 	for _, c := range cases {

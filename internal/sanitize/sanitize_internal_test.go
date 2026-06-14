@@ -6,7 +6,8 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-func TestContainsCaseInsensitive_Empty(t *testing.T) {
-	assert.True(t, containsCaseInsensitive("anything", ""))
-	assert.False(t, containsCaseInsensitive("short", "verylongsubstring"))
+func TestContainsCaseInsensitiveASCII_Empty(t *testing.T) {
+	assert.True(t, containsCaseInsensitiveASCII("anything", ""))
+	assert.False(t, containsCaseInsensitiveASCII("short", "verylongsubstring"))
+	assert.True(t, containsCaseInsensitiveASCII("someBEARERhere", "bearer"))
 }

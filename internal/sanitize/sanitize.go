@@ -4,16 +4,15 @@ package sanitize
 import (
 	"math"
 	"regexp"
-	"sort"
 	"strings"
 )
 
-var scrubPatterns = []*regexp.Regexp{
-	regexp.MustCompile(`(?i)(AKIA[0-9A-Z]{16})`),
-	regexp.MustCompile(`(?i)((?:password|secret|token|api.?key|access.?key|private.?key)\s*[:=]\s*)(\S+)`),
-	regexp.MustCompile(`(?i)(Bearer\s+)([A-Za-z0-9\-._~+/]+=*)`),
-	regexp.MustCompile(`[A-Za-z0-9\-_]{10,}\.[A-Za-z0-9\-_]{10,}\.[A-Za-z0-9\-_]{10,}`),
-}
+var unifiedScrubPattern = regexp.MustCompile(
+	`((?i:AKIA[0-9A-Z]{16}))|` +
+		`((?i:(?:password|secret|token|api.?key|access.?key|private.?key)\s*[:=]\s*))\S+|` +
+		`((?i:Bearer\s+))[A-Za-z0-9\-._~+/]+=*|` +
+		`([A-Za-z0-9\-_]{10,}\.[A-Za-z0-9\-_]{10,}\.[A-Za-z0-9\-_]{10,})`,
+)
 
 const scrubRedactedMarker = "[REDACTED]"
 
@@ -53,184 +52,54 @@ func MaxExpandedLen(maxLen int) int {
 	return maxLen + gain
 }
 
-type matchItem struct {
-	start       int
-	end         int
-	replacement string
-}
-
-// ScrubRedact removes secrets and tokens from text.
+// ScrubRedact removes secrets and tokens from text in a single pass.
 func ScrubRedact(text string) string {
-	var matches []matchItem
-
-	// 1. AWS Key
-	if containsCaseInsensitive(text, "akia") {
-		for _, loc := range scrubPatterns[0].FindAllStringSubmatchIndex(text, -1) {
-			matches = append(matches, matchItem{
-				start:       loc[0],
-				end:         loc[1],
-				replacement: scrubRedactedMarker,
-			})
-		}
+	// Pre-flight check: if the text contains no characters or keywords that could indicate
+	// a secret, return immediately without running the regex.
+	if !strings.ContainsAny(text, ":=.") &&
+		!containsCaseInsensitiveASCII(text, "akia") &&
+		!containsCaseInsensitiveASCII(text, "bearer") {
+		return text
 	}
 
-	// 2. Key-Value
-	if hasPotentialKeyValue(text) {
-		for _, loc := range scrubPatterns[1].FindAllStringSubmatchIndex(text, -1) {
-			prefix := text[loc[2]:loc[3]]
-			matches = append(matches, matchItem{
-				start:       loc[0],
-				end:         loc[1],
-				replacement: prefix + scrubRedactedMarker,
-			})
-		}
-	}
-
-	// 3. Bearer
-	if containsCaseInsensitive(text, "bearer") {
-		for _, loc := range scrubPatterns[2].FindAllStringSubmatchIndex(text, -1) {
-			prefix := text[loc[2]:loc[3]]
-			matches = append(matches, matchItem{
-				start:       loc[0],
-				end:         loc[1],
-				replacement: prefix + scrubRedactedMarker,
-			})
-		}
-	}
-
-	// 4. JWT
-	if hasPotentialJWT(text) {
-		for _, loc := range scrubPatterns[3].FindAllStringSubmatchIndex(text, -1) {
-			matches = append(matches, matchItem{
-				start:       loc[0],
-				end:         loc[1],
-				replacement: scrubRedactedMarker,
-			})
-		}
-	}
-
+	matches := unifiedScrubPattern.FindAllStringSubmatchIndex(text, -1)
 	if len(matches) == 0 {
 		return text
 	}
 
-	// Sort matches by start index.
-	// If start indices are equal, sort by end index descending (longer match first).
-	sort.Slice(matches, func(i, j int) bool {
-		if matches[i].start == matches[j].start {
-			return matches[i].end > matches[j].end
-		}
-		return matches[i].start < matches[j].start
-	})
-
 	var builder strings.Builder
 	builder.Grow(len(text))
 
-	lastEnd := 0
-	for _, m := range matches {
-		if m.start < lastEnd {
-			// Overlap, skip
-			continue
-		}
-		builder.WriteString(text[lastEnd:m.start])
-		builder.WriteString(m.replacement)
-		lastEnd = m.end
-	}
-	builder.WriteString(text[lastEnd:])
+	lastIndex := 0
+	for _, loc := range matches {
+		builder.WriteString(text[lastIndex:loc[0]])
 
+		if loc[2] >= 0 {
+			// Group 1: AWS Access Key ID
+			builder.WriteString(scrubRedactedMarker)
+		} else if loc[4] >= 0 {
+			// Group 2: Key-value pattern prefix
+			builder.WriteString(text[loc[4]:loc[5]])
+			builder.WriteString(scrubRedactedMarker)
+		} else if loc[6] >= 0 {
+			// Group 3: Bearer prefix
+			builder.WriteString(text[loc[6]:loc[7]])
+			builder.WriteString(scrubRedactedMarker)
+		} else if loc[8] >= 0 {
+			// Group 4: JWT-like token
+			builder.WriteString(scrubRedactedMarker)
+		}
+
+		lastIndex = loc[1]
+	}
+
+	builder.WriteString(text[lastIndex:])
 	return builder.String()
 }
 
-func hasPotentialKeyValue(text string) bool {
-	if !strings.ContainsAny(text, ":=") {
-		return false
-	}
-	return containsCaseInsensitive(text, "password") ||
-		containsCaseInsensitive(text, "secret") ||
-		containsCaseInsensitive(text, "token") ||
-		containsCaseInsensitive(text, "key")
-}
-
-func hasPotentialJWT(text string) bool {
-	n := len(text)
-	if n < 32 {
-		return false
-	}
-
-	// Count and find dot positions
-	var dots []int
-	for i := 0; i < n; i++ {
-		if text[i] == '.' {
-			dots = append(dots, i)
-		}
-	}
-
-	if len(dots) < 2 {
-		return false
-	}
-
-	isValidChar := func(b byte) bool {
-		return (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-' || b == '_'
-	}
-
-	// Check pairs of dots
-	for i := 0; i < len(dots)-1; i++ {
-		idx1 := dots[i]
-		idx2 := dots[i+1]
-
-		// Must have at least 10 characters between them
-		if idx2-idx1-1 < 10 {
-			continue
-		}
-
-		// All characters between them must be valid
-		validBetween := true
-		for j := idx1 + 1; j < idx2; j++ {
-			if !isValidChar(text[j]) {
-				validBetween = false
-				break
-			}
-		}
-		if !validBetween {
-			continue
-		}
-
-		// Must have at least 10 valid characters before idx1
-		if idx1 < 10 {
-			continue
-		}
-		validBefore := true
-		for j := idx1 - 10; j < idx1; j++ {
-			if !isValidChar(text[j]) {
-				validBefore = false
-				break
-			}
-		}
-		if !validBefore {
-			continue
-		}
-
-		// Must have at least 10 valid characters after idx2
-		if n-idx2-1 < 10 {
-			continue
-		}
-		validAfter := true
-		for j := idx2 + 1; j <= idx2+10; j++ {
-			if !isValidChar(text[j]) {
-				validAfter = false
-				break
-			}
-		}
-		if !validAfter {
-			continue
-		}
-
-		return true
-	}
-
-	return false
-}
-
-func containsCaseInsensitive(s, substr string) bool {
+// containsCaseInsensitiveASCII checks if lowercase ASCII substr is present in s.
+// substr MUST consist solely of lowercase ASCII letters.
+func containsCaseInsensitiveASCII(s, substr string) bool {
 	lenSub := len(substr)
 	if lenSub == 0 {
 		return true
