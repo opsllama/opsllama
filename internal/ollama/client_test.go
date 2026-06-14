@@ -442,10 +442,10 @@ func TestChatWithOptions_IncrementalToolDispatch(t *testing.T) {
 		false,
 		ollama.ChatOptions{
 			OnToolCall: func(_ context.Context, tc ollamaapi.ToolCall) error {
-				assert.Equal(t, "slow_tool", tc.Function.Name)
+				require.Equal(t, "slow_tool", tc.Function.Name)
 				v, ok := tc.Function.Arguments.Get("namespace")
 				require.True(t, ok)
-				assert.Equal(t, "default", v)
+				require.Equal(t, "default", v)
 				dispatched <- struct{}{}
 				return nil
 			},
@@ -507,8 +507,8 @@ func TestChatWithOptions_NonStreamingFallback(t *testing.T) {
 		ollama.ChatOptions{},
 	)
 	require.NoError(t, err)
-	assert.Equal(t, "fallback ok", result.Message.Content)
-	assert.Equal(t, int32(1), streamAttempts.Load())
+	require.Equal(t, "fallback ok", result.Message.Content)
+	require.Equal(t, int32(1), streamAttempts.Load())
 }
 
 func TestChatWithOptions_NoStreamFallbackWhenToolHandlerSet(t *testing.T) {
@@ -545,7 +545,7 @@ func TestChatWithOptions_NoStreamFallbackWhenToolHandlerSet(t *testing.T) {
 		},
 	)
 	require.Error(t, err)
-	assert.Equal(t, int32(1), streamAttempts.Load())
+	require.Equal(t, int32(1), streamAttempts.Load())
 }
 
 func TestChatWithOptions_DispatchErrorAborts(t *testing.T) {
@@ -567,7 +567,7 @@ func TestChatWithOptions_DispatchErrorAborts(t *testing.T) {
 		},
 	)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "tool dispatch")
+	require.Contains(t, err.Error(), "tool dispatch")
 }
 
 func TestChatWithOptions_OnStreamChunkWithoutToolHandler(t *testing.T) {
@@ -602,7 +602,7 @@ func TestChatWithOptions_OnStreamChunkWithoutToolHandler(t *testing.T) {
 		},
 	)
 	require.NoError(t, err)
-	assert.Equal(t, int32(1), chunks.Load())
+	require.Equal(t, int32(1), chunks.Load())
 }
 
 func TestChatWithOptions_StreamHookErrorAborts(t *testing.T) {
@@ -631,7 +631,7 @@ func TestChatWithOptions_StreamHookErrorAborts(t *testing.T) {
 		},
 	)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "chat")
+	require.Contains(t, err.Error(), "chat")
 }
 
 // ─── stub tool ────────────────────────────────────────────────────────────────

@@ -564,7 +564,7 @@ func TestListNodePools_BreakerOpen(t *testing.T) {
 	deps := makeNodePoolDeps(makeNodePool("default", true))
 	deps.Breakers = guard.NewBreakers()
 	for i := 0; i < 5; i++ {
-		_, _ = deps.Breakers.Kubernetes.Execute(func() (any, error) { return nil, errors.New("assert.AnError") })
+		_, _ = deps.Breakers.Kubernetes.Execute(func() (any, error) { return nil, errors.New("require.AnError") })
 	}
 	tool := karpenter.ListNodePoolsTool{}
 	args, _ := tool.Validate([]byte(`{}`))
@@ -923,7 +923,7 @@ func TestGetNodePool_BreakerOpen(t *testing.T) {
 	deps := makeNodePoolDeps(makeNodePool("default", true))
 	deps.Breakers = guard.NewBreakers()
 	for i := 0; i < 5; i++ {
-		_, _ = deps.Breakers.Kubernetes.Execute(func() (any, error) { return nil, errors.New("assert.AnError") })
+		_, _ = deps.Breakers.Kubernetes.Execute(func() (any, error) { return nil, errors.New("require.AnError") })
 	}
 	tool := karpenter.GetNodePoolTool{}
 	args, _ := tool.Validate([]byte(`{"name":"default"}`))

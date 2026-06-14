@@ -856,7 +856,7 @@ func TestLoop_MultiChunkIncrementalToolDispatch(t *testing.T) {
 		Logger:       logger,
 	}, client, reg, deps)
 	require.NoError(t, err)
-	assert.Equal(t, agent.StatusNoFindings, report.Status)
+	require.Equal(t, agent.StatusNoFindings, report.Status)
 }
 
 func TestLoop_IncrementalFinalReportNotAlone_RetriesWithOnlyFinal(t *testing.T) {
@@ -945,7 +945,7 @@ func TestLoop_IncrementalFinalReportNotAlone_RetriesWithOnlyFinal(t *testing.T) 
 		Logger:       logger,
 	}, client, reg, deps)
 	require.NoError(t, err)
-	assert.Equal(t, agent.StatusNoFindings, report.Status)
+	require.Equal(t, agent.StatusNoFindings, report.Status)
 }
 
 func TestLoop_MultiChunkIncrementalBudgetTerminal(t *testing.T) {
@@ -999,5 +999,5 @@ func TestLoop_MultiChunkIncrementalBudgetTerminal(t *testing.T) {
 		Logger:       logger,
 	}, client, reg, deps)
 	require.NoError(t, err)
-	assert.Equal(t, agent.StatusBudgetExhausted, report.Status)
+	require.Equal(t, agent.StatusBudgetExhausted, report.Status)
 }

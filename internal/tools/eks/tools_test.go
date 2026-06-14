@@ -107,7 +107,7 @@ func TestDescribeCluster_Execute_NoAWSClient(t *testing.T) {
 func TestListClusters_Execute_BreakerOpen(t *testing.T) {
 	// Exhaust the EKS breaker so the next call sees ErrOpenState.
 	breakers := guard.NewBreakers()
-	permErr := errors.New("assert.AnError")
+	permErr := errors.New("require.AnError")
 	for i := 0; i < 5; i++ {
 		_, _ = breakers.EKS.Execute(func() (any, error) { return nil, permErr })
 	}

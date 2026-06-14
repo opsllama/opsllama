@@ -24,7 +24,6 @@ import (
 	"time"
 
 	ollamaapi "github.com/ollama/ollama/api"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/tools"
@@ -64,7 +63,7 @@ func TestChatStream_IngestErrorAfterHandlerFailure(t *testing.T) {
 		},
 	)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "tool dispatch")
+	require.Contains(t, err.Error(), "tool dispatch")
 }
 
 func TestChatNonStream_TwoToolIngestError(t *testing.T) {
@@ -106,7 +105,7 @@ func TestChatNonStream_TwoToolIngestError(t *testing.T) {
 		},
 	)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "tool dispatch")
+	require.Contains(t, err.Error(), "tool dispatch")
 }
 
 func TestChatStream_StreamErrorAfterAsyncDispatchFailure(t *testing.T) {
@@ -189,7 +188,7 @@ func TestChatWithOptions_FallbackToNonStream(t *testing.T) {
 		ChatOptions{},
 	)
 	require.NoError(t, err)
-	assert.Equal(t, "fallback ok", result.Message.Content)
+	require.Equal(t, "fallback ok", result.Message.Content)
 }
 
 func TestChatStream_WithoutHandlerReassemblesToolCalls(t *testing.T) {
@@ -219,7 +218,7 @@ func TestChatStream_WithoutHandlerReassemblesToolCalls(t *testing.T) {
 	)
 	require.NoError(t, err)
 	require.Len(t, result.Message.ToolCalls, 1)
-	assert.Equal(t, "echo", result.Message.ToolCalls[0].Function.Name)
+	require.Equal(t, "echo", result.Message.ToolCalls[0].Function.Name)
 }
 
 func TestChatStream_WithoutHandlerReassemblesMultiChunkToolCalls(t *testing.T) {
@@ -250,10 +249,10 @@ func TestChatStream_WithoutHandlerReassemblesMultiChunkToolCalls(t *testing.T) {
 	)
 	require.NoError(t, err)
 	require.Len(t, result.Message.ToolCalls, 1)
-	assert.Equal(t, "echo", result.Message.ToolCalls[0].Function.Name)
+	require.Equal(t, "echo", result.Message.ToolCalls[0].Function.Name)
 	v, ok := result.Message.ToolCalls[0].Function.Arguments.Get("k")
 	require.True(t, ok)
-	assert.Equal(t, "v", v)
+	require.Equal(t, "v", v)
 }
 
 func TestChatNonStream_IngestError(t *testing.T) {
@@ -297,7 +296,7 @@ func TestChatNonStream_IngestError(t *testing.T) {
 		},
 	)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "tool dispatch")
+	require.Contains(t, err.Error(), "tool dispatch")
 }
 
 func TestChatNonStream_DispatchesTools(t *testing.T) {
@@ -348,14 +347,14 @@ func TestChatNonStream_DispatchesTools(t *testing.T) {
 		false,
 		ChatOptions{
 			OnToolCall: func(_ context.Context, tc ollamaapi.ToolCall) error {
-				assert.Equal(t, "echo", tc.Function.Name)
+				require.Equal(t, "echo", tc.Function.Name)
 				dispatched.Add(1)
 				return nil
 			},
 		},
 	)
 	require.NoError(t, err)
-	assert.Equal(t, int32(1), dispatched.Load())
+	require.Equal(t, int32(1), dispatched.Load())
 	require.Len(t, result.Message.ToolCalls, 1)
 }
 
@@ -397,7 +396,7 @@ func TestChatStream_DoneFlushErrorAfterHandlerFailure(t *testing.T) {
 		},
 	)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "tool dispatch")
+	require.Contains(t, err.Error(), "tool dispatch")
 }
 
 func TestChatStream_IngestFailsOnDoneFlush(t *testing.T) {
@@ -430,7 +429,7 @@ func TestChatStream_IngestFailsOnDoneFlush(t *testing.T) {
 		},
 	)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "tool dispatch")
+	require.Contains(t, err.Error(), "tool dispatch")
 }
 
 func TestChatStream_DoneChunkFlushesZeroArgTool(t *testing.T) {
@@ -467,7 +466,7 @@ func TestChatStream_DoneChunkFlushesZeroArgTool(t *testing.T) {
 		},
 	)
 	require.NoError(t, err)
-	assert.Equal(t, int32(1), dispatched.Load())
+	require.Equal(t, int32(1), dispatched.Load())
 }
 
 func TestChatNonStream_ChatError(t *testing.T) {
@@ -494,7 +493,7 @@ func TestChatNonStream_ChatError(t *testing.T) {
 		ChatOptions{},
 	)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "non-streaming")
+	require.Contains(t, err.Error(), "non-streaming")
 }
 
 func TestChatStream_StreamHookErrorWithToolHandler(t *testing.T) {
@@ -527,7 +526,7 @@ func TestChatStream_StreamHookErrorWithToolHandler(t *testing.T) {
 		},
 	)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "chat")
+	require.Contains(t, err.Error(), "chat")
 }
 
 func TestChatStream_DispatchErrorDuringStream(t *testing.T) {
@@ -559,7 +558,7 @@ func TestChatStream_DispatchErrorDuringStream(t *testing.T) {
 		},
 	)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "tool dispatch")
+	require.Contains(t, err.Error(), "tool dispatch")
 }
 
 func TestChatNonStream_DispatchWaitError(t *testing.T) {
@@ -603,5 +602,5 @@ func TestChatNonStream_DispatchWaitError(t *testing.T) {
 		},
 	)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "tool dispatch")
+	require.Contains(t, err.Error(), "tool dispatch")
 }

@@ -23,20 +23,19 @@ import (
 	"time"
 
 	ollamaapi "github.com/ollama/ollama/api"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func TestShouldNonStreamFallback(t *testing.T) {
-	assert.True(t, shouldNonStreamFallback(errors.New("not valid json")))
-	assert.True(t, shouldNonStreamFallback(errors.New("unexpected end of JSON input")))
-	assert.True(t, shouldNonStreamFallback(errors.New("invalid character 'x' looking for beginning of value")))
-	assert.True(t, shouldNonStreamFallback(io.EOF))
-	assert.False(t, shouldNonStreamFallback(nil))
-	assert.False(t, shouldNonStreamFallback(errors.New("model overloaded")))
-	assert.False(t, shouldNonStreamFallback(errors.New("upstream stream reset")))
-	assert.False(t, shouldNonStreamFallback(errors.New("stream ended with eof")))
-	assert.False(t, shouldNonStreamFallback(errors.New("geocoding failed: eof in response")))
+	require.True(t, shouldNonStreamFallback(errors.New("not valid json")))
+	require.True(t, shouldNonStreamFallback(errors.New("unexpected end of JSON input")))
+	require.True(t, shouldNonStreamFallback(errors.New("invalid character 'x' looking for beginning of value")))
+	require.True(t, shouldNonStreamFallback(io.EOF))
+	require.False(t, shouldNonStreamFallback(nil))
+	require.False(t, shouldNonStreamFallback(errors.New("model overloaded")))
+	require.False(t, shouldNonStreamFallback(errors.New("upstream stream reset")))
+	require.False(t, shouldNonStreamFallback(errors.New("stream ended with eof")))
+	require.False(t, shouldNonStreamFallback(errors.New("geocoding failed: eof in response")))
 }
 
 func TestAsyncToolDispatch_WaitsForHandlers(t *testing.T) {
@@ -58,7 +57,7 @@ func TestAsyncToolDispatch_PropagatesHandlerError(t *testing.T) {
 	require.NoError(t, dispatch.onComplete(tc))
 	err := dispatch.wait()
 	require.Error(t, err)
-	assert.ErrorIs(t, err, context.Canceled)
+	require.ErrorIs(t, err, context.Canceled)
 }
 
 func TestAsyncToolDispatch_NilHandler(t *testing.T) {
@@ -87,7 +86,7 @@ func TestAsyncToolDispatch_OnCompleteAfterHandlerError(t *testing.T) {
 
 	err := dispatch.onComplete(tc)
 	require.Error(t, err)
-	assert.ErrorIs(t, err, handlerErr)
+	require.ErrorIs(t, err, handlerErr)
 }
 
 func TestAsyncToolDispatch_WorkerSkipsJobsAfterCancel(t *testing.T) {
@@ -114,7 +113,7 @@ func TestAsyncToolDispatch_WorkerSkipsJobsAfterCancel(t *testing.T) {
 	cancel()
 	close(hold)
 	require.NoError(t, dispatch.shutdown())
-	assert.Equal(t, int32(1), calls.Load())
+	require.Equal(t, int32(1), calls.Load())
 }
 
 func TestAsyncToolDispatch_DrainsQueueAfterHandlerError(t *testing.T) {
@@ -131,7 +130,7 @@ func TestAsyncToolDispatch_DrainsQueueAfterHandlerError(t *testing.T) {
 	require.NoError(t, dispatch.onComplete(tc))
 	err := dispatch.wait()
 	require.ErrorIs(t, err, handlerErr)
-	assert.Equal(t, int32(1), calls.Load())
+	require.Equal(t, int32(1), calls.Load())
 }
 
 func TestAsyncToolDispatch_OnCompleteAfterCancelWithFullQueue(t *testing.T) {

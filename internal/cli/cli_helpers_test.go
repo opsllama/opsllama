@@ -628,16 +628,16 @@ func TestInitRunContext_BuildDepsErrorWithDroppedAuditEventsAndCloseFailure(t *t
 	// Call initRunContext directly
 	_, err := initRunContext(context.Background(), cfg, "test-run", nil, tel, tel.Logger)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "prometheus: failed to build client")
+	require.Contains(t, err.Error(), "prometheus: failed to build client")
 
 	// Verify that the log contains the expected warning about dropped events and audit close failure during init
 	logData, err := os.ReadFile(filepath.Clean(logFile)) //nolint:gosec
 	require.NoError(t, err)
 	logStr := string(logData)
-	assert.Contains(t, logStr, "run completed with dropped audit events")
-	assert.Contains(t, logStr, "dropped_count")
-	assert.Contains(t, logStr, "audit close during initialization failure")
-	assert.Contains(t, logStr, "simulated audit close error")
+	require.Contains(t, logStr, "run completed with dropped audit events")
+	require.Contains(t, logStr, "dropped_count")
+	require.Contains(t, logStr, "audit close during initialization failure")
+	require.Contains(t, logStr, "simulated audit close error")
 }
 
 func TestInitRunContext_InvalidProxyError(t *testing.T) {
@@ -801,6 +801,6 @@ func TestRunAsk_WithDroppedAuditEvents(t *testing.T) {
 	logData, err := os.ReadFile(filepath.Clean(logFile)) //nolint:gosec
 	require.NoError(t, err)
 	logStr := string(logData)
-	assert.Contains(t, logStr, "run completed with dropped audit events")
-	assert.Contains(t, logStr, "dropped_count")
+	require.Contains(t, logStr, "run completed with dropped audit events")
+	require.Contains(t, logStr, "dropped_count")
 }

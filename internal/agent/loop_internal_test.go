@@ -323,8 +323,8 @@ func TestNewAgentMetrics_AuditDroppedEventsInstrumentError(t *testing.T) {
 	reporter := &fakeDroppedEventsReporter{}
 	am, err := newAgentMetrics(m, "test-model", reporter)
 	require.Error(t, err)
-	assert.Nil(t, am)
-	assert.Contains(t, err.Error(), "simulated meter error at instrument #14")
+	require.Nil(t, am)
+	require.Contains(t, err.Error(), "simulated meter error at instrument #14")
 }
 
 // TestMetrics_ExpectedInstrumentNames verifies that all 12 expected instruments
@@ -477,7 +477,7 @@ func TestChatWithTiming_DelegatesToClient(t *testing.T) {
 		{Role: "user", Content: "hi"},
 	}, false)
 	require.NoError(t, err)
-	assert.Equal(t, "ok", turn.Message.Content)
+	require.Equal(t, "ok", turn.Message.Content)
 }
 
 func TestExecuteToolBatch_EmptyCalls(t *testing.T) {
@@ -500,9 +500,9 @@ func TestAssistantMessageWithOnlyFinalReport(t *testing.T) {
 		},
 	}
 	out := assistantMessageWithOnlyFinalReport(msg)
-	assert.Equal(t, "wrap-up", out.Content)
+	require.Equal(t, "wrap-up", out.Content)
 	require.Len(t, out.ToolCalls, 1)
-	assert.Equal(t, finalReportTool, out.ToolCalls[0].Function.Name)
+	require.Equal(t, finalReportTool, out.ToolCalls[0].Function.Name)
 }
 
 func TestProcessModelTurn_PreservesIncrementalOnMixedFinalReport(t *testing.T) {
@@ -533,9 +533,9 @@ func TestProcessModelTurn_PreservesIncrementalOnMixedFinalReport(t *testing.T) {
 	}
 	_, done, err := s.processModelTurn(context.Background(), turn)
 	require.NoError(t, err)
-	assert.False(t, done)
-	assert.True(t, s.incrementalToolResultsFlushed)
-	assert.Nil(t, s.pendingToolBatch)
+	require.False(t, done)
+	require.True(t, s.incrementalToolResultsFlushed)
+	require.Nil(t, s.pendingToolBatch)
 	require.GreaterOrEqual(t, len(s.msgs), 2)
 }
 
@@ -563,9 +563,9 @@ func TestProcessModelTurn_DispatchedButNoMatchingExecutedCalls(t *testing.T) {
 		Message: ollamaapi.Message{ToolCalls: []ollamaapi.ToolCall{finalTC}},
 	})
 	require.NoError(t, err)
-	assert.True(t, done)
-	assert.Nil(t, s.pendingToolBatch)
-	assert.False(t, s.incrementalToolResultsFlushed)
+	require.True(t, done)
+	require.Nil(t, s.pendingToolBatch)
+	require.False(t, s.incrementalToolResultsFlushed)
 }
 
 func TestProcessModelTurn_ClearsInvalidBatchOnFinalReport(t *testing.T) {
@@ -588,9 +588,9 @@ func TestProcessModelTurn_ClearsInvalidBatchOnFinalReport(t *testing.T) {
 		Message: ollamaapi.Message{ToolCalls: []ollamaapi.ToolCall{finalTC}},
 	})
 	require.NoError(t, err)
-	assert.True(t, done)
-	assert.Nil(t, s.pendingToolBatch)
-	assert.False(t, s.incrementalToolResultsFlushed)
+	require.True(t, done)
+	require.Nil(t, s.pendingToolBatch)
+	require.False(t, s.incrementalToolResultsFlushed)
 }
 
 func TestRetryFinalNotAlone_IncrementalFlushedAppendsOnlyFinalReport(t *testing.T) {
@@ -603,11 +603,11 @@ func TestRetryFinalNotAlone_IncrementalFlushedAppendsOnlyFinalReport(t *testing.
 		},
 	}}
 	_, force := s.retryFinalNotAlone(context.Background(), turn)
-	assert.False(t, force)
+	require.False(t, force)
 	require.Len(t, s.msgs, 2)
 	require.Len(t, s.msgs[0].ToolCalls, 1)
-	assert.Equal(t, finalReportTool, s.msgs[0].ToolCalls[0].Function.Name)
-	assert.True(t, s.needsFinalTurn)
+	require.Equal(t, finalReportTool, s.msgs[0].ToolCalls[0].Function.Name)
+	require.True(t, s.needsFinalTurn)
 }
 
 func TestRecoverAndRetryCallModel_DiscardsPendingToolBatch(t *testing.T) {
@@ -628,8 +628,8 @@ func TestRecoverAndRetryCallModel_DiscardsPendingToolBatch(t *testing.T) {
 	_, report, err := s.recoverAndRetryCallModel(context.Background(), false, errors.New("context tokens exceeded"))
 	require.NoError(t, err)
 	require.NotNil(t, report)
-	assert.Nil(t, s.pendingToolBatch)
-	assert.False(t, s.incrementalToolResultsFlushed)
+	require.Nil(t, s.pendingToolBatch)
+	require.False(t, s.incrementalToolResultsFlushed)
 }
 
 func TestExecuteToolBatch_IncrementalFastPath(t *testing.T) {
@@ -650,9 +650,9 @@ func TestExecuteToolBatch_IncrementalFastPath(t *testing.T) {
 		Message: ollamaapi.Message{Role: "assistant", ToolCalls: []ollamaapi.ToolCall{tc}},
 	})
 	require.NoError(t, err)
-	assert.False(t, done)
-	assert.Nil(t, s.pendingToolBatch)
-	assert.Greater(t, len(s.msgs), before)
+	require.False(t, done)
+	require.Nil(t, s.pendingToolBatch)
+	require.Greater(t, len(s.msgs), before)
 }
 
 func TestExecuteToolBatch_GWaitNonContextError(t *testing.T) {
@@ -789,11 +789,11 @@ func TestMetrics_DroppedEventsCounter(t *testing.T) {
 				sum, ok := m.Data.(metricdata.Sum[int64])
 				require.True(t, ok)
 				require.Len(t, sum.DataPoints, 1)
-				assert.Equal(t, int64(42), sum.DataPoints[0].Value)
+				require.Equal(t, int64(42), sum.DataPoints[0].Value)
 			}
 		}
 	}
-	assert.True(t, found, "expected metric opsllama.audit_events_dropped_total to be emitted")
+	require.True(t, found, "expected metric opsllama.audit_events_dropped_total to be emitted")
 }
 
 func TestAgentMetrics_UncoveredBranches(t *testing.T) {
@@ -810,6 +810,6 @@ func TestAgentMetrics_UncoveredBranches(t *testing.T) {
 	// setGauges should hit both else branches
 	am.setGauges(context.Background(), budget)
 
-	assert.Equal(t, int64(math.MaxInt64), am.contextTokensRemaining.Load())
-	assert.Equal(t, int64(math.MaxInt64), am.iterationsRemaining.Load())
+	require.Equal(t, int64(math.MaxInt64), am.contextTokensRemaining.Load())
+	require.Equal(t, int64(math.MaxInt64), am.iterationsRemaining.Load())
 }

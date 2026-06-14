@@ -176,19 +176,19 @@ func TestTryMapKubeError_RedactsSensitiveData(t *testing.T) {
 		rawErr := k8serrors.NewForbidden(gr, "my-pod", errors.New("cannot authenticate: password=s3cr3tP@ss"))
 		env, err := tools.TryMapKubeError(rawErr)
 		require.NoError(t, err)
-		assert.Equal(t, tools.OutcomeBlocked, env.Outcome)
-		assert.NotContains(t, env.Error, "s3cr3tP@ss")
-		assert.Contains(t, env.Error, "password=[REDACTED]")
+		require.Equal(t, tools.OutcomeBlocked, env.Outcome)
+		require.NotContains(t, env.Error, "s3cr3tP@ss")
+		require.Contains(t, env.Error, "password=[REDACTED]")
 	})
 
 	t.Run("unknown_error", func(t *testing.T) {
 		rawErr := errors.New("kubernetes connection failed: password=secret123 and token=abcde")
 		env, err := tools.TryMapKubeError(rawErr)
 		require.NoError(t, err)
-		assert.Equal(t, tools.OutcomeError, env.Outcome)
-		assert.NotContains(t, env.Error, "secret123")
-		assert.NotContains(t, env.Error, "abcde")
-		assert.Contains(t, env.Error, "[REDACTED]")
+		require.Equal(t, tools.OutcomeError, env.Outcome)
+		require.NotContains(t, env.Error, "secret123")
+		require.NotContains(t, env.Error, "abcde")
+		require.Contains(t, env.Error, "[REDACTED]")
 	})
 }
 

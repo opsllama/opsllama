@@ -20,7 +20,6 @@ import (
 	"testing"
 
 	ollamaapi "github.com/ollama/ollama/api"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/guard"
@@ -35,10 +34,10 @@ func TestIncrementalToolBatch_QueuesPendingOnSingleChunk(t *testing.T) {
 	require.NoError(t, batch.onToolCall(context.Background(), tc))
 
 	batch.mu.Lock()
-	assert.Len(t, batch.pending, 1)
-	assert.False(t, batch.dispatched)
+	require.Len(t, batch.pending, 1)
+	require.False(t, batch.dispatched)
 	batch.mu.Unlock()
-	assert.False(t, batch.isUsable())
+	require.False(t, batch.isUsable())
 }
 
 type streamTestEchoTool struct{}
@@ -66,10 +65,10 @@ func TestIncrementalToolBatch_FlushesPendingOnSecondChunk(t *testing.T) {
 	require.NoError(t, batch.beginChunk())
 	require.NoError(t, batch.onToolCall(context.Background(), tc2))
 
-	assert.True(t, batch.isUsable())
+	require.True(t, batch.isUsable())
 	results := batch.toolResults([]ollamaapi.ToolCall{tc1, tc2})
 	require.Len(t, results, 2)
-	assert.Equal(t, "echo", results[0].Envelope.Summary)
+	require.Equal(t, "echo", results[0].Envelope.Summary)
 }
 
 func TestIncrementalToolBatch_CountsContentChunks(t *testing.T) {
@@ -77,7 +76,7 @@ func TestIncrementalToolBatch_CountsContentChunks(t *testing.T) {
 	require.NoError(t, batch.beginChunk())
 	require.NoError(t, batch.beginChunk())
 	batch.mu.Lock()
-	assert.Equal(t, 2, batch.streamChunks)
+	require.Equal(t, 2, batch.streamChunks)
 	batch.mu.Unlock()
 }
 
@@ -90,8 +89,8 @@ func TestIncrementalToolBatch_BeginChunkDoesNotExecutePending(t *testing.T) {
 	require.NoError(t, batch.beginChunk())
 
 	batch.mu.Lock()
-	assert.Len(t, batch.pending, 1)
-	assert.False(t, batch.dispatched)
+	require.Len(t, batch.pending, 1)
+	require.False(t, batch.dispatched)
 	batch.mu.Unlock()
 }
 
@@ -100,11 +99,11 @@ func TestIncrementalToolBatch_IsUsableRequiresMultipleChunks(t *testing.T) {
 	batch.mu.Lock()
 	batch.dispatched = true
 	batch.mu.Unlock()
-	assert.False(t, batch.isUsable())
+	require.False(t, batch.isUsable())
 
 	require.NoError(t, batch.beginChunk())
 	require.NoError(t, batch.beginChunk())
-	assert.True(t, batch.isUsable())
+	require.True(t, batch.isUsable())
 }
 
 func TestIncrementalToolBatch_SkipsFinalReport(t *testing.T) {
@@ -117,7 +116,7 @@ func TestIncrementalToolBatch_SkipsFinalReport(t *testing.T) {
 		Function: ollamaapi.ToolCallFunction{Name: finalReportTool},
 	})
 	require.NoError(t, err)
-	assert.False(t, batch.isUsable())
+	require.False(t, batch.isUsable())
 }
 
 func TestIncrementalToolBatch_CancelledContext(t *testing.T) {
@@ -132,7 +131,7 @@ func TestIncrementalToolBatch_CancelledContext(t *testing.T) {
 		Function: ollamaapi.ToolCallFunction{Name: "any_tool"},
 	})
 	require.Error(t, err)
-	assert.ErrorIs(t, err, context.Canceled)
+	require.ErrorIs(t, err, context.Canceled)
 }
 
 func TestIncrementalToolBatch_ToolResultsMatchToolCalls(t *testing.T) {
@@ -151,8 +150,8 @@ func TestIncrementalToolBatch_ToolResultsMatchToolCalls(t *testing.T) {
 	}
 	results := batch.toolResults(calls)
 	require.Len(t, results, 2)
-	assert.Equal(t, "a", results[0].Envelope.Summary)
-	assert.Equal(t, "sparse", results[1].Envelope.Summary)
+	require.Equal(t, "a", results[0].Envelope.Summary)
+	require.Equal(t, "sparse", results[1].Envelope.Summary)
 }
 
 func TestIncrementalToolBatch_ExecutedCalls(t *testing.T) {
@@ -167,7 +166,7 @@ func TestIncrementalToolBatch_ExecutedCalls(t *testing.T) {
 		{Function: ollamaapi.ToolCallFunction{Index: 0, Name: "echo"}},
 		{Function: ollamaapi.ToolCallFunction{Index: 1, Name: finalReportTool}},
 	}
-	assert.Len(t, batch.executedCalls(calls), 1)
+	require.Len(t, batch.executedCalls(calls), 1)
 }
 
 func TestIncrementalToolBatch_TerminalReport(t *testing.T) {
@@ -176,23 +175,23 @@ func TestIncrementalToolBatch_TerminalReport(t *testing.T) {
 	batch.mu.Lock()
 	batch.terminal = &report
 	batch.mu.Unlock()
-	assert.Equal(t, &report, batch.terminalReport())
+	require.Equal(t, &report, batch.terminalReport())
 }
 
 func TestIncrementalToolBatch_HasDispatchedOutcomes(t *testing.T) {
 	batch := newIncrementalToolBatch(&runState{}, context.Background())
-	assert.False(t, batch.hasDispatchedOutcomes())
+	require.False(t, batch.hasDispatchedOutcomes())
 
 	batch.mu.Lock()
 	batch.dispatched = true
 	batch.byIndex = map[int]incrementalToolOutcome{0: {}}
 	batch.mu.Unlock()
-	assert.True(t, batch.hasDispatchedOutcomes())
+	require.True(t, batch.hasDispatchedOutcomes())
 
 	batch.mu.Lock()
 	batch.invalid = true
 	batch.mu.Unlock()
-	assert.False(t, batch.hasDispatchedOutcomes())
+	require.False(t, batch.hasDispatchedOutcomes())
 }
 
 func TestIncrementalToolBatch_InvalidSkipsQueuedOnFirstChunk(t *testing.T) {
@@ -208,9 +207,9 @@ func TestIncrementalToolBatch_InvalidSkipsQueuedOnFirstChunk(t *testing.T) {
 	tc.Function.Arguments.Set("x", 1)
 	require.NoError(t, batch.onToolCall(context.Background(), tc))
 	batch.mu.Lock()
-	assert.Empty(t, batch.pending)
-	assert.True(t, batch.invalid)
-	assert.False(t, batch.dispatched)
+	require.Empty(t, batch.pending)
+	require.True(t, batch.invalid)
+	require.False(t, batch.dispatched)
 	batch.mu.Unlock()
 }
 
@@ -227,7 +226,7 @@ func TestIncrementalToolBatch_InvalidSkipsLaterTools(t *testing.T) {
 	tc := ollamaapi.ToolCall{Function: ollamaapi.ToolCallFunction{Index: 0, Name: "echo"}}
 	tc.Function.Arguments.Set("x", 1)
 	require.NoError(t, batch.onToolCall(context.Background(), tc))
-	assert.False(t, batch.isUsable())
+	require.False(t, batch.isUsable())
 }
 
 func TestIncrementalToolBatch_ToolCtxCancelled(t *testing.T) {
@@ -243,7 +242,7 @@ func TestIncrementalToolBatch_ToolCtxCancelled(t *testing.T) {
 	tc.Function.Arguments.Set("x", 1)
 	err := batch.onToolCall(context.Background(), tc)
 	require.Error(t, err)
-	assert.ErrorIs(t, err, context.Canceled)
+	require.ErrorIs(t, err, context.Canceled)
 }
 
 type streamCancelTool struct{}
@@ -286,7 +285,7 @@ func TestIncrementalToolBatch_FlushPendingError(t *testing.T) {
 
 	err := batch.flushPending()
 	require.Error(t, err)
-	assert.ErrorIs(t, err, context.Canceled)
+	require.ErrorIs(t, err, context.Canceled)
 }
 
 func TestIncrementalToolBatch_ExecutedCallsNegativeIndex(t *testing.T) {
@@ -300,7 +299,7 @@ func TestIncrementalToolBatch_ExecutedCallsNegativeIndex(t *testing.T) {
 	calls := []ollamaapi.ToolCall{
 		{Function: ollamaapi.ToolCallFunction{Index: -1, Name: "echo"}},
 	}
-	assert.Len(t, batch.executedCalls(calls), 1)
+	require.Len(t, batch.executedCalls(calls), 1)
 }
 
 func TestIncrementalToolBatch_ExecuteToolCallSetsTerminal(t *testing.T) {
@@ -317,7 +316,7 @@ func TestIncrementalToolBatch_ExecuteToolCallSetsTerminal(t *testing.T) {
 	tc2.Function.Arguments.Set("y", 2)
 	require.NoError(t, batch.executeToolCall(tc1))
 	require.NoError(t, batch.executeToolCall(tc2))
-	assert.NotNil(t, batch.terminalReport())
+	require.NotNil(t, batch.terminalReport())
 }
 
 func TestIncrementalToolBatch_ExecuteToolCallNegativeIndex(t *testing.T) {
@@ -330,7 +329,7 @@ func TestIncrementalToolBatch_ExecuteToolCallNegativeIndex(t *testing.T) {
 	require.NoError(t, batch.executeToolCall(tc))
 	results := batch.toolResults([]ollamaapi.ToolCall{tc})
 	require.Len(t, results, 1)
-	assert.Equal(t, "echo", results[0].Envelope.Summary)
+	require.Equal(t, "echo", results[0].Envelope.Summary)
 }
 
 func TestIncrementalToolBatch_InvalidatesToolCache(t *testing.T) {
@@ -344,7 +343,7 @@ func TestIncrementalToolBatch_InvalidatesToolCache(t *testing.T) {
 	tc.Function.Arguments.Set("release", "app")
 	require.NoError(t, batch.executeToolCall(tc))
 	_, ok := s.toolCache.get("echo")
-	assert.False(t, ok)
+	require.False(t, ok)
 }
 
 func TestIncrementalToolBatch_CancelToolsOnHandlerAbort(t *testing.T) {
@@ -358,7 +357,7 @@ func TestIncrementalToolBatch_CancelToolsOnHandlerAbort(t *testing.T) {
 		Function: ollamaapi.ToolCallFunction{Index: 0, Name: "echo"},
 	})
 	require.Error(t, err)
-	assert.ErrorIs(t, batch.toolCtx.Err(), context.Canceled)
+	require.ErrorIs(t, batch.toolCtx.Err(), context.Canceled)
 }
 
 func TestIncrementalToolBatch_OnToolCallSkipsWhenInvalidAfterSecondChunk(t *testing.T) {
@@ -374,7 +373,7 @@ func TestIncrementalToolBatch_OnToolCallSkipsWhenInvalidAfterSecondChunk(t *test
 	tc := ollamaapi.ToolCall{Function: ollamaapi.ToolCallFunction{Index: 0, Name: "echo"}}
 	tc.Function.Arguments.Set("x", 1)
 	require.NoError(t, batch.onToolCall(context.Background(), tc))
-	assert.False(t, batch.dispatched)
+	require.False(t, batch.dispatched)
 }
 
 func TestIncrementalToolBatch_ToolResultsSkipsMissingIndex(t *testing.T) {
@@ -392,5 +391,5 @@ func TestIncrementalToolBatch_ToolResultsSkipsMissingIndex(t *testing.T) {
 	}
 	results := batch.toolResults(calls)
 	require.Len(t, results, 1)
-	assert.Equal(t, "hit", results[0].Envelope.Summary)
+	require.Equal(t, "hit", results[0].Envelope.Summary)
 }

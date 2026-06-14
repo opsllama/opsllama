@@ -20,7 +20,6 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/guard"
@@ -92,9 +91,9 @@ func TestExecuteTool_PreExecutionBudgetCheck(t *testing.T) {
 
 		env, _, err := executeTool(ctx, "expensive_tool", json.RawMessage(`{}`), reg, tools.Deps{}, budget)
 		require.NoError(t, err)
-		assert.Equal(t, tools.OutcomeBudgetExhausted, env.Outcome)
-		assert.Contains(t, env.Summary, "skipped")
-		assert.False(t, executed)
+		require.Equal(t, tools.OutcomeBudgetExhausted, env.Outcome)
+		require.Contains(t, env.Summary, "skipped")
+		require.False(t, executed)
 	})
 
 	t.Run("executes when budget is sufficient", func(t *testing.T) {
@@ -113,8 +112,8 @@ func TestExecuteTool_PreExecutionBudgetCheck(t *testing.T) {
 
 		env, _, err := executeTool(ctx, "affordable_tool", json.RawMessage(`{}`), reg, tools.Deps{}, budget)
 		require.NoError(t, err)
-		assert.Equal(t, tools.OutcomeOK, env.Outcome)
-		assert.True(t, executed)
+		require.Equal(t, tools.OutcomeOK, env.Outcome)
+		require.True(t, executed)
 	})
 
 	t.Run("reservation prevents a second hinted tool from over-committing the budget", func(t *testing.T) {
@@ -132,21 +131,21 @@ func TestExecuteTool_PreExecutionBudgetCheck(t *testing.T) {
 		// tool within a parallel batch whose finalize has not run yet).
 		env1, reserved1, err := executeTool(ctx, "hinted_tool", json.RawMessage(`{}`), reg, tools.Deps{}, budget)
 		require.NoError(t, err)
-		assert.Equal(t, tools.OutcomeOK, env1.Outcome)
-		assert.Equal(t, 60, reserved1)
+		require.Equal(t, tools.OutcomeOK, env1.Outcome)
+		require.Equal(t, 60, reserved1)
 
 		// Second call sees only 40 bytes remaining (100-60 reserved) < 60 hint, so
 		// it is skipped rather than over-committing.
 		env2, reserved2, err := executeTool(ctx, "hinted_tool", json.RawMessage(`{}`), reg, tools.Deps{}, budget)
 		require.NoError(t, err)
-		assert.Equal(t, tools.OutcomeBudgetExhausted, env2.Outcome)
-		assert.Equal(t, 0, reserved2)
+		require.Equal(t, tools.OutcomeBudgetExhausted, env2.Outcome)
+		require.Equal(t, 0, reserved2)
 
 		// Releasing the first reservation frees the budget for a later call.
 		budget.ReleaseToolBytes(reserved1)
 		env3, _, err := executeTool(ctx, "hinted_tool", json.RawMessage(`{}`), reg, tools.Deps{}, budget)
 		require.NoError(t, err)
-		assert.Equal(t, tools.OutcomeOK, env3.Outcome)
+		require.Equal(t, tools.OutcomeOK, env3.Outcome)
 	})
 
 	t.Run("budget nil skips precheck even for hinted tools", func(t *testing.T) {
@@ -165,8 +164,8 @@ func TestExecuteTool_PreExecutionBudgetCheck(t *testing.T) {
 
 		env, _, err := executeTool(ctx, "hinted_tool", json.RawMessage(`{}`), reg, tools.Deps{}, nil)
 		require.NoError(t, err)
-		assert.Equal(t, tools.OutcomeOK, env.Outcome)
-		assert.True(t, executed)
+		require.Equal(t, tools.OutcomeOK, env.Outcome)
+		require.True(t, executed)
 	})
 
 	t.Run("tools without MaxOutputHinter are unaffected", func(t *testing.T) {
@@ -184,8 +183,8 @@ func TestExecuteTool_PreExecutionBudgetCheck(t *testing.T) {
 
 		env, _, err := executeTool(ctx, "plain_tool", json.RawMessage(`{}`), reg, tools.Deps{}, budget)
 		require.NoError(t, err)
-		assert.Equal(t, tools.OutcomeOK, env.Outcome)
-		assert.True(t, executed)
+		require.Equal(t, tools.OutcomeOK, env.Outcome)
+		require.True(t, executed)
 	})
 
 	t.Run("default budget allows log tool when hint fits", func(t *testing.T) {
@@ -207,8 +206,8 @@ func TestExecuteTool_PreExecutionBudgetCheck(t *testing.T) {
 
 		env, _, err := executeTool(ctx, "log_tool", json.RawMessage(`{}`), reg, deps, budget)
 		require.NoError(t, err)
-		assert.Equal(t, tools.OutcomeOK, env.Outcome)
-		assert.True(t, executed)
+		require.Equal(t, tools.OutcomeOK, env.Outcome)
+		require.True(t, executed)
 	})
 
 	t.Run("executes when remaining budget covers log hint", func(t *testing.T) {
@@ -228,8 +227,8 @@ func TestExecuteTool_PreExecutionBudgetCheck(t *testing.T) {
 
 		env, _, err := executeTool(ctx, "oversized_hint_tool", json.RawMessage(`{}`), reg, deps, budget)
 		require.NoError(t, err)
-		assert.Equal(t, tools.OutcomeOK, env.Outcome)
-		assert.True(t, executed)
+		require.Equal(t, tools.OutcomeOK, env.Outcome)
+		require.True(t, executed)
 	})
 
 	t.Run("executes log tool after partial budget use when remaining exceeds hint", func(t *testing.T) {
@@ -249,8 +248,8 @@ func TestExecuteTool_PreExecutionBudgetCheck(t *testing.T) {
 
 		env, _, err := executeTool(ctx, "log_tool", json.RawMessage(`{}`), reg, deps, budget)
 		require.NoError(t, err)
-		assert.Equal(t, tools.OutcomeOK, env.Outcome)
-		assert.True(t, executed)
+		require.Equal(t, tools.OutcomeOK, env.Outcome)
+		require.True(t, executed)
 	})
 
 	t.Run("skips log tool when remaining budget is below per-tool hint", func(t *testing.T) {
@@ -271,8 +270,8 @@ func TestExecuteTool_PreExecutionBudgetCheck(t *testing.T) {
 
 		env, _, err := executeTool(ctx, "log_tool", json.RawMessage(`{}`), reg, deps, budget)
 		require.NoError(t, err)
-		assert.Equal(t, tools.OutcomeBudgetExhausted, env.Outcome)
-		assert.False(t, executed)
+		require.Equal(t, tools.OutcomeBudgetExhausted, env.Outcome)
+		require.False(t, executed)
 	})
 
 	t.Run("validation errors still run before budget check", func(t *testing.T) {
@@ -293,7 +292,7 @@ func TestExecuteTool_PreExecutionBudgetCheck(t *testing.T) {
 
 		env, _, err := executeTool(ctx, "invalid_tool", json.RawMessage(`{}`), reg, tools.Deps{}, budget)
 		require.NoError(t, err)
-		assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
-		assert.False(t, executed)
+		require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+		require.False(t, executed)
 	})
 }
