@@ -74,18 +74,19 @@ func ScrubRedact(text string) string {
 	for _, loc := range matches {
 		builder.WriteString(text[lastIndex:loc[0]])
 
-		if loc[2] >= 0 {
+		switch {
+		case loc[2] >= 0:
 			// Group 1: AWS Access Key ID
 			builder.WriteString(scrubRedactedMarker)
-		} else if loc[4] >= 0 {
+		case loc[4] >= 0:
 			// Group 2: Key-value pattern prefix
 			builder.WriteString(text[loc[4]:loc[5]])
 			builder.WriteString(scrubRedactedMarker)
-		} else if loc[6] >= 0 {
+		case loc[6] >= 0:
 			// Group 3: Bearer prefix
 			builder.WriteString(text[loc[6]:loc[7]])
 			builder.WriteString(scrubRedactedMarker)
-		} else if loc[8] >= 0 {
+		case loc[8] >= 0:
 			// Group 4: JWT-like token
 			builder.WriteString(scrubRedactedMarker)
 		}
