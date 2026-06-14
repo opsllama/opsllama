@@ -171,4 +171,25 @@ func TestMapKubeError_ContextDeadlineExceeded_Panics(t *testing.T) {
 	})
 }
 
+func TestTryMapKubeError_RedactsSensitiveData(t *testing.T) {
+	t.Run("forbidden", func(t *testing.T) {
+		rawErr := k8serrors.NewForbidden(gr, "my-pod", errors.New("cannot authenticate: password=s3cr3tP@ss"))
+		env, err := tools.TryMapKubeError(rawErr)
+		require.NoError(t, err)
+		assert.Equal(t, tools.OutcomeBlocked, env.Outcome)
+		assert.NotContains(t, env.Error, "s3cr3tP@ss")
+		assert.Contains(t, env.Error, "password=[REDACTED]")
+	})
+
+	t.Run("unknown_error", func(t *testing.T) {
+		rawErr := errors.New("kubernetes connection failed: password=secret123 and token=abcde")
+		env, err := tools.TryMapKubeError(rawErr)
+		require.NoError(t, err)
+		assert.Equal(t, tools.OutcomeError, env.Outcome)
+		assert.NotContains(t, env.Error, "secret123")
+		assert.NotContains(t, env.Error, "abcde")
+		assert.Contains(t, env.Error, "[REDACTED]")
+	})
+}
+
 func boolPtr(b bool) *bool { return &b }
