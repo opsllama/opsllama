@@ -20,7 +20,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	ollamaapi "github.com/ollama/ollama/api"
 	"github.com/stretchr/testify/assert"
@@ -395,6 +397,242 @@ func TestChat_WithToolRegistry(t *testing.T) {
 	msgs := []ollamaapi.Message{{Role: "user", Content: "test"}}
 	_, err := client.Chat(context.Background(), msgs, reg, false)
 	require.NoError(t, err)
+}
+
+func TestChatWithOptions_IncrementalToolDispatch(t *testing.T) {
+	dispatched := make(chan struct{}, 1)
+	releaseDone := make(chan struct{})
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/version", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"version": "0.0.0-test"}`))
+	})
+	mux.HandleFunc("/api/chat", func(w http.ResponseWriter, _ *http.Request) {
+		flush := func() {
+			if fl, ok := w.(http.Flusher); ok {
+				fl.Flush()
+			}
+		}
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		_, _ = w.Write([]byte(`{"model":"test-model","message":{"role":"assistant","tool_calls":[{"function":{"index":0,"name":"slow_tool","arguments":{}}}]}}` + "\n"))
+		flush()
+		_, _ = w.Write([]byte(`{"model":"test-model","message":{"role":"assistant","tool_calls":[{"function":{"index":0,"name":"slow_tool","arguments":{"namespace":"default"}}}]}}` + "\n"))
+		flush()
+		select {
+		case <-dispatched:
+		case <-time.After(2 * time.Second):
+			http.Error(w, "incremental dispatch did not occur", http.StatusInternalServerError)
+			return
+		}
+		_, _ = w.Write([]byte(`{"model":"test-model","done":true,"prompt_eval_count":5,"eval_count":3}` + "\n"))
+		flush()
+		close(releaseDone)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	t.Setenv("OLLAMA_HOST", srv.URL)
+	client, err := ollama.New("test-model", ollama.Options{})
+	require.NoError(t, err)
+
+	_, err = client.ChatWithOptions(
+		context.Background(),
+		[]ollamaapi.Message{{Role: "user", Content: "go"}},
+		tools.NewRegistry(),
+		false,
+		ollama.ChatOptions{
+			OnToolCall: func(_ context.Context, tc ollamaapi.ToolCall) error {
+				assert.Equal(t, "slow_tool", tc.Function.Name)
+				v, ok := tc.Function.Arguments.Get("namespace")
+				require.True(t, ok)
+				assert.Equal(t, "default", v)
+				dispatched <- struct{}{}
+				return nil
+			},
+		},
+	)
+	require.NoError(t, err)
+	select {
+	case <-releaseDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("done chunk must be sent only after incremental dispatch")
+	}
+}
+
+func TestChatWithOptions_NonStreamingFallback(t *testing.T) {
+	mux := http.NewServeMux()
+	var streamAttempts atomic.Int32
+	mux.HandleFunc("/api/version", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"version": "0.0.0-test"}`))
+	})
+	mux.HandleFunc("/api/chat", func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode request body: %v", err)
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		stream, _ := body["stream"].(bool)
+		if stream {
+			streamAttempts.Add(1)
+			w.Header().Set("Content-Type", "application/x-ndjson")
+			_, _ = w.Write([]byte(`not valid json` + "\n"))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"model": "test-model",
+			"message": map[string]any{
+				"role":    "assistant",
+				"content": "fallback ok",
+			},
+			"done":              true,
+			"prompt_eval_count": 2,
+			"eval_count":        1,
+		})
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	t.Setenv("OLLAMA_HOST", srv.URL)
+	client, err := ollama.New("test-model", ollama.Options{})
+	require.NoError(t, err)
+
+	result, err := client.ChatWithOptions(
+		context.Background(),
+		[]ollamaapi.Message{{Role: "user", Content: "go"}},
+		nil,
+		false,
+		ollama.ChatOptions{},
+	)
+	require.NoError(t, err)
+	assert.Equal(t, "fallback ok", result.Message.Content)
+	assert.Equal(t, int32(1), streamAttempts.Load())
+}
+
+func TestChatWithOptions_NoStreamFallbackWhenToolHandlerSet(t *testing.T) {
+	var streamAttempts atomic.Int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/version", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"version": "0.0.0-test"}`))
+	})
+	mux.HandleFunc("/api/chat", func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if body["stream"] == true {
+			streamAttempts.Add(1)
+			w.Header().Set("Content-Type", "application/x-ndjson")
+			_, _ = w.Write([]byte(`not valid json` + "\n"))
+			return
+		}
+		t.Error("non-streaming retry must not run when OnToolCall is set")
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	t.Setenv("OLLAMA_HOST", srv.URL)
+	client, err := ollama.New("test-model", ollama.Options{})
+	require.NoError(t, err)
+
+	_, err = client.ChatWithOptions(
+		context.Background(),
+		[]ollamaapi.Message{{Role: "user", Content: "go"}},
+		nil,
+		false,
+		ollama.ChatOptions{
+			OnToolCall: func(_ context.Context, _ ollamaapi.ToolCall) error { return nil },
+		},
+	)
+	require.Error(t, err)
+	assert.Equal(t, int32(1), streamAttempts.Load())
+}
+
+func TestChatWithOptions_DispatchErrorAborts(t *testing.T) {
+	turns := []testfakes.OllamaTurn{
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "fail_tool", Arguments: map[string]any{}}}},
+	}
+	client := newTestClient(t, turns)
+	reg := tools.NewRegistry()
+
+	_, err := client.ChatWithOptions(
+		context.Background(),
+		[]ollamaapi.Message{{Role: "user", Content: "go"}},
+		reg,
+		false,
+		ollama.ChatOptions{
+			OnToolCall: func(_ context.Context, _ ollamaapi.ToolCall) error {
+				return context.Canceled
+			},
+		},
+	)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "tool dispatch")
+}
+
+func TestChatWithOptions_OnStreamChunkWithoutToolHandler(t *testing.T) {
+	var chunks atomic.Int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/version", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"version": "0.0.0-test"}`))
+	})
+	mux.HandleFunc("/api/chat", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		_, _ = w.Write([]byte(`{"model":"test-model","message":{"role":"assistant","content":"hi"}}` + "\n"))
+		_, _ = w.Write([]byte(`{"model":"test-model","done":true,"prompt_eval_count":1,"eval_count":1}` + "\n"))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	t.Setenv("OLLAMA_HOST", srv.URL)
+	client, err := ollama.New("test-model", ollama.Options{})
+	require.NoError(t, err)
+
+	_, err = client.ChatWithOptions(
+		context.Background(),
+		[]ollamaapi.Message{{Role: "user", Content: "go"}},
+		nil,
+		false,
+		ollama.ChatOptions{
+			OnStreamChunk: func() error {
+				chunks.Add(1)
+				return nil
+			},
+		},
+	)
+	require.NoError(t, err)
+	assert.Equal(t, int32(1), chunks.Load())
+}
+
+func TestChatWithOptions_StreamHookErrorAborts(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/version", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"version": "0.0.0-test"}`))
+	})
+	mux.HandleFunc("/api/chat", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		_, _ = w.Write([]byte(`{"model":"test-model","message":{"role":"assistant","content":"hi"}}` + "\n"))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	t.Setenv("OLLAMA_HOST", srv.URL)
+	client, err := ollama.New("test-model", ollama.Options{})
+	require.NoError(t, err)
+
+	_, err = client.ChatWithOptions(
+		context.Background(),
+		[]ollamaapi.Message{{Role: "user", Content: "go"}},
+		nil,
+		false,
+		ollama.ChatOptions{
+			OnStreamChunk: func() error { return context.Canceled },
+		},
+	)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "chat")
 }
 
 // ─── stub tool ────────────────────────────────────────────────────────────────

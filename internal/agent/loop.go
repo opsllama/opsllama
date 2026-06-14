@@ -82,6 +82,9 @@ type runState struct {
 	finalNotAloneRetried bool
 	finalSchemaRetried   bool
 	needsFinalTurn       bool
+
+	pendingToolBatch              *incrementalToolBatch
+	incrementalToolResultsFlushed bool
 }
 
 // Run executes the bounded SRE agent loop and returns the final report.
@@ -229,6 +232,20 @@ func (s *runState) processModelTurn(
 	ctx context.Context,
 	turn ollama.TurnResult,
 ) (FinalReport, bool, error) {
+	if hasFinalReportCall(turn.Message.ToolCalls) {
+		if batch := s.pendingToolBatch; batch != nil && batch.hasDispatchedOutcomes() {
+			if calls := batch.executedCalls(turn.Message.ToolCalls); len(calls) > 0 {
+				assistant := turn.Message
+				assistant.ToolCalls = calls
+				s.msgs = ollama.AppendAssistantAndToolResults(
+					s.msgs, assistant, batch.toolResults(calls), false, s.cfg.EnableThinking,
+				)
+				s.incrementalToolResultsFlushed = true
+			}
+		}
+		s.pendingToolBatch = nil
+	}
+
 	if len(turn.Message.ToolCalls) == 0 {
 		if r, done := s.appendNudgeForFinalReport(ctx, turn); done {
 			return r, true, nil
@@ -290,6 +307,7 @@ func (s *runState) callModel(ctx context.Context) (ollama.TurnResult, *FinalRepo
 	isFinalTurn := s.needsFinalTurn
 	s.needsFinalTurn = false
 
+	toolCtx := ctx
 	var span trace.Span
 	if s.deps.Tracer != nil {
 		ctx, span = s.deps.Tracer.Start(ctx, "llm_call")
@@ -300,8 +318,21 @@ func (s *runState) callModel(ctx context.Context) (ollama.TurnResult, *FinalRepo
 		)
 	}
 
-	turn, err := s.chatWithTiming(ctx, s.msgs, isFinalTurn)
+	s.pendingToolBatch = nil
+	s.incrementalToolResultsFlushed = false
+	var chatOpts ollama.ChatOptions
+	if !isFinalTurn && s.reg.Len() > 0 {
+		batch := newIncrementalToolBatch(s, toolCtx)
+		s.pendingToolBatch = batch
+		chatOpts.OnToolCall = batch.onToolCall
+		chatOpts.OnStreamChunk = batch.beginChunk
+	}
+
+	turn, err := s.chatWithTimingOpts(ctx, s.msgs, isFinalTurn, chatOpts)
 	if err != nil {
+		if batch := s.pendingToolBatch; batch != nil {
+			batch.cancelTools()
+		}
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return ollama.TurnResult{}, nil, err
 		}
@@ -331,8 +362,22 @@ func (s *runState) callModel(ctx context.Context) (ollama.TurnResult, *FinalRepo
 		"prompt_tokens", turn.Usage.PromptEvalCount,
 		"eval_tokens", turn.Usage.EvalCount,
 	)
+	if batch := s.pendingToolBatch; batch != nil {
+		if terminal := batch.terminalReport(); terminal != nil {
+			return turn, terminal, nil
+		}
+	}
+
 	s.lastLLMMsgCount = len(s.msgs)
 	return turn, nil, nil
+}
+
+func (s *runState) discardPendingToolBatch() {
+	if batch := s.pendingToolBatch; batch != nil {
+		batch.cancelTools()
+		s.pendingToolBatch = nil
+	}
+	s.incrementalToolResultsFlushed = false
 }
 
 func (s *runState) recoverAndRetryCallModel(
@@ -340,6 +385,8 @@ func (s *runState) recoverAndRetryCallModel(
 	isFinalTurn bool,
 	tokenErr error,
 ) (ollama.TurnResult, *FinalReport, error) {
+	s.discardPendingToolBatch()
+
 	if s.cfg.NoContextSummarization || s.cfg.Budget.MaxContextTokens <= 0 {
 		s.am.addBudgetExhausted(ctx, "context_tokens")
 		r := forceReport(StatusBudgetExhausted, tokenErr.Error(), s.scope)
@@ -447,6 +494,18 @@ func hasFinalReportCall(calls []ollamaapi.ToolCall) bool {
 	return false
 }
 
+func assistantMessageWithOnlyFinalReport(msg ollamaapi.Message) ollamaapi.Message {
+	out := msg
+	var onlyFinal []ollamaapi.ToolCall
+	for _, tc := range msg.ToolCalls {
+		if tc.Function.Name == finalReportTool {
+			onlyFinal = append(onlyFinal, tc)
+		}
+	}
+	out.ToolCalls = onlyFinal
+	return out
+}
+
 func (s *runState) handleFinalReport(
 	ctx context.Context, turn ollama.TurnResult,
 ) (FinalReport, bool) {
@@ -482,7 +541,11 @@ func (s *runState) retryFinalNotAlone(
 	}
 	s.finalNotAloneRetried = true
 	s.logger.WarnContext(ctx, "final_report must be alone; retrying", "iteration", s.budget.IterationCount())
-	s.msgs = append(s.msgs, turn.Message, ollamaapi.Message{
+	appendMsg := turn.Message
+	if s.incrementalToolResultsFlushed {
+		appendMsg = assistantMessageWithOnlyFinalReport(turn.Message)
+	}
+	s.msgs = append(s.msgs, appendMsg, ollamaapi.Message{
 		Role:    "user",
 		Content: "final_report must be the only tool call in the turn. Please retry with only final_report.",
 	})
@@ -554,6 +617,14 @@ func (s *runState) executeToolBatch(
 	ctx context.Context,
 	turn ollama.TurnResult,
 ) (FinalReport, bool, error) {
+	if batch := s.pendingToolBatch; batch != nil && batch.isUsable() {
+		s.pendingToolBatch = nil
+		s.msgs = ollama.AppendAssistantAndToolResults(
+			s.msgs, turn.Message, batch.toolResults(turn.Message.ToolCalls), false, s.cfg.EnableThinking,
+		)
+		return FinalReport{}, false, nil
+	}
+
 	calls := turn.Message.ToolCalls
 	if len(calls) == 0 {
 		s.msgs = ollama.AppendAssistantAndToolResults(s.msgs, turn.Message, nil, false, s.cfg.EnableThinking)
@@ -1410,8 +1481,17 @@ func (s *runState) chatWithTiming(
 	msgs []ollamaapi.Message,
 	isFinalTurn bool,
 ) (ollama.TurnResult, error) {
+	return s.chatWithTimingOpts(ctx, msgs, isFinalTurn, ollama.ChatOptions{})
+}
+
+func (s *runState) chatWithTimingOpts(
+	ctx context.Context,
+	msgs []ollamaapi.Message,
+	isFinalTurn bool,
+	opts ollama.ChatOptions,
+) (ollama.TurnResult, error) {
 	llmStart := time.Now()
-	turn, err := s.client.Chat(ctx, msgs, s.reg, isFinalTurn)
+	turn, err := s.client.ChatWithOptions(ctx, msgs, s.reg, isFinalTurn, opts)
 	llmDur := time.Since(llmStart)
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {

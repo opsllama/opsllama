@@ -41,6 +41,7 @@ import (
 	"github.com/devops-thiago/opsllama/internal/clients"
 	"github.com/devops-thiago/opsllama/internal/guard"
 	"github.com/devops-thiago/opsllama/internal/ollama"
+	"github.com/devops-thiago/opsllama/internal/testfakes"
 	"github.com/devops-thiago/opsllama/internal/tools"
 	cwtools "github.com/devops-thiago/opsllama/internal/tools/cloudwatch"
 	rdstools "github.com/devops-thiago/opsllama/internal/tools/rds"
@@ -445,6 +446,21 @@ func newBatchTestRunState(t *testing.T, reg *tools.Registry) *runState {
 	}
 }
 
+func TestChatWithTiming_DelegatesToClient(t *testing.T) {
+	srv := testfakes.NewFakeOllamaServer(t, []testfakes.OllamaTurn{{Content: "ok"}})
+	t.Setenv("OLLAMA_HOST", srv.URL)
+	client, err := ollama.New("test-model", ollama.Options{})
+	require.NoError(t, err)
+
+	s := newBatchTestRunState(t, tools.NewRegistry())
+	s.client = client
+	turn, err := s.chatWithTiming(context.Background(), []ollamaapi.Message{
+		{Role: "user", Content: "hi"},
+	}, false)
+	require.NoError(t, err)
+	assert.Equal(t, "ok", turn.Message.Content)
+}
+
 func TestExecuteToolBatch_EmptyCalls(t *testing.T) {
 	reg := tools.NewRegistry()
 	s := newBatchTestRunState(t, reg)
@@ -454,6 +470,170 @@ func TestExecuteToolBatch_EmptyCalls(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.False(t, done)
+}
+
+func TestAssistantMessageWithOnlyFinalReport(t *testing.T) {
+	msg := ollamaapi.Message{
+		Content: "wrap-up",
+		ToolCalls: []ollamaapi.ToolCall{
+			{Function: ollamaapi.ToolCallFunction{Index: 0, Name: "echo"}},
+			{Function: ollamaapi.ToolCallFunction{Index: 1, Name: finalReportTool}},
+		},
+	}
+	out := assistantMessageWithOnlyFinalReport(msg)
+	assert.Equal(t, "wrap-up", out.Content)
+	require.Len(t, out.ToolCalls, 1)
+	assert.Equal(t, finalReportTool, out.ToolCalls[0].Function.Name)
+}
+
+func TestProcessModelTurn_PreservesIncrementalOnMixedFinalReport(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(streamTestEchoTool{})
+	reg.Register(FinalReportTool{})
+	s := newBatchTestRunState(t, reg)
+
+	batch := newIncrementalToolBatch(s, context.Background())
+	require.NoError(t, batch.beginChunk())
+	require.NoError(t, batch.beginChunk())
+	echoTC := ollamaapi.ToolCall{Function: ollamaapi.ToolCallFunction{Index: 0, Name: "echo"}}
+	echoTC.Function.Arguments.Set("x", 1)
+	require.NoError(t, batch.executeToolCall(echoTC))
+	s.pendingToolBatch = batch
+
+	finalTC := ollamaapi.ToolCall{Function: ollamaapi.ToolCallFunction{Name: finalReportTool}}
+	finalTC.Function.Arguments.Set("status", "no_findings")
+	finalTC.Function.Arguments.Set("summary", "ok")
+	finalTC.Function.Arguments.Set("next_action", "none")
+	finalTC.Function.Arguments.Set("confidence", "high")
+
+	turn := ollama.TurnResult{
+		Message: ollamaapi.Message{
+			Role:      "assistant",
+			ToolCalls: []ollamaapi.ToolCall{echoTC, finalTC},
+		},
+	}
+	_, done, err := s.processModelTurn(context.Background(), turn)
+	require.NoError(t, err)
+	assert.False(t, done)
+	assert.True(t, s.incrementalToolResultsFlushed)
+	assert.Nil(t, s.pendingToolBatch)
+	require.GreaterOrEqual(t, len(s.msgs), 2)
+}
+
+func TestProcessModelTurn_DispatchedButNoMatchingExecutedCalls(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(streamTestEchoTool{})
+	reg.Register(FinalReportTool{})
+	s := newBatchTestRunState(t, reg)
+
+	batch := newIncrementalToolBatch(s, context.Background())
+	require.NoError(t, batch.beginChunk())
+	require.NoError(t, batch.beginChunk())
+	echoTC := ollamaapi.ToolCall{Function: ollamaapi.ToolCallFunction{Index: 0, Name: "echo"}}
+	echoTC.Function.Arguments.Set("x", 1)
+	require.NoError(t, batch.executeToolCall(echoTC))
+	s.pendingToolBatch = batch
+
+	finalTC := ollamaapi.ToolCall{Function: ollamaapi.ToolCallFunction{Name: finalReportTool}}
+	finalTC.Function.Arguments.Set("status", "no_findings")
+	finalTC.Function.Arguments.Set("summary", "ok")
+	finalTC.Function.Arguments.Set("next_action", "none")
+	finalTC.Function.Arguments.Set("confidence", "high")
+
+	_, done, err := s.processModelTurn(context.Background(), ollama.TurnResult{
+		Message: ollamaapi.Message{ToolCalls: []ollamaapi.ToolCall{finalTC}},
+	})
+	require.NoError(t, err)
+	assert.True(t, done)
+	assert.Nil(t, s.pendingToolBatch)
+	assert.False(t, s.incrementalToolResultsFlushed)
+}
+
+func TestProcessModelTurn_ClearsInvalidBatchOnFinalReport(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(FinalReportTool{})
+	s := newBatchTestRunState(t, reg)
+	batch := newIncrementalToolBatch(s, context.Background())
+	batch.mu.Lock()
+	batch.invalid = true
+	batch.mu.Unlock()
+	s.pendingToolBatch = batch
+
+	finalTC := ollamaapi.ToolCall{Function: ollamaapi.ToolCallFunction{Name: finalReportTool}}
+	finalTC.Function.Arguments.Set("status", "no_findings")
+	finalTC.Function.Arguments.Set("summary", "ok")
+	finalTC.Function.Arguments.Set("next_action", "none")
+	finalTC.Function.Arguments.Set("confidence", "high")
+
+	_, done, err := s.processModelTurn(context.Background(), ollama.TurnResult{
+		Message: ollamaapi.Message{ToolCalls: []ollamaapi.ToolCall{finalTC}},
+	})
+	require.NoError(t, err)
+	assert.True(t, done)
+	assert.Nil(t, s.pendingToolBatch)
+	assert.False(t, s.incrementalToolResultsFlushed)
+}
+
+func TestRetryFinalNotAlone_IncrementalFlushedAppendsOnlyFinalReport(t *testing.T) {
+	s := newBatchTestRunState(t, tools.NewRegistry())
+	s.incrementalToolResultsFlushed = true
+	turn := ollama.TurnResult{Message: ollamaapi.Message{
+		ToolCalls: []ollamaapi.ToolCall{
+			{Function: ollamaapi.ToolCallFunction{Name: "echo"}},
+			{Function: ollamaapi.ToolCallFunction{Name: finalReportTool}},
+		},
+	}}
+	_, force := s.retryFinalNotAlone(context.Background(), turn)
+	assert.False(t, force)
+	require.Len(t, s.msgs, 2)
+	require.Len(t, s.msgs[0].ToolCalls, 1)
+	assert.Equal(t, finalReportTool, s.msgs[0].ToolCalls[0].Function.Name)
+	assert.True(t, s.needsFinalTurn)
+}
+
+func TestRecoverAndRetryCallModel_DiscardsPendingToolBatch(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(streamTestEchoTool{})
+	s := newBatchTestRunState(t, reg)
+	s.cfg.NoContextSummarization = true
+
+	batch := newIncrementalToolBatch(s, context.Background())
+	require.NoError(t, batch.beginChunk())
+	require.NoError(t, batch.beginChunk())
+	tc := ollamaapi.ToolCall{Function: ollamaapi.ToolCallFunction{Index: 0, Name: "echo"}}
+	tc.Function.Arguments.Set("x", 1)
+	require.NoError(t, batch.executeToolCall(tc))
+	s.pendingToolBatch = batch
+	s.incrementalToolResultsFlushed = true
+
+	_, report, err := s.recoverAndRetryCallModel(context.Background(), false, errors.New("context tokens exceeded"))
+	require.NoError(t, err)
+	require.NotNil(t, report)
+	assert.Nil(t, s.pendingToolBatch)
+	assert.False(t, s.incrementalToolResultsFlushed)
+}
+
+func TestExecuteToolBatch_IncrementalFastPath(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(streamTestEchoTool{})
+	s := newBatchTestRunState(t, reg)
+
+	batch := newIncrementalToolBatch(s, context.Background())
+	require.NoError(t, batch.beginChunk())
+	require.NoError(t, batch.beginChunk())
+	tc := ollamaapi.ToolCall{Function: ollamaapi.ToolCallFunction{Index: 0, Name: "echo"}}
+	tc.Function.Arguments.Set("k", "v")
+	require.NoError(t, batch.executeToolCall(tc))
+	s.pendingToolBatch = batch
+
+	before := len(s.msgs)
+	_, done, err := s.executeToolBatch(context.Background(), ollama.TurnResult{
+		Message: ollamaapi.Message{Role: "assistant", ToolCalls: []ollamaapi.ToolCall{tc}},
+	})
+	require.NoError(t, err)
+	assert.False(t, done)
+	assert.Nil(t, s.pendingToolBatch)
+	assert.Greater(t, len(s.msgs), before)
 }
 
 func TestExecuteToolBatch_GWaitNonContextError(t *testing.T) {
