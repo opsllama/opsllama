@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"sync"
 	"time"
@@ -51,14 +52,31 @@ type WorkloadKey struct {
 var (
 	_ Emitter = (*Writer)(nil)
 	_ Emitter = Nop{}
+
+	marshalJSON   = json.Marshal
+	openAuditFile = openAuditFileImpl
+	// OnWriterCreated is a package-level hook for tests to intercept created Writers.
+	OnWriterCreated func(*Writer)
+	// CloseErrForTest is a package-level hook for tests to force close errors.
+	CloseErrForTest error
 )
+
+// SetMarshalJSONForTest allows tests in other packages to override the json marshal function.
+func SetMarshalJSONForTest(f func(any) ([]byte, error)) {
+	if f == nil {
+		marshalJSON = json.Marshal
+	} else {
+		marshalJSON = f
+	}
+}
 
 // Writer emits audit events as JSONL to stderr and optionally to a file.
 type Writer struct {
-	mu     sync.Mutex
-	stderr io.Writer
-	file   *os.File
-	closed bool
+	mu      sync.Mutex
+	stderr  io.Writer
+	file    *os.File
+	closed  bool
+	dropped int64
 }
 
 // NewWriter opens an audit writer. fileOut may be empty to skip file output.
@@ -80,6 +98,9 @@ func NewWriter(fileOut string) (*Writer, error) {
 		}
 		w.file = f
 	}
+	if OnWriterCreated != nil {
+		OnWriterCreated(w)
+	}
 	return w, nil
 }
 
@@ -92,20 +113,46 @@ func (w *Writer) Emit(ev *Event) {
 	// Copy the event to prevent mutation side-effects on the caller's struct;
 	evCopy := *ev
 	evCopy.Timestamp = time.Now().UTC()
-	line, err := json.Marshal(evCopy)
+	line, err := marshalJSON(evCopy)
 	if err != nil {
+		w.mu.Lock()
+		w.dropped++
+		droppedCount := w.dropped
+		w.mu.Unlock()
+
+		if droppedCount == 1 || (droppedCount%100 == 0) {
+			slog.Warn("audit: marshal failure", "error", err, "dropped_events", droppedCount)
+		}
 		return
 	}
 	line = append(line, '\n')
 	w.mu.Lock()
-	defer w.mu.Unlock()
 	if w.closed {
+		w.mu.Unlock()
 		return
 	}
 	_, _ = w.stderr.Write(line)
 	if w.file != nil {
-		_, _ = w.file.Write(line)
+		_, err = w.file.Write(line)
+		if err != nil {
+			w.dropped++
+			droppedCount := w.dropped
+			w.mu.Unlock()
+
+			if droppedCount == 1 || (droppedCount%100 == 0) {
+				slog.Warn("audit: file write failure", "error", err, "dropped_events", droppedCount)
+			}
+			return
+		}
 	}
+	w.mu.Unlock()
+}
+
+// DroppedEvents returns the count of dropped audit events due to marshal or write failures.
+func (w *Writer) DroppedEvents() int64 {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.dropped
 }
 
 // Close flushes and closes the file sink if one is open.
@@ -114,6 +161,9 @@ func (w *Writer) Close() error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.closed = true
+	if CloseErrForTest != nil {
+		return CloseErrForTest
+	}
 	if w.file != nil {
 		return w.file.Close()
 	}

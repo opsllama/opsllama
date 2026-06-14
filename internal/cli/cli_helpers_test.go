@@ -578,6 +578,69 @@ func TestInitRunContext_BuildDepsErrorResourceCleanup(t *testing.T) {
 	assert.Contains(t, err.Error(), "prometheus: failed to build client")
 }
 
+func TestInitRunContext_BuildDepsErrorWithDroppedAuditEventsAndCloseFailure(t *testing.T) {
+	// 1. Setup Fake Ollama Server
+	fakeSrv := testfakes.NewFakeOllamaServer(t, nil)
+	t.Setenv("OLLAMA_HOST", fakeSrv.URL)
+
+	// 2. Setup a valid kubeconfig file
+	dir := t.TempDir()
+	kf := filepath.Join(dir, "kubeconfig")
+	require.NoError(t, os.WriteFile(kf, []byte(validKubeconfigYAML), 0o600))
+
+	// Setup audit file path
+	auditPath := filepath.Join(dir, "audit.json")
+
+	// 3. Stub marshalJSON to fail, causing any emitted audit events to be counted as dropped
+	audit.SetMarshalJSONForTest(func(v any) ([]byte, error) {
+		return nil, errors.New("simulated JSON marshal failure")
+	})
+	defer audit.SetMarshalJSONForTest(nil)
+
+	// Intercept audit writer creation to emit an event (which will drop) and to set CloseErrForTest
+	audit.OnWriterCreated = func(w *audit.Writer) {
+		w.Emit(&audit.Event{
+			Action: "test_action_init_fail",
+		})
+	}
+	defer func() { audit.OnWriterCreated = nil }()
+
+	audit.CloseErrForTest = errors.New("simulated audit close error")
+	defer func() { audit.CloseErrForTest = nil }()
+
+	// 4. Setup a Config with invalid prometheus url to trigger buildDeps error
+	cfg := &config.Config{
+		Model:            "test-model",
+		OllamaHost:       fakeSrv.URL,
+		Kubeconfig:       kf,
+		AuditFile:        auditPath,
+		EnablePrometheus: true,
+		PrometheusURL:    "http://invalid URL",
+	}
+
+	// We want to capture the log warnings and errors
+	logFile := filepath.Join(dir, "init-fail.log")
+	tel := telemetry.Setup(context.Background(), telemetry.Config{
+		ServiceName: "test",
+		LogFile:     logFile,
+	})
+	defer tel.Shutdown(context.Background())
+
+	// Call initRunContext directly
+	_, err := initRunContext(context.Background(), cfg, "test-run", nil, tel, tel.Logger)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "prometheus: failed to build client")
+
+	// Verify that the log contains the expected warning about dropped events and audit close failure during init
+	logData, err := os.ReadFile(filepath.Clean(logFile)) //nolint:gosec
+	require.NoError(t, err)
+	logStr := string(logData)
+	assert.Contains(t, logStr, "run completed with dropped audit events")
+	assert.Contains(t, logStr, "dropped_count")
+	assert.Contains(t, logStr, "audit close during initialization failure")
+	assert.Contains(t, logStr, "simulated audit close error")
+}
+
 func TestInitRunContext_InvalidProxyError(t *testing.T) {
 	fakeSrv := testfakes.NewFakeOllamaServer(t, nil)
 	t.Setenv("OLLAMA_HOST", fakeSrv.URL)
@@ -679,4 +742,66 @@ func TestRunAsk_SecretsFile(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(logData), "loaded secrets file")
 	assert.Contains(t, string(logData), secretsFile)
+}
+
+func TestRunAsk_WithDroppedAuditEvents(t *testing.T) {
+	// 1. Setup Fake Ollama Server
+	turns := []testfakes.OllamaTurn{
+		{
+			ToolCalls: []testfakes.OllamaToolCall{
+				{
+					Name: "final_report",
+					Arguments: map[string]any{
+						"status":      "no_findings",
+						"summary":     "All checks passed. Cluster is fully functional.",
+						"next_action": "none",
+						"confidence":  "high",
+					},
+				},
+			},
+		},
+	}
+	fakeSrv := testfakes.NewFakeOllamaServer(t, turns)
+
+	// 2. Setup a valid kubeconfig file
+	dir := t.TempDir()
+	kf := filepath.Join(dir, "kubeconfig")
+	require.NoError(t, os.WriteFile(kf, []byte(validKubeconfigYAML), 0o600))
+
+	// 3. Stub marshalJSON to fail, causing any emitted audit events to be counted as dropped
+	audit.SetMarshalJSONForTest(func(v any) ([]byte, error) {
+		return nil, errors.New("simulated JSON marshal failure")
+	})
+	defer audit.SetMarshalJSONForTest(nil)
+
+	audit.OnWriterCreated = func(w *audit.Writer) {
+		w.Emit(&audit.Event{
+			Action: "test_action",
+		})
+	}
+	defer func() { audit.OnWriterCreated = nil }()
+
+	logFile := filepath.Join(dir, "run.log")
+
+	v := viper.New()
+	config.SetDefaults(v)
+	v.Set("ollama-host", fakeSrv.URL)
+	v.Set("kubeconfig", kf)
+	v.Set("model", "test-model")
+	v.Set("max-iterations", 1)
+	v.Set("audit-file", filepath.Join(dir, "audit.jsonl"))
+	v.Set("log-file", logFile)
+
+	cmd := NewRootCmd()
+	cmd.SetOut(io.Discard)
+
+	err := runAsk(cmd, v, "Check cluster health")
+	require.NoError(t, err)
+
+	// Verify that the log contains the expected warning about dropped events
+	logData, err := os.ReadFile(filepath.Clean(logFile)) //nolint:gosec
+	require.NoError(t, err)
+	logStr := string(logData)
+	assert.Contains(t, logStr, "run completed with dropped audit events")
+	assert.Contains(t, logStr, "dropped_count")
 }

@@ -115,10 +115,10 @@ func Run(
 
 	budget := guard.NewBudget(cfg.Budget)
 
-	am, err := newAgentMetrics(deps.Meter, client.Model())
+	am, err := newAgentMetrics(deps.Meter, client.Model(), deps.Audit)
 	if err != nil {
 		logger.WarnContext(ctx, "failed to initialise agent metrics; proceeding without instrumentation", "error", err)
-		am, _ = newAgentMetrics(nil, client.Model())
+		am, _ = newAgentMetrics(nil, client.Model(), deps.Audit)
 	}
 	defer func() {
 		if closeErr := am.Close(); closeErr != nil {

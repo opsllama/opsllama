@@ -284,8 +284,13 @@ func initRunContext(
 
 	deps, err := buildDeps(cfg, runID, allClusters, awsClients, auditWriter, tel, jobStore)
 	if err != nil {
-		if cerr := auditWriter.Close(); cerr != nil {
-			logger.Error("audit close during initialization failure", "error", cerr)
+		if auditWriter != nil {
+			if dropped := auditWriter.DroppedEvents(); dropped > 0 {
+				logger.Warn("run completed with dropped audit events", "dropped_count", dropped)
+			}
+			if cerr := auditWriter.Close(); cerr != nil {
+				logger.Error("audit close during initialization failure", "error", cerr)
+			}
 		}
 		if jobStore != nil {
 			jobStore.Close()
@@ -348,8 +353,13 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 		return err
 	}
 	defer func() {
-		if cerr := rc.auditWriter.Close(); cerr != nil {
-			logger.Error("audit close", "error", cerr)
+		if rc != nil && rc.auditWriter != nil {
+			if dropped := rc.auditWriter.DroppedEvents(); dropped > 0 {
+				logger.Warn("run completed with dropped audit events", "dropped_count", dropped)
+			}
+			if cerr := rc.auditWriter.Close(); cerr != nil {
+				logger.Error("audit close", "error", cerr)
+			}
 		}
 	}()
 	if rc.jobStore != nil {

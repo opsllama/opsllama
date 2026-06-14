@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -38,6 +39,7 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
+	"github.com/devops-thiago/opsllama/internal/audit"
 	"github.com/devops-thiago/opsllama/internal/clients"
 	"github.com/devops-thiago/opsllama/internal/guard"
 	"github.com/devops-thiago/opsllama/internal/ollama"
@@ -286,6 +288,13 @@ func (m *countingMeter) Int64ObservableGauge(name string, opts ...metric.Int64Ob
 	return m.Meter.Int64ObservableGauge(name, opts...)
 }
 
+func (m *countingMeter) Int64ObservableCounter(name string, opts ...metric.Int64ObservableCounterOption) (metric.Int64ObservableCounter, error) {
+	if err := m.next(); err != nil {
+		return nil, err
+	}
+	return m.Meter.Int64ObservableCounter(name, opts...)
+}
+
 func (m *countingMeter) RegisterCallback(f metric.Callback, instruments ...metric.Observable) (metric.Registration, error) {
 	if err := m.next(); err != nil {
 		return nil, err
@@ -301,11 +310,22 @@ func TestNewAgentMetrics_InstrumentErrors(t *testing.T) {
 	for i := 1; i <= 14; i++ {
 		t.Run(fmt.Sprintf("fail_at_instrument_%d", i), func(t *testing.T) {
 			m := &countingMeter{failOn: i}
-			am, err := newAgentMetrics(m, "test-model")
+			am, err := newAgentMetrics(m, "test-model", nil)
 			require.Error(t, err)
 			assert.Nil(t, am)
 		})
 	}
+}
+
+func TestNewAgentMetrics_AuditDroppedEventsInstrumentError(t *testing.T) {
+	// With the fakeDroppedEventsReporter present, there are 15 creation points (14 instruments + 1 register callback).
+	// If it fails on the 14th point (which is opsllama.audit_events_dropped_total), newAgentMetrics should return an error.
+	m := &countingMeter{failOn: 14}
+	reporter := &fakeDroppedEventsReporter{}
+	am, err := newAgentMetrics(m, "test-model", reporter)
+	require.Error(t, err)
+	assert.Nil(t, am)
+	assert.Contains(t, err.Error(), "simulated meter error at instrument #14")
 }
 
 // TestMetrics_ExpectedInstrumentNames verifies that all 12 expected instruments
@@ -315,7 +335,7 @@ func TestMetrics_ExpectedInstrumentNames(t *testing.T) {
 	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
 	defer func() { _ = mp.Shutdown(context.Background()) }()
 
-	am, err := newAgentMetrics(mp.Meter("opsllama"), "test-model")
+	am, err := newAgentMetrics(mp.Meter("opsllama"), "test-model", nil)
 	require.NoError(t, err)
 	defer func() { _ = am.Close() }()
 
@@ -432,7 +452,7 @@ func (batchTestTool) Execute(_ context.Context, _ any, _ tools.Deps) (tools.Enve
 
 func newBatchTestRunState(t *testing.T, reg *tools.Registry) *runState {
 	t.Helper()
-	am, err := newAgentMetrics(noop.NewMeterProvider().Meter("test"), "test-model")
+	am, err := newAgentMetrics(noop.NewMeterProvider().Meter("test"), "test-model", nil)
 	require.NoError(t, err)
 	logger := slog.New(slog.DiscardHandler)
 	return &runState{
@@ -736,4 +756,61 @@ func TestExecuteToolBatch_SkipsMetricPrefetchOnCacheHit(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, done)
 	assert.Equal(t, 0, cw.calls)
+}
+
+type fakeDroppedEventsReporter struct {
+	audit.Emitter
+	dropped int64
+}
+
+func (f *fakeDroppedEventsReporter) DroppedEvents() int64 {
+	return f.dropped
+}
+
+func TestMetrics_DroppedEventsCounter(t *testing.T) {
+	reader := sdkmetric.NewManualReader()
+	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	defer func() { _ = mp.Shutdown(context.Background()) }()
+
+	reporter := &fakeDroppedEventsReporter{dropped: 42}
+	am, err := newAgentMetrics(mp.Meter("opsllama"), "test-model", reporter)
+	require.NoError(t, err)
+	defer func() { _ = am.Close() }()
+
+	ctx := context.Background()
+	var rm metricdata.ResourceMetrics
+	err = reader.Collect(ctx, &rm)
+	require.NoError(t, err)
+
+	found := false
+	for _, scope := range rm.ScopeMetrics {
+		for _, m := range scope.Metrics {
+			if m.Name == "opsllama.audit_events_dropped_total" {
+				found = true
+				sum, ok := m.Data.(metricdata.Sum[int64])
+				require.True(t, ok)
+				require.Len(t, sum.DataPoints, 1)
+				assert.Equal(t, int64(42), sum.DataPoints[0].Value)
+			}
+		}
+	}
+	assert.True(t, found, "expected metric opsllama.audit_events_dropped_total to be emitted")
+}
+
+func TestAgentMetrics_UncoveredBranches(t *testing.T) {
+	// 1. Cover Close when am.reg is nil
+	am := &agentMetrics{}
+	require.NoError(t, am.Close())
+
+	// 2. Cover setGauges else branches when limits are not configured
+	am = &agentMetrics{}
+
+	// Create budget with zero limits (unlimited, i.e., <= 0)
+	budget := guard.NewBudget(guard.BudgetConfig{})
+
+	// setGauges should hit both else branches
+	am.setGauges(context.Background(), budget)
+
+	assert.Equal(t, int64(math.MaxInt64), am.contextTokensRemaining.Load())
+	assert.Equal(t, int64(math.MaxInt64), am.iterationsRemaining.Load())
 }
