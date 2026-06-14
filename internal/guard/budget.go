@@ -66,6 +66,7 @@ type Budget struct {
 	Iterations        int
 	ToolCalls         int
 	ToolBytes         int
+	reservedToolBytes int // bytes reserved for in-flight hinted tools, not yet finalized
 	ContextToks       int // cumulative context tokens tracked (Prompt + Eval across all LLM turns)
 	ActiveContextSize int // active context size of the latest turn (Prompt + Eval of the latest LLM turn)
 
@@ -143,6 +144,66 @@ func (b *Budget) ToolBytesUsed() int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.ToolBytes
+}
+
+// MaxToolBytesLimit returns the configured cumulative tool-output byte cap.
+// Returns math.MaxInt when no limit is configured.
+func (b *Budget) MaxToolBytesLimit() int {
+	if b.cfg.MaxToolBytes <= 0 {
+		return math.MaxInt
+	}
+	return b.cfg.MaxToolBytes
+}
+
+// ToolBytesRemaining returns bytes left before MaxToolBytes is exceeded, after
+// subtracting bytes reserved for in-flight hinted tools. Returns math.MaxInt when
+// no limit is configured.
+func (b *Budget) ToolBytesRemaining() int {
+	if b.cfg.MaxToolBytes <= 0 {
+		return math.MaxInt
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	remaining := b.cfg.MaxToolBytes - b.ToolBytes - b.reservedToolBytes
+	if remaining < 0 {
+		return 0
+	}
+	return remaining
+}
+
+// TryReserveToolBytes atomically reserves n bytes against the remaining tool-byte
+// budget for an in-flight tool whose actual output size is not yet known. It
+// returns true and records the reservation when the budget (already accounting
+// for prior reservations and consumed bytes) can accommodate n, or false
+// otherwise. Reservations must be released via ReleaseToolBytes once the actual
+// output is accounted via AddToolBytes. When no MaxToolBytes limit is configured
+// it is a no-op that always returns true.
+func (b *Budget) TryReserveToolBytes(n int) bool {
+	if b.cfg.MaxToolBytes <= 0 {
+		return true
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.cfg.MaxToolBytes-b.ToolBytes-b.reservedToolBytes < n {
+		return false
+	}
+	b.reservedToolBytes += n
+	return true
+}
+
+// ReleaseToolBytes releases a reservation previously made by TryReserveToolBytes.
+// It is a no-op when no MaxToolBytes limit is configured or n <= 0. The counter is
+// clamped at zero to stay safe against accidental double releases.
+func (b *Budget) ReleaseToolBytes(n int) {
+	if b.cfg.MaxToolBytes <= 0 || n <= 0 {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.reservedToolBytes -= n
+	if b.reservedToolBytes < 0 {
+		b.reservedToolBytes = 0
+	}
 }
 
 // AddTokens accumulates context token estimates.

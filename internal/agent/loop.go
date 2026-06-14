@@ -537,16 +537,17 @@ var toolExecTestHook func(callIndex int, out *toolExecOutcome)
 // repeated-call breaker and byte accounting run in finalizeToolCall so breaker
 // keys are recorded in submission order.
 type toolExecOutcome struct {
-	env       tools.Envelope
-	origEnv   tools.Envelope
-	polled    bool
-	fromCache bool
-	toolLabel string
-	rawArgs   json.RawMessage
-	toolDur   time.Duration
-	span      trace.Span
-	terminal  *FinalReport
-	err       error
+	env           tools.Envelope
+	origEnv       tools.Envelope
+	polled        bool
+	fromCache     bool
+	toolLabel     string
+	rawArgs       json.RawMessage
+	toolDur       time.Duration
+	span          trace.Span
+	terminal      *FinalReport
+	err           error
+	reservedBytes int // tool-byte reservation to release in finalizeToolCall
 }
 
 func (s *runState) executeToolBatch(
@@ -724,7 +725,7 @@ func (s *runState) executeToolCall(ctx context.Context, tc ollamaapi.ToolCall) t
 		}
 	}
 
-	env, execErr := executeTool(ctx, tc.Function.Name, rawArgs, s.reg, s.deps)
+	env, reserved, execErr := executeTool(ctx, tc.Function.Name, rawArgs, s.reg, s.deps, s.budget)
 	toolDur := time.Since(toolStart)
 	if execErr != nil {
 		setToolSpanAttrs(span, string(tools.OutcomeError), toolDur.Milliseconds())
@@ -746,6 +747,7 @@ func (s *runState) executeToolCall(ctx context.Context, tc ollamaapi.ToolCall) t
 	var polled bool
 	env, pollReport, polled, execErr = s.resolvePending(ctx, env)
 	if execErr != nil {
+		s.budget.ReleaseToolBytes(reserved)
 		endToolSpan(span)
 		return toolExecOutcome{span: span, toolDur: toolDur, err: execErr}
 	}
@@ -756,6 +758,7 @@ func (s *runState) executeToolCall(ctx context.Context, tc ollamaapi.ToolCall) t
 		// report. The byte error is ignored: the report already supersedes it.
 		origBytes, _ := json.Marshal(origEnv)
 		_ = s.budget.AddToolBytes(len(origBytes))
+		s.budget.ReleaseToolBytes(reserved)
 		setToolSpanAttrs(span, string(origEnv.Outcome), toolDur.Milliseconds())
 		s.am.recordToolCall(ctx, toolLabel, string(origEnv.Outcome), toolDur, len(origBytes))
 		s.am.setGauges(ctx, s.budget)
@@ -774,13 +777,14 @@ func (s *runState) executeToolCall(ctx context.Context, tc ollamaapi.ToolCall) t
 	}
 
 	return toolExecOutcome{
-		env:       env,
-		origEnv:   origEnv,
-		polled:    polled,
-		toolLabel: toolLabel,
-		rawArgs:   rawArgs,
-		toolDur:   toolDur,
-		span:      span,
+		env:           env,
+		origEnv:       origEnv,
+		polled:        polled,
+		toolLabel:     toolLabel,
+		rawArgs:       rawArgs,
+		toolDur:       toolDur,
+		span:          span,
+		reservedBytes: reserved,
 	}
 }
 
@@ -811,7 +815,10 @@ func (s *runState) finalizeToolCall(
 		recEnv = out.origEnv
 	}
 	recBytes, _ := json.Marshal(recEnv)
+	// Record actual bytes before releasing the pre-execution reservation so
+	// parallel hinted tools keep seeing a conservative remaining budget.
 	toolBytesErr := s.budget.AddToolBytes(len(recBytes))
+	s.budget.ReleaseToolBytes(out.reservedBytes)
 	metricOutcome := string(recEnv.Outcome)
 	if out.fromCache && env.Outcome != tools.OutcomeBreakerOpen {
 		metricOutcome = toolOutcomeCacheHit
@@ -927,7 +934,12 @@ func (s *runState) updateScopeFromTool(tc ollamaapi.ToolCall, env tools.Envelope
 	}
 }
 
-func executeTool(ctx context.Context, name string, raw json.RawMessage, reg *tools.Registry, deps tools.Deps) (tools.Envelope, error) {
+// executeTool runs a single tool through validation, a pre-execution byte-budget
+// check, and Execute. The returned reserved value is the number of tool-output
+// bytes provisionally reserved against the budget for this call (0 when none);
+// callers must release it via budget.ReleaseToolBytes once the actual output is
+// accounted, or when discarding the result on an aborting error path.
+func executeTool(ctx context.Context, name string, raw json.RawMessage, reg *tools.Registry, deps tools.Deps, budget *guard.Budget) (env tools.Envelope, reserved int, err error) {
 	t, ok := reg.Lookup(name)
 	if !ok {
 		return tools.Envelope{
@@ -935,7 +947,7 @@ func executeTool(ctx context.Context, name string, raw json.RawMessage, reg *too
 			Summary:   fmt.Sprintf("unknown tool %q", name),
 			Error:     fmt.Sprintf("no tool named %q is registered", name),
 			Retryable: false,
-		}, nil
+		}, 0, nil
 	}
 
 	var (
@@ -955,22 +967,34 @@ func executeTool(ctx context.Context, name string, raw json.RawMessage, reg *too
 		parsed, failEnv = t.Validate(raw)
 	}()
 	if vPanicked {
-		return vEnv, vErr
+		return vEnv, 0, vErr
 	}
 
 	if failEnv != nil {
-		return *failEnv, nil
+		return *failEnv, 0, nil
 	}
 	if parsed == nil {
 		return tools.Envelope{
 			Outcome:   tools.OutcomeError,
 			Summary:   fmt.Sprintf("tool %q Validate returned (nil, nil) — this is a bug", name),
 			Retryable: false,
-		}, nil
+		}, 0, nil
 	}
 
-	var env tools.Envelope
-	var err error
+	if hint := tools.EffectiveMaxOutputHint(t, deps); hint > 0 && budget != nil {
+		if !budget.TryReserveToolBytes(hint) {
+			return tools.Envelope{
+				Outcome: tools.OutcomeBudgetExhausted,
+				Summary: fmt.Sprintf(
+					"skipped %q: output may reach %d bytes, %d remaining",
+					name, hint, budget.ToolBytesRemaining(),
+				),
+				Retryable: false,
+			}, 0, nil
+		}
+		reserved = hint
+	}
+
 	func() {
 		defer func() {
 			if r := recover(); r != nil {
@@ -981,11 +1005,14 @@ func executeTool(ctx context.Context, name string, raw json.RawMessage, reg *too
 	}()
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return tools.Envelope{}, err
+			if budget != nil {
+				budget.ReleaseToolBytes(reserved)
+			}
+			return tools.Envelope{}, 0, err
 		}
-		return tools.Envelope{Outcome: tools.OutcomeError, Summary: err.Error(), Error: err.Error(), Retryable: true}, nil
+		return tools.Envelope{Outcome: tools.OutcomeError, Summary: err.Error(), Error: err.Error(), Retryable: true}, reserved, nil
 	}
-	return env, nil
+	return env, reserved, nil
 }
 
 func handlePanic(ctx context.Context, name string, deps tools.Deps, r any) (tools.Envelope, error) {
@@ -1427,17 +1454,21 @@ func (s *runState) resolvePending(
 			return tools.Envelope{}, nil, polled, fmt.Errorf("marshal poll args: %w", merr)
 		}
 		var execErr error
+		var pollReserved int
 		pollStart := time.Now()
-		env, execErr = executeTool(ctx, "k8s_poll_operation", pollArgs, s.reg, s.deps)
+		env, pollReserved, execErr = executeTool(ctx, "k8s_poll_operation", pollArgs, s.reg, s.deps, s.budget)
 		pollDur := time.Since(pollStart)
 		if execErr != nil {
 			return tools.Envelope{}, nil, polled, execErr
 		}
 		polled = true
 		// Record each internal poll like any other tool call so polling time,
-		// output bytes, and call counts are not hidden from telemetry.
+		// output bytes, and call counts are not hidden from telemetry. Add bytes
+		// before releasing any pre-execution reservation so parallel hinted tools
+		// keep seeing a conservative remaining budget.
 		pollBytes, _ := json.Marshal(env)
 		pollBytesErr := s.budget.AddToolBytes(len(pollBytes))
+		s.budget.ReleaseToolBytes(pollReserved)
 		s.am.recordToolCall(ctx, "k8s_poll_operation", string(env.Outcome), pollDur, len(pollBytes))
 		s.am.setGauges(ctx, s.budget)
 		if pollBytesErr != nil {

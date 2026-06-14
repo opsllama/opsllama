@@ -52,6 +52,76 @@ func TestBudget_ToolBytes(t *testing.T) {
 	assert.Contains(t, err.Error(), "max tool output bytes")
 }
 
+func TestBudget_MaxToolBytesLimit(t *testing.T) {
+	t.Run("returns configured limit", func(t *testing.T) {
+		b := guard.NewBudget(guard.BudgetConfig{MaxToolBytes: 512 * 1024})
+		assert.Equal(t, 512*1024, b.MaxToolBytesLimit())
+	})
+
+	t.Run("returns math.MaxInt when uncapped", func(t *testing.T) {
+		b := guard.NewBudget(guard.BudgetConfig{})
+		assert.Equal(t, math.MaxInt, b.MaxToolBytesLimit())
+	})
+}
+
+func TestBudget_ToolBytesRemaining(t *testing.T) {
+	t.Run("counts down as bytes are added", func(t *testing.T) {
+		b := guard.NewBudget(guard.BudgetConfig{MaxToolBytes: 100})
+		assert.Equal(t, 100, b.ToolBytesRemaining())
+		require.NoError(t, b.AddToolBytes(30))
+		assert.Equal(t, 70, b.ToolBytesRemaining())
+	})
+
+	t.Run("clamps to zero when exhausted", func(t *testing.T) {
+		b := guard.NewBudget(guard.BudgetConfig{MaxToolBytes: 10})
+		_ = b.AddToolBytes(12)
+		assert.Equal(t, 0, b.ToolBytesRemaining())
+	})
+
+	t.Run("returns math.MaxInt when uncapped", func(t *testing.T) {
+		b := guard.NewBudget(guard.BudgetConfig{})
+		assert.Equal(t, math.MaxInt, b.ToolBytesRemaining())
+	})
+}
+
+func TestBudget_ReserveToolBytes(t *testing.T) {
+	t.Run("reservation reduces remaining and is released", func(t *testing.T) {
+		b := guard.NewBudget(guard.BudgetConfig{MaxToolBytes: 100})
+		assert.True(t, b.TryReserveToolBytes(60))
+		assert.Equal(t, 40, b.ToolBytesRemaining())
+
+		// A second reservation that would exceed the remaining budget fails.
+		assert.False(t, b.TryReserveToolBytes(60))
+		assert.Equal(t, 40, b.ToolBytesRemaining())
+
+		b.ReleaseToolBytes(60)
+		assert.Equal(t, 100, b.ToolBytesRemaining())
+	})
+
+	t.Run("release clamps at zero and ignores non-positive", func(t *testing.T) {
+		b := guard.NewBudget(guard.BudgetConfig{MaxToolBytes: 100})
+		require.True(t, b.TryReserveToolBytes(10))
+		b.ReleaseToolBytes(50) // over-release
+		b.ReleaseToolBytes(-5) // no-op
+		assert.Equal(t, 100, b.ToolBytesRemaining())
+	})
+
+	t.Run("no-op when uncapped", func(t *testing.T) {
+		b := guard.NewBudget(guard.BudgetConfig{})
+		assert.True(t, b.TryReserveToolBytes(1<<40))
+		assert.Equal(t, math.MaxInt, b.ToolBytesRemaining())
+		b.ReleaseToolBytes(1 << 40)
+		assert.Equal(t, math.MaxInt, b.ToolBytesRemaining())
+	})
+
+	t.Run("reservation and consumed bytes combine", func(t *testing.T) {
+		b := guard.NewBudget(guard.BudgetConfig{MaxToolBytes: 100})
+		require.NoError(t, b.AddToolBytes(30))
+		require.True(t, b.TryReserveToolBytes(50))
+		assert.Equal(t, 20, b.ToolBytesRemaining())
+	})
+}
+
 func TestBudget_WallClock(t *testing.T) {
 	b := guard.NewBudget(guard.BudgetConfig{MaxWallClock: 1 * time.Millisecond})
 	time.Sleep(5 * time.Millisecond)
@@ -174,6 +244,7 @@ func TestBudget_ConcurrentAccess(t *testing.T) {
 				_ = b.IterationCount()
 				_ = b.ActiveContext()
 				_ = b.ToolBytesUsed()
+				_ = b.ToolBytesRemaining()
 				_ = b.IterationsRemaining()
 				_ = b.ContextTokensRemaining()
 				b.SetActiveContextSize(i)

@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"math"
 	"strings"
 	"sync"
 	"time"
@@ -39,7 +40,102 @@ import (
 	"github.com/devops-thiago/opsllama/internal/audit"
 	"github.com/devops-thiago/opsllama/internal/clients"
 	"github.com/devops-thiago/opsllama/internal/guard"
+	"github.com/devops-thiago/opsllama/internal/sanitize"
 )
+
+// MaxOutputHinter is optionally implemented by tools that declare an output hint.
+// Return a positive byte upper bound on len(json.Marshal(Envelope{...})) for a fixed
+// limit, or an OutputHintCategory* constant for category-based tools whose bound
+// depends on runtime deps.Limits. EffectiveMaxOutputHint resolves the safe upper
+// bound used for pre-execution budget checks.
+type MaxOutputHinter interface {
+	MaxOutputHint() int
+}
+
+const (
+	envelopeOverheadBytes    = 4096
+	defaultMaxLogBytes       = 256 * 1024
+	truncateForModelMinBytes = 4 // TruncateForModel clamps 0 < maxBytes < 4 to 4
+)
+
+// Output-hint categories are negative so they cannot collide with concrete byte bounds.
+const (
+	// OutputHintCategoryLog marks tools capped by MaxLogBytes (log fetchers).
+	OutputHintCategoryLog = -1
+	// OutputHintCategoryTruncated marks tools that TruncateForModel at MaxToolBytes.
+	OutputHintCategoryTruncated = -2
+)
+
+func effectiveMaxLogBytes(maxLogBytes int) int {
+	if maxLogBytes <= 0 {
+		return defaultMaxLogBytes
+	}
+	return maxLogBytes
+}
+
+func logOutputHintBytes(maxLogBytes int) int {
+	b := effectiveMaxLogBytes(maxLogBytes)
+	scrubbed := sanitize.MaxExpandedLen(b)
+	// Data stores json.Marshal(scrubbedText); outer envelope embeds Data verbatim.
+	return safeAdd(sanitize.MaxJSONStringMarshaledLen(scrubbed), envelopeOverheadBytes)
+}
+
+func safeAdd(a, b int) int {
+	if a > math.MaxInt-b {
+		return math.MaxInt
+	}
+	return a + b
+}
+
+func effectiveTruncateBytes(maxToolBytes int) int {
+	if maxToolBytes <= 0 {
+		return 0
+	}
+	if maxToolBytes < truncateForModelMinBytes {
+		return truncateForModelMinBytes
+	}
+	return maxToolBytes
+}
+
+func truncateOutputHintBytes(maxToolBytes int) int {
+	b := effectiveTruncateBytes(maxToolBytes)
+	if b == 0 {
+		return 0
+	}
+	return safeAdd(b, envelopeOverheadBytes)
+}
+
+// MaxOutputHint returns the static declared upper bound for t, or 0 when unset.
+func MaxOutputHint(t Tool) int {
+	if h, ok := t.(MaxOutputHinter); ok {
+		return h.MaxOutputHint()
+	}
+	return 0
+}
+
+// EffectiveMaxOutputHint returns the safe upper bound on marshaled Envelope size
+// for t. Category markers resolve against runtime deps.Limits; fixed numeric hints
+// are returned unchanged. Returns 0 when the tool does not declare a hint or no
+// safe bound exists (e.g. truncated category with MaxToolBytes unset).
+func EffectiveMaxOutputHint(t Tool, deps Deps) int {
+	hint := MaxOutputHint(t)
+	if hint == 0 {
+		return 0
+	}
+	switch hint {
+	case OutputHintCategoryLog:
+		hint = logOutputHintBytes(deps.Limits.MaxLogBytes)
+	case OutputHintCategoryTruncated:
+		if hint = truncateOutputHintBytes(deps.Limits.MaxToolBytes); hint == 0 {
+			return 0
+		}
+	default:
+		if hint < 0 {
+			return 0
+		}
+	}
+	return hint
+}
 
 // Tool is the interface every mapped tool must implement.
 // Validate must return either (parsedArgs, nil) or (nil, *Envelope).

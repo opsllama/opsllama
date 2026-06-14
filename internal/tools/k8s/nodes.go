@@ -205,6 +205,10 @@ type DescribeNodeTool struct{}
 // Name returns the tool identifier.
 func (DescribeNodeTool) Name() string { return "k8s_describe_node" }
 
+// MaxOutputHint returns the OutputHintCategoryTruncated marker; EffectiveMaxOutputHint
+// resolves the runtime-safe byte upper bound on the marshaled Envelope from it.
+func (DescribeNodeTool) MaxOutputHint() int { return tools.OutputHintCategoryTruncated }
+
 // Description returns a short summary for the model.
 func (DescribeNodeTool) Description() string {
 	return "Get full detail for a single node: all conditions, capacity, allocatable resources, taints, OS image, architecture, kernel version, and kubelet version."
