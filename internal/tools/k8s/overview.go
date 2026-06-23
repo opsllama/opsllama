@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"strings"
 
+	"golang.org/x/sync/errgroup"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -428,22 +429,14 @@ func (t ClusterOverviewTool) Execute(ctx context.Context, args any, deps tools.D
 		overview: &overview,
 	}
 
-	if err := g.gatherNodes(ctx); err != nil {
-		return tools.TryMapKubeError(err)
-	}
-	if err := g.gatherDeployments(ctx); err != nil {
-		return tools.TryMapKubeError(err)
-	}
-	if err := g.gatherStatefulSets(ctx); err != nil {
-		return tools.TryMapKubeError(err)
-	}
-	if err := g.gatherDaemonSets(ctx); err != nil {
-		return tools.TryMapKubeError(err)
-	}
-	if err := g.gatherPods(ctx); err != nil {
-		return tools.TryMapKubeError(err)
-	}
-	if err := g.gatherEvents(ctx); err != nil {
+	eg, egCtx := errgroup.WithContext(ctx)
+	eg.Go(func() error { return g.gatherNodes(egCtx) })
+	eg.Go(func() error { return g.gatherDeployments(egCtx) })
+	eg.Go(func() error { return g.gatherStatefulSets(egCtx) })
+	eg.Go(func() error { return g.gatherDaemonSets(egCtx) })
+	eg.Go(func() error { return g.gatherPods(egCtx) })
+	eg.Go(func() error { return g.gatherEvents(egCtx) })
+	if err := eg.Wait(); err != nil {
 		return tools.TryMapKubeError(err)
 	}
 
