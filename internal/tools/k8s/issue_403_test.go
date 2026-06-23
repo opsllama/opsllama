@@ -164,11 +164,11 @@ func TestListPendingPVCs_EarlyExitAndTruncated(t *testing.T) {
 				Items: []corev1.PersistentVolumeClaim{
 					{
 						ObjectMeta: metav1.ObjectMeta{Name: "pvc1", Namespace: "default"},
-						Status: corev1.PersistentVolumeClaimStatus{Phase: corev1.ClaimPending},
+						Status:     corev1.PersistentVolumeClaimStatus{Phase: corev1.ClaimPending},
 					},
 					{
 						ObjectMeta: metav1.ObjectMeta{Name: "pvc2", Namespace: "default"},
-						Status: corev1.PersistentVolumeClaimStatus{Phase: corev1.ClaimLost},
+						Status:     corev1.PersistentVolumeClaimStatus{Phase: corev1.ClaimLost},
 					},
 				},
 			}, nil
