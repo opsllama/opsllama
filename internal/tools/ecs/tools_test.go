@@ -556,7 +556,7 @@ func TestGetServiceMetrics_Execute_Success(t *testing.T) {
 		getMetricDataFunc: func(_ context.Context, in *cloudwatch.GetMetricDataInput, _ ...func(*cloudwatch.Options)) (*cloudwatch.GetMetricDataOutput, error) {
 			assert.Equal(t, fixedTime.Add(-1*time.Hour), *in.StartTime)
 			assert.Equal(t, fixedTime, *in.EndTime)
-			assert.Len(t, in.MetricDataQueries, 2)
+			assert.Len(t, in.MetricDataQueries, 4, "should batch all 4 specs into a single GetMetricData call")
 			callCount++
 
 			// Assert that ARNs are normalized to names for CloudWatch dimensions
@@ -567,30 +567,30 @@ func TestGetServiceMetrics_Execute_Success(t *testing.T) {
 			assert.Equal(t, "prod-cluster", dimMap["ClusterName"])
 			assert.Equal(t, "api-service", dimMap["ServiceName"])
 
-			if callCount == 1 {
-				assert.Equal(t, "cpu", *in.MetricDataQueries[0].Id)
-				assert.Equal(t, "mem", *in.MetricDataQueries[1].Id)
-				return &cloudwatch.GetMetricDataOutput{
-					MetricDataResults: []cwtypes.MetricDataResult{
-						{
-							Id:         aws.String("cpu"),
-							Timestamps: []time.Time{fixedTime},
-							Values:     []float64{45.2},
-							StatusCode: cwtypes.StatusCodeComplete,
-						},
-						{
-							Id:         aws.String("mem"),
-							Timestamps: []time.Time{fixedTime},
-							Values:     []float64{62.8},
-							StatusCode: cwtypes.StatusCodeComplete,
-						},
-					},
-				}, nil
+			// Verify query IDs and namespaces
+			ids := make(map[string]string, 4) // id → namespace
+			for _, q := range in.MetricDataQueries {
+				ids[*q.Id] = *q.MetricStat.Metric.Namespace
 			}
-			assert.Equal(t, "running", *in.MetricDataQueries[0].Id)
-			assert.Equal(t, "pending", *in.MetricDataQueries[1].Id)
+			assert.Equal(t, "AWS/ECS", ids["cpu"])
+			assert.Equal(t, "AWS/ECS", ids["mem"])
+			assert.Equal(t, "ECS/ContainerInsights", ids["running"])
+			assert.Equal(t, "ECS/ContainerInsights", ids["pending"])
+
 			return &cloudwatch.GetMetricDataOutput{
 				MetricDataResults: []cwtypes.MetricDataResult{
+					{
+						Id:         aws.String("cpu"),
+						Timestamps: []time.Time{fixedTime},
+						Values:     []float64{45.2},
+						StatusCode: cwtypes.StatusCodeComplete,
+					},
+					{
+						Id:         aws.String("mem"),
+						Timestamps: []time.Time{fixedTime},
+						Values:     []float64{62.8},
+						StatusCode: cwtypes.StatusCodeComplete,
+					},
 					{
 						Id:         aws.String("running"),
 						Timestamps: []time.Time{fixedTime},
@@ -629,7 +629,7 @@ func TestGetServiceMetrics_Execute_Success(t *testing.T) {
 	assert.Contains(t, string(env.Data), "pending")
 	assert.Contains(t, string(env.Data), "45.2")
 	assert.Contains(t, string(env.Data), "62.8")
-	assert.Equal(t, 2, callCount)
+	assert.Equal(t, 1, callCount, "FetchMetricsBulk should issue exactly one GetMetricData call")
 }
 
 // ─── guard integration: breaker open ─────────────────────────────────────────
