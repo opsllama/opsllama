@@ -114,12 +114,18 @@ func (TopNodesTool) Execute(ctx context.Context, args any, deps tools.Deps) (too
 	if !avail {
 		return tools.Envelope{Outcome: tools.OutcomeOK, Summary: "metrics-server is not available; node metrics cannot be retrieved."}, nil
 	}
-	list, err := deps.Metrics.MetricsV1beta1().NodeMetricses().List(ctx, metav1.ListOptions{})
+	limit := effectiveLimit(deps)
+	list, err := deps.Metrics.MetricsV1beta1().NodeMetricses().List(ctx, metav1.ListOptions{
+		Limit: int64(limit),
+	})
 	if err != nil {
 		return tools.TryMapKubeError(err)
 	}
 	var out []nodeMetric
-	for _, nm := range list.Items {
+	for i, nm := range list.Items {
+		if i >= limit {
+			break
+		}
 		cpu := nm.Usage.Cpu()
 		mem := nm.Usage.Memory()
 		out = append(out, nodeMetric{
@@ -205,7 +211,9 @@ func (TopPodsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tool
 	if !avail {
 		return tools.Envelope{Outcome: tools.OutcomeOK, Summary: "metrics-server is not available; pod metrics cannot be retrieved."}, nil
 	}
-	list, err := deps.Metrics.MetricsV1beta1().PodMetricses(a.Namespace).List(ctx, metav1.ListOptions{})
+	list, err := deps.Metrics.MetricsV1beta1().PodMetricses(a.Namespace).List(ctx, metav1.ListOptions{
+		Limit: int64(a.Limit),
+	})
 	if err != nil {
 		return tools.TryMapKubeError(err)
 	}

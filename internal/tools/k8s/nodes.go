@@ -158,14 +158,24 @@ func (ListNodesTool) Execute(ctx context.Context, args any, deps tools.Deps) (to
 	if env != nil {
 		return *env, nil
 	}
-	opts := metav1.ListOptions{Limit: nodePageSize}
+	limit := effectiveLimit(deps)
+	pageSize := int64(limit)
+	if pageSize > nodePageSize {
+		pageSize = nodePageSize
+	}
+	opts := metav1.ListOptions{Limit: pageSize}
 	var entries []nodeListEntry
+	var truncated bool
 	for {
 		page, err := deps.Kube.CoreV1().Nodes().List(ctx, opts)
 		if err != nil {
 			return tools.TryMapKubeError(err)
 		}
 		for i := range page.Items {
+			if len(entries) >= limit {
+				truncated = true
+				break
+			}
 			n := &page.Items[i]
 			conds, ready := nodeConditions(n)
 			entries = append(entries, nodeListEntry{
@@ -177,13 +187,21 @@ func (ListNodesTool) Execute(ctx context.Context, args any, deps tools.Deps) (to
 				Taints:         nodeTaints(n),
 				KubeletVersion: n.Status.NodeInfo.KubeletVersion,
 			})
+			if len(entries) >= limit {
+				truncated = true
+				break
+			}
 		}
-		if page.Continue == "" {
+		if truncated || page.Continue == "" {
+			if page.Continue != "" {
+				truncated = true
+			}
 			break
 		}
 		opts.Continue = page.Continue
 	}
-	data, truncated := tools.TruncateForModel(entries, deps.Limits.MaxToolBytes)
+	data, modelTruncated := tools.TruncateForModel(entries, deps.Limits.MaxToolBytes)
+	truncated = truncated || modelTruncated
 	sum := fmt.Sprintf("%d node(s)", len(entries))
 	if truncated {
 		sum += truncatedSuffix

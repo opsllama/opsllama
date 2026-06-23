@@ -169,7 +169,7 @@ func (g *clusterOverviewGatherer) gatherNodes(ctx context.Context) error {
 			return g.deps.Kube.CoreV1().Nodes().List(ctx, opts)
 		},
 		func(l *corev1.NodeList) string { return l.Continue },
-		func(l *corev1.NodeList) {
+		func(l *corev1.NodeList) bool {
 			for i := range l.Items {
 				if g.overview.Nodes.TotalCount >= g.limit {
 					nodesLimitReached = true
@@ -178,6 +178,7 @@ func (g *clusterOverviewGatherer) gatherNodes(ctx context.Context) error {
 				}
 				g.handleNode(&l.Items[i])
 			}
+			return !nodesLimitReached
 		},
 	)
 	if err != nil && !errors.Is(err, errLimitReached) {
@@ -213,7 +214,7 @@ func (g *clusterOverviewGatherer) gatherDeployments(ctx context.Context) error {
 			return g.deps.Kube.AppsV1().Deployments(g.ns).List(ctx, opts)
 		},
 		func(l *appsv1.DeploymentList) string { return l.Continue },
-		func(l *appsv1.DeploymentList) {
+		func(l *appsv1.DeploymentList) bool {
 			for i := range l.Items {
 				if g.overview.Workloads.Deployments.TotalCount >= g.limit {
 					deplLimitReached = true
@@ -222,6 +223,7 @@ func (g *clusterOverviewGatherer) gatherDeployments(ctx context.Context) error {
 				}
 				g.handleDeployment(&l.Items[i])
 			}
+			return !deplLimitReached
 		},
 	)
 	if err != nil && !errors.Is(err, errLimitReached) {
@@ -257,7 +259,7 @@ func (g *clusterOverviewGatherer) gatherStatefulSets(ctx context.Context) error 
 			return g.deps.Kube.AppsV1().StatefulSets(g.ns).List(ctx, opts)
 		},
 		func(l *appsv1.StatefulSetList) string { return l.Continue },
-		func(l *appsv1.StatefulSetList) {
+		func(l *appsv1.StatefulSetList) bool {
 			for i := range l.Items {
 				if g.overview.Workloads.StatefulSets.TotalCount >= g.limit {
 					stsLimitReached = true
@@ -266,6 +268,7 @@ func (g *clusterOverviewGatherer) gatherStatefulSets(ctx context.Context) error 
 				}
 				g.handleStatefulSet(&l.Items[i])
 			}
+			return !stsLimitReached
 		},
 	)
 	if err != nil && !errors.Is(err, errLimitReached) {
@@ -301,7 +304,7 @@ func (g *clusterOverviewGatherer) gatherDaemonSets(ctx context.Context) error {
 			return g.deps.Kube.AppsV1().DaemonSets(g.ns).List(ctx, opts)
 		},
 		func(l *appsv1.DaemonSetList) string { return l.Continue },
-		func(l *appsv1.DaemonSetList) {
+		func(l *appsv1.DaemonSetList) bool {
 			for i := range l.Items {
 				if g.overview.Workloads.DaemonSets.TotalCount >= g.limit {
 					dsLimitReached = true
@@ -310,6 +313,7 @@ func (g *clusterOverviewGatherer) gatherDaemonSets(ctx context.Context) error {
 				}
 				g.handleDaemonSet(&l.Items[i])
 			}
+			return !dsLimitReached
 		},
 	)
 	if err != nil && !errors.Is(err, errLimitReached) {
@@ -352,7 +356,7 @@ func (g *clusterOverviewGatherer) gatherPods(ctx context.Context) error {
 			return g.deps.Kube.CoreV1().Pods(g.ns).List(ctx, opts)
 		},
 		func(l *corev1.PodList) string { return l.Continue },
-		func(l *corev1.PodList) {
+		func(l *corev1.PodList) bool {
 			for i := range l.Items {
 				if g.overview.Pods.TotalCount >= g.limit {
 					podsLimitReached = true
@@ -361,6 +365,7 @@ func (g *clusterOverviewGatherer) gatherPods(ctx context.Context) error {
 				}
 				g.handlePod(&l.Items[i])
 			}
+			return !podsLimitReached
 		},
 	)
 	if err != nil && !errors.Is(err, errLimitReached) {
@@ -381,12 +386,12 @@ func (g *clusterOverviewGatherer) gatherEvents(ctx context.Context) error {
 			return g.deps.Kube.CoreV1().Events(g.ns).List(ctx, opts)
 		},
 		func(l *corev1.EventList) string { return l.Continue },
-		func(l *corev1.EventList) {
+		func(l *corev1.EventList) bool {
 			needed := g.limit - g.overview.Events.WarningCount
 			if needed <= 0 {
 				eventsLimitReached = true
 				g.overview.Events.Truncated = true
-				return
+				return false
 			}
 			n := len(l.Items)
 			if n >= needed {
@@ -396,6 +401,7 @@ func (g *clusterOverviewGatherer) gatherEvents(ctx context.Context) error {
 			} else {
 				g.overview.Events.WarningCount += n
 			}
+			return !eventsLimitReached
 		},
 	)
 	if err != nil && !errors.Is(err, errLimitReached) {

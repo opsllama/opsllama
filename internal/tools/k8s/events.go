@@ -233,6 +233,7 @@ func (ListWarningEventsTool) Execute(ctx context.Context, args any, deps tools.D
 	}
 	coreList, err := deps.Kube.CoreV1().Events(a.Namespace).List(ctx, metav1.ListOptions{
 		FieldSelector: "type=Warning",
+		Limit:         int64(a.Limit),
 	})
 	if err != nil {
 		return tools.TryMapKubeError(err)
