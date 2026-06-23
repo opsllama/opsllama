@@ -16,6 +16,7 @@ package k8s_test
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -186,4 +187,85 @@ func TestListPendingPVCs_EarlyExitAndTruncated(t *testing.T) {
 	assert.True(t, env.Truncated)
 	assert.Contains(t, env.Summary, "(truncated)")
 	assert.Equal(t, 1, listCalls)
+}
+
+func TestTopNodes_EarlyExit(t *testing.T) {
+	kube := k8sfake.NewSimpleClientset()
+	mfake := metricsfake.NewSimpleClientset()
+
+	node1 := metricsv1beta1.NodeMetrics{ObjectMeta: metav1.ObjectMeta{Name: "node-1"}}
+	node2 := metricsv1beta1.NodeMetrics{ObjectMeta: metav1.ObjectMeta{Name: "node-2"}}
+	mfake.PrependReactor("list", "nodes", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		return true, &metricsv1beta1.NodeMetricsList{
+			Items: []metricsv1beta1.NodeMetrics{node1, node2},
+		}, nil
+	})
+
+	tool := k8stools.TopNodesTool{}
+	args, _ := tool.Validate([]byte(`{}`))
+	deps := makeFullDeps(kube)
+	deps.Metrics = mfake
+	deps.State = toolStateWithMetrics(true)
+	deps.Limits.MaxItems = 1
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+
+	assert.Contains(t, env.Summary, "1 node metric(s)")
+	var entries []map[string]any
+	require.NoError(t, json.Unmarshal(env.Data, &entries))
+	assert.Len(t, entries, 1)
+}
+
+func TestListNodes_PageSizeCapped(t *testing.T) {
+	kube := k8sfake.NewSimpleClientset()
+	var pageSizeAsserted int64
+	kube.PrependReactor("list", "nodes", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		la := action.(k8stesting.ListActionImpl)
+		pageSizeAsserted = la.ListOptions.Limit
+		return true, &corev1.NodeList{}, nil
+	})
+
+	tool := k8stools.ListNodesTool{}
+	args, _ := tool.Validate([]byte(`{}`))
+	deps := makeFullDeps(kube)
+	deps.Limits.MaxItems = 600 // Limit > nodePageSize (500)
+	_, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, int64(500), pageSizeAsserted)
+}
+
+func TestGetResourceQuotas_PageSizeCapped(t *testing.T) {
+	kube := k8sfake.NewSimpleClientset()
+	var pageSizeAsserted int64
+	kube.PrependReactor("list", "resourcequotas", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		la := action.(k8stesting.ListActionImpl)
+		pageSizeAsserted = la.ListOptions.Limit
+		return true, &corev1.ResourceQuotaList{}, nil
+	})
+
+	tool := k8stools.GetResourceQuotasTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
+	deps := makeFullDeps(kube)
+	deps.Limits.MaxItems = 600 // Limit > resourcePageSize (500)
+	_, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, int64(500), pageSizeAsserted)
+}
+
+func TestListPendingPVCs_PageSizeCapped(t *testing.T) {
+	kube := k8sfake.NewSimpleClientset()
+	var pageSizeAsserted int64
+	kube.PrependReactor("list", "persistentvolumeclaims", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		la := action.(k8stesting.ListActionImpl)
+		pageSizeAsserted = la.ListOptions.Limit
+		return true, &corev1.PersistentVolumeClaimList{}, nil
+	})
+
+	tool := k8stools.ListPendingPVCsTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
+	deps := makeFullDeps(kube)
+	deps.Limits.MaxItems = 600 // Limit > resourcePageSize (500)
+	_, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	assert.Equal(t, int64(500), pageSizeAsserted)
 }

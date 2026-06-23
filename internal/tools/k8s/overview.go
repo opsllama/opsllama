@@ -388,11 +388,6 @@ func (g *clusterOverviewGatherer) gatherEvents(ctx context.Context) error {
 		func(l *corev1.EventList) string { return l.Continue },
 		func(l *corev1.EventList) bool {
 			needed := g.limit - g.overview.Events.WarningCount
-			if needed <= 0 {
-				eventsLimitReached = true
-				g.overview.Events.Truncated = true
-				return false
-			}
 			n := len(l.Items)
 			if n >= needed {
 				g.overview.Events.WarningCount += needed

@@ -176,15 +176,11 @@ func (GetResourceQuotasTool) Execute(ctx context.Context, args any, deps tools.D
 		func(l *corev1.ResourceQuotaList) string { return l.Continue },
 		func(l *corev1.ResourceQuotaList) bool {
 			for _, q := range l.Items {
+				entries = append(entries, buildQuotaEntry(q))
 				if len(entries) >= limit {
 					truncated = true
 					return false
 				}
-				entries = append(entries, buildQuotaEntry(q))
-			}
-			if len(entries) >= limit && l.Continue != "" {
-				truncated = true
-				return false
 			}
 			return true
 		},
@@ -291,16 +287,12 @@ func (ListPendingPVCsTool) Execute(ctx context.Context, args any, deps tools.Dep
 		func(l *corev1.PersistentVolumeClaimList) bool {
 			for _, pvc := range l.Items {
 				if pvc.Status.Phase == corev1.ClaimPending || pvc.Status.Phase == corev1.ClaimLost {
+					entries = append(entries, buildPVCEntry(pvc))
 					if len(entries) >= limit {
 						truncated = true
 						return false
 					}
-					entries = append(entries, buildPVCEntry(pvc))
 				}
-			}
-			if len(entries) >= limit && l.Continue != "" {
-				truncated = true
-				return false
 			}
 			return true
 		},

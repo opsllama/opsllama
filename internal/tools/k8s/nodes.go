@@ -172,10 +172,6 @@ func (ListNodesTool) Execute(ctx context.Context, args any, deps tools.Deps) (to
 			return tools.TryMapKubeError(err)
 		}
 		for i := range page.Items {
-			if len(entries) >= limit {
-				truncated = true
-				break
-			}
 			n := &page.Items[i]
 			conds, ready := nodeConditions(n)
 			entries = append(entries, nodeListEntry{
