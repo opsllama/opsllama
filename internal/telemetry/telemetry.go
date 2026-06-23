@@ -207,11 +207,13 @@ func openLogFileWriterFallback(cfg Config, base io.Writer, cleanup func()) (io.W
 		return base, cleanup, err, nil
 	}
 	if chmodErr := chmodFile(f, 0o600); chmodErr != nil {
+		// Safe to discard Close error because we are returning the chmod initialization error.
 		_ = f.Close()
 		return base, cleanup, nil, chmodErr
 	}
 	newCleanup := func() {
 		cleanup()
+		// Safe to discard Close error on log file cleanup during application shutdown.
 		_ = f.Close()
 	}
 	return io.MultiWriter(base, f), newCleanup, nil, nil

@@ -44,11 +44,13 @@ func openAuditFileImpl(path string) (*os.File, error) {
 
 	var d syscall.ByHandleFileInformation
 	if err := syscall.GetFileInformationByHandle(h, &d); err != nil {
+		// Safe to discard CloseHandle error as we are already returning the initialization error.
 		_ = syscall.CloseHandle(h)
 		return nil, fmt.Errorf("audit: get file info %q: %w", path, err)
 	}
 
 	if d.FileAttributes&syscall.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+		// Safe to discard CloseHandle error as we are already returning the initialization error.
 		_ = syscall.CloseHandle(h)
 		return nil, fmt.Errorf("audit: path %q is a reparse point/symlink", path)
 	}

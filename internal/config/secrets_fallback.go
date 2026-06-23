@@ -40,7 +40,8 @@ func loadSecretsFile(path string) (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	// Safe to discard Close error on read-only file handle.
+	defer func() { _ = f.Close() }()
 
 	return parseSecrets(f)
 }

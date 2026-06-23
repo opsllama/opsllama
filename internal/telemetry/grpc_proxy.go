@@ -140,20 +140,24 @@ func httpProxyDialer(u *url.URL) func(context.Context, string) (net.Conn, error)
 				return
 			}
 			if resp.Body != nil {
+				// Safe to discard Close error as we only need the response status and the connection is closed/returned.
 				_ = resp.Body.Close()
 			}
 			done <- connectResult{statusCode: resp.StatusCode, status: resp.Status}
 		}()
 		select {
 		case <-ctx.Done():
+			// Safe to discard Close error because the context has been canceled or expired.
 			_ = conn.Close()
 			return nil, ctx.Err()
 		case r := <-done:
 			if r.err != nil {
+				// Safe to discard Close error because connection establishment already failed.
 				_ = conn.Close()
 				return nil, r.err
 			}
 			if r.statusCode != http.StatusOK {
+				// Safe to discard Close error because the proxy returned a non-OK status.
 				_ = conn.Close()
 				return nil, fmt.Errorf("proxy CONNECT failed: %s", r.status)
 			}

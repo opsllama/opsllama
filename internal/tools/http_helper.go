@@ -105,6 +105,7 @@ func DoHTTPWithLimit(req *http.Request, maxToolBytes int, timeout time.Duration)
 	if err != nil {
 		return nil, 0, err
 	}
+	// Safe to discard Close error here as we only read from the body, and the connection is closed.
 	defer func() { _ = resp.Body.Close() }()
 
 	limit := int64(maxToolBytes) * 2

@@ -89,10 +89,12 @@ func NewWriter(fileOut string) (*Writer, error) {
 		}
 		fi, statErr := f.Stat()
 		if statErr != nil {
+			// Safe to discard Close error because we are already returning the initialization error.
 			_ = f.Close()
 			return nil, fmt.Errorf("audit: stat %q: %w", fileOut, statErr)
 		}
 		if !fi.Mode().IsRegular() {
+			// Safe to discard Close error because we are already returning the initialization error.
 			_ = f.Close()
 			return nil, fmt.Errorf("audit: %q is not a regular file", fileOut)
 		}

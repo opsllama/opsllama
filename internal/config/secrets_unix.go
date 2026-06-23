@@ -48,9 +48,11 @@ func loadSecretsFile(path string) (map[string]string, error) {
 
 	f := osNewFile(uintptr(fd), path)
 	if f == nil {
+		// Safe to discard Close error because we failed to wrap the fd in os.NewFile and are returning an error.
 		_ = unix.Close(fd)
 		return nil, errors.New("secrets file path: invalid file descriptor")
 	}
+	// Safe to discard Close error on read-only file handle.
 	defer func() { _ = f.Close() }()
 
 	// Post-open defense-in-depth: assert that the file descriptor is a regular file

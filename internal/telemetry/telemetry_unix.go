@@ -45,6 +45,7 @@ func openLogFileWriter(cfg Config, base io.Writer, cleanup func()) (io.Writer, f
 
 	f := osNewFile(uintptr(fd), cfg.LogFile)
 	if f == nil {
+		// Safe to discard Close error because we failed to wrap the fd in os.NewFile and are returning an error.
 		_ = unix.Close(fd)
 		return base, cleanup, errors.New("log file path: invalid file descriptor"), nil
 	}
@@ -52,26 +53,31 @@ func openLogFileWriter(cfg Config, base io.Writer, cleanup func()) (io.Writer, f
 	// Post-open defense-in-depth: assert that the file descriptor is a regular file
 	fi, err := fileStat(f)
 	if err != nil {
+		// Safe to discard Close error because we are already returning the stat error.
 		_ = f.Close()
 		return base, cleanup, err, nil
 	}
 	if !fi.Mode().IsRegular() {
+		// Safe to discard Close error because the path is not a regular file and we are returning an error.
 		_ = f.Close()
 		return base, cleanup, errors.New("log file path is not a regular file"), nil
 	}
 
 	// Clear O_NONBLOCK so that subsequent log writes are blocking
 	if err := setNonblock(fd, false); err != nil {
+		// Safe to discard Close error because we failed to disable non-blocking mode and are returning an error.
 		_ = f.Close()
 		return base, cleanup, err, nil
 	}
 
 	if chmodErr := chmodFile(f, 0o600); chmodErr != nil {
+		// Safe to discard Close error because we are returning the chmod initialization error.
 		_ = f.Close()
 		return base, cleanup, nil, chmodErr
 	}
 	newCleanup := func() {
 		cleanup()
+		// Safe to discard Close error on log file cleanup during application shutdown.
 		_ = f.Close()
 	}
 	return io.MultiWriter(base, f), newCleanup, nil, nil
