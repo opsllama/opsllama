@@ -402,12 +402,16 @@ func TestChat_WithToolRegistry(t *testing.T) {
 type trackingTool struct {
 	name        string
 	schemaCalls *int32
+	delaySchema time.Duration
 }
 
 func (t trackingTool) Name() string        { return t.name }
 func (t trackingTool) Description() string { return "tracking " + t.name }
 func (t trackingTool) Schema() json.RawMessage {
 	atomic.AddInt32(t.schemaCalls, 1)
+	if t.delaySchema > 0 {
+		time.Sleep(t.delaySchema)
+	}
 	return json.RawMessage(`{"type":"object"}`)
 }
 func (t trackingTool) Validate(_ json.RawMessage) (any, *tools.Envelope) { return struct{}{}, nil }
@@ -437,6 +441,45 @@ func TestChat_ToolSchemaMemoization(t *testing.T) {
 	_, err = client.Chat(context.Background(), msgs, reg, false)
 	require.NoError(t, err)
 	assert.Equal(t, int32(1), atomic.LoadInt32(&schemaCalls))
+}
+
+func TestChat_ToolSchemaMemoization_Concurrent(t *testing.T) {
+	turns := make([]testfakes.OllamaTurn, 10)
+	for i := 0; i < 10; i++ {
+		turns[i] = testfakes.OllamaTurn{Content: "ok"}
+	}
+	client := newTestClient(t, turns)
+	reg := tools.NewRegistry()
+
+	var schemaCalls int32
+	reg.Register(trackingTool{
+		name:        "my_tool",
+		schemaCalls: &schemaCalls,
+		delaySchema: 50 * time.Millisecond,
+	})
+
+	msgs := []ollamaapi.Message{{Role: "user", Content: "test"}}
+
+	var wg sync.WaitGroup
+	for i := 0; i < 10; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := client.Chat(context.Background(), msgs, reg, false)
+			assert.NoError(t, err)
+		}()
+	}
+	wg.Wait()
+
+	// Should still only have called Schema() exactly once!
+	assert.Equal(t, int32(1), atomic.LoadInt32(&schemaCalls))
+}
+
+func TestChat_NilRegistry(t *testing.T) {
+	turns := []testfakes.OllamaTurn{{Content: "ok"}}
+	client := newTestClient(t, turns)
+	_, err := client.Chat(context.Background(), []ollamaapi.Message{{Role: "user", Content: "test"}}, nil, true)
+	require.NoError(t, err)
 }
 
 func TestChatWithOptions_IncrementalToolDispatch(t *testing.T) {

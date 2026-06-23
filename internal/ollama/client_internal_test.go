@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -604,4 +605,44 @@ func TestChatNonStream_DispatchWaitError(t *testing.T) {
 	)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "tool dispatch")
+}
+
+type internalStubTool struct {
+	name string
+}
+
+func (t *internalStubTool) Name() string                                      { return t.name }
+func (t *internalStubTool) Description() string                               { return "stub " + t.name }
+func (t *internalStubTool) Schema() json.RawMessage                           { return json.RawMessage(`{"type":"object"}`) }
+func (t *internalStubTool) Validate(_ json.RawMessage) (any, *tools.Envelope) { return struct{}{}, nil }
+func (t *internalStubTool) Execute(_ context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
+	return tools.Envelope{Outcome: tools.OutcomeOK}, nil
+}
+
+func TestBuildTools_NilRegistry(t *testing.T) {
+	tools := buildTools(nil)
+	assert.Nil(t, tools)
+}
+
+func TestClient_GetTools_Concurrency(t *testing.T) {
+	client, err := New("test-model", Options{})
+	require.NoError(t, err)
+
+	reg := tools.NewRegistry()
+	reg.Register(&internalStubTool{name: "my_tool"})
+
+	var wg sync.WaitGroup
+	const numGoroutines = 500
+	start := make(chan struct{})
+	for i := 0; i < numGoroutines; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			res := client.getTools(reg)
+			assert.NotNil(t, res)
+		}()
+	}
+	close(start)
+	wg.Wait()
 }
