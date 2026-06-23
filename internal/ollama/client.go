@@ -273,12 +273,13 @@ func (c *Client) chatNonStream(
 
 	var assembled ollamaapi.Message
 	var usage TokenUsage
+	var content strings.Builder
 
 	err := c.api.Chat(ctx, req, func(r ollamaapi.ChatResponse) error {
 		if r.Message.Role != "" {
 			assembled.Role = r.Message.Role
 		}
-		assembled.Content += r.Message.Content
+		content.WriteString(r.Message.Content)
 		assembled.ToolCalls = append(assembled.ToolCalls, r.Message.ToolCalls...)
 		if r.Done {
 			usage.PromptEvalCount = r.PromptEvalCount
@@ -289,6 +290,8 @@ func (c *Client) chatNonStream(
 	if err != nil {
 		return TurnResult{}, fmt.Errorf("ollama: chat (non-streaming): %w", err)
 	}
+
+	assembled.Content = content.String()
 
 	if dispatch != nil && len(assembled.ToolCalls) > 0 {
 		accumulator := newToolCallAccumulator(dispatch.onComplete)
