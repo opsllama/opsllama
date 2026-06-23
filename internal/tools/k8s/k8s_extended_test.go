@@ -1804,5 +1804,3 @@ func TestGetPodRestartEvidence_Execute_PreviousLogsCloseError(t *testing.T) {
 	assert.Contains(t, buf.String(), "close stream")
 	assert.Contains(t, buf.String(), "simulated close error")
 }
-
-
