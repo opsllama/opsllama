@@ -399,6 +399,46 @@ func TestChat_WithToolRegistry(t *testing.T) {
 	require.NoError(t, err)
 }
 
+type trackingTool struct {
+	name        string
+	schemaCalls *int32
+}
+
+func (t trackingTool) Name() string        { return t.name }
+func (t trackingTool) Description() string { return "tracking " + t.name }
+func (t trackingTool) Schema() json.RawMessage {
+	atomic.AddInt32(t.schemaCalls, 1)
+	return json.RawMessage(`{"type":"object"}`)
+}
+func (t trackingTool) Validate(_ json.RawMessage) (any, *tools.Envelope) { return struct{}{}, nil }
+func (t trackingTool) Execute(_ context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
+	return tools.Envelope{Outcome: tools.OutcomeOK}, nil
+}
+
+func TestChat_ToolSchemaMemoization(t *testing.T) {
+	turns := []testfakes.OllamaTurn{
+		{Content: "ok 1"},
+		{Content: "ok 2"},
+	}
+	client := newTestClient(t, turns)
+	reg := tools.NewRegistry()
+
+	var schemaCalls int32
+	reg.Register(trackingTool{name: "my_tool", schemaCalls: &schemaCalls})
+
+	msgs := []ollamaapi.Message{{Role: "user", Content: "test"}}
+
+	// First Chat call: should call Schema() once to parse and build schemas
+	_, err := client.Chat(context.Background(), msgs, reg, false)
+	require.NoError(t, err)
+	assert.Equal(t, int32(1), atomic.LoadInt32(&schemaCalls))
+
+	// Second Chat call: should hit the cache and NOT call Schema() again
+	_, err = client.Chat(context.Background(), msgs, reg, false)
+	require.NoError(t, err)
+	assert.Equal(t, int32(1), atomic.LoadInt32(&schemaCalls))
+}
+
 func TestChatWithOptions_IncrementalToolDispatch(t *testing.T) {
 	dispatched := make(chan struct{}, 1)
 	releaseDone := make(chan struct{})
