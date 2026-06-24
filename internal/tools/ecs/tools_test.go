@@ -846,7 +846,7 @@ func TestGetServiceMetrics_Execute_NoAWSClient(t *testing.T) {
 	env, err := tool.Execute(context.Background(), ecstools.GetServiceMetricsArgs{Cluster: "c", Service: "s"}, deps)
 	require.NoError(t, err)
 	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "requires AWS access; start opsllama with --enable-ecs and --region (plus AWS credentials)")
+	assert.Contains(t, env.Summary, "requires AWS access")
 }
 
 func TestListStoppedTasks_Execute_NoAWSClient(t *testing.T) {

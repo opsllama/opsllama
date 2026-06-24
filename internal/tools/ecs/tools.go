@@ -873,13 +873,6 @@ func (GetServiceMetricsTool) Validate(raw json.RawMessage) (any, *tools.Envelope
 
 // Execute runs ecs_get_service_metrics.
 func (GetServiceMetricsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
-	if deps.AWS == nil || deps.AWS.CloudWatch == nil {
-		return tools.Envelope{
-			Outcome:   tools.OutcomeError,
-			Summary:   "ecs_get_service_metrics requires AWS access; start opsllama with --enable-ecs and --region (plus AWS credentials)",
-			Retryable: false,
-		}, nil
-	}
 	a := args.(GetServiceMetricsArgs)
 
 	start, end, wenv := cloudwatch.ResolveWindow(deps, "", "")
@@ -907,7 +900,7 @@ func (GetServiceMetricsTool) Execute(ctx context.Context, args any, deps tools.D
 		return *env, nil
 	}
 	if err != nil {
-		return tools.MapExecutionError(err, "CloudWatch GetMetricData failed for ECS service metrics")
+		return tools.MapExecutionError(err, "CloudWatch GetMetricData failed for ECS service metrics (AWS/ECS + ECS/ContainerInsights)")
 	}
 
 	raw, marshalErr := json.Marshal(series)
