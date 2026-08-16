@@ -1124,13 +1124,13 @@ func TestLoop_Prewarm(t *testing.T) {
 
 		report, err := agent.Run(context.Background(), cfg, client, reg, buildDeps())
 		require.NoError(t, err)
-		assert.Equal(t, agent.StatusNoFindings, report.Status)
+		require.Equal(t, agent.StatusNoFindings, report.Status)
 
 		// Prewarm must have been triggered and cancelled
-		assert.GreaterOrEqual(t, atomic.LoadInt32(&prewarmCalls), int32(1))
-		assert.GreaterOrEqual(t, atomic.LoadInt32(&prewarmCancelled), int32(1))
+		require.GreaterOrEqual(t, atomic.LoadInt32(&prewarmCalls), int32(1))
+		require.GreaterOrEqual(t, atomic.LoadInt32(&prewarmCancelled), int32(1))
 		// Real call must have been made
-		assert.Equal(t, int32(1), atomic.LoadInt32(&realCalls))
+		require.Equal(t, int32(1), atomic.LoadInt32(&realCalls))
 	}
 
 	// Test case 2: Prewarm enabled - Success path
@@ -1148,13 +1148,13 @@ func TestLoop_Prewarm(t *testing.T) {
 
 		report, err := agent.Run(context.Background(), cfg, client, reg, buildDeps())
 		require.NoError(t, err)
-		assert.Equal(t, agent.StatusNoFindings, report.Status)
+		require.Equal(t, agent.StatusNoFindings, report.Status)
 
 		// Prewarm must have been triggered and completed successfully without cancellation
-		assert.GreaterOrEqual(t, atomic.LoadInt32(&prewarmCalls), int32(1))
-		assert.Equal(t, int32(0), atomic.LoadInt32(&prewarmCancelled))
+		require.GreaterOrEqual(t, atomic.LoadInt32(&prewarmCalls), int32(1))
+		require.Equal(t, int32(0), atomic.LoadInt32(&prewarmCancelled))
 		// Real call must have been made
-		assert.Equal(t, int32(1), atomic.LoadInt32(&realCalls))
+		require.Equal(t, int32(1), atomic.LoadInt32(&realCalls))
 	}
 
 	// Test case 3: Prewarm enabled - Failure path
@@ -1172,13 +1172,13 @@ func TestLoop_Prewarm(t *testing.T) {
 
 		report, err := agent.Run(context.Background(), cfg, client, reg, buildDeps())
 		require.NoError(t, err)
-		assert.Equal(t, agent.StatusNoFindings, report.Status)
+		require.Equal(t, agent.StatusNoFindings, report.Status)
 
 		// Prewarm must have been triggered and failed
-		assert.GreaterOrEqual(t, atomic.LoadInt32(&prewarmCalls), int32(1))
-		assert.Equal(t, int32(0), atomic.LoadInt32(&prewarmCancelled))
+		require.GreaterOrEqual(t, atomic.LoadInt32(&prewarmCalls), int32(1))
+		require.Equal(t, int32(0), atomic.LoadInt32(&prewarmCancelled))
 		// Real call must have been made
-		assert.Equal(t, int32(1), atomic.LoadInt32(&realCalls))
+		require.Equal(t, int32(1), atomic.LoadInt32(&realCalls))
 	}
 
 	// Test case 4: Prewarm disabled (default)
@@ -1196,11 +1196,11 @@ func TestLoop_Prewarm(t *testing.T) {
 
 		report, err := agent.Run(context.Background(), cfg, client, reg, buildDeps())
 		require.NoError(t, err)
-		assert.Equal(t, agent.StatusNoFindings, report.Status)
+		require.Equal(t, agent.StatusNoFindings, report.Status)
 
 		// Prewarm must not have been triggered
-		assert.Equal(t, int32(0), atomic.LoadInt32(&prewarmCalls))
+		require.Equal(t, int32(0), atomic.LoadInt32(&prewarmCalls))
 		// Real call must have been made
-		assert.Equal(t, int32(1), atomic.LoadInt32(&realCalls))
+		require.Equal(t, int32(1), atomic.LoadInt32(&realCalls))
 	}
 }
