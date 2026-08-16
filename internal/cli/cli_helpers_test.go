@@ -634,7 +634,9 @@ func TestInitRunContext_BuildDepsErrorWithDroppedAuditEventsAndCloseFailure(t *t
 	logData, err := os.ReadFile(filepath.Clean(logFile)) //nolint:gosec
 	require.NoError(t, err)
 	logStr := string(logData)
-	require.Contains(t, logStr, "run completed with dropped audit events")
+	require.Contains(t, logStr, "initialization aborted with dropped audit events")
+	// The run never started on this path, so it must not claim completion.
+	require.NotContains(t, logStr, "run completed")
 	require.Contains(t, logStr, "dropped_count")
 	require.Contains(t, logStr, "audit close during initialization failure")
 	require.Contains(t, logStr, "simulated audit close error")
