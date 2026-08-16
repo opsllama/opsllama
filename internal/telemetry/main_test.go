@@ -28,9 +28,16 @@ import (
 //
 // The ignored entries are background workers owned by the OTel SDK and gRPC,
 // started by provider/connection construction and only stopped by a full
-// Shutdown that these Setup tests do not perform. They are library-owned, not
-// test-owned: a goroutine parked in time.Sleep or in a test helper still fails,
-// which is the case this guard exists to catch.
+// Shutdown that these Setup tests do not perform. Each names a specific
+// library-owned function.
+//
+// Deliberately NOT ignored: internal/poll.runtime_pollWait. Every goroutine
+// blocked on a socket read, dial or accept has that same top function, so
+// ignoring it would exempt any network-blocked test-owned leak — the most
+// likely kind in a package full of test servers, and the same class as the 30s
+// sleeper above. The package's own listener helpers used to leak that way; they
+// now close their connections at cleanup (see connTracker in grpc_proxy_test.go)
+// so this guard can stay strict rather than being widened to accommodate them.
 func TestMain(m *testing.M) {
 	goleak.VerifyTestMain(m,
 		goleak.IgnoreTopFunction("go.opentelemetry.io/otel/sdk/log.(*BatchProcessor).poll.func1"),
@@ -38,7 +45,5 @@ func TestMain(m *testing.M) {
 		goleak.IgnoreTopFunction("go.opentelemetry.io/otel/sdk/metric.(*PeriodicReader).run"),
 		goleak.IgnoreTopFunction("go.opentelemetry.io/otel/sdk/trace.(*batchSpanProcessor).processQueue"),
 		goleak.IgnoreTopFunction("google.golang.org/grpc/internal/grpcsync.(*CallbackSerializer).run"),
-		// Network poller for connections held open by the above exporters.
-		goleak.IgnoreTopFunction("internal/poll.runtime_pollWait"),
 	)
 }
