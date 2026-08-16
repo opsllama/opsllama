@@ -22,6 +22,13 @@ import (
 	"syscall"
 )
 
+// fileReadAttributes is the FILE_READ_ATTRIBUTES access right (0x0080).
+//
+// The standard library's syscall package does not export a
+// FILE_READ_ATTRIBUTES constant, so it is defined here from its documented
+// Win32 value. Referencing syscall.FILE_READ_ATTRIBUTES does not compile.
+const fileReadAttributes = 0x0080
+
 func openAuditFileImpl(path string) (*os.File, error) {
 	pathPtr, err := syscall.UTF16PtrFromString(path)
 	if err != nil {
@@ -31,7 +38,7 @@ func openAuditFileImpl(path string) (*os.File, error) {
 	// Open with append access, plus read-attributes for the metadata check below.
 	// Avoid GENERIC_WRITE here because it expands to broader rights such as FILE_WRITE_DATA,
 	// which can fail on append-only ACLs.
-	access := uint32(syscall.FILE_APPEND_DATA | syscall.FILE_READ_ATTRIBUTES)
+	access := uint32(syscall.FILE_APPEND_DATA | fileReadAttributes)
 	shareMode := uint32(syscall.FILE_SHARE_READ | syscall.FILE_SHARE_WRITE)
 	createmode := uint32(syscall.OPEN_ALWAYS)
 	// Use FILE_FLAG_OPEN_REPARSE_POINT so we open the reparse point itself instead of following it.
