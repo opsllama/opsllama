@@ -62,6 +62,7 @@ type RunConfig struct {
 	Logger                        *slog.Logger
 	ContextSummarizationThreshold float64
 	NoContextSummarization        bool
+	Prewarm                       bool
 }
 
 type runState struct {
@@ -85,6 +86,7 @@ type runState struct {
 
 	pendingToolBatch              *incrementalToolBatch
 	incrementalToolResultsFlushed bool
+	cancelPrewarmFn               context.CancelFunc
 }
 
 // Run executes the bounded SRE agent loop and returns the final report.
@@ -115,6 +117,30 @@ func Run(
 
 	budget := guard.NewBudget(cfg.Budget)
 
+	var cancelPrewarm context.CancelFunc
+	if cfg.Prewarm {
+		var prewarmCtx context.Context
+		prewarmCtx, cancelPrewarm = context.WithCancel(ctx)
+		go func() {
+			prewarmMsgs := []ollamaapi.Message{
+				{Role: "system", Content: cfg.SystemPrompt},
+				{Role: "user", Content: "acknowledge"},
+			}
+			logger.DebugContext(prewarmCtx, "starting async Ollama model pre-warming")
+			_, err := client.Chat(prewarmCtx, prewarmMsgs, nil, false)
+			if err != nil {
+				if !errors.Is(err, context.Canceled) {
+					logger.DebugContext(prewarmCtx, "async Ollama model pre-warming failed", "error", err)
+				} else {
+					logger.DebugContext(prewarmCtx, "async Ollama model pre-warming cancelled")
+				}
+			} else {
+				logger.DebugContext(prewarmCtx, "async Ollama model pre-warming completed successfully")
+			}
+		}()
+		time.Sleep(10 * time.Millisecond)
+	}
+
 	am, err := newAgentMetrics(deps.Meter, client.Model(), deps.Audit)
 	if err != nil {
 		logger.WarnContext(ctx, "failed to initialise agent metrics; proceeding without instrumentation", "error", err)
@@ -141,7 +167,9 @@ func Run(
 		am:              am,
 		toolCache:       newToolResultCache(defaultToolCacheSize),
 		lastLLMMsgCount: 2,
+		cancelPrewarmFn: cancelPrewarm,
 	}
+	defer state.cancelPrewarm()
 
 	for {
 		report, done, err := state.iterate(ctx)
@@ -1281,6 +1309,7 @@ func (s *runState) summarizeHistory(
 	ctx context.Context,
 	enforceEstimatedBudget bool,
 ) (bool, error) {
+	s.cancelPrewarm()
 	splitIdx, ok := findSummarizationSplitIdx(s.msgs)
 	if !ok {
 		return false, nil
@@ -1476,6 +1505,13 @@ func formatCommas(n int) string {
 	return sb.String()
 }
 
+func (s *runState) cancelPrewarm() {
+	if s.cancelPrewarmFn != nil {
+		s.cancelPrewarmFn()
+		s.cancelPrewarmFn = nil
+	}
+}
+
 func (s *runState) chatWithTiming(
 	ctx context.Context,
 	msgs []ollamaapi.Message,
@@ -1490,6 +1526,7 @@ func (s *runState) chatWithTimingOpts(
 	isFinalTurn bool,
 	opts ollama.ChatOptions,
 ) (ollama.TurnResult, error) {
+	s.cancelPrewarm()
 	llmStart := time.Now()
 	turn, err := s.client.ChatWithOptions(ctx, msgs, s.reg, isFinalTurn, opts)
 	llmDur := time.Since(llmStart)

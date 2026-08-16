@@ -109,6 +109,7 @@ func registerFlags(root *cobra.Command) {
 	f.String("model", config.DefaultModel, "Ollama model name")
 	f.String("ollama-host", "http://localhost:11434", "Ollama server URL")
 	f.Bool("enable-thinking", false, "Enable thinking for all turns (default: off for tool turns, on for final)")
+	f.Bool("prewarm", false, "Pre-warm Ollama model during startup to hide first-turn latency")
 	f.Int("num-ctx", config.DefaultNumCtx, "Context window size in tokens (0 = server default)")
 	f.Float64("temperature", config.DefaultTemperature, "Sampling temperature 0.0–2.0 (lower = more deterministic)")
 	f.Int("top-k", config.DefaultTopK, "Top-K sampling: tokens to consider per step (0 = disabled)")
@@ -378,6 +379,7 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 		Logger:                        logger,
 		ContextSummarizationThreshold: cfg.ContextSummarizationThreshold,
 		NoContextSummarization:        cfg.NoContextSummarization,
+		Prewarm:                       cfg.Prewarm,
 	}
 
 	report, err := agentpkg.Run(ctx, runCfg, rc.ollamaClient, rc.registry, rc.deps)

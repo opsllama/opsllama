@@ -81,6 +81,7 @@ type Config struct {
 	Model          string
 	OllamaHost     string
 	EnableThinking bool
+	Prewarm        bool
 
 	NumCtx        int
 	Temperature   float64
@@ -184,6 +185,7 @@ func Parse(v *viper.Viper) *Config {
 		Model:          v.GetString("model"),
 		OllamaHost:     v.GetString("ollama-host"),
 		EnableThinking: v.GetBool("enable-thinking"),
+		Prewarm:        v.GetBool("prewarm"),
 
 		NumCtx:        v.GetInt("num-ctx"),
 		Temperature:   v.GetFloat64("temperature"),
