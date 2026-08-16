@@ -514,6 +514,55 @@ All gates are **off by default**. The AWS service gates (`--enable-cloudwatch` t
 
 ---
 
+## Releases
+
+Releases are automated and use [Conventional Commits](https://www.conventionalcommits.org/).
+
+### Version PRs
+
+[release-please](https://github.com/googleapis/release-please) runs on every push to `main`
+(`.github/workflows/release-please.yaml`) and maintains a single **release PR**:
+
+- The next semantic version is computed from commits since the last tag
+  (`fix:` → patch, `feat:` → minor, `feat!:`/`BREAKING CHANGE:` → major).
+- `CHANGELOG.md`, `internal/build.Version`, and the Helm chart `version`/`appVersion`
+  are updated in the PR.
+- The PR is labelled `release` and assigned to the maintainer.
+- Merging it creates the `vX.Y.Z` tag, which drives the binary and image publish jobs.
+
+```text
+feat: add karpenter drift detection   →  release PR titled "chore: release 0.4.0"
+fix: handle empty event list          →  release PR titled "chore: release 0.3.1"
+```
+
+### What a tag publishes
+
+| Workflow | Produces |
+| --- | --- |
+| `.github/workflows/goreleaser.yaml` | Cross-platform binaries, `.deb`/`.rpm`, Homebrew tap |
+| `.github/workflows/release.yml` | Multi-arch container image, SBOM, cosign signatures, SLSA provenance |
+
+### Helm chart publishing
+
+When `charts/opsllama/Chart.yaml`'s `version` changes on `main`, the **chart-release**
+workflow (`.github/workflows/chart-release.yaml`) packages the chart, pushes it to
+`oci://ghcr.io/devops-thiago/charts`, and signs it with [cosign](https://docs.sigstore.dev/):
+
+```bash
+helm pull oci://ghcr.io/devops-thiago/charts/opsllama --version X.Y.Z
+
+cosign verify \
+  --certificate-identity-regexp '^https://github.com/devops-thiago/opsllama/\.github/workflows/chart-release\.yaml@' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  ghcr.io/devops-thiago/charts/opsllama:X.Y.Z
+```
+
+A version is skipped only when it is already published **and** carries a valid
+signature. If signing fails after the push succeeded, the next run republishes
+and re-signs that version rather than treating it as done; a manual
+`workflow_dispatch` with `force: true` re-signs even an already-signed version.
+
+
 ## Audit & Compliance
 Every action is captured in audit logs. Audit events are logged as JSON Lines (JSONL) to `stderr` and optionally to a file (`--audit-file`). To prevent compliance leaks, **log payloads and raw tool bodies are never stored in the audit file**; the audit logs record only operational metadata (identity, action/tool called, target resource details, correlation IDs, and outcome status).
 

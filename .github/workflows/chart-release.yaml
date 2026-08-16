@@ -1,0 +1,142 @@
+name: chart-release
+
+# Packages and publishes the opsllama Helm chart to the GHCR OCI registry, then
+# signs it with cosign. Runs when the chart version changes on main (any push
+# touching Chart.yaml is evaluated). Can also be dispatched manually.
+#
+# Publishing is skipped only when the version is already in the registry *and*
+# carries a valid cosign signature. A version that was pushed but not signed —
+# which happens if signing fails after `helm push` succeeds — is republished and
+# re-signed on the next run, so a transient Fulcio/OIDC outage does not leave an
+# unsigned chart permanently stranded. `helm push` re-uploads identical content
+# to the same digest, so the retry is idempotent.
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - charts/opsllama/Chart.yaml
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Republish and re-sign even if the version is already published and signed"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+  packages: write
+  id-token: write # keyless cosign signing
+
+env:
+  REGISTRY: ghcr.io
+  CHART_REPO: ghcr.io/devops-thiago/charts
+  CHART_NAME: opsllama
+
+jobs:
+  chart-release:
+    name: Package & publish chart
+    runs-on: ${{ (vars.RUNNER && startsWith(vars.RUNNER, '[') && fromJSON(vars.RUNNER)) || vars.RUNNER || 'ubuntu-latest' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Set up Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
+
+      - name: Read chart version
+        id: chart
+        run: |
+          set -euo pipefail
+          version="$(grep -E '^version:' charts/opsllama/Chart.yaml | awk '{print $2}')"
+          if [ -z "$version" ]; then
+            echo "::error::could not read version from Chart.yaml"; exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Chart version: $version"
+
+      - name: Registry login
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GH_TOKEN" \
+            | helm registry login "$REGISTRY" -u "${{ github.actor }}" --password-stdin
+
+      - name: Skip if version is already published and signed
+        id: guard
+        env:
+          VERSION: ${{ steps.chart.outputs.version }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+
+          if [ "$FORCE" = "true" ]; then
+            echo "force=true — republishing and re-signing ${VERSION}."
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if ! helm pull "oci://${CHART_REPO}/${CHART_NAME}" --version "$VERSION" \
+              --destination /tmp/existing >/dev/null 2>&1; then
+            echo "Chart ${CHART_NAME} ${VERSION} is not published yet."
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Published — but only skip when it is also signed. Otherwise a run
+          # whose `cosign sign` failed after `helm push` succeeded would be
+          # stuck: every later run would see the artifact, skip, and leave the
+          # version published unsigned forever.
+          if cosign verify \
+              --certificate-identity-regexp "^https://github.com/${GITHUB_REPOSITORY}/\.github/workflows/chart-release\.yaml@" \
+              --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+              "${CHART_REPO}/${CHART_NAME}:${VERSION}" >/dev/null 2>&1; then
+            echo "Chart ${CHART_NAME} ${VERSION} already published and signed — skipping."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Chart ${CHART_NAME} ${VERSION} is published but has no valid signature — republishing and signing."
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Package chart
+        if: steps.guard.outputs.publish == 'true'
+        run: |
+          set -euo pipefail
+          helm package charts/opsllama --destination /tmp/chart
+
+      - name: Push chart and sign
+        if: steps.guard.outputs.publish == 'true'
+        env:
+          VERSION: ${{ steps.chart.outputs.version }}
+          COSIGN_YES: "true"
+        run: |
+          set -euo pipefail
+          helm push "/tmp/chart/${CHART_NAME}-${VERSION}.tgz" "oci://${CHART_REPO}" 2>&1 \
+            | tee /tmp/push.log
+
+          # Parse the explicit manifest digest from `helm push` output; it can
+          # print multiple sha256 lines (config + manifest), so match Digest:.
+          digest="$(awk '/^Digest:/ {print $2; exit}' /tmp/push.log)"
+          if [ -z "$digest" ]; then
+            echo "::error::could not determine pushed chart digest"; exit 1
+          fi
+          echo "Signing ${CHART_REPO}/${CHART_NAME}@${digest}"
+          cosign sign "${CHART_REPO}/${CHART_NAME}@${digest}"
+
+      - name: Summary
+        if: steps.guard.outputs.publish == 'true'
+        env:
+          VERSION: ${{ steps.chart.outputs.version }}
+        run: |
+          {
+            echo "### Helm chart published :rocket:"
+            echo ""
+            echo '```bash'
+            echo "helm pull oci://${CHART_REPO}/${CHART_NAME} --version ${VERSION}"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
