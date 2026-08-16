@@ -23,7 +23,6 @@ import (
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
-	"github.com/stretchr/testify/assert" //nolint:depguard
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/tools"
@@ -160,13 +159,13 @@ func TestMapKubeError(t *testing.T) {
 }
 
 func TestMapKubeError_ContextCanceled_Panics(t *testing.T) {
-	assert.Panics(t, func() {
+	require.Panics(t, func() {
 		tools.MapKubeError(context.Canceled)
 	})
 }
 
 func TestMapKubeError_ContextDeadlineExceeded_Panics(t *testing.T) {
-	assert.Panics(t, func() {
+	require.Panics(t, func() {
 		tools.MapKubeError(context.DeadlineExceeded)
 	})
 }

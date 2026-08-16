@@ -3,11 +3,11 @@ package sanitize
 import (
 	"testing"
 
-	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestContainsCaseInsensitiveASCII_Empty(t *testing.T) {
-	assert.True(t, containsCaseInsensitiveASCII("anything", ""))
-	assert.False(t, containsCaseInsensitiveASCII("short", "verylongsubstring"))
-	assert.True(t, containsCaseInsensitiveASCII("someBEARERhere", "bearer"))
+	require.True(t, containsCaseInsensitiveASCII("anything", ""))
+	require.False(t, containsCaseInsensitiveASCII("short", "verylongsubstring"))
+	require.True(t, containsCaseInsensitiveASCII("someBEARERhere", "bearer"))
 }

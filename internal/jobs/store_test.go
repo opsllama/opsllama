@@ -22,6 +22,11 @@ import (
 	"testing"
 	"time"
 
+	// assert (not require) is required for assertions collected by
+	// require.EventuallyWithT: CollectT accumulates failures off the test
+	// goroutine and testify reports them on it. require would call FailNow in
+	// the wrong goroutine. See TestStore_SubmitAndPoll_Done.
+	"github.com/stretchr/testify/assert" //nolint:depguard
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/jobs"
@@ -90,16 +95,26 @@ func TestStore_SubmitAndPoll_Done(t *testing.T) {
 
 	<-started
 	// Poll until done (goroutine may complete before we call Poll).
-	require.Eventually(t, func() bool {
+	//
+	// EventuallyWithT, not Eventually: Eventually runs its condition in a
+	// spawned goroutine, so a require failure there calls FailNow
+	// (runtime.Goexit) off the test goroutine — the condition dies without
+	// reporting, and the real failure is masked as a generic timeout.
+	// EventuallyWithT collects assertions via CollectT and reports them on the
+	// test goroutine instead.
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
 		snap, ok := s.Poll(id)
-		if !ok || snap.State != "done" {
-			return false
+		if !assert.True(c, ok, "job %s not found", id) {
+			return
 		}
-		require.Equal(t, "done", snap.State)
-		require.NotNil(t, snap.Result)
-		require.Equal(t, tools.OutcomeOK, snap.Result.Outcome)
-		require.Equal(t, want.Summary, snap.Result.Summary)
-		return true
+		if !assert.Equal(c, "done", snap.State) {
+			return
+		}
+		if !assert.NotNil(c, snap.Result) {
+			return
+		}
+		assert.Equal(c, tools.OutcomeOK, snap.Result.Outcome)
+		assert.Equal(c, want.Summary, snap.Result.Summary)
 	}, 5*time.Second, 50*time.Millisecond)
 }
 

@@ -23,7 +23,6 @@ import (
 
 	k8sfake "k8s.io/client-go/kubernetes/fake"
 
-	"github.com/stretchr/testify/assert" //nolint:depguard
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/trace"
 
@@ -250,7 +249,7 @@ func TestTruncateRawForModel_MatchesTruncateForModel(t *testing.T) {
 func TestRegistry_DuplicatePanics(t *testing.T) {
 	reg := tools.NewRegistry()
 	reg.Register(stubTool("mytool"))
-	assert.Panics(t, func() { reg.Register(stubTool("mytool")) })
+	require.Panics(t, func() { reg.Register(stubTool("mytool")) })
 }
 
 func TestRegistry_LookupMiss(t *testing.T) {

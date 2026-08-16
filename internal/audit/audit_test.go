@@ -21,7 +21,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/stretchr/testify/assert" //nolint:depguard
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/audit"
@@ -90,7 +89,7 @@ func TestWriter_NoFile(t *testing.T) {
 func TestWriter_EmitNilPanics(t *testing.T) {
 	w, err := audit.NewWriter("")
 	require.NoError(t, err)
-	assert.PanicsWithValue(t, "audit: Emit received nil event", func() {
+	require.PanicsWithValue(t, "audit: Emit received nil event", func() {
 		w.Emit(nil)
 	})
 	require.NoError(t, w.Close())
@@ -98,7 +97,7 @@ func TestWriter_EmitNilPanics(t *testing.T) {
 
 func TestNop_EmitNilPanics(t *testing.T) {
 	nop := audit.Nop{}
-	assert.PanicsWithValue(t, "audit: Emit received nil event", func() {
+	require.PanicsWithValue(t, "audit: Emit received nil event", func() {
 		nop.Emit(nil)
 	})
 }

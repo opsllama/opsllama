@@ -19,7 +19,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/assert" //nolint:depguard
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/tools"
@@ -45,7 +44,7 @@ func TestRegisterBatchPlanner_DuplicatePanics(t *testing.T) {
 	RegisterBatchPlanner(name, func(context.Context, tools.Deps, any) (BatchContribution, bool) {
 		return BatchContribution{}, false
 	})
-	assert.Panics(t, func() {
+	require.Panics(t, func() {
 		RegisterBatchPlanner(name, func(context.Context, tools.Deps, any) (BatchContribution, bool) {
 			return BatchContribution{}, false
 		})

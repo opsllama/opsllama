@@ -17,7 +17,6 @@ package testfakes_test
 import (
 	"testing"
 
-	"github.com/stretchr/testify/assert" //nolint:depguard
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/audit"
@@ -33,7 +32,7 @@ func TestCaptureAudit_Emit(t *testing.T) {
 	require.Equal(t, "test_action", ca.Events[0].Action)
 
 	// Nil event must panic by contract
-	assert.PanicsWithValue(t, "audit: Emit received nil event", func() {
+	require.PanicsWithValue(t, "audit: Emit received nil event", func() {
 		ca.Emit(nil)
 	})
 }
