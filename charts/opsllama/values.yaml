@@ -1,0 +1,185 @@
+# Default values for opsllama.
+# This is a YAML-formatted file. Every value is documented; see the chart
+# README for a real example of each block.
+
+# -- Override the chart name used in resource names (defaults to the chart name).
+nameOverride: ""
+# -- Override the fully qualified release name used in resource names.
+fullnameOverride: ""
+
+image:
+  # -- Container image repository for the opsllama controller.
+  repository: ghcr.io/devops-thiago/opsllama
+  # -- Image pull policy.
+  pullPolicy: IfNotPresent
+  # -- Image tag. Defaults to the chart appVersion when left empty.
+  tag: ""
+
+# -- References to existing Secrets for pulling images from private registries.
+imagePullSecrets: []
+# - name: my-registry-secret
+
+controller:
+  # -- Number of controller replicas. The controller is a singleton today;
+  # leader election lands with the controller work (#58/#59).
+  replicas: 1
+  # -- Entrypoint override for the controller container. Empty uses the image
+  # default. The long-running controller mode that watches Diagnosis CRs is
+  # delivered by #58/#59; until then set this to your desired command.
+  command: []
+  # -- Arguments passed to the controller container.
+  args: []
+  # -- Extra environment variables (raw env entries) for the controller.
+  extraEnv: []
+  # - name: OPSLLAMA_LOG_LEVEL
+  #   value: info
+  # -- Extra environment variables sourced from ConfigMaps/Secrets (envFrom).
+  extraEnvFrom: []
+  # - secretRef:
+  #     name: opsllama-extra
+  # -- Compute resources for the controller container.
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+      ephemeral-storage: 100Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+      ephemeral-storage: 500Mi
+  # -- Node selector for the controller pod.
+  nodeSelector: {}
+  # -- Tolerations for the controller pod.
+  tolerations: []
+  # -- Affinity rules for the controller pod.
+  affinity: {}
+  # -- Pod-level annotations.
+  podAnnotations: {}
+  # -- Pod-level labels.
+  podLabels: {}
+  # -- Pod security context.
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    seccompProfile:
+      type: RuntimeDefault
+  # -- Container security context.
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop:
+        - ALL
+
+serviceAccount:
+  # -- Create the ServiceAccount. Set false to use an existing one.
+  create: true
+  # -- Name of the ServiceAccount. Generated from the release name when empty.
+  name: ""
+  # -- Workload identity mode: irsa | podIdentity | secret | none.
+  #   irsa        - annotate the SA with eks.amazonaws.com/role-arn (IRSA).
+  #   podIdentity - plain SA; create the EKS Pod Identity association out of band.
+  #   secret      - mount static AWS credentials from an existing Secret.
+  #   none        - in-cluster only, no AWS identity.
+  identity: none
+  # -- IAM role ARN to annotate the ServiceAccount with. Required when
+  # identity=irsa and serviceAccount.create=true. When create=false the
+  # pre-existing ServiceAccount must already carry the annotation; roleArn
+  # is ignored by the chart in that case.
+  roleArn: ""
+  # -- Name of an existing Secret holding AWS credentials. Required when
+  # identity=secret. The Secret must expose AWS_ACCESS_KEY_ID,
+  # AWS_SECRET_ACCESS_KEY, optionally AWS_SESSION_TOKEN (for STS session
+  # credentials) and AWS_REGION/AWS_DEFAULT_REGION for region selection.
+  awsCredentialsSecret: ""
+  # -- Additional annotations to add to the ServiceAccount.
+  annotations: {}
+
+rbac:
+  # -- Create RBAC resources (ClusterRole/Role and their bindings).
+  create: true
+  diagnostic:
+    # -- Create the read-only diagnostic ClusterRole and ClusterRoleBinding.
+    enabled: true
+  recovery:
+    # -- Create namespace-scoped recovery Roles granting rollout-restart
+    # (patch on Deployments/DaemonSets/StatefulSets). Off by default.
+    enabled: false
+    # -- Explicit allow-list of namespaces to grant recovery in. Must be
+    # non-empty when recovery is enabled. Listing a kube-* namespace, the
+    # release namespace, or any namespace in excludeNamespaces is rejected.
+    namespaces: []
+    # -- Also grant the read permissions required for rollout-undo
+    # (`list` on ReplicaSets and ControllerRevisions). Off by default to keep
+    # the recovery Role rollout-restart-only (least privilege). Enable only when
+    # the controller runs with --enable-rollout-undo.
+    allowRolloutUndo: false
+  # -- Namespaces rejected from recovery grants (system namespaces by default).
+  excludeNamespaces:
+    - kube-system
+    - kube-public
+    - kube-node-lease
+
+ollama:
+  # -- How the controller reaches Ollama: external | bundled.
+  mode: external
+  # -- Ollama server URL used when mode=external. When mode=bundled this is
+  # ignored and the in-cluster bundled service URL is used.
+  url: http://ollama:11434
+  bundled:
+    # -- Ollama image for the bundled Deployment. Pinned to an immutable
+    # released tag rather than `latest` so installs and upgrades are
+    # reproducible; bump it deliberately when you want a newer server.
+    image: ollama/ollama:0.32.14
+    # -- Image pull policy for the bundled Ollama Deployment.
+    pullPolicy: IfNotPresent
+    # -- Service port exposed by the bundled Ollama Deployment.
+    port: 11434
+    # -- Node selector for the bundled Ollama pod (GPU nodes by default).
+    nodeSelector:
+      nvidia.com/gpu.present: "true"
+    # -- Tolerations for the bundled Ollama pod.
+    tolerations: []
+    # - key: nvidia.com/gpu
+    #   operator: Exists
+    #   effect: NoSchedule
+    # -- Compute resources for the bundled Ollama container.
+    resources:
+      limits:
+        nvidia.com/gpu: 1
+    # -- Directory the bundled Ollama uses for its model store, exported to the
+    # container as OLLAMA_MODELS. Must be writable by podSecurityContext's user.
+    # The image's own default is /root/.ollama, which is not writable when
+    # running as a non-root user, so the chart relocates it.
+    modelsPath: /models
+    # -- Pod-level security context for the bundled Ollama pod. Defaults match
+    # the controller's hardening. Override (e.g. runAsNonRoot: false) if you
+    # substitute an Ollama image that requires root.
+    podSecurityContext:
+      runAsNonRoot: true
+      runAsUser: 65532
+      runAsGroup: 65532
+      # fsGroup makes the models volume (PVC or emptyDir) group-writable so the
+      # non-root user can populate it.
+      fsGroup: 65532
+      seccompProfile:
+        type: RuntimeDefault
+    # -- Container-level security context for the bundled Ollama container.
+    securityContext:
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop:
+          - ALL
+    # -- Persistence for downloaded models (emptyDir when disabled).
+    persistence:
+      enabled: false
+      size: 50Gi
+      storageClass: ""
+
+# -- Name of an existing ConfigMap containing an AGENTS.md key. When set, it is
+# mounted into the controller and used as the agent instruction file.
+agentsConfigMap: ""
+
+# -- Inline AGENTS.md content. When non-empty the chart creates a ConfigMap and
+# mounts it (mutually exclusive with agentsConfigMap, which takes precedence).
+agentsContent: ""

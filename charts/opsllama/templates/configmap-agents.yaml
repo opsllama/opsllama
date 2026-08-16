@@ -1,0 +1,12 @@
+{{- if and .Values.agentsContent (not .Values.agentsConfigMap) -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "opsllama.fullname" . }}-agents
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "opsllama.labels" . | nindent 4 }}
+data:
+  AGENTS.md: |-
+{{ .Values.agentsContent | indent 4 }}
+{{- end }}

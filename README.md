@@ -29,6 +29,24 @@ opsllama "Why are pods in the 'payments' namespace failing?" --cluster prod-east
 
 ---
 
+## In-cluster deployment (Helm)
+
+To run opsllama inside a cluster so it can self-assess with minimal operator
+intervention, use the Helm chart in [`charts/opsllama`](charts/opsllama).
+It installs the controller Deployment, the diagnostic ClusterRole, an optional
+namespace-scoped recovery Role, and a ServiceAccount with configurable workload
+identity (IRSA, EKS Pod Identity, static Secret, or none):
+
+```bash
+helm install opsllama ./charts/opsllama \
+  --namespace opsllama --create-namespace
+```
+
+See the [chart README](charts/opsllama/README.md) for every value and real
+examples.
+
+---
+
 ## Air-gapped deployment
 
 opsllama talks to a **local Ollama server** by default (`http://localhost:11434`). The Ollama client needs no internet at runtime, but models must be present on disk before you run. Use a build machine with outbound access to run `ollama pull` (contacts `registry.ollama.ai`). On the air-gapped target, install the Ollama binary separately (internal package repo, copied installer, or USB) and import the transferred models.
