@@ -127,8 +127,10 @@ ollama:
   # ignored and the in-cluster bundled service URL is used.
   url: http://ollama:11434
   bundled:
-    # -- Ollama image for the bundled Deployment.
-    image: ollama/ollama:latest
+    # -- Ollama image for the bundled Deployment. Pinned to an immutable
+    # released tag rather than `latest` so installs and upgrades are
+    # reproducible; bump it deliberately when you want a newer server.
+    image: ollama/ollama:0.32.14
     # -- Image pull policy for the bundled Ollama Deployment.
     pullPolicy: IfNotPresent
     # -- Service port exposed by the bundled Ollama Deployment.

@@ -103,7 +103,7 @@ namespace, and the release namespace are rejected. To also allow rollout-undo
 ollama:
   mode: bundled
   bundled:
-    image: ollama/ollama:latest
+    image: ollama/ollama:0.32.14
     nodeSelector:
       nvidia.com/gpu.present: "true"
     tolerations:
@@ -155,7 +155,7 @@ The file is mounted at `/etc/opsllama/AGENTS.md` and exposed via
 | `controller.args` | `[]` | Arguments for the controller container. |
 | `controller.extraEnv` | `[]` | Extra raw `env` entries. |
 | `controller.extraEnvFrom` | `[]` | Extra `envFrom` sources (ConfigMap/Secret refs). |
-| `controller.resources` | requests 100m/128Mi, limits 500m/512Mi | Controller compute resources. |
+| `controller.resources` | requests 100m/128Mi/100Mi ephemeral-storage, limits 500m/512Mi/500Mi ephemeral-storage | Controller compute resources. |
 | `controller.nodeSelector` | `{}` | Controller node selector. |
 | `controller.tolerations` | `[]` | Controller tolerations. |
 | `controller.affinity` | `{}` | Controller affinity rules. |
@@ -177,7 +177,7 @@ The file is mounted at `/etc/opsllama/AGENTS.md` and exposed via
 | `rbac.excludeNamespaces` | `[kube-system, kube-public, kube-node-lease]` | Namespaces rejected from recovery grants. |
 | `ollama.mode` | `external` | `external` \| `bundled`. |
 | `ollama.url` | `http://ollama:11434` | External Ollama URL. Required (non-empty) when `mode=external`; ignored when `mode=bundled`. |
-| `ollama.bundled.image` | `ollama/ollama:latest` | Bundled Ollama image. |
+| `ollama.bundled.image` | `ollama/ollama:0.32.14` | Bundled Ollama image. Pinned to a released tag, not `latest`. |
 | `ollama.bundled.pullPolicy` | `IfNotPresent` | Bundled Ollama pull policy. |
 | `ollama.bundled.port` | `11434` | Bundled Ollama service port. |
 | `ollama.bundled.nodeSelector` | `{nvidia.com/gpu.present: "true"}` | Bundled Ollama node selector. |
