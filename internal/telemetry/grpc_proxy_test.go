@@ -33,6 +33,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -130,7 +131,7 @@ func TestGRPCContextDialer_CONNECTWriteError(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = ln.Close() })
-	go acceptEcho(t, ln)
+	acceptEcho(t, ln)
 
 	origDial := proxyTCPDialContext
 	restore := setProxyTCPDialContextForTest(func(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -155,6 +156,20 @@ func TestGRPCContextDialer_CONNECTRespectsContextCancel(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = ln.Close() })
+
+	// stop releases the per-connection goroutines at cleanup. The previous
+	// version slept 30s after reading the CONNECT: closing the listener stops
+	// Accept, but the in-flight goroutine kept sleeping long past the end of the
+	// test, overlapping everything that ran after it.
+	stop := make(chan struct{})
+	t.Cleanup(func() { close(stop) })
+
+	// connectRead fires once the server has read the client's CONNECT request,
+	// which means the dial is genuinely in flight and cancelling now exercises
+	// the path under test. This replaces a 100ms sleep that only guessed at it.
+	connectRead := make(chan struct{})
+	var readOnce sync.Once
+
 	go func() {
 		for {
 			conn, err := ln.Accept()
@@ -165,7 +180,10 @@ func TestGRPCContextDialer_CONNECTRespectsContextCancel(t *testing.T) {
 				defer func() { _ = c.Close() }()
 				buf := make([]byte, 4096)
 				_, _ = c.Read(buf)
-				time.Sleep(30 * time.Second)
+				readOnce.Do(func() { close(connectRead) })
+				// Hold the connection open without replying, so the dialer stays
+				// blocked until the context is cancelled — but exit at cleanup.
+				<-stop
 			}(conn)
 		}
 	}()
@@ -173,8 +191,12 @@ func TestGRPCContextDialer_CONNECTRespectsContextCancel(t *testing.T) {
 	dialer, err := grpcContextDialer("http://" + ln.Addr().String())
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
 	go func() {
-		time.Sleep(100 * time.Millisecond)
+		select {
+		case <-connectRead:
+		case <-stop:
+		}
 		cancel()
 	}()
 	_, err = dialer(ctx, "127.0.0.1:9")
@@ -247,7 +269,7 @@ func TestGRPCContextDialer_HTTPProxy_CONNECT(t *testing.T) {
 	echoLn, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = echoLn.Close() })
-	go acceptEcho(t, echoLn)
+	acceptEcho(t, echoLn)
 
 	proxyURL, proxyLn := startHTTPConnectProxy(t, "", "")
 	t.Cleanup(func() { _ = proxyLn.Close() })
@@ -274,7 +296,7 @@ func TestGRPCContextDialer_HTTPProxy_AuthUserOnly(t *testing.T) {
 	echoLn, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = echoLn.Close() })
-	go acceptEcho(t, echoLn)
+	acceptEcho(t, echoLn)
 
 	const user = "onlyuser"
 	proxyURL, proxyLn := startHTTPConnectProxy(t, user, "secret")
@@ -294,7 +316,7 @@ func TestGRPCContextDialer_HTTPProxy_Auth(t *testing.T) {
 	echoLn, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = echoLn.Close() })
-	go acceptEcho(t, echoLn)
+	acceptEcho(t, echoLn)
 
 	const user, pass = "testuser", "testpass"
 	proxyURL, proxyLn := startHTTPConnectProxy(t, user, pass)
@@ -339,7 +361,7 @@ func TestGRPCContextDialer_UppercaseHTTPSScheme(t *testing.T) {
 	echoLn, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = echoLn.Close() })
-	go acceptEcho(t, echoLn)
+	acceptEcho(t, echoLn)
 
 	proxyURL, proxyLn := startHTTPSConnectProxyWithCert(t, serverCert, "", "")
 	proxyURL = strings.Replace(proxyURL, "https://", "HTTPS://", 1)
@@ -366,7 +388,7 @@ func TestGRPCContextDialer_HTTPSProxy_CONNECT(t *testing.T) {
 	echoLn, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = echoLn.Close() })
-	go acceptEcho(t, echoLn)
+	acceptEcho(t, echoLn)
 
 	proxyURL, proxyLn := startHTTPSConnectProxyWithCert(t, serverCert, "", "")
 	t.Cleanup(func() { _ = proxyLn.Close() })
@@ -392,7 +414,7 @@ func TestGRPCContextDialer_SOCKS5(t *testing.T) {
 	echoLn, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = echoLn.Close() })
-	go acceptEcho(t, echoLn)
+	acceptEcho(t, echoLn)
 
 	proxyURL, proxyLn := startSOCKS5Proxy(t)
 	t.Cleanup(func() { _ = proxyLn.Close() })
@@ -725,35 +747,84 @@ func setProxyTLSConfigForTest(fn func(hostname string) *tls.Config) func() {
 	return func() { proxyTLSConfig = prev }
 }
 
-func acceptEcho(t *testing.T, ln net.Listener) {
-	t.Helper()
-	for {
-		conn, err := ln.Accept()
-		if err != nil {
-			return
-		}
-		go func(c net.Conn) {
-			defer func() { _ = c.Close() }()
-			buf := make([]byte, 64)
-			n, err := c.Read(buf)
-			if err != nil {
-				return
-			}
-			_, _ = c.Write(buf[:n])
-		}(conn)
-	}
+// connTracker closes every accepted connection when the test ends.
+//
+// Closing a listener stops its Accept loop but does not unblock per-connection
+// goroutines already parked in Read: those outlive the test. goleak reports
+// them with internal/poll.runtime_pollWait on top, which is indistinguishable
+// from any other network wait — so ignoring that top function to silence them
+// would blind the leak check to every network-blocked goroutine in the package.
+// Closing the connections instead lets the guard stay strict.
+type connTracker struct {
+	mu     sync.Mutex
+	conns  []net.Conn
+	closed bool
 }
 
-func startHTTPConnectProxy(t *testing.T, user, pass string) (proxyURL string, ln net.Listener) {
+func newConnTracker(t *testing.T) *connTracker {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
+	ct := &connTracker{}
+	t.Cleanup(ct.closeAll)
+	return ct
+}
+
+func (ct *connTracker) add(c net.Conn) {
+	ct.mu.Lock()
+	defer ct.mu.Unlock()
+	if ct.closed {
+		_ = c.Close() // accepted during teardown
+		return
+	}
+	ct.conns = append(ct.conns, c)
+}
+
+func (ct *connTracker) closeAll() {
+	ct.mu.Lock()
+	defer ct.mu.Unlock()
+	ct.closed = true
+	for _, c := range ct.conns {
+		_ = c.Close()
+	}
+	ct.conns = nil
+}
+
+// acceptEcho serves an echo listener for the duration of the test. It registers
+// its cleanup synchronously, so callers must not invoke it with `go`.
+func acceptEcho(t *testing.T, ln net.Listener) {
+	t.Helper()
+	ct := newConnTracker(t)
 	go func() {
 		for {
 			conn, err := ln.Accept()
 			if err != nil {
 				return
 			}
+			ct.add(conn)
+			go func(c net.Conn) {
+				defer func() { _ = c.Close() }()
+				buf := make([]byte, 64)
+				n, err := c.Read(buf)
+				if err != nil {
+					return
+				}
+				_, _ = c.Write(buf[:n])
+			}(conn)
+		}
+	}()
+}
+
+func startHTTPConnectProxy(t *testing.T, user, pass string) (proxyURL string, ln net.Listener) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	ct := newConnTracker(t)
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			ct.add(conn)
 			go handleHTTPConnect(conn, user, pass)
 		}
 	}()
@@ -764,12 +835,14 @@ func startHTTPSConnectProxyWithCert(t *testing.T, cert tls.Certificate, user, pa
 	t.Helper()
 	ln, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{cert}})
 	require.NoError(t, err)
+	ct := newConnTracker(t)
 	go func() {
 		for {
 			conn, err := ln.Accept()
 			if err != nil {
 				return
 			}
+			ct.add(conn)
 			go handleHTTPConnect(conn, user, pass)
 		}
 	}()

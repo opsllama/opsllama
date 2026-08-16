@@ -91,22 +91,44 @@ users:
 
 // ─── buildToolRegistry ────────────────────────────────────────────────────────
 
-func TestBuildToolRegistry_NoRollout(t *testing.T) {
-	cfg := &config.Config{EnableRolloutRestart: false}
-	reg := buildToolRegistry(cfg, slog.Default())
-	require.NotNil(t, reg)
-}
+// The rollout gates guard write-capable tools, so these assert both halves:
+// present when the flag is on, and absent when it is off. Asserting only
+// NotNil(reg) — as these did — would pass even if the write tools were
+// registered unconditionally, which is the failure that actually matters.
+func TestBuildToolRegistry_RolloutGates(t *testing.T) {
+	restartTools := []string{"k8s_rollout_restart", "k8s_watch_rollout_status", "k8s_poll_operation"}
+	undoTools := []string{"k8s_rollout_undo"}
 
-func TestBuildToolRegistry_WithRollout(t *testing.T) {
-	cfg := &config.Config{EnableRolloutRestart: true}
-	reg := buildToolRegistry(cfg, slog.Default())
-	require.NotNil(t, reg)
-}
+	t.Run("all rollout gates off", func(t *testing.T) {
+		reg := buildToolRegistry(&config.Config{}, slog.Default())
+		require.NotNil(t, reg)
+		for _, name := range append(append([]string{}, restartTools...), undoTools...) {
+			_, ok := reg.Lookup(name)
+			require.Falsef(t, ok, "%s is write-capable and must not be registered with its gate off", name)
+		}
+	})
 
-func TestBuildToolRegistry_WithRolloutUndo(t *testing.T) {
-	cfg := &config.Config{EnableRolloutUndo: true}
-	reg := buildToolRegistry(cfg, slog.Default())
-	require.NotNil(t, reg)
+	t.Run("rollout restart on", func(t *testing.T) {
+		reg := buildToolRegistry(&config.Config{EnableRolloutRestart: true}, slog.Default())
+		for _, name := range restartTools {
+			_, ok := reg.Lookup(name)
+			require.Truef(t, ok, "%s should be registered when EnableRolloutRestart is set", name)
+		}
+		// The undo gate is independent and still off.
+		_, ok := reg.Lookup("k8s_rollout_undo")
+		require.False(t, ok, "EnableRolloutRestart must not also enable rollout undo")
+	})
+
+	t.Run("rollout undo on", func(t *testing.T) {
+		reg := buildToolRegistry(&config.Config{EnableRolloutUndo: true}, slog.Default())
+		_, ok := reg.Lookup("k8s_rollout_undo")
+		require.True(t, ok, "k8s_rollout_undo should be registered when EnableRolloutUndo is set")
+		// The restart gate is independent and still off.
+		for _, name := range restartTools {
+			_, ok := reg.Lookup(name)
+			require.Falsef(t, ok, "EnableRolloutUndo must not also enable %s", name)
+		}
+	})
 }
 
 func TestBuildToolRegistry_WithKEDA(t *testing.T) {

@@ -306,20 +306,28 @@ func TestGetBrokerMetrics_Execute_OK(t *testing.T) {
 
 func TestMetricTools_Validate_PeriodOutOfRange(t *testing.T) {
 	cases := []struct {
-		name string
-		raw  string
+		name     string
+		validate func(json.RawMessage) (any, *tools.Envelope)
+		raw      string
 	}{
-		{"lag period too large", `{"cluster_name":"demo","consumer_group":"cg1","topic":"orders","period":90000}`},
-		{"broker period too large", `{"cluster_name":"demo","broker_id":"1","period":90000}`},
+		{
+			name:     "lag period too large",
+			validate: msk.GetPartitionLagMetricTool{}.Validate,
+			raw:      `{"cluster_name":"demo","consumer_group":"cg1","topic":"orders","period":90000}`,
+		},
+		{
+			name:     "broker period too large",
+			validate: msk.GetBrokerMetricsTool{}.Validate,
+			raw:      `{"cluster_name":"demo","broker_id":"1","period":90000}`,
+		},
 	}
-	lag := msk.GetPartitionLagMetricTool{}
-	broker := msk.GetBrokerMetricsTool{}
-	_, e1 := lag.Validate(json.RawMessage(cases[0].raw))
-	require.NotNil(t, e1)
-	require.Equal(t, tools.OutcomeInvalidArgs, e1.Outcome)
-	_, e2 := broker.Validate(json.RawMessage(cases[1].raw))
-	require.NotNil(t, e2)
-	require.Equal(t, tools.OutcomeInvalidArgs, e2.Outcome)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, failEnv := tc.validate(json.RawMessage(tc.raw))
+			require.NotNil(t, failEnv)
+			require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+		})
+	}
 }
 
 func TestGetPartitionLagMetric_Execute_NoCloudWatch(t *testing.T) {

@@ -17,6 +17,7 @@ package jobs
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -27,6 +28,65 @@ import (
 
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
+
+func TestStore_LoadFromDisk_UnreadableFile(t *testing.T) {
+	// NewStore must silently skip a *.json entry whose read fails.
+	//
+	// The read error is injected through the readFile seam rather than by
+	// chmod 0o000. Two reasons: root ignores permission bits, so a chmod-based
+	// version passes vacuously under uid 0 (it reads the file and loads it, then
+	// asserts it was skipped — which is how this test used to fail in a root
+	// container and "pass" in CI); and making the entry a directory would be
+	// skipped by the JSON-decode guard instead, so it would still pass with the
+	// read-error branch deleted. Forcing the error pins this branch exactly.
+	dir := t.TempDir()
+	id := "aaaaaaaa-bbbb-cccc-dddd-aaaaaaaaaaaa"
+	path := filepath.Join(dir, id+".json")
+
+	// A completely valid, loadable job file — the only reason to skip it is the
+	// injected read failure.
+	result := tools.Envelope{Outcome: tools.OutcomeOK, Summary: "unreadable"}
+	jf := JobFile{
+		ID:             id,
+		State:          "done",
+		StartedAt:      time.Now().Add(-time.Minute),
+		ExpiresAt:      time.Now().Add(time.Hour),
+		PollIntervalNs: int64(5 * time.Second),
+		Result:         &result,
+	}
+	data, err := json.Marshal(jf)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, data, 0o600))
+
+	orig := readFile
+	t.Cleanup(func() { readFile = orig })
+	// The fake returns the fully valid bytes *alongside* the error. Returning nil
+	// data would let the JSON-decode guard skip the entry instead, so the test
+	// would still pass with the read-error branch deleted — it has to be the read
+	// error, and only the read error, that causes the skip.
+	readFile = func(p string) ([]byte, error) {
+		if p == path {
+			return data, errors.New("simulated read failure")
+		}
+		return orig(p)
+	}
+
+	sFailing, err := NewStore(Options{Dir: dir, TTL: time.Hour})
+	require.NoError(t, err)
+	t.Cleanup(func() { sFailing.Close() })
+	_, loaded := sFailing.Poll(id)
+	require.False(t, loaded, "an entry whose read fails must be skipped on load")
+
+	// Control: the very same file loads when the read succeeds, proving the skip
+	// above was caused by the read error rather than by anything else about the
+	// fixture.
+	readFile = orig
+	sReadable, err := NewStore(Options{Dir: dir, TTL: time.Hour})
+	require.NoError(t, err)
+	t.Cleanup(func() { sReadable.Close() })
+	_, loaded = sReadable.Poll(id)
+	require.True(t, loaded, "control: the same file loads once the read succeeds")
+}
 
 func TestFirstErr(t *testing.T) {
 	a := errors.New("error a")
@@ -86,4 +146,59 @@ func TestStore_Persist_RenameRetryFails(t *testing.T) {
 	err = s.persist(e)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "rename job file")
+}
+
+// TestStore_Poll_TraversalID_DoesNotDeleteOutsideDir covers the defence-in-depth
+// uuid.Parse guard in Poll's eviction branch: even if an entry with a
+// path-traversal id somehow reached the map, evicting it must not delete a file
+// outside the store directory.
+//
+// This lives in the internal package and injects the entry directly because the
+// state is unreachable through the public API — loadOneJob rejects non-UUID ids,
+// so a fixture written to disk with id "../sentinel" is skipped at load and
+// never enters memory at all. The external version of this test did exactly
+// that: Poll returned false because the entry was never loaded, the sentinel
+// survived because no deletion was ever attempted, and it passed whether or not
+// the guard below existed.
+func TestStore_Poll_TraversalID_DoesNotDeleteOutsideDir(t *testing.T) {
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "jobs")
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+
+	// The file the traversal would target: filepath.Join(dir, "../sentinel.json").
+	sentinel := filepath.Join(parent, "sentinel.json")
+	require.NoError(t, os.WriteFile(sentinel, []byte("keep me"), 0o600))
+
+	s, err := NewStore(Options{Dir: dir, TTL: time.Hour})
+	require.NoError(t, err)
+	t.Cleanup(func() { s.Close() })
+
+	// Inject an already-expired entry whose id escapes the store directory.
+	const traversalID = "../sentinel"
+	s.mu.Lock()
+	s.entries[traversalID] = &entry{
+		id:        traversalID,
+		state:     "done",
+		startedAt: time.Now().Add(-time.Hour),
+		expiresAt: time.Now().Add(-time.Minute), // already expired
+		cancel:    func() {},
+	}
+	s.mu.Unlock()
+
+	// Sanity check: the entry really is in the map, so the eviction branch runs.
+	s.mu.RLock()
+	_, present := s.entries[traversalID]
+	s.mu.RUnlock()
+	require.True(t, present, "entry must be in memory for Poll to reach the eviction branch")
+
+	_, ok := s.Poll(traversalID)
+	require.False(t, ok, "expired entry should be evicted from memory")
+
+	s.mu.RLock()
+	_, stillPresent := s.entries[traversalID]
+	s.mu.RUnlock()
+	require.False(t, stillPresent, "eviction must remove the entry from the map")
+
+	_, statErr := os.Stat(sentinel)
+	require.NoError(t, statErr, "a file outside the store dir must not be deleted by eviction")
 }

@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"math"
 	"strings"
@@ -812,4 +813,44 @@ func TestAgentMetrics_UncoveredBranches(t *testing.T) {
 
 	require.Equal(t, int64(math.MaxInt64), am.contextTokensRemaining.Load())
 	require.Equal(t, int64(math.MaxInt64), am.iterationsRemaining.Load())
+}
+
+// TestSummarizeHistory_ContextCanceledNotSummarizationFailed exercises the real
+// summarisation path with a cancelled context.
+//
+// summarizeHistory wraps model-call failures in ErrSummarizationFailed, but
+// guards that with an explicit `if ctx.Err() != nil { return ctx.Err() }` so a
+// cancelled run is reported as cancellation rather than as a summarisation
+// fault. The previous version of this test asserted
+// `require.ErrorIs(context.Canceled, context.Canceled)` — it constructed the
+// sentinel itself, ran no opsllama code, and would have kept passing if that
+// guard were deleted.
+func TestSummarizeHistory_ContextCanceledNotSummarizationFailed(t *testing.T) {
+	srv := testfakes.NewFakeOllamaServer(t, []testfakes.OllamaTurn{{Content: "summary"}})
+	t.Setenv("OLLAMA_HOST", srv.URL)
+	client, err := ollama.New("test-model", ollama.Options{})
+	require.NoError(t, err)
+
+	s := newBatchTestRunState(t, tools.NewRegistry())
+	s.client = client
+	s.cfg.Out = io.Discard // summarizeHistory prints progress to cfg.Out
+	// At least one assistant message at index >= 2 so a split point exists and
+	// summarizeHistory proceeds to the model call.
+	s.msgs = []ollamaapi.Message{
+		{Role: "system", Content: "sys"},
+		{Role: "user", Content: "task"},
+		{Role: "assistant", Content: "first"},
+		{Role: "user", Content: "more"},
+		{Role: "assistant", Content: "second"},
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // the model call fails and ctx.Err() is set
+
+	_, err = s.summarizeHistory(ctx, false)
+	require.Error(t, err)
+	require.ErrorIs(t, err, context.Canceled,
+		"a cancelled run must surface as cancellation")
+	require.NotErrorIs(t, err, ErrSummarizationFailed,
+		"cancellation must not be reported as a summarisation fault")
 }
