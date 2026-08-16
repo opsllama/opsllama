@@ -555,7 +555,7 @@ func TestGetServiceMetrics_Execute_Success(t *testing.T) {
 		getMetricDataFunc: func(_ context.Context, in *cloudwatch.GetMetricDataInput, _ ...func(*cloudwatch.Options)) (*cloudwatch.GetMetricDataOutput, error) {
 			require.Equal(t, fixedTime.Add(-1*time.Hour), *in.StartTime)
 			require.Equal(t, fixedTime, *in.EndTime)
-			require.Len(t, in.MetricDataQueries, 2)
+			require.Len(t, in.MetricDataQueries, 4, "should batch all 4 specs into a single GetMetricData call")
 			callCount++
 
 			// Assert that ARNs are normalized to names for CloudWatch dimensions
@@ -566,30 +566,30 @@ func TestGetServiceMetrics_Execute_Success(t *testing.T) {
 			require.Equal(t, "prod-cluster", dimMap["ClusterName"])
 			require.Equal(t, "api-service", dimMap["ServiceName"])
 
-			if callCount == 1 {
-				require.Equal(t, "cpu", *in.MetricDataQueries[0].Id)
-				require.Equal(t, "mem", *in.MetricDataQueries[1].Id)
-				return &cloudwatch.GetMetricDataOutput{
-					MetricDataResults: []cwtypes.MetricDataResult{
-						{
-							Id:         aws.String("cpu"),
-							Timestamps: []time.Time{fixedTime},
-							Values:     []float64{45.2},
-							StatusCode: cwtypes.StatusCodeComplete,
-						},
-						{
-							Id:         aws.String("mem"),
-							Timestamps: []time.Time{fixedTime},
-							Values:     []float64{62.8},
-							StatusCode: cwtypes.StatusCodeComplete,
-						},
-					},
-				}, nil
+			// Verify query IDs and namespaces
+			ids := make(map[string]string, 4) // id → namespace
+			for _, q := range in.MetricDataQueries {
+				ids[*q.Id] = *q.MetricStat.Metric.Namespace
 			}
-			require.Equal(t, "running", *in.MetricDataQueries[0].Id)
-			require.Equal(t, "pending", *in.MetricDataQueries[1].Id)
+			require.Equal(t, "AWS/ECS", ids["cpu"])
+			require.Equal(t, "AWS/ECS", ids["mem"])
+			require.Equal(t, "ECS/ContainerInsights", ids["running"])
+			require.Equal(t, "ECS/ContainerInsights", ids["pending"])
+
 			return &cloudwatch.GetMetricDataOutput{
 				MetricDataResults: []cwtypes.MetricDataResult{
+					{
+						Id:         aws.String("cpu"),
+						Timestamps: []time.Time{fixedTime},
+						Values:     []float64{45.2},
+						StatusCode: cwtypes.StatusCodeComplete,
+					},
+					{
+						Id:         aws.String("mem"),
+						Timestamps: []time.Time{fixedTime},
+						Values:     []float64{62.8},
+						StatusCode: cwtypes.StatusCodeComplete,
+					},
 					{
 						Id:         aws.String("running"),
 						Timestamps: []time.Time{fixedTime},
@@ -628,7 +628,7 @@ func TestGetServiceMetrics_Execute_Success(t *testing.T) {
 	require.Contains(t, string(env.Data), "pending")
 	require.Contains(t, string(env.Data), "45.2")
 	require.Contains(t, string(env.Data), "62.8")
-	require.Equal(t, 2, callCount)
+	require.Equal(t, 1, callCount, "FetchMetricsBulk should issue exactly one GetMetricData call")
 }
 
 // ─── guard integration: breaker open ─────────────────────────────────────────
@@ -845,7 +845,7 @@ func TestGetServiceMetrics_Execute_NoAWSClient(t *testing.T) {
 	env, err := tool.Execute(context.Background(), ecstools.GetServiceMetricsArgs{Cluster: "c", Service: "s"}, deps)
 	require.NoError(t, err)
 	require.Equal(t, tools.OutcomeError, env.Outcome)
-	require.Contains(t, env.Summary, "requires AWS access; start opsllama with --enable-ecs and --region (plus AWS credentials)")
+	require.Contains(t, env.Summary, "requires AWS access")
 }
 
 func TestListStoppedTasks_Execute_NoAWSClient(t *testing.T) {

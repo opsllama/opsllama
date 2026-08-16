@@ -3,6 +3,7 @@ package sanitize_test
 import (
 	"encoding/json"
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -21,6 +22,20 @@ func TestScrubRedact(t *testing.T) {
 		{"Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyIn0.abc123", "Authorization: Bearer [REDACTED]"},
 		{"password=s3cr3tP@ss", "password=[REDACTED]"},
 		{"no secrets here", "no secrets here"},
+		{"eyJhbGciOiJIUzI1NiIsImFsZyI6Ik1UQTVOemd5TXpNNE1UQXpPRE0wT0RNNE1UWXpOVEU0In0.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c", "[REDACTED]"},
+		{"Check this out: password=foo123 and also AKIAIOSFODNN7EXAMPLE and Bearer supersecrettoken.", "Check this out: password=[REDACTED] and also [REDACTED] and Bearer [REDACTED]"},
+		{"hi", "hi"},
+		{"akxa", "akxa"},
+		{"short.jwt.t", "short.jwt.t"},
+		{"no secrets here and this is a very long string without dots", "no secrets here and this is a very long string without dots"},
+		{"longerstringwithdots.short.segmenthere", "longerstringwithdots.short.segmenthere"},
+		{"validpart1here.part with space.validpart3here", "validpart1here.part with space.validpart3here"},
+		{"short.validpart2here.validpart3here", "short.validpart2here.validpart3here"},
+		{"invalid pr prefix.validpart2here.validpart3here", "invalid pr prefix.validpart2here.validpart3here"},
+		{"validpart1here.validpart2here.short", "validpart1here.validpart2here.short"},
+		{"validpart1here.validpart2here.invalid suf prefix", "validpart1here.validpart2here.invalid suf prefix"},
+		{"password=AKIAIOSFODNN7EXAMPLE", "password=[REDACTED]"},
+		{"Bearer supersecrettoken", "Bearer [REDACTED]"},
 	}
 
 	for _, c := range cases {
@@ -62,4 +77,42 @@ func TestMaxExpandedLen(t *testing.T) {
 	expanded := sanitize.ScrubRedact("token=a")
 	require.Len(t, expanded, 16)
 	require.GreaterOrEqual(t, sanitize.MaxExpandedLen(7), len(expanded))
+}
+
+func BenchmarkScrubRedact_Small(b *testing.B) {
+	input := "AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE and some password=s3cr3tP@ss here." //nolint:gosec
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_ = sanitize.ScrubRedact(input)
+	}
+}
+
+func BenchmarkScrubRedact_Medium(b *testing.B) {
+	var builder strings.Builder
+	for i := 0; i < 15; i++ {
+		builder.WriteString("standard log line with some normal text and metadata.\n")
+		builder.WriteString("Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyIn0.abc123\n")
+		builder.WriteString("another line without any secrets to scan through.\n")
+		builder.WriteString("env var: password=s3cr3tP@ss\n") //nolint:gosec
+	}
+	input := builder.String()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_ = sanitize.ScrubRedact(input)
+	}
+}
+
+func BenchmarkScrubRedact_Large(b *testing.B) {
+	var builder strings.Builder
+	for i := 0; i < 150; i++ {
+		builder.WriteString("standard log line with some normal text and metadata.\n")
+		builder.WriteString("Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyIn0.abc123\n")
+		builder.WriteString("another line without any secrets to scan through.\n")
+		builder.WriteString("env var: password=s3cr3tP@ss\n") //nolint:gosec
+	}
+	input := builder.String()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_ = sanitize.ScrubRedact(input)
+	}
 }

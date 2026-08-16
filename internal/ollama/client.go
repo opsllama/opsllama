@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 
 	ollamaapi "github.com/ollama/ollama/api"
 	ollamamodel "github.com/ollama/ollama/types/model"
@@ -32,6 +33,9 @@ type Client struct {
 	api   *ollamaapi.Client
 	model string
 	opts  Options
+
+	mu        sync.Mutex
+	toolCache map[*tools.Registry]ollamaapi.Tools
 }
 
 // Options configures the Ollama client.
@@ -74,7 +78,12 @@ func New(model string, opts Options) (*Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("ollama: create client: %w", err)
 	}
-	return &Client{api: api, model: model, opts: opts}, nil
+	return &Client{
+		api:       api,
+		model:     model,
+		opts:      opts,
+		toolCache: make(map[*tools.Registry]ollamaapi.Tools),
+	}, nil
 }
 
 // Model returns the model name this client is configured to use.
@@ -139,7 +148,7 @@ func (c *Client) buildChatRequest(msgs []ollamaapi.Message, reg *tools.Registry,
 	req := &ollamaapi.ChatRequest{
 		Model:    c.model,
 		Messages: msgs,
-		Tools:    buildTools(reg),
+		Tools:    c.getTools(reg),
 		Stream:   boolPtr(stream),
 	}
 
@@ -273,12 +282,13 @@ func (c *Client) chatNonStream(
 
 	var assembled ollamaapi.Message
 	var usage TokenUsage
+	var content strings.Builder
 
 	err := c.api.Chat(ctx, req, func(r ollamaapi.ChatResponse) error {
 		if r.Message.Role != "" {
 			assembled.Role = r.Message.Role
 		}
-		assembled.Content += r.Message.Content
+		content.WriteString(r.Message.Content)
 		assembled.ToolCalls = append(assembled.ToolCalls, r.Message.ToolCalls...)
 		if r.Done {
 			usage.PromptEvalCount = r.PromptEvalCount
@@ -289,6 +299,8 @@ func (c *Client) chatNonStream(
 	if err != nil {
 		return TurnResult{}, fmt.Errorf("ollama: chat (non-streaming): %w", err)
 	}
+
+	assembled.Content = content.String()
 
 	if dispatch != nil && len(assembled.ToolCalls) > 0 {
 		accumulator := newToolCallAccumulator(dispatch.onComplete)
@@ -335,6 +347,25 @@ func AppendAssistantAndToolResults(
 // ready for history appending via AppendAssistantAndToolResults.
 type ToolResult struct {
 	Envelope tools.Envelope
+}
+
+// getTools retrieves the memoized tools slice for the given registry, constructing it if not cached.
+// The returned slice is read-only and must not be mutated by callers.
+func (c *Client) getTools(reg *tools.Registry) ollamaapi.Tools {
+	if reg == nil {
+		return nil
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if cached, ok := c.toolCache[reg]; ok {
+		return cached
+	}
+
+	cached := buildTools(reg)
+	c.toolCache[reg] = cached
+	return cached
 }
 
 // buildTools converts the registry into the Ollama tool schema format.

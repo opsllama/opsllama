@@ -4,14 +4,15 @@ package sanitize
 import (
 	"math"
 	"regexp"
+	"strings"
 )
 
-var scrubPatterns = []*regexp.Regexp{
-	regexp.MustCompile(`(?i)(AKIA[0-9A-Z]{16})`),
-	regexp.MustCompile(`(?i)((?:password|secret|token|api.?key|access.?key|private.?key)\s*[:=]\s*)(\S+)`),
-	regexp.MustCompile(`(?i)(Bearer\s+)([A-Za-z0-9\-._~+/]+=*)`),
-	regexp.MustCompile(`[A-Za-z0-9\-_]{10,}\.[A-Za-z0-9\-_]{10,}\.[A-Za-z0-9\-_]{10,}`),
-}
+var unifiedScrubPattern = regexp.MustCompile(
+	`((?i:AKIA[0-9A-Z]{16}))|` +
+		`((?i:(?:password|secret|token|api.?key|access.?key|private.?key)\s*[:=]\s*))\S+|` +
+		`((?i:Bearer\s+))[A-Za-z0-9\-._~+/]+=*|` +
+		`([A-Za-z0-9\-_]{10,}\.[A-Za-z0-9\-_]{10,}\.[A-Za-z0-9\-_]{10,})`,
+)
 
 const scrubRedactedMarker = "[REDACTED]"
 
@@ -51,16 +52,80 @@ func MaxExpandedLen(maxLen int) int {
 	return maxLen + gain
 }
 
-// ScrubRedact removes secrets and tokens from text.
+// ScrubRedact removes secrets and tokens from text in a single pass.
 func ScrubRedact(text string) string {
-	for _, re := range scrubPatterns {
-		text = re.ReplaceAllStringFunc(text, func(match string) string {
-			subs := re.FindStringSubmatchIndex(match)
-			if len(subs) >= 6 && subs[4] >= 0 {
-				return match[:subs[4]-subs[0]] + scrubRedactedMarker
-			}
-			return scrubRedactedMarker
-		})
+	// Pre-flight check: if the text contains no characters or keywords that could indicate
+	// a secret, return immediately without running the regex.
+	if !strings.ContainsAny(text, ":=.") &&
+		!containsCaseInsensitiveASCII(text, "akia") &&
+		!containsCaseInsensitiveASCII(text, "bearer") {
+		return text
 	}
-	return text
+
+	matches := unifiedScrubPattern.FindAllStringSubmatchIndex(text, -1)
+	if len(matches) == 0 {
+		return text
+	}
+
+	var builder strings.Builder
+	builder.Grow(len(text))
+
+	lastIndex := 0
+	for _, loc := range matches {
+		builder.WriteString(text[lastIndex:loc[0]])
+
+		switch {
+		case loc[2] >= 0:
+			// Group 1: AWS Access Key ID
+			builder.WriteString(scrubRedactedMarker)
+		case loc[4] >= 0:
+			// Group 2: Key-value pattern prefix
+			builder.WriteString(text[loc[4]:loc[5]])
+			builder.WriteString(scrubRedactedMarker)
+		case loc[6] >= 0:
+			// Group 3: Bearer prefix
+			builder.WriteString(text[loc[6]:loc[7]])
+			builder.WriteString(scrubRedactedMarker)
+		case loc[8] >= 0:
+			// Group 4: JWT-like token
+			builder.WriteString(scrubRedactedMarker)
+		}
+
+		lastIndex = loc[1]
+	}
+
+	builder.WriteString(text[lastIndex:])
+	return builder.String()
+}
+
+// containsCaseInsensitiveASCII checks if lowercase ASCII substr is present in s.
+// substr MUST consist solely of lowercase ASCII letters.
+func containsCaseInsensitiveASCII(s, substr string) bool {
+	lenSub := len(substr)
+	if lenSub == 0 {
+		return true
+	}
+	if len(s) < lenSub {
+		return false
+	}
+	firstByteLower := substr[0]
+	firstByteUpper := firstByteLower - 32 // substr is lowercase, so 'a'-'z' -> 'A'-'Z'
+	for i := 0; i <= len(s)-lenSub; i++ {
+		b := s[i]
+		if b == firstByteLower || b == firstByteUpper {
+			match := true
+			for j := 1; j < lenSub; j++ {
+				sb := s[i+j]
+				subb := substr[j]
+				if sb != subb && sb != subb-32 {
+					match = false
+					break
+				}
+			}
+			if match {
+				return true
+			}
+		}
+	}
+	return false
 }

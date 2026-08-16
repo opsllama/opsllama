@@ -391,7 +391,13 @@ func (GetPodLogsTool) Execute(ctx context.Context, args any, deps tools.Deps) (t
 	if err != nil {
 		return tools.TryMapKubeError(err)
 	}
-	defer func() { _ = stream.Close() }()
+	defer func() {
+		if cerr := stream.Close(); cerr != nil {
+			if deps.Logger != nil {
+				deps.Logger.WarnContext(ctx, "close stream", "error", cerr)
+			}
+		}
+	}()
 
 	maxBytes := deps.Limits.MaxLogBytes
 	if maxBytes <= 0 {

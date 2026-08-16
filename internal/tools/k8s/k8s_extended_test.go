@@ -15,10 +15,12 @@
 package k8s_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -1696,4 +1698,108 @@ func TestTopPods_WithContainerMetrics(t *testing.T) {
 	require.Equal(t, tools.OutcomeOK, env.Outcome)
 	require.Contains(t, env.Summary, "1 pod metric(s)")
 	require.Contains(t, string(env.Data), "app")
+}
+
+func TestGetPodLogs_Execute_CloseError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("some logs"))
+	}))
+	defer srv.Close()
+
+	kube, err := k8s.NewForConfig(&rest.Config{
+		Host: srv.URL,
+		WrapTransport: func(rt http.RoundTripper) http.RoundTripper {
+			return &closeErrorTransport{base: rt}
+		},
+	})
+	require.NoError(t, err)
+
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, nil))
+
+	deps := makeFullDeps(k8sfake.NewSimpleClientset())
+	deps.Kube = kube
+	deps.Logger = logger
+
+	tool := k8stools.GetPodLogsTool{}
+	args, failEnv := tool.Validate([]byte(`{"namespace":"default","pod":"app"}`))
+	require.Nil(t, failEnv)
+
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+
+	require.Contains(t, buf.String(), "close stream")
+	require.Contains(t, buf.String(), "simulated close error")
+}
+
+type closeErrorTransport struct{ base http.RoundTripper }
+
+func (r *closeErrorTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := r.base.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	resp.Body = &closeErrorReader{resp.Body}
+	return resp, nil
+}
+
+type closeErrorReader struct{ io.ReadCloser }
+
+func (closeErrorReader) Close() error {
+	return errors.New("simulated close error")
+}
+
+func TestGetPodRestartEvidence_Execute_PreviousLogsCloseError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.Contains(r.URL.Path, "/log") {
+			w.Header().Del("Content-Type")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("previous logs content"))
+			return
+		}
+		if strings.Contains(r.URL.Path, "/events") {
+			w.WriteHeader(http.StatusOK)
+			_ = json.NewEncoder(w).Encode(&eventsv1.EventList{})
+			return
+		}
+		pod := &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: "mypod", Namespace: "default"},
+			Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "app"}}},
+			Status:     corev1.PodStatus{Phase: corev1.PodRunning},
+		}
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(pod)
+	}))
+	defer srv.Close()
+
+	kube, err := k8s.NewForConfig(&rest.Config{
+		Host: srv.URL,
+		WrapTransport: func(rt http.RoundTripper) http.RoundTripper {
+			return &closeErrorTransport{base: rt}
+		},
+	})
+	require.NoError(t, err)
+
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, nil))
+
+	// k8sfake clientset is only used to satisfy dependencies; kube is the actual client config targeting srv.URL
+	clientset := k8sfake.NewSimpleClientset()
+
+	deps := makeFullDeps(clientset)
+	deps.Kube = kube
+	deps.Logger = logger
+
+	tool := k8stools.GetPodRestartEvidenceTool{}
+	args, _ := tool.Validate([]byte(`{"namespace":"default","pod":"mypod","container":"app"}`))
+
+	env, err := tool.Execute(context.Background(), args, deps)
+	require.NoError(t, err)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+
+	require.Contains(t, buf.String(), "close stream")
+	require.Contains(t, buf.String(), "simulated close error")
 }

@@ -34,7 +34,7 @@ const resourcePageSize = 500
 func paginateList[List any](
 	listFn func(metav1.ListOptions) (List, error),
 	getContinue func(List) string,
-	process func(List),
+	process func(List) bool,
 ) error {
 	return paginateListWithPageSize(resourcePageSize, listFn, getContinue, process)
 }
@@ -43,7 +43,7 @@ func paginateListWithPageSize[List any](
 	pageSize int64,
 	listFn func(metav1.ListOptions) (List, error),
 	getContinue func(List) string,
-	process func(List),
+	process func(List) bool,
 ) error {
 	opts := metav1.ListOptions{Limit: pageSize}
 	for {
@@ -51,7 +51,10 @@ func paginateListWithPageSize[List any](
 		if err != nil {
 			return err
 		}
-		process(page)
+		keepGoing := process(page)
+		if !keepGoing {
+			break
+		}
 		cont := getContinue(page)
 		if cont == "" {
 			break
@@ -158,23 +161,40 @@ func (GetResourceQuotasTool) Execute(ctx context.Context, args any, deps tools.D
 		return *env, nil
 	}
 
+	limit := effectiveLimit(deps)
+	pageSize := int64(limit)
+	if pageSize > resourcePageSize {
+		pageSize = resourcePageSize
+	}
 	var entries []quotaEntry
-	err := paginateList(
+	var truncated bool
+	err := paginateListWithPageSize(
+		pageSize,
 		func(opts metav1.ListOptions) (*corev1.ResourceQuotaList, error) {
 			return deps.Kube.CoreV1().ResourceQuotas(a.Namespace).List(ctx, opts)
 		},
 		func(l *corev1.ResourceQuotaList) string { return l.Continue },
-		func(l *corev1.ResourceQuotaList) {
+		func(l *corev1.ResourceQuotaList) bool {
 			for _, q := range l.Items {
 				entries = append(entries, buildQuotaEntry(q))
+				if len(entries) >= limit {
+					truncated = true
+					return false
+				}
 			}
+			return true
 		},
 	)
 	if err != nil {
 		return tools.TryMapKubeError(err)
 	}
 
-	return okEnvelope(entries, fmt.Sprintf("%d quota(s) found", len(entries)), deps.Limits.MaxToolBytes), nil
+	retEnv := okEnvelope(entries, fmt.Sprintf("%d quota(s) found", len(entries)), deps.Limits.MaxToolBytes)
+	if truncated && !retEnv.Truncated {
+		retEnv.Truncated = true
+		retEnv.Summary += truncatedSuffix
+	}
+	return retEnv, nil
 }
 
 // ─── k8s_list_pending_pvcs ───────────────────────────────────────────────────
@@ -251,25 +271,42 @@ func (ListPendingPVCsTool) Execute(ctx context.Context, args any, deps tools.Dep
 		return *env, nil
 	}
 
+	limit := effectiveLimit(deps)
+	pageSize := int64(limit)
+	if pageSize > resourcePageSize {
+		pageSize = resourcePageSize
+	}
 	var entries []pvcEntry
-	err := paginateList(
+	var truncated bool
+	err := paginateListWithPageSize(
+		pageSize,
 		func(opts metav1.ListOptions) (*corev1.PersistentVolumeClaimList, error) {
 			return deps.Kube.CoreV1().PersistentVolumeClaims(a.Namespace).List(ctx, opts)
 		},
 		func(l *corev1.PersistentVolumeClaimList) string { return l.Continue },
-		func(l *corev1.PersistentVolumeClaimList) {
+		func(l *corev1.PersistentVolumeClaimList) bool {
 			for _, pvc := range l.Items {
 				if pvc.Status.Phase == corev1.ClaimPending || pvc.Status.Phase == corev1.ClaimLost {
 					entries = append(entries, buildPVCEntry(pvc))
+					if len(entries) >= limit {
+						truncated = true
+						return false
+					}
 				}
 			}
+			return true
 		},
 	)
 	if err != nil {
 		return tools.TryMapKubeError(err)
 	}
 
-	return okEnvelope(entries, fmt.Sprintf("%d Pending/Lost PVC(s)", len(entries)), deps.Limits.MaxToolBytes), nil
+	retEnv := okEnvelope(entries, fmt.Sprintf("%d Pending/Lost PVC(s)", len(entries)), deps.Limits.MaxToolBytes)
+	if truncated && !retEnv.Truncated {
+		retEnv.Truncated = true
+		retEnv.Summary += truncatedSuffix
+	}
+	return retEnv, nil
 }
 
 // ─── k8s_check_endpoints ─────────────────────────────────────────────────────
@@ -337,7 +374,7 @@ func buildReadyCounts(ctx context.Context, deps tools.Deps, namespace string) (m
 			return deps.Kube.DiscoveryV1().EndpointSlices(namespace).List(ctx, opts)
 		},
 		func(l *discoveryv1.EndpointSliceList) string { return l.Continue },
-		func(l *discoveryv1.EndpointSliceList) {
+		func(l *discoveryv1.EndpointSliceList) bool {
 			for _, sl := range l.Items {
 				svc := sl.Labels[discoveryv1.LabelServiceName]
 				if svc == "" {
@@ -350,6 +387,7 @@ func buildReadyCounts(ctx context.Context, deps tools.Deps, namespace string) (m
 					}
 				}
 			}
+			return true
 		},
 	)
 	return counts, err
@@ -398,12 +436,13 @@ func listMatchingSlices(ctx context.Context, deps tools.Deps, namespace, service
 			return deps.Kube.DiscoveryV1().EndpointSlices(namespace).List(ctx, opts)
 		},
 		func(l *discoveryv1.EndpointSliceList) string { return l.Continue },
-		func(l *discoveryv1.EndpointSliceList) {
+		func(l *discoveryv1.EndpointSliceList) bool {
 			for _, sl := range l.Items {
 				if sl.Labels[discoveryv1.LabelServiceName] == service {
 					matching = append(matching, sl)
 				}
 			}
+			return true
 		},
 	)
 	return matching, err
@@ -419,8 +458,9 @@ func executeSpecificServiceAllNamespaces(ctx context.Context, service string, de
 			return deps.Kube.CoreV1().Services("").List(ctx, opts)
 		},
 		func(l *corev1.ServiceList) string { return l.Continue },
-		func(l *corev1.ServiceList) {
+		func(l *corev1.ServiceList) bool {
 			matchingSvcs = append(matchingSvcs, l.Items...)
+			return true
 		},
 	)
 	if err != nil {
@@ -520,7 +560,7 @@ func executeListUnhealthyServices(ctx context.Context, a CheckEndpointsArgs, dep
 			return deps.Kube.CoreV1().Services(a.Namespace).List(ctx, opts)
 		},
 		func(l *corev1.ServiceList) string { return l.Continue },
-		func(l *corev1.ServiceList) {
+		func(l *corev1.ServiceList) bool {
 			for _, svc := range l.Items {
 				if svc.Spec.Type == corev1.ServiceTypeExternalName {
 					continue
@@ -531,6 +571,7 @@ func executeListUnhealthyServices(ctx context.Context, a CheckEndpointsArgs, dep
 					unhealthy = append(unhealthy, endpointEntry{Name: svc.Name, Namespace: svc.Namespace})
 				}
 			}
+			return true
 		},
 	)
 	if err != nil {

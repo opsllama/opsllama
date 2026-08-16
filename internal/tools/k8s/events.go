@@ -233,6 +233,7 @@ func (ListWarningEventsTool) Execute(ctx context.Context, args any, deps tools.D
 	}
 	coreList, err := deps.Kube.CoreV1().Events(a.Namespace).List(ctx, metav1.ListOptions{
 		FieldSelector: "type=Warning",
+		Limit:         int64(a.Limit),
 	})
 	if err != nil {
 		return tools.TryMapKubeError(err)
@@ -380,7 +381,13 @@ func fetchPreviousContainerLogs(
 		}
 		return "", nil // non-fatal: pod may not have a previous container yet
 	}
-	defer func() { _ = stream.Close() }()
+	defer func() {
+		if cerr := stream.Close(); cerr != nil {
+			if deps.Logger != nil {
+				deps.Logger.WarnContext(ctx, "close stream", "error", cerr)
+			}
+		}
+	}()
 
 	content, _, err := readBoundedStream(stream, maxBytes)
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {

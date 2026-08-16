@@ -25,6 +25,10 @@ import (
 	"time"
 
 	ollamaapi "github.com/ollama/ollama/api"
+	// assert (not require) is required for assertions made inside spawned
+	// goroutines: require calls FailNow, which is runtime.Goexit and must only
+	// run on the test goroutine. See TestChat_ToolSchemaMemoization_Concurrent.
+	"github.com/stretchr/testify/assert" //nolint:depguard
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/ollama"
@@ -395,6 +399,89 @@ func TestChat_WithToolRegistry(t *testing.T) {
 
 	msgs := []ollamaapi.Message{{Role: "user", Content: "test"}}
 	_, err := client.Chat(context.Background(), msgs, reg, false)
+	require.NoError(t, err)
+}
+
+type trackingTool struct {
+	name        string
+	schemaCalls *int32
+	delaySchema time.Duration
+}
+
+func (t trackingTool) Name() string        { return t.name }
+func (t trackingTool) Description() string { return "tracking " + t.name }
+func (t trackingTool) Schema() json.RawMessage {
+	atomic.AddInt32(t.schemaCalls, 1)
+	if t.delaySchema > 0 {
+		time.Sleep(t.delaySchema)
+	}
+	return json.RawMessage(`{"type":"object"}`)
+}
+func (t trackingTool) Validate(_ json.RawMessage) (any, *tools.Envelope) { return struct{}{}, nil }
+func (t trackingTool) Execute(_ context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
+	return tools.Envelope{Outcome: tools.OutcomeOK}, nil
+}
+
+func TestChat_ToolSchemaMemoization(t *testing.T) {
+	turns := []testfakes.OllamaTurn{
+		{Content: "ok 1"},
+		{Content: "ok 2"},
+	}
+	client := newTestClient(t, turns)
+	reg := tools.NewRegistry()
+
+	var schemaCalls int32
+	reg.Register(trackingTool{name: "my_tool", schemaCalls: &schemaCalls})
+
+	msgs := []ollamaapi.Message{{Role: "user", Content: "test"}}
+
+	// First Chat call: should call Schema() once to parse and build schemas
+	_, err := client.Chat(context.Background(), msgs, reg, false)
+	require.NoError(t, err)
+	require.Equal(t, int32(1), atomic.LoadInt32(&schemaCalls))
+
+	// Second Chat call: should hit the cache and NOT call Schema() again
+	_, err = client.Chat(context.Background(), msgs, reg, false)
+	require.NoError(t, err)
+	require.Equal(t, int32(1), atomic.LoadInt32(&schemaCalls))
+}
+
+func TestChat_ToolSchemaMemoization_Concurrent(t *testing.T) {
+	turns := make([]testfakes.OllamaTurn, 10)
+	for i := 0; i < 10; i++ {
+		turns[i] = testfakes.OllamaTurn{Content: "ok"}
+	}
+	client := newTestClient(t, turns)
+	reg := tools.NewRegistry()
+
+	var schemaCalls int32
+	reg.Register(trackingTool{
+		name:        "my_tool",
+		schemaCalls: &schemaCalls,
+		delaySchema: 50 * time.Millisecond,
+	})
+
+	msgs := []ollamaapi.Message{{Role: "user", Content: "test"}}
+
+	var wg sync.WaitGroup
+	for i := 0; i < 10; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := client.Chat(context.Background(), msgs, reg, false)
+			assert.NoError(t, err)
+		}()
+	}
+	wg.Wait()
+
+	// Should still only have called Schema() exactly once!
+	require.Equal(t, int32(1), atomic.LoadInt32(&schemaCalls))
+}
+
+func TestChat_NilRegistry(t *testing.T) {
+	turns := []testfakes.OllamaTurn{{Content: "ok"}}
+	client := newTestClient(t, turns)
+	_, err := client.Chat(context.Background(), []ollamaapi.Message{{Role: "user", Content: "test"}}, nil, true)
 	require.NoError(t, err)
 }
 

@@ -873,13 +873,6 @@ func (GetServiceMetricsTool) Validate(raw json.RawMessage) (any, *tools.Envelope
 
 // Execute runs ecs_get_service_metrics.
 func (GetServiceMetricsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tools.Envelope, error) {
-	if deps.AWS == nil || deps.AWS.CloudWatch == nil {
-		return tools.Envelope{
-			Outcome:   tools.OutcomeError,
-			Summary:   "ecs_get_service_metrics requires AWS access; start opsllama with --enable-ecs and --region (plus AWS credentials)",
-			Retryable: false,
-		}, nil
-	}
 	a := args.(GetServiceMetricsArgs)
 
 	start, end, wenv := cloudwatch.ResolveWindow(deps, "", "")
@@ -895,37 +888,23 @@ func (GetServiceMetricsTool) Execute(ctx context.Context, args any, deps tools.D
 		{Name: "ServiceName", Value: serviceName},
 	}
 
-	ecsSpecs := []cloudwatch.MetricSpec{
-		{ID: "cpu", MetricName: "CPUUtilization", Stat: "Average", Period: 300, Dimensions: dims},
-		{ID: "mem", MetricName: "MemoryUtilization", Stat: "Average", Period: 300, Dimensions: dims},
+	specs := []cloudwatch.NamespacedMetricSpec{
+		{Namespace: "AWS/ECS", MetricSpec: cloudwatch.MetricSpec{ID: "cpu", MetricName: "CPUUtilization", Stat: "Average", Period: 300, Dimensions: dims}},
+		{Namespace: "AWS/ECS", MetricSpec: cloudwatch.MetricSpec{ID: "mem", MetricName: "MemoryUtilization", Stat: "Average", Period: 300, Dimensions: dims}},
+		{Namespace: "ECS/ContainerInsights", MetricSpec: cloudwatch.MetricSpec{ID: "running", MetricName: "RunningTaskCount", Stat: "Average", Period: 300, Dimensions: dims}},
+		{Namespace: "ECS/ContainerInsights", MetricSpec: cloudwatch.MetricSpec{ID: "pending", MetricName: "PendingTaskCount", Stat: "Average", Period: 300, Dimensions: dims}},
 	}
 
-	ciSpecs := []cloudwatch.MetricSpec{
-		{ID: "running", MetricName: "RunningTaskCount", Stat: "Average", Period: 300, Dimensions: dims},
-		{ID: "pending", MetricName: "PendingTaskCount", Stat: "Average", Period: 300, Dimensions: dims},
+	series, total, env, err := cloudwatch.FetchMetricsBulk(ctx, deps, specs, start, end)
+	if env != nil {
+		return *env, nil
+	}
+	if err != nil {
+		return tools.MapExecutionError(err, "CloudWatch GetMetricData failed for ECS service metrics (AWS/ECS + ECS/ContainerInsights)")
 	}
 
-	series1, total1, env1, err1 := cloudwatch.FetchMetrics(ctx, deps, "AWS/ECS", ecsSpecs, start, end)
-	if env1 != nil {
-		return *env1, nil
-	}
-	if err1 != nil {
-		return tools.MapExecutionError(err1, "CloudWatch GetMetricData failed for ECS service metrics")
-	}
-
-	series2, total2, env2, err2 := cloudwatch.FetchMetrics(ctx, deps, "ECS/ContainerInsights", ciSpecs, start, end)
-	if env2 != nil {
-		return *env2, nil
-	}
-	if err2 != nil {
-		return tools.MapExecutionError(err2, "CloudWatch GetMetricData failed for ContainerInsights metrics")
-	}
-
-	series1 = append(series1, series2...)
-	total := total1 + total2
-
-	raw, err := json.Marshal(series1)
-	data, truncated := tools.TruncateMarshaled(series1, raw, err, deps.Limits.MaxToolBytes)
+	raw, marshalErr := json.Marshal(series)
+	data, truncated := tools.TruncateMarshaled(series, raw, marshalErr, deps.Limits.MaxToolBytes)
 
 	sum := fmt.Sprintf("Service %s Metrics: returned %d data point(s) over the last 1 hour", serviceName, total)
 	if truncated {
