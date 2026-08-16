@@ -97,8 +97,15 @@ Every published image is keyless-signed with [cosign](https://github.com/sigstor
 (GitHub OIDC, no stored keys) and ships an SPDX SBOM attestation per platform —
 one for `linux/amd64` and one for `linux/arm64`, since a single document
 generated from the multi-arch index would only describe the runner's own
-architecture. Signing and attestation both complete before any public tag is
-promoted, so a release tag never points at an unsigned image. Tagged releases
+architecture. On `ghcr.io`, signing and attestation both complete against the
+build digest before any public tag is promoted, so a `ghcr.io` release tag never
+points at an unsigned image. Docker Hub cannot work that way — an image must
+exist in the registry before it can be signed there — so the immutable
+`vX.Y.Z` tag is copied first and signed immediately after; the floating tags
+(`latest`, `vX.Y`) are created only once the signature and attestations are in
+place. A run that fails between the copy and the signature therefore leaves
+`docker.io/devopsthiago/opsllama:vX.Y.Z` published but unsigned until the job is
+re-run. Tagged releases
 on `ghcr.io/devops-thiago/opsllama` additionally carry [SLSA Build L3](https://slsa.dev/)
 provenance — the `:edge` tag and the Docker Hub mirror do not, so
 `verify-attestation --type slsaprovenance` only applies to `ghcr.io` release tags.

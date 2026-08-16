@@ -1,7 +1,12 @@
 # syntax=docker/dockerfile:1
 
 # ─── Builder ──────────────────────────────────────────────────────────────────
-FROM --platform=$BUILDPLATFORM golang:1.26.3 AS builder
+# Pinned by digest like the runtime stage below: the toolchain compiles the
+# binary this pipeline signs and attests, so a moved tag would change the
+# artifact the signature vouches for. The tag matches go.mod's `go 1.26.4`, so
+# GOTOOLCHAIN has nothing to download at build time and the image genuinely
+# determines the compiler used. Bump both together.
+FROM --platform=$BUILDPLATFORM golang:1.26.4@sha256:f96cc555eb8db430159a3aa6797cd5bae561945b7b0fe7d0e284c63a3b291609 AS builder
 
 # TARGETOS/TARGETARCH are provided by buildx for cross-compilation.
 ARG TARGETOS

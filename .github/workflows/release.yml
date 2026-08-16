@@ -109,6 +109,14 @@ jobs:
           provenance: false
           sbom: false
 
+      # Hard gate: a HIGH/CRITICAL finding with a fix available aborts the
+      # release before any public tag is promoted. `ignore-unfixed` keeps that
+      # gate actionable — it drops findings with no released fix, which is what
+      # the Ollama advisories in SECURITY.md are (eight of the nine carry no
+      # fixed version, and the ninth was fixed long before the pinned client),
+      # so the accepted findings documented there do not block a release.
+      # Anything that does need accepting later belongs in .trivyignore with a
+      # justification, not in a relaxed exit-code.
       - name: Scan image for vulnerabilities
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
@@ -117,6 +125,7 @@ jobs:
           exit-code: '1'
           severity: 'HIGH,CRITICAL'
           ignore-unfixed: true
+          trivyignores: .trivyignore
 
       # ─── Supply-chain metadata, before any public tag exists ──────────────
       # Signing and attestation run against the immutable staging digest, so a
