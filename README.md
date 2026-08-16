@@ -94,7 +94,11 @@ The image is a distroless build that runs as a non-root user (uid `65532`).
 ### Verifying supply-chain provenance
 
 Every published image is keyless-signed with [cosign](https://github.com/sigstore/cosign)
-(GitHub OIDC, no stored keys) and ships an SPDX SBOM attestation. Tagged releases
+(GitHub OIDC, no stored keys) and ships an SPDX SBOM attestation per platform —
+one for `linux/amd64` and one for `linux/arm64`, since a single document
+generated from the multi-arch index would only describe the runner's own
+architecture. Signing and attestation both complete before any public tag is
+promoted, so a release tag never points at an unsigned image. Tagged releases
 on `ghcr.io/devops-thiago/opsllama` additionally carry [SLSA Build L3](https://slsa.dev/)
 provenance — the `:edge` tag and the Docker Hub mirror do not, so
 `verify-attestation --type slsaprovenance` only applies to `ghcr.io` release tags.

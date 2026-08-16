@@ -28,7 +28,7 @@ jobs:
     name: Build & push image
     runs-on: ${{ (vars.RUNNER && startsWith(vars.RUNNER, '[') && fromJSON(vars.RUNNER)) || vars.RUNNER || 'ubuntu-latest' }}
     permissions:
-      contents: write   # upload SBOM as a release asset
+      contents: read    # release-asset upload lives in the release-assets job
       packages: write   # push to ghcr.io
       id-token: write   # cosign keyless (OIDC) signing
     outputs:
@@ -118,73 +118,135 @@ jobs:
           severity: 'HIGH,CRITICAL'
           ignore-unfixed: true
 
-      - name: Promote to release tags
+      # ─── Supply-chain metadata, before any public tag exists ──────────────
+      # Signing and attestation run against the immutable staging digest, so a
+      # failure here aborts the job while the only reference to the image is
+      # that digest. Public tags are promoted afterwards and therefore never
+      # point at an unsigned, unattested image.
+      - name: Install cosign
+        uses: sigstore/cosign-installer@d7543c93d881b35a8faa02e8e3605f69b7a1ce62 # v3.10.0
+
+      - name: Sign image (keyless)
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          cosign sign --yes "${IMAGE_GHCR}@${DIGEST}"
+
+      - name: Install syft
+        uses: anchore/sbom-action/download-syft@8e94d75ddd33f69f691467e42275782e4bfefe84 # v0.20.9
+
+      - name: Generate per-platform SBOMs (SPDX JSON)
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          # syft resolves a single platform when handed a multi-arch index, and
+          # the runner is linux/amd64 — passing the index digest alone would
+          # produce an amd64-only document attested as the SBOM for every
+          # platform, leaving arm64 consumers with a silently incomplete SBOM.
+          # Emit one document per platform instead.
+          for platform in linux/amd64 linux/arm64; do
+            syft "${IMAGE_GHCR}@${DIGEST}" \
+              --platform "${platform}" \
+              -o "spdx-json=opsllama.spdx.${platform//\//-}.json"
+          done
+
+      - name: Attest SBOMs to image
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          for sbom in opsllama.spdx.linux-*.json; do
+            cosign attest --yes --type spdxjson \
+              --predicate "${sbom}" \
+              "${IMAGE_GHCR}@${DIGEST}"
+          done
+
+      # ─── Promotion to public tags ─────────────────────────────────────────
+      - name: Promote GHCR release tags
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
           TAGS: ${{ steps.meta.outputs.tags }}
         run: |
           GHCR_TAGS=$(echo "${TAGS}" | grep "^ghcr\." || true)
-          DH_TAGS=$(echo "${TAGS}"   | grep "^docker\." || true)
-
-          # GHCR: same-registry manifest-only copy — imagetools create is reliable.
+          # Same-registry manifest-only copy — imagetools create is reliable.
           echo "${GHCR_TAGS}" | while IFS= read -r tag; do
             [ -z "$tag" ] && continue
             docker buildx imagetools create -t "${tag}" "${IMAGE_GHCR}@${DIGEST}"
           done
 
-          # Docker Hub: cross-registry copy — skopeo copies all platform manifests
-          # and their blobs so the image is fully pullable from Docker Hub.
-          if [ -n "${DH_TAGS}" ]; then
-            DH_PRIMARY=$(echo "${DH_TAGS}" | head -1)
-            DH_EXTRA=$(echo "${DH_TAGS}"   | tail -n +2)
-            skopeo copy --all \
-              --src-authfile  "${HOME}/.docker/config.json" \
-              --dest-authfile "${HOME}/.docker/config.json" \
-              "docker://${IMAGE_GHCR}@${DIGEST}" \
-              "docker://${DH_PRIMARY}"
-            echo "${DH_EXTRA}" | while IFS= read -r tag; do
-              [ -z "$tag" ] && continue
-              docker buildx imagetools create -t "${tag}" "${DH_PRIMARY}"
-            done
-          fi
+      # skopeo is not part of the GitHub-hosted runner image, so install it
+      # explicitly rather than relying on it being present.
+      - name: Install skopeo
+        if: github.ref_type == 'tag' && env.HAS_DOCKERHUB == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends skopeo
+          skopeo --version
 
-      - name: Install cosign
-        uses: sigstore/cosign-installer@d7543c93d881b35a8faa02e8e3605f69b7a1ce62 # v3.10.0
-
-      - name: Sign images (keyless)
+      - name: Publish and sign Docker Hub image
+        if: github.ref_type == 'tag' && env.HAS_DOCKERHUB == 'true'
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
+          TAGS: ${{ steps.meta.outputs.tags }}
         run: |
-          cosign sign --yes "${IMAGE_GHCR}@${DIGEST}"
-          if [ "${{ github.ref_type }}" = 'tag' ] && [ "${HAS_DOCKERHUB}" = 'true' ]; then
-            cosign sign --yes "${IMAGE_DOCKERHUB}@${DIGEST}"
-          fi
+          DH_TAGS=$(echo "${TAGS}" | grep "^docker\." || true)
+          [ -z "${DH_TAGS}" ] && exit 0
 
-      - name: Generate SBOM (SPDX JSON)
-        uses: anchore/sbom-action@8e94d75ddd33f69f691467e42275782e4bfefe84 # v0.20.9
-        with:
-          image: ${{ env.IMAGE_GHCR }}@${{ steps.build.outputs.digest }}
-          format: spdx-json
-          output-file: opsllama.spdx.json
+          DH_PRIMARY=$(echo "${DH_TAGS}" | head -1)
+          DH_EXTRA=$(echo "${DH_TAGS}"   | tail -n +2)
 
-      - name: Attest SBOM to image
-        env:
-          DIGEST: ${{ steps.build.outputs.digest }}
-        run: |
-          cosign attest --yes --type spdxjson \
-            --predicate opsllama.spdx.json \
-            "${IMAGE_GHCR}@${DIGEST}"
-          if [ "${{ github.ref_type }}" = 'tag' ] && [ "${HAS_DOCKERHUB}" = 'true' ]; then
+          # Cross-registry copy: --all carries every platform manifest and its
+          # blobs, so the Docker Hub tags are fully pullable. The image must
+          # exist in Docker Hub before it can be signed there, so the immutable
+          # primary tag is pushed first; the floating tags (latest, vX.Y) are
+          # only created once the signature and attestations are in place.
+          skopeo copy --all \
+            --src-authfile  "${HOME}/.docker/config.json" \
+            --dest-authfile "${HOME}/.docker/config.json" \
+            "docker://${IMAGE_GHCR}@${DIGEST}" \
+            "docker://${DH_PRIMARY}"
+
+          cosign sign --yes "${IMAGE_DOCKERHUB}@${DIGEST}"
+          for sbom in opsllama.spdx.linux-*.json; do
             cosign attest --yes --type spdxjson \
-              --predicate opsllama.spdx.json \
+              --predicate "${sbom}" \
               "${IMAGE_DOCKERHUB}@${DIGEST}"
-          fi
+          done
 
-      - name: Upload SBOM as release asset
+          echo "${DH_EXTRA}" | while IFS= read -r tag; do
+            [ -z "$tag" ] && continue
+            docker buildx imagetools create -t "${tag}" "${DH_PRIMARY}"
+          done
+
+      - name: Upload SBOMs for the release-assets job
         if: github.ref_type == 'tag'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: sboms
+          path: opsllama.spdx.linux-*.json
+          if-no-files-found: error
+
+  # ─── Release assets ─────────────────────────────────────────────────────────
+  # Split out so the build job does not need contents: write. That permission
+  # is only required to attach the SBOM to the GitHub release, which happens
+  # for tags only — keeping it here means the third-party build, scan and sign
+  # steps run without repository write scope, including on :edge builds.
+  release-assets:
+    name: Attach SBOMs to release
+    needs: [build]
+    if: github.ref_type == 'tag'
+    runs-on: ${{ (vars.RUNNER && startsWith(vars.RUNNER, '[') && fromJSON(vars.RUNNER)) || vars.RUNNER || 'ubuntu-latest' }}
+    permissions:
+      contents: write   # attach the SBOM to the GitHub release
+    steps:
+      - name: Download SBOMs
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: sboms
+
+      - name: Upload SBOMs as release assets
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
-          files: opsllama.spdx.json
+          files: opsllama.spdx.linux-*.json
 
   # ─── SLSA3 provenance ───────────────────────────────────────────────────────
   # Generates and pushes SLSA Build L3 provenance for the published ghcr image.
