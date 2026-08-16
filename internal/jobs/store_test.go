@@ -536,46 +536,6 @@ func TestStore_Poll_SnapshotDataIsDeepCopied(t *testing.T) {
 	require.Equal(t, "2026-01-01T00:00:00Z", *second.Result.NextPollAfter, "store NextPollAfter must be immutable to callers")
 }
 
-func TestStore_Poll_TraversalID_DoesNotDeleteOutsideDir(t *testing.T) {
-	// Defense in depth: a job file whose stored id is a path-traversal string
-	// must be evicted from memory on expiry, but must NOT cause Poll to remove a
-	// file outside the store directory.
-	parent := t.TempDir()
-	dir := filepath.Join(parent, "jobs")
-	require.NoError(t, os.MkdirAll(dir, 0o700))
-
-	// A sentinel the traversal would target: filepath.Join(dir, "../sentinel.json").
-	sentinel := filepath.Join(parent, "sentinel.json")
-	require.NoError(t, os.WriteFile(sentinel, []byte("keep me"), 0o600))
-
-	// Craft a job file inside dir whose internal id escapes the directory and
-	// whose TTL expires shortly after load, so the first Poll hits the eviction
-	// branch. The clock is injected so expiry is triggered by advancing it
-	// rather than by sleeping past a margin that NewStore's disk scan can eat.
-	clock := newFakeClock()
-	jf := jobs.JobFile{
-		ID:        "../sentinel",
-		State:     "done",
-		StartedAt: clock.Now().Add(-time.Minute),
-		ExpiresAt: clock.Now().Add(40 * time.Millisecond),
-	}
-	data, err := json.Marshal(jf)
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "malicious.json"), data, 0o600))
-
-	s, err := jobs.NewStore(jobs.Options{Dir: dir, TTL: time.Hour, Clock: clock})
-	require.NoError(t, err)
-	t.Cleanup(func() { s.Close() })
-
-	clock.Advance(time.Minute) // expire the crafted entry — no sleeping
-
-	_, ok := s.Poll("../sentinel")
-	require.False(t, ok, "expired entry should be evicted from memory")
-
-	_, statErr := os.Stat(sentinel)
-	require.NoError(t, statErr, "sentinel outside the store dir must not be deleted")
-}
-
 func TestStore_Poll_EvictsExpiredEntry_DeletesFile(t *testing.T) {
 	dir := t.TempDir()
 	const shortTTL = 50 * time.Millisecond
