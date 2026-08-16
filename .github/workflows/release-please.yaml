@@ -13,12 +13,30 @@ jobs:
   release-please:
     name: Release Please
     runs-on: ${{ (vars.RUNNER && startsWith(vars.RUNNER, '[') && fromJSON(vars.RUNNER)) || vars.RUNNER || 'ubuntu-latest' }}
+    env:
+      # The secrets context is not available in a step-level `if`, so resolve it
+      # once here at job level.
+      HAS_RELEASE_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN != '' }}
     steps:
+      # RELEASE_PLEASE_TOKEN must be a PAT or GitHub App token, not GITHUB_TOKEN.
+      # release-please creates the vX.Y.Z tag and GitHub release from inside this
+      # run, and GitHub does not start new workflow runs for events created with
+      # GITHUB_TOKEN. With GITHUB_TOKEN the tag appears but the tag-driven
+      # publishers (goreleaser.yaml, release.yml) never fire, so a release
+      # produces no binaries and no container image.
+      #
+      # The fallback keeps the release PR flow working on forks and before the
+      # secret is configured; the warning below says what is degraded.
+      - name: Warn when no release token is configured
+        if: env.HAS_RELEASE_TOKEN != 'true'
+        run: |
+          echo "::warning::RELEASE_PLEASE_TOKEN is not set — falling back to GITHUB_TOKEN. Release PRs still work, but tags created by this run will NOT trigger the tag-driven publish workflows."
+
       - name: Run release-please
         id: release
         uses: googleapis/release-please-action@5c625bfb5d1ff62eadeeb3772007f7f66fdcf071 # v4.4.1
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
 

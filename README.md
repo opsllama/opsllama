@@ -555,13 +555,26 @@ It computes the next version from the latest `vX.Y.Z` tag, rewrites the same
 annotated lines release-please owns (`internal/build.Version`, the chart
 `version`/`appVersion`, and `.release-please-manifest.json`), prepends a
 CHANGELOG section built from the conventional commits since that tag, and opens a
-PR labelled `release`.
+PR carrying **both** `release` and `autorelease: pending`.
 
-The PR is labelled `release` only — **not** `autorelease: pending`. That label
-belongs to release-please's own state machine, and applying it to a PR whose
-manifest was written by `sed` rather than by release-please can desync the next
-automated run. Because the manifest is updated in the same PR, release-please
-picks up where the override left off.
+Those two labels must stay in sync with the `labels` array in
+`release-please-config.json`: release-please identifies merged release PRs *by
+their labels*. Merging the override PR pushes to `main`, release-please runs,
+recognises the PR, and cuts the tag and GitHub release from the manifest the
+override updated. Drop `autorelease: pending` and the PR merges silently
+without ever producing a tag, leaving the manifest ahead of the real tags.
+
+### Release token
+
+`release-please.yaml` uses `secrets.RELEASE_PLEASE_TOKEN` (a PAT or GitHub App
+token) and falls back to `GITHUB_TOKEN` with a warning.
+
+The fallback is degraded on purpose: GitHub does not start new workflow runs for
+events created with `GITHUB_TOKEN`, so a tag release-please cuts with it exists
+but never triggers `goreleaser.yaml` or `release.yml`. A release would then
+publish no binaries and no container image. Configure `RELEASE_PLEASE_TOKEN`
+with `contents: write` and `pull-requests: write` for tag-driven publishing to
+work.
 
 ### What a tag publishes
 

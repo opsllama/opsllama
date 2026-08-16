@@ -137,9 +137,19 @@ jobs:
           body: |
             Manual release triggered via `release-override` (`bump=${{ inputs.bump }}`, `prerelease=${{ inputs.prerelease }}`).
 
-            Merging this PR should create the `${{ steps.ver.outputs.tag }}` tag.
+            Merging this PR creates the `${{ steps.ver.outputs.tag }}` tag: release-please
+            runs on the resulting push to `main`, identifies this as a release PR by its
+            labels, and cuts the tag and GitHub release from the manifest updated here.
+          # Both labels are required, and must match the `labels` array in
+          # release-please-config.json. release-please identifies merged release
+          # PRs *by these labels* (schema: "labels to add to newly opened pull
+          # request. These are used to identify release pull requests"). Dropping
+          # `autorelease: pending` makes this PR invisible to release-please's
+          # release phase: it merges, no tag is ever created, and the manifest
+          # silently drifts ahead of the real tags.
           labels: |
             release
+            autorelease: pending
           assignees: devops-thiago
           commit-message: "chore: release ${{ steps.ver.outputs.version }}"
           delete-branch: true
