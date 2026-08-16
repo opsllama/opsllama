@@ -24,7 +24,7 @@ The chart provisions:
 
 ```bash
 # From a local checkout:
-helm install opsllama ./deploy/helm/opsllama --namespace opsllama --create-namespace
+helm install opsllama ./charts/opsllama --namespace opsllama --create-namespace
 
 # OCI publishing is not yet wired in CI; track progress in the repo issues.
 ```
@@ -47,7 +47,7 @@ ollama:
 ```
 
 ```bash
-helm install opsllama ./deploy/helm/opsllama -n opsllama --create-namespace -f values-eks.yaml
+helm install opsllama ./charts/opsllama -n opsllama --create-namespace -f values-eks.yaml
 ```
 
 ### EKS Pod Identity
@@ -59,7 +59,7 @@ serviceAccount:
 
 Then create the association out of band (substitute `<sa-name>` with the rendered
 ServiceAccount name — derive it with
-`helm template <release-name> ./deploy/helm/opsllama | grep 'serviceAccountName'`):
+`helm template <release-name> ./charts/opsllama | grep 'serviceAccountName'`):
 
 ```bash
 aws eks create-pod-identity-association \
@@ -195,8 +195,8 @@ The file is mounted at `/etc/opsllama/AGENTS.md` and exposed via
 ## Validation
 
 ```bash
-helm lint deploy/helm/opsllama
-helm template opsllama deploy/helm/opsllama | kubeconform -strict -summary
+helm lint charts/opsllama
+helm template opsllama charts/opsllama | kubeconform -strict -summary
 ```
 
 The chart fails fast (via `helm template`/`helm install`) when:

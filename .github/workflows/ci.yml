@@ -202,16 +202,16 @@ jobs:
           "$RUNNER_TEMP/bin/kubeconform" -v
 
       - name: helm lint
-        run: helm lint deploy/helm/opsllama
+        run: helm lint charts/opsllama
 
       - name: helm template + kubeconform
         run: |
           set -euo pipefail
           # Default values
-          helm template opsllama deploy/helm/opsllama \
+          helm template opsllama charts/opsllama \
             | kubeconform -strict -summary -kubernetes-version 1.30.0
           # Full feature surface: IRSA, recovery RBAC, bundled Ollama, AGENTS.md
-          helm template opsllama deploy/helm/opsllama \
+          helm template opsllama charts/opsllama \
             --set serviceAccount.identity=irsa \
             --set serviceAccount.roleArn=arn:aws:iam::111122223333:role/opsllama \
             --set rbac.recovery.enabled=true \

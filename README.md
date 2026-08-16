@@ -32,17 +32,17 @@ opsllama "Why are pods in the 'payments' namespace failing?" --cluster prod-east
 ## In-cluster deployment (Helm)
 
 To run opsllama inside a cluster so it can self-assess with minimal operator
-intervention, use the Helm chart in [`deploy/helm/opsllama`](deploy/helm/opsllama).
+intervention, use the Helm chart in [`charts/opsllama`](charts/opsllama).
 It installs the controller Deployment, the diagnostic ClusterRole, an optional
 namespace-scoped recovery Role, and a ServiceAccount with configurable workload
 identity (IRSA, EKS Pod Identity, static Secret, or none):
 
 ```bash
-helm install opsllama ./deploy/helm/opsllama \
+helm install opsllama ./charts/opsllama \
   --namespace opsllama --create-namespace
 ```
 
-See the [chart README](deploy/helm/opsllama/README.md) for every value and real
+See the [chart README](charts/opsllama/README.md) for every value and real
 examples.
 
 ---
