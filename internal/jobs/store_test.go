@@ -554,18 +554,23 @@ func TestStore_Poll_EvictsExpiredEntry_DeletesFile(t *testing.T) {
 	diskFile := filepath.Join(dir, id+".json")
 
 	<-started
-	// Wait for the completed state to reach *disk*, not just memory. The
-	// goroutine sets state/expiresAt before it persists, so waiting only on
-	// State=="done" can win the race against the write — eviction would then
-	// remove nothing and the file would appear afterwards. Both conditions are
-	// state-based, so this stays deterministic.
+	// Wait until the *file on disk* records state "done".
+	//
+	// Checking only that the file exists is not enough: Submit persists the
+	// "running" state before the goroutine starts, so the file is already there
+	// while the completion persist is still pending. Eviction would then remove
+	// that file and the completion write would recreate it immediately after,
+	// leaving the assertion below looking at a resurrected file.
+	//
+	// The completion persist is the goroutine's last write, so once the on-disk
+	// state is "done" nothing can recreate the file after Poll removes it.
 	require.Eventually(t, func() bool {
-		snap, ok := s.Poll(id)
-		if !ok || snap.State != "done" {
+		data, readErr := os.ReadFile(diskFile) //nolint:gosec // G304: path is under t.TempDir()
+		if readErr != nil {
 			return false
 		}
-		_, statErr := os.Stat(diskFile)
-		return statErr == nil
+		var jf jobs.JobFile
+		return json.Unmarshal(data, &jf) == nil && jf.State == "done"
 	}, 2*time.Second, 10*time.Millisecond)
 
 	// Elapse the TTL by advancing the injected clock. The job goroutine sets
