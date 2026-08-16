@@ -70,7 +70,7 @@ opsllama needs a standard kubeconfig or EKS credentials.
 | `--context` | `OPSLLAMA_CONTEXT` | current context |
 | `--namespace` | `OPSLLAMA_NAMESPACE` | (all) |
 | `--write-namespaces` | `OPSLLAMA_WRITE_NAMESPACES` | — (comma-separated; union with `--namespace`; required for gated write tools when `--namespace` is unset) |
-| `--proxy` | `OPSLLAMA_PROXY` | — (HTTP/HTTPS/SOCKS5 URL for outbound HTTP — tools, AWS SDK, OTLP HTTP; not K8s API or OTLP gRPC; takes precedence over `HTTPS_PROXY`) |
+| `--proxy` | `OPSLLAMA_PROXY` | — (HTTP/HTTPS/SOCKS5 URL for outbound HTTP — tools, AWS SDK, OTLP HTTP; **not** the Ollama client, K8s API, or OTLP gRPC; takes precedence over `HTTPS_PROXY`) |
 
 ### 3. AWS Credentials (for EKS/metrics/logs)
 Required when using `--cluster` or enabling AWS-specific tools (CloudWatch, RDS, SQS, EC2, ECS, DynamoDB).

@@ -15,7 +15,10 @@
 package audit
 
 import (
+	"bytes"
 	"errors"
+	"io"
+	"log/slog"
 	"os"
 	"testing"
 
@@ -86,6 +89,103 @@ func TestWriter_RateLimitedFileWriteFailure(t *testing.T) {
 	}
 
 	require.Equal(t, int64(100), w.DroppedEvents())
+	require.Error(t, w.Close())
+}
+
+// failingWriter fails every Write with a fixed error, standing in for a closed
+// or broken stderr.
+type failingWriter struct{ err error }
+
+func (f failingWriter) Write([]byte) (int, error) { return 0, f.err }
+
+// captureLogs redirects the default slog logger into a buffer for the duration
+// of the test so warnings emitted by Emit can be asserted on.
+func captureLogs(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	return &buf
+}
+
+func TestWriter_StderrWriteFailure_WithFileSink(t *testing.T) {
+	logs := captureLogs(t)
+
+	w, err := NewWriter(t.TempDir() + "/ok.jsonl")
+	require.NoError(t, err)
+	defer func() { _ = w.Close() }()
+	w.stderr = failingWriter{err: errors.New("stderr is closed")}
+
+	w.Emit(&Event{Action: "test-stderr-failure", Outcome: "error"})
+
+	require.Equal(t, int64(1), w.DroppedEvents(),
+		"stderr loss must be visible in the dropped count even when a file sink is configured")
+	require.Contains(t, logs.String(), "audit: stderr write failure")
+	require.Contains(t, logs.String(), "stderr is closed")
+}
+
+func TestWriter_StderrWriteFailure_StderrOnlySink(t *testing.T) {
+	logs := captureLogs(t)
+
+	// No file path: stderr is the sole sink.
+	w, err := NewWriter("")
+	require.NoError(t, err)
+	defer func() { _ = w.Close() }()
+	require.Nil(t, w.file)
+	w.stderr = failingWriter{err: errors.New("stderr is closed")}
+
+	w.Emit(&Event{Action: "test-stderr-only", Outcome: "error"})
+
+	require.Equal(t, int64(1), w.DroppedEvents(),
+		"with no file sink a stderr failure loses the event outright and must never be silent")
+	require.Contains(t, logs.String(), "audit: stderr write failure")
+}
+
+func TestWriter_BothSinksFail_CountsEventOnce(t *testing.T) {
+	logs := captureLogs(t)
+
+	w, err := NewWriter(t.TempDir() + "/both-fail.jsonl")
+	require.NoError(t, err)
+	require.NoError(t, w.file.Close()) // force file write errors
+	w.stderr = failingWriter{err: errors.New("stderr is closed")}
+
+	w.Emit(&Event{Action: "test-both-failures", Outcome: "error"})
+
+	require.Equal(t, int64(1), w.DroppedEvents(),
+		"DroppedEvents counts events, not sink failures: one lost event is one drop")
+	logStr := logs.String()
+	require.Contains(t, logStr, "audit: stderr write failure")
+	require.Contains(t, logStr, "audit: file write failure",
+		"a stderr failure must not short-circuit the file write or its warning")
+	require.Error(t, w.Close())
+}
+
+func TestWriter_PerTypeRateLimit_MarshalThenFileWrite(t *testing.T) {
+	logs := captureLogs(t)
+
+	oldMarshal := marshalJSON
+	defer func() { marshalJSON = oldMarshal }()
+	marshalJSON = func(any) ([]byte, error) { return nil, errors.New("marshal boom") }
+
+	w, err := NewWriter(t.TempDir() + "/per-type.jsonl")
+	require.NoError(t, err)
+	w.stderr = io.Discard
+
+	// A marshal failure lands first. Under a single shared counter this consumed
+	// count 1, so the next failure of any type was suppressed until count 100.
+	w.Emit(&Event{Action: "marshal-fail", Outcome: "error"})
+	require.Contains(t, logs.String(), "audit: marshal failure")
+
+	// Now let marshal succeed and make the file write fail instead.
+	marshalJSON = oldMarshal
+	require.NoError(t, w.file.Close())
+
+	w.Emit(&Event{Action: "file-fail", Outcome: "error"})
+
+	require.Contains(t, logs.String(), "audit: file write failure",
+		"the first file-write failure must warn even though an earlier marshal failure consumed count 1")
+	require.Equal(t, int64(2), w.DroppedEvents())
 	require.Error(t, w.Close())
 }
 

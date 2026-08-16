@@ -129,7 +129,7 @@ func registerFlags(root *cobra.Command) {
 		{"workload", "", "Workload name"},
 		{"pod", "", "Pod name"},
 		{"selector", "", "Label selector"},
-		{"proxy", "", "HTTP/HTTPS/SOCKS5 proxy URL for all outbound connections; takes precedence over HTTPS_PROXY"},
+		{"proxy", "", "HTTP/HTTPS/SOCKS5 proxy URL for outbound HTTP (tool APIs, AWS SDK, OTLP HTTP); does NOT apply to the Ollama client, the Kubernetes API, or OTLP gRPC; takes precedence over HTTPS_PROXY"},
 		{"prometheus-url", "", "Prometheus base URL, e.g. http://prometheus.monitoring.svc:9090 (required with --enable-prometheus)"},
 		{"datadog-url", "https://api.datadoghq.com", "Datadog API base URL"},
 		{"datadog-headers", "", "Comma-separated key=value headers for Datadog API authentication (e.g. \"DD-API-KEY=xxx,DD-APPLICATION-KEY=yyy\")"},
@@ -286,8 +286,11 @@ func initRunContext(
 	deps, err := buildDeps(cfg, runID, allClusters, awsClients, auditWriter, tel, jobStore)
 	if err != nil {
 		if auditWriter != nil {
+			// This path aborts during initialization — the run never started, so
+			// "run completed" would mislead an operator reading the log during
+			// incident triage.
 			if dropped := auditWriter.DroppedEvents(); dropped > 0 {
-				logger.Warn("run completed with dropped audit events", "dropped_count", dropped)
+				logger.Warn("initialization aborted with dropped audit events", "dropped_count", dropped)
 			}
 			if cerr := auditWriter.Close(); cerr != nil {
 				logger.Error("audit close during initialization failure", "error", cerr)

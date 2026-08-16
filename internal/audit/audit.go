@@ -77,7 +77,18 @@ type Writer struct {
 	file    *os.File
 	closed  bool
 	dropped int64
+	// Per-failure-type counters drive rate limiting independently, so the first
+	// failure of each kind always warns. A single shared counter let an earlier
+	// marshal failure consume count 1 and suppress the first file-write failure
+	// until count 100, which could hide a failing audit file for a whole run.
+	droppedMarshal int64
+	droppedFile    int64
+	droppedStderr  int64
 }
+
+// shouldWarn rate-limits operator warnings: always warn on the first failure of
+// a given type, then sample every 100th to avoid flooding the log.
+func shouldWarn(n int64) bool { return n == 1 || n%100 == 0 }
 
 // NewWriter opens an audit writer. fileOut may be empty to skip file output.
 func NewWriter(fileOut string) (*Writer, error) {
@@ -119,38 +130,65 @@ func (w *Writer) Emit(ev *Event) {
 	if err != nil {
 		w.mu.Lock()
 		w.dropped++
-		droppedCount := w.dropped
+		w.droppedMarshal++
+		marshalCount, droppedCount := w.droppedMarshal, w.dropped
 		w.mu.Unlock()
 
-		if droppedCount == 1 || (droppedCount%100 == 0) {
-			slog.Warn("audit: marshal failure", "error", err, "dropped_events", droppedCount)
+		if shouldWarn(marshalCount) {
+			slog.Warn("audit: marshal failure", "error", err,
+				"marshal_failures", marshalCount, "dropped_events", droppedCount)
 		}
 		return
 	}
 	line = append(line, '\n')
+
+	// Both sinks are attempted for every event: a stderr failure must not skip
+	// the file write, and vice versa. Warnings are emitted after the mutex is
+	// released so logging never runs under the Emit lock.
+	var (
+		stderrErr, fileErr     error
+		stderrCount, fileCount int64
+		droppedCount           int64
+	)
+
 	w.mu.Lock()
 	if w.closed {
 		w.mu.Unlock()
 		return
 	}
-	_, _ = w.stderr.Write(line)
+	if _, e := w.stderr.Write(line); e != nil {
+		stderrErr = e
+		w.droppedStderr++
+		stderrCount = w.droppedStderr
+	}
 	if w.file != nil {
-		_, err = w.file.Write(line)
-		if err != nil {
-			w.dropped++
-			droppedCount := w.dropped
-			w.mu.Unlock()
-
-			if droppedCount == 1 || (droppedCount%100 == 0) {
-				slog.Warn("audit: file write failure", "error", err, "dropped_events", droppedCount)
-			}
-			return
+		if _, e := w.file.Write(line); e != nil {
+			fileErr = e
+			w.droppedFile++
+			fileCount = w.droppedFile
 		}
 	}
+	if stderrErr != nil || fileErr != nil {
+		// At most one increment per event, so DroppedEvents stays a count of
+		// events rather than of sink failures even when both sinks fail.
+		w.dropped++
+		droppedCount = w.dropped
+	}
 	w.mu.Unlock()
+
+	if stderrErr != nil && shouldWarn(stderrCount) {
+		slog.Warn("audit: stderr write failure", "error", stderrErr,
+			"stderr_failures", stderrCount, "dropped_events", droppedCount)
+	}
+	if fileErr != nil && shouldWarn(fileCount) {
+		slog.Warn("audit: file write failure", "error", fileErr,
+			"file_failures", fileCount, "dropped_events", droppedCount)
+	}
 }
 
-// DroppedEvents returns the count of dropped audit events due to marshal or write failures.
+// DroppedEvents returns the total count of audit events dropped due to marshal,
+// stderr write, or file write failures. It counts events, not sink failures: an
+// event whose stderr and file writes both fail is counted once.
 func (w *Writer) DroppedEvents() int64 {
 	w.mu.Lock()
 	defer w.mu.Unlock()
