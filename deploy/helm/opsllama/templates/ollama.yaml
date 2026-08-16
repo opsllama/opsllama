@@ -17,18 +17,21 @@ spec:
       labels:
         {{- include "opsllama.ollama.selectorLabels" . | nindent 8 }}
     spec:
+      # Ollama never calls the Kubernetes API, so it has no use for a token.
+      automountServiceAccountToken: false
       securityContext:
-        seccompProfile:
-          type: RuntimeDefault
+        {{- toYaml .Values.ollama.bundled.podSecurityContext | nindent 8 }}
       containers:
         - name: ollama
           image: {{ .Values.ollama.bundled.image | quote }}
           imagePullPolicy: {{ .Values.ollama.bundled.pullPolicy }}
           securityContext:
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop:
-                - ALL
+            {{- toYaml .Values.ollama.bundled.securityContext | nindent 12 }}
+          env:
+            # The image defaults its model store to /root/.ollama, which is not
+            # writable when running as a non-root user.
+            - name: OLLAMA_MODELS
+              value: {{ .Values.ollama.bundled.modelsPath | quote }}
           ports:
             - name: http
               containerPort: {{ .Values.ollama.bundled.port }}
@@ -36,7 +39,7 @@ spec:
             {{- toYaml .Values.ollama.bundled.resources | nindent 12 }}
           volumeMounts:
             - name: models
-              mountPath: /root/.ollama
+              mountPath: {{ .Values.ollama.bundled.modelsPath | quote }}
       volumes:
         - name: models
           {{- if .Values.ollama.bundled.persistence.enabled }}

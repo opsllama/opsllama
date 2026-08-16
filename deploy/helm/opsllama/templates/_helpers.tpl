@@ -134,6 +134,9 @@ Validate configuration combinations.
 {{- if not (has .Values.ollama.mode (list "external" "bundled")) -}}
 {{- fail (printf "ollama.mode must be external or bundled, got %q" .Values.ollama.mode) -}}
 {{- end -}}
+{{- if and (eq .Values.ollama.mode "external") (not .Values.ollama.url) -}}
+{{- fail "ollama.url is required when ollama.mode=external (an empty URL renders an empty OPSLLAMA_OLLAMA_HOST and only fails once the controller is running)" -}}
+{{- end -}}
 {{- if and .Values.rbac.create .Values.rbac.recovery.enabled -}}
 {{- if not .Values.rbac.recovery.namespaces -}}
 {{- fail "rbac.recovery.enabled=true requires a non-empty rbac.recovery.namespaces allow-list" -}}

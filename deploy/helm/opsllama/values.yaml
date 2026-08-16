@@ -145,6 +145,29 @@ ollama:
     resources:
       limits:
         nvidia.com/gpu: 1
+    # -- Directory the bundled Ollama uses for its model store, exported to the
+    # container as OLLAMA_MODELS. Must be writable by podSecurityContext's user.
+    # The image's own default is /root/.ollama, which is not writable when
+    # running as a non-root user, so the chart relocates it.
+    modelsPath: /models
+    # -- Pod-level security context for the bundled Ollama pod. Defaults match
+    # the controller's hardening. Override (e.g. runAsNonRoot: false) if you
+    # substitute an Ollama image that requires root.
+    podSecurityContext:
+      runAsNonRoot: true
+      runAsUser: 65532
+      runAsGroup: 65532
+      # fsGroup makes the models volume (PVC or emptyDir) group-writable so the
+      # non-root user can populate it.
+      fsGroup: 65532
+      seccompProfile:
+        type: RuntimeDefault
+    # -- Container-level security context for the bundled Ollama container.
+    securityContext:
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop:
+          - ALL
     # -- Persistence for downloaded models (emptyDir when disabled).
     persistence:
       enabled: false

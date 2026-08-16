@@ -176,13 +176,16 @@ The file is mounted at `/etc/opsllama/AGENTS.md` and exposed via
 | `rbac.recovery.allowRolloutUndo` | `false` | Also grant `list` on ReplicaSets/ControllerRevisions (needed for rollout-undo). Off keeps the Role rollout-restart-only. |
 | `rbac.excludeNamespaces` | `[kube-system, kube-public, kube-node-lease]` | Namespaces rejected from recovery grants. |
 | `ollama.mode` | `external` | `external` \| `bundled`. |
-| `ollama.url` | `http://ollama:11434` | External Ollama URL (used when `mode=external`). |
+| `ollama.url` | `http://ollama:11434` | External Ollama URL. Required (non-empty) when `mode=external`; ignored when `mode=bundled`. |
 | `ollama.bundled.image` | `ollama/ollama:latest` | Bundled Ollama image. |
 | `ollama.bundled.pullPolicy` | `IfNotPresent` | Bundled Ollama pull policy. |
 | `ollama.bundled.port` | `11434` | Bundled Ollama service port. |
 | `ollama.bundled.nodeSelector` | `{nvidia.com/gpu.present: "true"}` | Bundled Ollama node selector. |
 | `ollama.bundled.tolerations` | `[]` | Bundled Ollama tolerations. |
 | `ollama.bundled.resources` | `{limits: {nvidia.com/gpu: 1}}` | Bundled Ollama resources. |
+| `ollama.bundled.modelsPath` | `/models` | Model store directory, exported as `OLLAMA_MODELS`. Relocated off the image's `/root/.ollama` default so a non-root user can write to it. |
+| `ollama.bundled.podSecurityContext` | non-root `65532`, `fsGroup: 65532`, `RuntimeDefault` | Pod security context for bundled Ollama. Set `runAsNonRoot: false` if you swap in an image that requires root. |
+| `ollama.bundled.securityContext` | drops `ALL` caps, no privilege escalation | Container security context for bundled Ollama. |
 | `ollama.bundled.persistence.enabled` | `false` | Persist models in a PVC (emptyDir when off). |
 | `ollama.bundled.persistence.size` | `50Gi` | PVC size when persistence is enabled. |
 | `ollama.bundled.persistence.storageClass` | `""` | PVC storage class (cluster default when empty). |
