@@ -535,6 +535,34 @@ feat: add karpenter drift detection   →  release PR titled "chore: release 0.4
 fix: handle empty event list          →  release PR titled "chore: release 0.3.1"
 ```
 
+### Manual override
+
+For an emergency major bump, a hotfix, or a pre-release line, the
+**release-override** workflow (`.github/workflows/release-override.yaml`) opens the
+same kind of release PR on demand, without waiting for the next push to `main`:
+
+```bash
+gh workflow run release-override.yaml -f bump=major
+gh workflow run release-override.yaml -f bump=patch -f prerelease=true
+```
+
+| Input | Values | Default | Effect |
+| --- | --- | --- | --- |
+| `bump` | `patch` \| `minor` \| `major` | `patch` | Semver component to bump from the latest stable tag |
+| `prerelease` | `true` \| `false` | `false` | Produce `vX.Y.Z-rc.N` instead of a stable release, picking the next free `rc` number |
+
+It computes the next version from the latest `vX.Y.Z` tag, rewrites the same
+annotated lines release-please owns (`internal/build.Version`, the chart
+`version`/`appVersion`, and `.release-please-manifest.json`), prepends a
+CHANGELOG section built from the conventional commits since that tag, and opens a
+PR labelled `release`.
+
+The PR is labelled `release` only — **not** `autorelease: pending`. That label
+belongs to release-please's own state machine, and applying it to a PR whose
+manifest was written by `sed` rather than by release-please can desync the next
+automated run. Because the manifest is updated in the same PR, release-please
+picks up where the override left off.
+
 ### What a tag publishes
 
 | Workflow | Produces |

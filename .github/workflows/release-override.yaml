@@ -1,0 +1,145 @@
+name: release-override
+
+# Manual release entrypoint for emergency major bumps, hotfixes, or pre-release
+# lines. It opens a release PR with the same content release-please produces
+# (version bump + CHANGELOG + version constants), without waiting for the next
+# push to main.
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "Semver component to bump"
+        type: choice
+        required: true
+        default: patch
+        options:
+          - patch
+          - minor
+          - major
+      prerelease:
+        description: "Produce a pre-release (vX.Y.Z-rc.N)"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  override:
+    name: Open release PR
+    runs-on: ${{ (vars.RUNNER && startsWith(vars.RUNNER, '[') && fromJSON(vars.RUNNER)) || vars.RUNNER || 'ubuntu-latest' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+
+      - name: Compute next version
+        id: ver
+        env:
+          BUMP: ${{ inputs.bump }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
+          git fetch --tags --force --quiet
+
+          # Latest stable tag (vX.Y.Z), default v0.0.0 when none exist.
+          latest="$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' \
+            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
+            | sort -V | tail -n1 || true)"
+          latest="${latest:-v0.0.0}"
+          echo "Latest stable tag: $latest"
+
+          core="${latest#v}"
+          IFS='.' read -r major minor patch <<<"$core"
+
+          case "$BUMP" in
+            major) major=$((major + 1)); minor=0; patch=0 ;;
+            minor) minor=$((minor + 1)); patch=0 ;;
+            patch) patch=$((patch + 1)) ;;
+            *) echo "::error::unknown bump '$BUMP'"; exit 1 ;;
+          esac
+
+          base="${major}.${minor}.${patch}"
+          version="$base"
+
+          if [ "$PRERELEASE" = "true" ]; then
+            # Next rc number for this base version.
+            n=1
+            existing="$(git tag -l "v${base}-rc.*" \
+              | sed -E "s/^v${base}-rc\.([0-9]+)$/\1/" \
+              | sort -n | tail -n1 || true)"
+            if [ -n "$existing" ]; then n=$((existing + 1)); fi
+            version="${base}-rc.${n}"
+          fi
+
+          echo "Next version: $version"
+          {
+            echo "version=$version"
+            echo "tag=v$version"
+            echo "prev=$latest"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Apply version to files
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+          PREV_TAG: ${{ steps.ver.outputs.prev }}
+        run: |
+          set -euo pipefail
+
+          # internal/build/version.go (annotated line).
+          sed -i -E "s/(var Version = \")[^\"]*(\".*x-release-please-version)/\1${VERSION}\2/" \
+            internal/build/version.go
+
+          # Helm chart: version + appVersion (annotated lines).
+          sed -i -E "s/^(version: )[^ ]*( # x-release-please-version)/\1${VERSION}\2/" \
+            charts/opsllama/Chart.yaml
+          sed -i -E "s/^(appVersion: )\"[^\"]*\"( # x-release-please-version)/\1\"${VERSION}\"\2/" \
+            charts/opsllama/Chart.yaml
+
+          # release-please manifest, so the next automated run stays in sync.
+          printf '{\n  ".": "%s"\n}\n' "$VERSION" > .release-please-manifest.json
+
+          # Prepend a CHANGELOG section from conventional commits since last tag.
+          range="HEAD"
+          if git rev-parse -q --verify "refs/tags/${PREV_TAG}" >/dev/null 2>&1; then
+            range="${PREV_TAG}..HEAD"
+          fi
+
+          {
+            echo "## [${VERSION}](https://github.com/${GITHUB_REPOSITORY}/releases/tag/v${VERSION}) ($(date -u +%Y-%m-%d))"
+            echo ""
+            feats="$(git log "$range" --no-merges --pretty='* %s' | grep -E '^\* feat(\(|!|:)' || true)"
+            fixes="$(git log "$range" --no-merges --pretty='* %s' | grep -E '^\* fix(\(|!|:)' || true)"
+            if [ -n "$feats" ]; then echo "### Features"; echo ""; echo "$feats"; echo ""; fi
+            if [ -n "$fixes" ]; then echo "### Bug Fixes"; echo ""; echo "$fixes"; echo ""; fi
+            if [ -z "$feats$fixes" ]; then echo "_Manual release (${{ inputs.bump }} bump)._"; echo ""; fi
+          } > .changelog-new.md
+
+          if [ -f CHANGELOG.md ]; then
+            cat .changelog-new.md CHANGELOG.md > .changelog-merged.md
+          else
+            { echo "# Changelog"; echo ""; cat .changelog-new.md; } > .changelog-merged.md
+          fi
+          mv .changelog-merged.md CHANGELOG.md
+          rm -f .changelog-new.md
+
+      - name: Create release PR
+        uses: peter-evans/create-pull-request@22a9089034f40e5a961c8808d113e2c98fb63676 # v7.0.11
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          branch: release-please--manual--${{ steps.ver.outputs.version }}
+          base: main
+          title: "chore: release ${{ steps.ver.outputs.version }}"
+          body: |
+            Manual release triggered via `release-override` (`bump=${{ inputs.bump }}`, `prerelease=${{ inputs.prerelease }}`).
+
+            Merging this PR should create the `${{ steps.ver.outputs.tag }}` tag.
+          labels: |
+            release
+          assignees: devops-thiago
+          commit-message: "chore: release ${{ steps.ver.outputs.version }}"
+          delete-branch: true
