@@ -20,7 +20,6 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
@@ -110,8 +109,8 @@ func TestArgoGetApp_CRDAbsent(t *testing.T) {
 
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, toolspkg.OutcomeNotFound, result.Outcome)
-	assert.Contains(t, result.Summary, "Argo CD Application CRD not installed")
+	require.Equal(t, toolspkg.OutcomeNotFound, result.Outcome)
+	require.Contains(t, result.Summary, "Argo CD Application CRD not installed")
 }
 
 type toolMetadata interface {
@@ -130,11 +129,11 @@ func TestToolMetadata(t *testing.T) {
 
 	for _, subject := range subjects {
 		name := subject.Name()
-		assert.NotEmpty(t, name)
-		assert.NotEmpty(t, subject.Description())
+		require.NotEmpty(t, name)
+		require.NotEmpty(t, subject.Description())
 
 		rawSchema := subject.Schema()
-		assert.NotEmpty(t, rawSchema)
+		require.NotEmpty(t, rawSchema)
 
 		var schemaObj map[string]any
 		require.NoError(t, json.Unmarshal(rawSchema, &schemaObj), "tool %s schema is not valid JSON", name)
@@ -156,7 +155,7 @@ func TestValidateInvalidJSON(t *testing.T) {
 	for _, subject := range subjects {
 		_, env := subject.Validate([]byte("not json"))
 		require.NotNil(t, env)
-		assert.Equal(t, toolspkg.OutcomeInvalidArgs, env.Outcome)
+		require.Equal(t, toolspkg.OutcomeInvalidArgs, env.Outcome)
 	}
 }
 
@@ -206,13 +205,13 @@ func TestConditionEdgeCases(t *testing.T) {
 
 			result, err := tool.Execute(context.Background(), args, deps)
 			require.NoError(t, err)
-			assert.Equal(t, toolspkg.OutcomeOK, result.Outcome)
+			require.Equal(t, toolspkg.OutcomeOK, result.Outcome)
 
 			var ks []map[string]any
 			require.NoError(t, json.Unmarshal(result.Data, &ks))
 			require.Len(t, ks, 1)
-			assert.Equal(t, tc.wantReady, ks[0]["ready"])
-			assert.Equal(t, tc.wantMessage, ks[0]["message"])
+			require.Equal(t, tc.wantReady, ks[0]["ready"])
+			require.Equal(t, tc.wantMessage, ks[0]["message"])
 		})
 	}
 }
@@ -231,13 +230,13 @@ func TestStrFieldEdgeCases(t *testing.T) {
 
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, toolspkg.OutcomeOK, result.Outcome)
+	require.Equal(t, toolspkg.OutcomeOK, result.Outcome)
 
 	var apps []map[string]any
 	require.NoError(t, json.Unmarshal(result.Data, &apps))
 	require.Len(t, apps, 1)
-	assert.Empty(t, apps[0]["project"])
-	assert.Empty(t, apps[0]["sync_status"])
+	require.Empty(t, apps[0]["project"])
+	require.Empty(t, apps[0]["sync_status"])
 
 	obj2 := makeUnstructured(map[string]any{
 		"apiVersion": "argoproj.io/v1alpha1",
@@ -249,12 +248,12 @@ func TestStrFieldEdgeCases(t *testing.T) {
 	args2, _ := tool.Validate([]byte(`{"namespace":"argocd"}`))
 	result2, err := tool.Execute(context.Background(), args2, deps2)
 	require.NoError(t, err)
-	assert.Equal(t, toolspkg.OutcomeOK, result2.Outcome)
+	require.Equal(t, toolspkg.OutcomeOK, result2.Outcome)
 
 	var apps2 []map[string]any
 	require.NoError(t, json.Unmarshal(result2.Data, &apps2))
 	require.Len(t, apps2, 1)
-	assert.Empty(t, apps2[0]["project"])
+	require.Empty(t, apps2[0]["project"])
 }
 
 func TestWithKubeBreakerPath(t *testing.T) {
@@ -273,10 +272,10 @@ func TestWithKubeBreakerPath(t *testing.T) {
 
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, toolspkg.OutcomeOK, result.Outcome)
+	require.Equal(t, toolspkg.OutcomeOK, result.Outcome)
 
 	var ks []map[string]any
 	require.NoError(t, json.Unmarshal(result.Data, &ks))
-	assert.Len(t, ks, 1)
-	assert.Equal(t, "True", ks[0]["ready"])
+	require.Len(t, ks, 1)
+	require.Equal(t, "True", ks[0]["ready"])
 }

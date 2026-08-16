@@ -19,7 +19,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/tools"
@@ -34,15 +33,15 @@ func TestToolResultCache_GetPut(t *testing.T) {
 	c.put(key, env)
 	got, ok := c.get(key)
 	require.True(t, ok)
-	assert.Equal(t, tools.OutcomeOK, got.Outcome)
-	assert.Equal(t, "hello", got.Summary)
-	assert.JSONEq(t, `{"v":1}`, string(got.Data))
+	require.Equal(t, tools.OutcomeOK, got.Outcome)
+	require.Equal(t, "hello", got.Summary)
+	require.JSONEq(t, `{"v":1}`, string(got.Data))
 
 	got.Summary = "mutated"
 	_, ok = c.get(key)
 	require.True(t, ok)
 	got2, _ := c.get(key)
-	assert.Equal(t, "hello", got2.Summary, "stored envelope must not alias returned copy")
+	require.Equal(t, "hello", got2.Summary, "stored envelope must not alias returned copy")
 }
 
 func TestToolResultCache_LRUEviction(t *testing.T) {
@@ -58,11 +57,11 @@ func TestToolResultCache_LRUEviction(t *testing.T) {
 	c.put(k3, tools.Envelope{Outcome: tools.OutcomeOK, Summary: "three"})
 
 	_, ok := c.get(k1)
-	assert.False(t, ok, "oldest entry should be evicted")
+	require.False(t, ok, "oldest entry should be evicted")
 	_, ok = c.get(k2)
-	assert.True(t, ok)
+	require.True(t, ok)
 	_, ok = c.get(k3)
-	assert.True(t, ok)
+	require.True(t, ok)
 }
 
 func TestToolResultCache_InvalidateAll(t *testing.T) {
@@ -72,7 +71,7 @@ func TestToolResultCache_InvalidateAll(t *testing.T) {
 	c.put(key, tools.Envelope{Outcome: tools.OutcomeOK, Summary: "cached"})
 	c.invalidateAll()
 	_, ok := c.get(key)
-	assert.False(t, ok)
+	require.False(t, ok)
 }
 
 func TestToolResultCache_ConcurrentAccess(t *testing.T) {
@@ -97,16 +96,16 @@ func TestToolResultCache_ConcurrentAccess(t *testing.T) {
 }
 
 func TestCacheableEnvelope(t *testing.T) {
-	assert.False(t, cacheableEnvelope(tools.Envelope{Outcome: tools.OutcomePending}))
-	assert.False(t, cacheableEnvelope(tools.Envelope{Outcome: tools.OutcomeOK, Retryable: true}))
-	assert.False(t, cacheableEnvelope(tools.Envelope{Outcome: tools.OutcomeBreakerOpen}))
-	assert.True(t, cacheableEnvelope(tools.Envelope{Outcome: tools.OutcomeOK}))
-	assert.True(t, cacheableEnvelope(tools.Envelope{Outcome: tools.OutcomeNotFound}))
+	require.False(t, cacheableEnvelope(tools.Envelope{Outcome: tools.OutcomePending}))
+	require.False(t, cacheableEnvelope(tools.Envelope{Outcome: tools.OutcomeOK, Retryable: true}))
+	require.False(t, cacheableEnvelope(tools.Envelope{Outcome: tools.OutcomeBreakerOpen}))
+	require.True(t, cacheableEnvelope(tools.Envelope{Outcome: tools.OutcomeOK}))
+	require.True(t, cacheableEnvelope(tools.Envelope{Outcome: tools.OutcomeNotFound}))
 }
 
 func TestNewToolResultCache_DefaultSize(t *testing.T) {
 	c := newToolResultCache(0)
-	assert.Equal(t, defaultToolCacheSize, c.max)
+	require.Equal(t, defaultToolCacheSize, c.max)
 }
 
 func TestToolResultCache_UpdateExistingKey(t *testing.T) {
@@ -117,7 +116,7 @@ func TestToolResultCache_UpdateExistingKey(t *testing.T) {
 	c.put(key, tools.Envelope{Outcome: tools.OutcomeOK, Summary: "v2"})
 	got, ok := c.get(key)
 	require.True(t, ok)
-	assert.Equal(t, "v2", got.Summary)
+	require.Equal(t, "v2", got.Summary)
 }
 
 func TestCloneEnvelope_CopiesOptionalFields(t *testing.T) {
@@ -134,17 +133,17 @@ func TestCloneEnvelope_CopiesOptionalFields(t *testing.T) {
 	cloned := cloneEnvelope(src)
 	if len(src.Data) > 0 {
 		src.Data[0] ^= 0xff
-		assert.NotEqual(t, string(src.Data), string(cloned.Data))
+		require.NotEqual(t, string(src.Data), string(cloned.Data))
 	}
 	if src.OperationID != nil && cloned.OperationID != nil {
 		*src.OperationID = "mutated"
-		assert.Equal(t, "op-1", *cloned.OperationID)
+		require.Equal(t, "op-1", *cloned.OperationID)
 	}
 	if src.NextPollAfter != nil && cloned.NextPollAfter != nil {
 		*src.NextPollAfter = "mutated"
-		assert.Equal(t, "2026-01-01T00:00:00Z", *cloned.NextPollAfter)
+		require.Equal(t, "2026-01-01T00:00:00Z", *cloned.NextPollAfter)
 	}
-	assert.Equal(t, src.NextTools, cloned.NextTools)
+	require.Equal(t, src.NextTools, cloned.NextTools)
 	cloned.NextTools[0] = "mutated"
-	assert.Equal(t, []string{"k8s_get_pod"}, src.NextTools)
+	require.Equal(t, []string{"k8s_get_pod"}, src.NextTools)
 }

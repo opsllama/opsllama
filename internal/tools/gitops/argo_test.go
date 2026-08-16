@@ -19,7 +19,6 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"k8s.io/apimachinery/pkg/runtime"
@@ -69,12 +68,12 @@ func TestArgoListApps_HappyPath(t *testing.T) {
 
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
-	assert.Contains(t, result.Summary, "2")
+	require.Equal(t, tools.OutcomeOK, result.Outcome)
+	require.Contains(t, result.Summary, "2")
 
 	var apps []map[string]any
 	require.NoError(t, json.Unmarshal(result.Data, &apps))
-	assert.Len(t, apps, 2)
+	require.Len(t, apps, 2)
 }
 
 func TestArgoListApps_AllNamespaces(t *testing.T) {
@@ -88,7 +87,7 @@ func TestArgoListApps_AllNamespaces(t *testing.T) {
 
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	require.Equal(t, tools.OutcomeOK, result.Outcome)
 }
 
 func TestArgoListApps_Empty(t *testing.T) {
@@ -100,8 +99,8 @@ func TestArgoListApps_Empty(t *testing.T) {
 
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
-	assert.Contains(t, result.Summary, "0")
+	require.Equal(t, tools.OutcomeOK, result.Outcome)
+	require.Contains(t, result.Summary, "0")
 }
 
 func TestArgoListApps_CRDAbsent(t *testing.T) {
@@ -112,8 +111,8 @@ func TestArgoListApps_CRDAbsent(t *testing.T) {
 
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeNotFound, result.Outcome)
-	assert.Contains(t, result.Summary, "Argo CD Application CRD not installed")
+	require.Equal(t, tools.OutcomeNotFound, result.Outcome)
+	require.Contains(t, result.Summary, "Argo CD Application CRD not installed")
 }
 
 func TestArgoGetApp_HappyPath(t *testing.T) {
@@ -125,8 +124,8 @@ func TestArgoGetApp_HappyPath(t *testing.T) {
 
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
-	assert.Contains(t, result.Summary, "argocd/frontend")
+	require.Equal(t, tools.OutcomeOK, result.Outcome)
+	require.Contains(t, result.Summary, "argocd/frontend")
 }
 
 func TestArgoGetApp_NotFound(t *testing.T) {
@@ -138,7 +137,7 @@ func TestArgoGetApp_NotFound(t *testing.T) {
 
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeNotFound, result.Outcome)
+	require.Equal(t, tools.OutcomeNotFound, result.Outcome)
 }
 
 func TestArgoGetApp_ValidateRequiresFields(t *testing.T) {
@@ -146,11 +145,11 @@ func TestArgoGetApp_ValidateRequiresFields(t *testing.T) {
 
 	_, env := tool.Validate([]byte(`{"namespace":"argocd"}`))
 	require.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 
 	_, env = tool.Validate([]byte(`{"name":"app"}`))
 	require.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 }
 
 func TestArgoListApps_SyncStatusInResult(t *testing.T) {
@@ -161,12 +160,12 @@ func TestArgoListApps_SyncStatusInResult(t *testing.T) {
 
 	result, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	require.Equal(t, tools.OutcomeOK, result.Outcome)
 
 	var apps []map[string]any
 	require.NoError(t, json.Unmarshal(result.Data, &apps))
 	require.Len(t, apps, 1)
-	assert.Equal(t, "OutOfSync", apps[0]["sync_status"])
-	assert.Equal(t, "Degraded", apps[0]["health_status"])
-	assert.Equal(t, "myproject", apps[0]["project"])
+	require.Equal(t, "OutOfSync", apps[0]["sync_status"])
+	require.Equal(t, "Degraded", apps[0]["health_status"])
+	require.Equal(t, "myproject", apps[0]["project"])
 }

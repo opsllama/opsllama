@@ -18,7 +18,6 @@ import (
 	"context"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/clients"
@@ -43,6 +42,6 @@ func TestHelmRollback_UnknownCluster_Execute(t *testing.T) {
 	env, err := helmtools.RollbackTool{}.Execute(context.Background(),
 		helmtools.RollbackArgs{Namespace: "default", Release: "myapp", Cluster: "staging"}, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
-	assert.Contains(t, env.Summary, "staging")
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Contains(t, env.Summary, "staging")
 }

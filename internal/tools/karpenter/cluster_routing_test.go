@@ -18,7 +18,6 @@ import (
 	"context"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/clients"
@@ -43,8 +42,8 @@ func TestListNodePools_UnknownCluster_Execute(t *testing.T) {
 	env, err := karpenter.ListNodePoolsTool{}.Execute(context.Background(),
 		karpenter.ListNodePoolsArgs{Cluster: "staging"}, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
-	assert.Contains(t, env.Summary, "staging")
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Contains(t, env.Summary, "staging")
 }
 
 func TestListNodeClaims_UnknownCluster_Execute(t *testing.T) {
@@ -52,8 +51,8 @@ func TestListNodeClaims_UnknownCluster_Execute(t *testing.T) {
 	env, err := karpenter.ListNodeClaimsTool{}.Execute(context.Background(),
 		karpenter.ListNodeClaimsArgs{Cluster: "staging"}, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
-	assert.Contains(t, env.Summary, "staging")
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Contains(t, env.Summary, "staging")
 }
 
 func TestGetNodePool_UnknownCluster_Execute(t *testing.T) {
@@ -61,6 +60,6 @@ func TestGetNodePool_UnknownCluster_Execute(t *testing.T) {
 	env, err := karpenter.GetNodePoolTool{}.Execute(context.Background(),
 		karpenter.GetNodePoolArgs{Name: "default", Cluster: "staging"}, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
-	assert.Contains(t, env.Summary, "staging")
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Contains(t, env.Summary, "staging")
 }

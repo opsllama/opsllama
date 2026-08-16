@@ -23,7 +23,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/guard"
@@ -55,8 +54,8 @@ func TestDoHTTPWithLimit_Success(t *testing.T) {
 
 	body, code, err := tools.DoHTTPWithLimit(req, 1024*1024, 10*time.Second)
 	require.NoError(t, err)
-	assert.Equal(t, http.StatusOK, code)
-	assert.Contains(t, string(body), "ok")
+	require.Equal(t, http.StatusOK, code)
+	require.Contains(t, string(body), "ok")
 }
 
 func TestDoHTTPWithLimit_ExceedsBodyLimit(t *testing.T) {
@@ -73,7 +72,7 @@ func TestDoHTTPWithLimit_ExceedsBodyLimit(t *testing.T) {
 
 	_, _, err = tools.DoHTTPWithLimit(req, 1, 10*time.Second) // maxToolBytes=1 → limit=2
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "exceeded limit")
+	require.Contains(t, err.Error(), "exceeded limit")
 }
 
 func TestDoHTTPWithLimit_ZeroMaxBytesUsesDefault(t *testing.T) {
@@ -89,8 +88,8 @@ func TestDoHTTPWithLimit_ZeroMaxBytesUsesDefault(t *testing.T) {
 	// maxToolBytes=0 → limit falls back to 10 MB default; small body must succeed.
 	body, code, err := tools.DoHTTPWithLimit(req, 0, 10*time.Second)
 	require.NoError(t, err)
-	assert.Equal(t, http.StatusOK, code)
-	assert.Equal(t, "hello", string(body))
+	require.Equal(t, http.StatusOK, code)
+	require.Equal(t, "hello", string(body))
 }
 
 func TestDoHTTPWithLimit_RequestError(t *testing.T) {
@@ -121,7 +120,7 @@ func TestDoHTTPWithLimit_DoesNotFollowRedirects(t *testing.T) {
 
 	_, code, err := tools.DoHTTPWithLimit(req, 1024*1024, 10*time.Second)
 	require.NoError(t, err)
-	assert.Equal(t, http.StatusFound, code, "redirect should be returned as-is, not followed")
+	require.Equal(t, http.StatusFound, code, "redirect should be returned as-is, not followed")
 }
 
 // ── MapAPIResponseError ───────────────────────────────────────────────────────
@@ -129,57 +128,57 @@ func TestDoHTTPWithLimit_DoesNotFollowRedirects(t *testing.T) {
 func TestMapAPIResponseError_Unauthorized(t *testing.T) {
 	env, err := tools.MapAPIResponseError("TestAPI", http.StatusUnauthorized, []byte("bad creds"))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeBlocked, env.Outcome)
-	assert.Contains(t, env.Summary, "access denied")
-	assert.Contains(t, env.Summary, "TestAPI")
-	assert.False(t, env.Retryable)
+	require.Equal(t, tools.OutcomeBlocked, env.Outcome)
+	require.Contains(t, env.Summary, "access denied")
+	require.Contains(t, env.Summary, "TestAPI")
+	require.False(t, env.Retryable)
 }
 
 func TestMapAPIResponseError_Forbidden(t *testing.T) {
 	env, err := tools.MapAPIResponseError("TestAPI", http.StatusForbidden, []byte("forbidden"))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeBlocked, env.Outcome)
+	require.Equal(t, tools.OutcomeBlocked, env.Outcome)
 }
 
 func TestMapAPIResponseError_ClientError4xx(t *testing.T) {
 	env, err := tools.MapAPIResponseError("TestAPI", http.StatusBadRequest, []byte("bad request"))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "400")
-	assert.False(t, env.Retryable)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "400")
+	require.False(t, env.Retryable)
 }
 
 func TestMapAPIResponseError_ServerError5xx(t *testing.T) {
 	_, err := tools.MapAPIResponseError("TestAPI", http.StatusInternalServerError, []byte("server error"))
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "server error")
+	require.Contains(t, err.Error(), "server error")
 }
 
 func TestMapAPIResponseError_RateLimit429(t *testing.T) {
 	env, err := tools.MapAPIResponseError("TestAPI", http.StatusTooManyRequests, []byte("too many requests"))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "rate limit exceeded")
-	assert.Contains(t, env.Summary, "HTTP 429")
-	assert.True(t, env.Retryable)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "rate limit exceeded")
+	require.Contains(t, env.Summary, "HTTP 429")
+	require.True(t, env.Retryable)
 }
 
 func TestMapAPIResponseError_UnexpectedSuccess2xx(t *testing.T) {
 	env, err := tools.MapAPIResponseError("TestAPI", http.StatusAccepted, []byte("accepted but unexpected"))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "unexpected successful status")
-	assert.Contains(t, env.Summary, "HTTP 202")
-	assert.False(t, env.Retryable)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "unexpected successful status")
+	require.Contains(t, env.Summary, "HTTP 202")
+	require.False(t, env.Retryable)
 }
 
 func TestMapAPIResponseError_Redirect3xx(t *testing.T) {
 	env, err := tools.MapAPIResponseError("TestAPI", http.StatusMovedPermanently, []byte("redirect"))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "unexpected redirect")
-	assert.Contains(t, env.Summary, "redirects are not followed")
-	assert.False(t, env.Retryable)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "unexpected redirect")
+	require.Contains(t, env.Summary, "redirects are not followed")
+	require.False(t, env.Retryable)
 }
 
 func TestMapAPIResponseError_LongBodyTruncated(t *testing.T) {
@@ -187,21 +186,21 @@ func TestMapAPIResponseError_LongBodyTruncated(t *testing.T) {
 	env, err := tools.MapAPIResponseError("TestAPI", http.StatusBadRequest, longBody)
 	require.NoError(t, err)
 	// Error field is "HTTP 400: <body>..." where body is capped at 512 + "..." (3) + prefix (10) = 525 max.
-	assert.LessOrEqual(t, len(env.Error), 530)
+	require.LessOrEqual(t, len(env.Error), 530)
 }
 
 // ── MapExecutionError ─────────────────────────────────────────────────────────
 
 func TestMapExecutionError_ContextCanceled(t *testing.T) {
 	env, err := tools.MapExecutionError(context.Canceled, "op failed")
-	assert.Equal(t, tools.Envelope{}, env)
-	assert.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, tools.Envelope{}, env)
+	require.ErrorIs(t, err, context.Canceled)
 }
 
 func TestMapExecutionError_ContextDeadlineExceeded(t *testing.T) {
 	env, err := tools.MapExecutionError(context.DeadlineExceeded, "op failed")
-	assert.Equal(t, tools.Envelope{}, env)
-	assert.ErrorIs(t, err, context.DeadlineExceeded)
+	require.Equal(t, tools.Envelope{}, env)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
 }
 
 func TestMapExecutionError_BreakerOpen(t *testing.T) {
@@ -216,16 +215,16 @@ func TestMapExecutionError_BreakerOpen(t *testing.T) {
 
 	env, err := tools.MapExecutionError(breakerErr, "op failed")
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeBreakerOpen, env.Outcome)
-	assert.False(t, env.Retryable)
+	require.Equal(t, tools.OutcomeBreakerOpen, env.Outcome)
+	require.False(t, env.Retryable)
 }
 
 func TestMapExecutionError_GenericError(t *testing.T) {
 	env, err := tools.MapExecutionError(errors.New("something went wrong"), "op failed")
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Equal(t, "op failed", env.Summary)
-	assert.True(t, env.Retryable)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Equal(t, "op failed", env.Summary)
+	require.True(t, env.Retryable)
 }
 
 func TestConfigureHTTPProxy_HTTP(t *testing.T) {
@@ -255,8 +254,8 @@ func TestDoHTTPWithLimit_Direct(t *testing.T) {
 
 	body, code, err := tools.DoHTTPWithLimit(req, 1024, 10*time.Second)
 	require.NoError(t, err)
-	assert.Equal(t, http.StatusOK, code)
-	assert.Equal(t, "ok", string(body))
+	require.Equal(t, http.StatusOK, code)
+	require.Equal(t, "ok", string(body))
 }
 
 func TestConfigureHTTPProxy_InvalidURL(t *testing.T) {
@@ -293,5 +292,5 @@ func TestDoHTTPWithLimit_ReadError(t *testing.T) {
 
 	_, _, err = tools.DoHTTPWithLimit(req, 1024, 10*time.Second)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "failed to read response body")
+	require.Contains(t, err.Error(), "failed to read response body")
 }

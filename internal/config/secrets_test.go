@@ -22,7 +22,6 @@ import (
 	"testing"
 
 	"github.com/spf13/viper"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/config"
@@ -42,11 +41,11 @@ datadog-headers = lower-case-test
 	res, err := config.ExportParseSecrets(r)
 	require.NoError(t, err)
 
-	assert.Equal(t, "DD-API-KEY=xxx,DD-APPLICATION-KEY=yyy", res["DATADOG_HEADERS"])
-	assert.Equal(t, "API-Key=zzz", res["NEWRELIC_HEADERS"])
-	assert.Equal(t, "x-api-key=abc", res["OTEL_HEADERS"])
-	assert.Equal(t, "lower-case-test", res["datadog-headers"])
-	assert.NotContains(t, res, "invalidline")
+	require.Equal(t, "DD-API-KEY=xxx,DD-APPLICATION-KEY=yyy", res["DATADOG_HEADERS"])
+	require.Equal(t, "API-Key=zzz", res["NEWRELIC_HEADERS"])
+	require.Equal(t, "x-api-key=abc", res["OTEL_HEADERS"])
+	require.Equal(t, "lower-case-test", res["datadog-headers"])
+	require.NotContains(t, res, "invalidline")
 }
 
 func TestLoadSecretsFile_Permissions(t *testing.T) {
@@ -66,7 +65,7 @@ func TestLoadSecretsFile_Permissions(t *testing.T) {
 
 		_, err = config.ExportLoadSecretsFile(secretsPath)
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "must have 0600 permissions")
+		require.Contains(t, err.Error(), "must have 0600 permissions")
 	}
 
 	// Make file 0600 and check success
@@ -75,7 +74,7 @@ func TestLoadSecretsFile_Permissions(t *testing.T) {
 
 	res, err := config.ExportLoadSecretsFile(secretsPath)
 	require.NoError(t, err)
-	assert.Equal(t, "xxx", res["DATADOG_HEADERS"])
+	require.Equal(t, "xxx", res["DATADOG_HEADERS"])
 }
 
 func TestLoadSecretsFile_Symlink(t *testing.T) {
@@ -91,7 +90,7 @@ func TestLoadSecretsFile_Symlink(t *testing.T) {
 
 	_, err = config.ExportLoadSecretsFile(link)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "is a symlink")
+	require.Contains(t, err.Error(), "is a symlink")
 }
 
 func TestLoadSecretsFile_NotRegular(t *testing.T) {
@@ -99,7 +98,7 @@ func TestLoadSecretsFile_NotRegular(t *testing.T) {
 
 	_, err := config.ExportLoadSecretsFile(tmpDir)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "not a regular file")
+	require.Contains(t, err.Error(), "not a regular file")
 }
 
 func TestApplySecrets_Overrides(t *testing.T) {
@@ -124,9 +123,9 @@ OTEL_HEADERS = x-api-key=secret-otel
 	err := config.ApplySecrets(v)
 	require.NoError(t, err)
 
-	assert.Equal(t, "DD-API-KEY=secret-dd", v.GetString("datadog-headers"))
-	assert.Equal(t, "API-Key=secret-nr", v.GetString("newrelic-headers"))
-	assert.Equal(t, "x-api-key=secret-otel", v.GetString("otel-headers"))
+	require.Equal(t, "DD-API-KEY=secret-dd", v.GetString("datadog-headers"))
+	require.Equal(t, "API-Key=secret-nr", v.GetString("newrelic-headers"))
+	require.Equal(t, "x-api-key=secret-otel", v.GetString("otel-headers"))
 }
 
 func TestApplySecrets_EmptyFile(t *testing.T) {
@@ -153,5 +152,5 @@ func TestApplySecrets_KebabCaseOverride(t *testing.T) {
 	err := config.ApplySecrets(v)
 	require.NoError(t, err)
 
-	assert.Equal(t, "kebab-dd-secret", v.GetString("datadog-headers"))
+	require.Equal(t, "kebab-dd-secret", v.GetString("datadog-headers"))
 }

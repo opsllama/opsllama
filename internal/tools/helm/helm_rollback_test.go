@@ -22,7 +22,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	helmrelease "helm.sh/helm/v3/pkg/release"
@@ -267,10 +266,10 @@ func makeKubeWithSecretError(err error) *k8sfake.Clientset {
 
 func TestRollbackTool_Metadata(t *testing.T) {
 	tool := helmtools.RollbackTool{}
-	assert.Equal(t, "helm_rollback", tool.Name())
-	assert.NotEmpty(t, tool.Description())
+	require.Equal(t, "helm_rollback", tool.Name())
+	require.NotEmpty(t, tool.Description())
 	s := tool.Schema()
-	assert.NotEmpty(t, s)
+	require.NotEmpty(t, s)
 	var parsed map[string]any
 	require.NoError(t, json.Unmarshal(s, &parsed))
 }
@@ -280,22 +279,22 @@ func TestRollbackTool_Metadata(t *testing.T) {
 func TestHelmRollbackValidate_MissingNamespace(t *testing.T) {
 	_, env := helmtools.RollbackTool{}.Validate(json.RawMessage(`{"release":"myapp"}`))
 	require.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
-	assert.Contains(t, env.Summary, "namespace")
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Contains(t, env.Summary, "namespace")
 }
 
 func TestHelmRollbackValidate_InvalidNamespace(t *testing.T) {
 	_, env := helmtools.RollbackTool{}.Validate(json.RawMessage(`{"namespace":"UPPER","release":"myapp"}`))
 	require.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
-	assert.Contains(t, env.Summary, "namespace")
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Contains(t, env.Summary, "namespace")
 }
 
 func TestHelmRollbackValidate_MissingRelease(t *testing.T) {
 	_, env := helmtools.RollbackTool{}.Validate(json.RawMessage(`{"namespace":"default"}`))
 	require.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
-	assert.Contains(t, env.Summary, "release")
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Contains(t, env.Summary, "release")
 }
 
 func TestHelmRollbackValidate_ReleaseTooLong(t *testing.T) {
@@ -303,37 +302,37 @@ func TestHelmRollbackValidate_ReleaseTooLong(t *testing.T) {
 	raw := fmt.Sprintf(`{"namespace":"default","release":%q}`, long)
 	_, env := helmtools.RollbackTool{}.Validate(json.RawMessage(raw))
 	require.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
-	assert.Contains(t, env.Summary, "release")
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Contains(t, env.Summary, "release")
 }
 
 func TestHelmRollbackValidate_NegativeRevision(t *testing.T) {
 	_, env := helmtools.RollbackTool{}.Validate(json.RawMessage(`{"namespace":"default","release":"myapp","revision":-1}`))
 	require.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
-	assert.Contains(t, env.Summary, "revision")
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Contains(t, env.Summary, "revision")
 }
 
 func TestHelmRollbackValidate_InvalidJSON(t *testing.T) {
 	_, env := helmtools.RollbackTool{}.Validate(json.RawMessage(`not-json`))
 	require.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 }
 
 func TestHelmRollbackValidate_Valid_DefaultRevision(t *testing.T) {
 	args, env := helmtools.RollbackTool{}.Validate(json.RawMessage(`{"namespace":"prod","release":"api-gateway"}`))
 	require.Nil(t, env)
 	a := args.(helmtools.RollbackArgs)
-	assert.Equal(t, "prod", a.Namespace)
-	assert.Equal(t, "api-gateway", a.Release)
-	assert.Equal(t, 0, a.Revision)
+	require.Equal(t, "prod", a.Namespace)
+	require.Equal(t, "api-gateway", a.Release)
+	require.Equal(t, 0, a.Revision)
 }
 
 func TestHelmRollbackValidate_Valid_ExplicitRevision(t *testing.T) {
 	args, env := helmtools.RollbackTool{}.Validate(json.RawMessage(`{"namespace":"staging","release":"web","revision":3}`))
 	require.Nil(t, env)
 	a := args.(helmtools.RollbackArgs)
-	assert.Equal(t, 3, a.Revision)
+	require.Equal(t, 3, a.Revision)
 }
 
 // ── Execute tests ────────────────────────────────────────────────────────────
@@ -347,8 +346,8 @@ func TestHelmRollbackExecute_StoreError(t *testing.T) {
 
 	result, err := helmtools.RollbackTool{}.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, result.Outcome)
-	assert.Contains(t, result.Summary, "store unavailable")
+	require.Equal(t, tools.OutcomeError, result.Outcome)
+	require.Contains(t, result.Summary, "store unavailable")
 }
 
 func TestHelmRollbackExecute_ReleaseNotFound(t *testing.T) {
@@ -361,7 +360,7 @@ func TestHelmRollbackExecute_ReleaseNotFound(t *testing.T) {
 
 	result, err := helmtools.RollbackTool{}.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeNotFound, result.Outcome)
+	require.Equal(t, tools.OutcomeNotFound, result.Outcome)
 }
 
 func TestHelmRollbackExecute_NoPreviousRevision(t *testing.T) {
@@ -375,7 +374,7 @@ func TestHelmRollbackExecute_NoPreviousRevision(t *testing.T) {
 	result, err := helmtools.RollbackTool{}.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
 	// Only one revision — no previous revision exists.
-	assert.Equal(t, tools.OutcomeNotFound, result.Outcome)
+	require.Equal(t, tools.OutcomeNotFound, result.Outcome)
 }
 
 func TestHelmRollbackExecute_OK_EmptyManifest(t *testing.T) {
@@ -389,9 +388,9 @@ func TestHelmRollbackExecute_OK_EmptyManifest(t *testing.T) {
 
 	result, err := helmtools.RollbackTool{}.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
-	assert.Contains(t, result.Summary, "api")
-	assert.Contains(t, result.Summary, "1") // rolled back to revision 1
+	require.Equal(t, tools.OutcomeOK, result.Outcome)
+	require.Contains(t, result.Summary, "api")
+	require.Contains(t, result.Summary, "1") // rolled back to revision 1
 }
 
 func TestHelmRollbackExecute_NonEmptyManifest_NilDynamic(t *testing.T) {
@@ -405,8 +404,8 @@ func TestHelmRollbackExecute_NonEmptyManifest_NilDynamic(t *testing.T) {
 
 	result, err := helmtools.RollbackTool{}.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, result.Outcome)
-	assert.Contains(t, result.Summary, "dynamic client unavailable")
+	require.Equal(t, tools.OutcomeError, result.Outcome)
+	require.Contains(t, result.Summary, "dynamic client unavailable")
 }
 
 func TestHelmRollbackExecute_NonEmptyManifest_MapperBuildError(t *testing.T) {
@@ -420,8 +419,8 @@ func TestHelmRollbackExecute_NonEmptyManifest_MapperBuildError(t *testing.T) {
 
 	result, err := helmtools.RollbackTool{}.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, result.Outcome)
-	assert.Contains(t, result.Summary, "build REST mapper")
+	require.Equal(t, tools.OutcomeError, result.Outcome)
+	require.Contains(t, result.Summary, "build REST mapper")
 }
 
 func TestHelmRollbackExecute_NonEmptyManifest_MapperResolveError(t *testing.T) {
@@ -437,8 +436,8 @@ func TestHelmRollbackExecute_NonEmptyManifest_MapperResolveError(t *testing.T) {
 
 	result, err := helmtools.RollbackTool{}.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, result.Outcome)
-	assert.Contains(t, result.Error, "resolve GVR")
+	require.Equal(t, tools.OutcomeError, result.Outcome)
+	require.Contains(t, result.Error, "resolve GVR")
 }
 
 func TestHelmRollbackExecute_NonEmptyManifest_ApplyForbidden(t *testing.T) {
@@ -452,7 +451,7 @@ func TestHelmRollbackExecute_NonEmptyManifest_ApplyForbidden(t *testing.T) {
 
 	result, err := helmtools.RollbackTool{}.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeBlocked, result.Outcome)
+	require.Equal(t, tools.OutcomeBlocked, result.Outcome)
 }
 
 func TestHelmRollbackExecute_NonEmptyManifest_OK(t *testing.T) {
@@ -466,9 +465,9 @@ func TestHelmRollbackExecute_NonEmptyManifest_OK(t *testing.T) {
 
 	result, err := helmtools.RollbackTool{}.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
-	assert.Contains(t, result.Summary, "app")
-	assert.Contains(t, result.Summary, "1")
+	require.Equal(t, tools.OutcomeOK, result.Outcome)
+	require.Contains(t, result.Summary, "app")
+	require.Contains(t, result.Summary, "1")
 }
 
 func TestHelmRollbackExecute_ExplicitRevisionNotFound(t *testing.T) {
@@ -483,8 +482,8 @@ func TestHelmRollbackExecute_ExplicitRevisionNotFound(t *testing.T) {
 
 	result, err := helmtools.RollbackTool{}.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeNotFound, result.Outcome)
-	assert.Contains(t, result.Summary, "99")
+	require.Equal(t, tools.OutcomeNotFound, result.Outcome)
+	require.Contains(t, result.Summary, "99")
 }
 
 func TestHelmRollbackExecute_RecordRollbackFailure(t *testing.T) {
@@ -505,8 +504,8 @@ func TestHelmRollbackExecute_RecordRollbackFailure(t *testing.T) {
 
 	result, err := helmtools.RollbackTool{}.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, result.Outcome)
-	assert.Contains(t, result.Error, "injected store failure")
+	require.Equal(t, tools.OutcomeError, result.Outcome)
+	require.Contains(t, result.Error, "injected store failure")
 }
 
 // ── defaultBuildRESTMapper unit tests ───────────────────────────────────────
@@ -523,7 +522,7 @@ func TestDefaultBuildRESTMapper_RESTConfigPath(t *testing.T) {
 
 	mapper, err := helmtools.DefaultBuildRESTMapper(deps)
 	require.NoError(t, err)
-	assert.NotNil(t, mapper)
+	require.NotNil(t, mapper)
 }
 
 func TestDefaultBuildRESTMapper_KubeFallback(t *testing.T) {
@@ -533,7 +532,7 @@ func TestDefaultBuildRESTMapper_KubeFallback(t *testing.T) {
 
 	mapper, err := helmtools.DefaultBuildRESTMapper(deps)
 	require.NoError(t, err)
-	assert.NotNil(t, mapper)
+	require.NotNil(t, mapper)
 }
 
 func TestDefaultBuildRESTMapper_BothNil(t *testing.T) {
@@ -542,7 +541,7 @@ func TestDefaultBuildRESTMapper_BothNil(t *testing.T) {
 
 	_, err := helmtools.DefaultBuildRESTMapper(deps)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "kubernetes client unavailable")
+	require.Contains(t, err.Error(), "kubernetes client unavailable")
 }
 
 func TestHelmRollbackExecute_AuditEmittedOnError(t *testing.T) {
@@ -558,12 +557,12 @@ func TestHelmRollbackExecute_AuditEmittedOnError(t *testing.T) {
 
 	require.Len(t, auditSink.Events, 1)
 	ev := auditSink.Events[0]
-	assert.Equal(t, "helm_rollback", ev.Action)
-	assert.Equal(t, "default", ev.Namespace)
-	assert.Equal(t, "missing", ev.Name)
-	assert.Equal(t, "Release", ev.Kind)
-	assert.Equal(t, "test-cluster", ev.Cluster)
-	assert.Equal(t, string(tools.OutcomeNotFound), ev.Outcome)
+	require.Equal(t, "helm_rollback", ev.Action)
+	require.Equal(t, "default", ev.Namespace)
+	require.Equal(t, "missing", ev.Name)
+	require.Equal(t, "Release", ev.Kind)
+	require.Equal(t, "test-cluster", ev.Cluster)
+	require.Equal(t, string(tools.OutcomeNotFound), ev.Outcome)
 }
 
 func TestHelmRollbackExecute_AuditEmittedOnSuccess(t *testing.T) {
@@ -580,9 +579,9 @@ func TestHelmRollbackExecute_AuditEmittedOnSuccess(t *testing.T) {
 
 	require.Len(t, auditSink.Events, 1)
 	ev := auditSink.Events[0]
-	assert.Equal(t, "helm_rollback", ev.Action)
-	assert.Equal(t, string(tools.OutcomeOK), ev.Outcome)
-	assert.NotEmpty(t, ev.PromptHash)
+	require.Equal(t, "helm_rollback", ev.Action)
+	require.Equal(t, string(tools.OutcomeOK), ev.Outcome)
+	require.NotEmpty(t, ev.PromptHash)
 }
 
 func TestHelmRollbackExecute_ContextCancelled(t *testing.T) {
@@ -615,8 +614,8 @@ func TestHelmRollbackExecute_NonEmptyManifest_BadYAML(t *testing.T) {
 
 	result, err := helmtools.RollbackTool{}.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, result.Outcome)
-	assert.Contains(t, result.Error, "decode manifest")
+	require.Equal(t, tools.OutcomeError, result.Outcome)
+	require.Contains(t, result.Error, "decode manifest")
 }
 
 func TestHelmRollbackExecute_CrossNamespaceManifest(t *testing.T) {
@@ -632,8 +631,8 @@ func TestHelmRollbackExecute_CrossNamespaceManifest(t *testing.T) {
 
 	result, err := helmtools.RollbackTool{}.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, result.Outcome)
-	assert.Contains(t, result.Error, "cross-namespace")
+	require.Equal(t, tools.OutcomeError, result.Outcome)
+	require.Contains(t, result.Error, "cross-namespace")
 }
 
 func TestHelmRollbackExecute_KubeNotFoundFromStore(t *testing.T) {
@@ -650,7 +649,7 @@ func TestHelmRollbackExecute_KubeNotFoundFromStore(t *testing.T) {
 
 	result, err := helmtools.RollbackTool{}.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeNotFound, result.Outcome)
+	require.Equal(t, tools.OutcomeNotFound, result.Outcome)
 }
 
 func TestHelmRollbackExecute_NilKubeClient(t *testing.T) {
@@ -662,8 +661,8 @@ func TestHelmRollbackExecute_NilKubeClient(t *testing.T) {
 
 	result, err := helmtools.RollbackTool{}.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, result.Outcome)
-	assert.Contains(t, result.Summary, "kubernetes client unavailable")
+	require.Equal(t, tools.OutcomeError, result.Outcome)
+	require.Contains(t, result.Summary, "kubernetes client unavailable")
 }
 
 // TestHelmRollbackExecute_StoreKubeErrors exercises the three mapHelmError paths
@@ -702,7 +701,7 @@ func TestHelmRollbackExecute_StoreKubeErrors(t *testing.T) {
 
 			result, err := helmtools.RollbackTool{}.Execute(context.Background(), args, deps)
 			require.NoError(t, err)
-			assert.Equal(t, tc.want, result.Outcome)
+			require.Equal(t, tc.want, result.Outcome)
 		})
 	}
 }
@@ -720,7 +719,7 @@ func TestHelmRollbackExecute_ClusterScopedResource(t *testing.T) {
 
 	result, err := helmtools.RollbackTool{}.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	require.Equal(t, tools.OutcomeOK, result.Outcome)
 }
 
 func TestHelmRollbackExecute_ManifestSkipsInvalidDocs(t *testing.T) {
@@ -736,7 +735,7 @@ func TestHelmRollbackExecute_ManifestSkipsInvalidDocs(t *testing.T) {
 
 	result, err := helmtools.RollbackTool{}.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	require.Equal(t, tools.OutcomeOK, result.Outcome)
 }
 
 func TestHelmRollbackExecute_ManifestResourceNoName(t *testing.T) {
@@ -752,8 +751,8 @@ func TestHelmRollbackExecute_ManifestResourceNoName(t *testing.T) {
 
 	result, err := helmtools.RollbackTool{}.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, result.Outcome)
-	assert.Contains(t, result.Error, "metadata.name")
+	require.Equal(t, tools.OutcomeError, result.Outcome)
+	require.Contains(t, result.Error, "metadata.name")
 }
 
 func TestHelmRollbackExecute_EmitAuditWithTraceSpan(t *testing.T) {
@@ -773,12 +772,12 @@ func TestHelmRollbackExecute_EmitAuditWithTraceSpan(t *testing.T) {
 	args, _ := helmtools.RollbackTool{}.Validate(json.RawMessage(`{"namespace":"default","release":"app"}`))
 	result, err := helmtools.RollbackTool{}.Execute(ctx, args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	require.Equal(t, tools.OutcomeOK, result.Outcome)
 
 	require.Len(t, auditSink.Events, 1)
 	ev := auditSink.Events[0]
-	assert.NotEmpty(t, ev.TraceID, "traceID must be propagated from span context")
-	assert.NotEmpty(t, ev.SpanID, "spanID must be propagated from span context")
+	require.NotEmpty(t, ev.TraceID, "traceID must be propagated from span context")
+	require.NotEmpty(t, ev.SpanID, "spanID must be propagated from span context")
 }
 
 func TestHelmRollbackExecute_WithCircuitBreaker(t *testing.T) {
@@ -795,7 +794,7 @@ func TestHelmRollbackExecute_WithCircuitBreaker(t *testing.T) {
 
 	result, err := helmtools.RollbackTool{}.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	require.Equal(t, tools.OutcomeOK, result.Outcome)
 }
 
 func TestHelmRollbackExecute_ClusterScopedResourceWithNamespace(t *testing.T) {
@@ -818,8 +817,8 @@ rules: []
 
 	result, err := helmtools.RollbackTool{}.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, result.Outcome)
-	assert.Contains(t, result.Error, "cluster-scoped but targets namespace")
+	require.Equal(t, tools.OutcomeError, result.Outcome)
+	require.Contains(t, result.Error, "cluster-scoped but targets namespace")
 }
 
 func TestHelmRollbackExecute_AuditScrubbedError(t *testing.T) {
@@ -840,9 +839,9 @@ func TestHelmRollbackExecute_AuditScrubbedError(t *testing.T) {
 
 	require.Len(t, auditSink.Events, 1)
 	ev := auditSink.Events[0]
-	assert.Equal(t, string(tools.OutcomeError), ev.Outcome)
-	assert.NotContains(t, ev.Error, "mySecretPassword")
-	assert.Contains(t, ev.Error, "[REDACTED]")
+	require.Equal(t, string(tools.OutcomeError), ev.Outcome)
+	require.NotContains(t, ev.Error, "mySecretPassword")
+	require.Contains(t, ev.Error, "[REDACTED]")
 }
 
 // staticRESTMapper is a minimal RESTMapper that knows about one resource
@@ -883,7 +882,7 @@ func TestRecordRollback(t *testing.T) {
 	t.Run("GetError", func(t *testing.T) {
 		store := newMemStore()
 		err := helmtools.RecordRollback(store, "non-existent", 1)
-		assert.Error(t, err)
+		require.Error(t, err)
 	})
 
 	t.Run("Success", func(t *testing.T) {
@@ -901,13 +900,13 @@ func TestRecordRollback(t *testing.T) {
 
 		prev, err := store.Get("app", 1)
 		require.NoError(t, err)
-		assert.Equal(t, helmrelease.StatusSuperseded, prev.Info.Status)
+		require.Equal(t, helmrelease.StatusSuperseded, prev.Info.Status)
 
 		latest, err := store.Last("app")
 		require.NoError(t, err)
-		assert.Equal(t, 2, latest.Version)
-		assert.Equal(t, helmrelease.StatusDeployed, latest.Info.Status)
-		assert.Contains(t, latest.Info.Description, "Rollback to 1")
+		require.Equal(t, 2, latest.Version)
+		require.Equal(t, helmrelease.StatusDeployed, latest.Info.Status)
+		require.Contains(t, latest.Info.Description, "Rollback to 1")
 	})
 }
 
@@ -1027,8 +1026,8 @@ func runDeleteStaleAndAssertEmpty(t *testing.T, store *helmstorage.Storage) {
 
 	result, err := helmtools.RollbackTool{DeleteStale: true}.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
-	assert.Empty(t, *deleted)
+	require.Equal(t, tools.OutcomeOK, result.Outcome)
+	require.Empty(t, *deleted)
 }
 
 func TestHelmRollbackExecute_DeleteStale_DeletesAbsentResource(t *testing.T) {
@@ -1043,9 +1042,9 @@ func TestHelmRollbackExecute_DeleteStale_DeletesAbsentResource(t *testing.T) {
 
 	result, err := helmtools.RollbackTool{DeleteStale: true}.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
+	require.Equal(t, tools.OutcomeOK, result.Outcome)
 	// Only the resource absent from the target revision is deleted.
-	assert.Equal(t, []string{"stale"}, *deleted)
+	require.Equal(t, []string{"stale"}, *deleted)
 }
 
 func TestHelmRollbackExecute_DeleteStale_Disabled_NoDelete(t *testing.T) {
@@ -1061,8 +1060,8 @@ func TestHelmRollbackExecute_DeleteStale_Disabled_NoDelete(t *testing.T) {
 
 	result, err := helmtools.RollbackTool{}.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
-	assert.Empty(t, *deleted)
+	require.Equal(t, tools.OutcomeOK, result.Outcome)
+	require.Empty(t, *deleted)
 }
 
 func TestHelmRollbackExecute_DeleteStale_NoStaleResources(t *testing.T) {
@@ -1085,7 +1084,7 @@ func TestHelmRollbackExecute_DeleteStale_DeleteForbidden(t *testing.T) {
 
 	result, err := helmtools.RollbackTool{DeleteStale: true}.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeBlocked, result.Outcome)
+	require.Equal(t, tools.OutcomeBlocked, result.Outcome)
 }
 
 func TestHelmRollbackExecute_DeleteStale_NotFoundIgnored(t *testing.T) {
@@ -1102,8 +1101,8 @@ func TestHelmRollbackExecute_DeleteStale_NotFoundIgnored(t *testing.T) {
 
 	result, err := helmtools.RollbackTool{DeleteStale: true}.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
-	assert.Equal(t, []string{"stale"}, *deleted)
+	require.Equal(t, tools.OutcomeOK, result.Outcome)
+	require.Equal(t, []string{"stale"}, *deleted)
 }
 
 func TestHelmRollbackExecute_DeleteStale_ClusterScopedResource(t *testing.T) {
@@ -1119,8 +1118,8 @@ func TestHelmRollbackExecute_DeleteStale_ClusterScopedResource(t *testing.T) {
 
 	result, err := helmtools.RollbackTool{DeleteStale: true}.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
-	assert.Equal(t, []string{"stale-role"}, *deleted)
+	require.Equal(t, tools.OutcomeOK, result.Outcome)
+	require.Equal(t, []string{"stale-role"}, *deleted)
 }
 
 func TestHelmRollbackExecute_DeleteStale_NilDynamic(t *testing.T) {
@@ -1136,8 +1135,8 @@ func TestHelmRollbackExecute_DeleteStale_NilDynamic(t *testing.T) {
 
 	result, err := helmtools.RollbackTool{DeleteStale: true}.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, result.Outcome)
-	assert.Contains(t, result.Summary, "dynamic client unavailable")
+	require.Equal(t, tools.OutcomeError, result.Outcome)
+	require.Contains(t, result.Summary, "dynamic client unavailable")
 }
 
 // keepConfigMapExplicitNSManifest is the "keep" ConfigMap with an explicit
@@ -1169,8 +1168,8 @@ func TestHelmRollbackExecute_DeleteStale_NamespaceOmittedVsExplicit_NotStale(t *
 
 	result, err := helmtools.RollbackTool{DeleteStale: true}.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, result.Outcome)
-	assert.Empty(t, *deleted, "resource present in both revisions must not be deleted despite namespace omitted vs explicit")
+	require.Equal(t, tools.OutcomeOK, result.Outcome)
+	require.Empty(t, *deleted, "resource present in both revisions must not be deleted despite namespace omitted vs explicit")
 }
 
 // malformedManifest fails YAML decoding, used to exercise prune decode errors.
@@ -1189,8 +1188,8 @@ func TestHelmRollbackExecute_DeleteStale_CurrentDecodeError(t *testing.T) {
 
 	result, err := helmtools.RollbackTool{DeleteStale: true}.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, result.Outcome)
-	assert.Contains(t, result.Error, "decode manifest")
+	require.Equal(t, tools.OutcomeError, result.Outcome)
+	require.Contains(t, result.Error, "decode manifest")
 }
 
 func TestHelmRollbackExecute_DeleteStale_SkipsNoNameResource(t *testing.T) {
@@ -1214,8 +1213,8 @@ func TestHelmRollbackExecute_DeleteStale_MappingError(t *testing.T) {
 
 	result, err := helmtools.RollbackTool{DeleteStale: true}.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, result.Outcome)
-	assert.Contains(t, result.Error, "resolve GVR")
+	require.Equal(t, tools.OutcomeError, result.Outcome)
+	require.Contains(t, result.Error, "resolve GVR")
 }
 
 func TestHelmRollbackExecute_DeleteStale_ScopeError(t *testing.T) {
@@ -1232,9 +1231,9 @@ func TestHelmRollbackExecute_DeleteStale_ScopeError(t *testing.T) {
 
 	result, err := helmtools.RollbackTool{DeleteStale: true}.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, result.Outcome)
-	assert.Contains(t, result.Error, "cross-namespace rollback is not permitted")
-	assert.Empty(t, *deleted)
+	require.Equal(t, tools.OutcomeError, result.Outcome)
+	require.Contains(t, result.Error, "cross-namespace rollback is not permitted")
+	require.Empty(t, *deleted)
 }
 
 func TestHelmRollbackExecute_DeleteStale_ApiVersionChangeNotStale(t *testing.T) {

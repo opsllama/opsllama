@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/sanitize"
@@ -41,12 +40,12 @@ func TestScrubRedact(t *testing.T) {
 
 	for _, c := range cases {
 		got := sanitize.ScrubRedact(c.input)
-		assert.Equal(t, c.expected, got)
+		require.Equal(t, c.expected, got)
 	}
 }
 
 func TestMaxJSONStringMarshaledLen(t *testing.T) {
-	assert.Equal(t, 0, sanitize.MaxJSONStringMarshaledLen(0))
+	require.Equal(t, 0, sanitize.MaxJSONStringMarshaledLen(0))
 	for _, payload := range []string{
 		"plain log line",
 		"line one\nline two",
@@ -58,26 +57,26 @@ func TestMaxJSONStringMarshaledLen(t *testing.T) {
 	} {
 		marshaled, err := json.Marshal(payload)
 		require.NoError(t, err)
-		assert.LessOrEqual(t, len(marshaled), sanitize.MaxJSONStringMarshaledLen(len(payload)), "payload=%q", payload)
+		require.LessOrEqual(t, len(marshaled), sanitize.MaxJSONStringMarshaledLen(len(payload)), "payload=%q", payload)
 	}
 }
 
 func TestMaxJSONStringMarshaledLen_overflow(t *testing.T) {
-	assert.Equal(t, math.MaxInt, sanitize.MaxJSONStringMarshaledLen(math.MaxInt))
-	assert.Positive(t, sanitize.MaxJSONStringMarshaledLen((math.MaxInt-2)/6))
+	require.Equal(t, math.MaxInt, sanitize.MaxJSONStringMarshaledLen(math.MaxInt))
+	require.Positive(t, sanitize.MaxJSONStringMarshaledLen((math.MaxInt-2)/6))
 }
 
 func TestMaxExpandedLen_overflow(t *testing.T) {
-	assert.Equal(t, math.MaxInt, sanitize.MaxExpandedLen(math.MaxInt))
-	assert.Positive(t, sanitize.MaxExpandedLen(math.MaxInt/2))
+	require.Equal(t, math.MaxInt, sanitize.MaxExpandedLen(math.MaxInt))
+	require.Positive(t, sanitize.MaxExpandedLen(math.MaxInt/2))
 }
 
 func TestMaxExpandedLen(t *testing.T) {
-	assert.Equal(t, 0, sanitize.MaxExpandedLen(0))
+	require.Equal(t, 0, sanitize.MaxExpandedLen(0))
 	// "token=a" (7 bytes) expands to "token=[REDACTED]" (16 bytes) after scrub.
 	expanded := sanitize.ScrubRedact("token=a")
-	assert.Len(t, expanded, 16)
-	assert.GreaterOrEqual(t, sanitize.MaxExpandedLen(7), len(expanded))
+	require.Len(t, expanded, 16)
+	require.GreaterOrEqual(t, sanitize.MaxExpandedLen(7), len(expanded))
 }
 
 func BenchmarkScrubRedact_Small(b *testing.B) {

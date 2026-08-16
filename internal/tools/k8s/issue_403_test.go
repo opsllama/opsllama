@@ -19,7 +19,6 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	corev1 "k8s.io/api/core/v1"
@@ -46,7 +45,7 @@ func TestListWarningEvents_LimitsFetched(t *testing.T) {
 	args, _ := tool.Validate([]byte(`{"namespace":"default","limit":75}`))
 	_, err := tool.Execute(context.Background(), args, makeFullDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, int64(75), limitAsserted)
+	require.Equal(t, int64(75), limitAsserted)
 }
 
 func TestTopPods_LimitsFetched(t *testing.T) {
@@ -66,7 +65,7 @@ func TestTopPods_LimitsFetched(t *testing.T) {
 	deps.State = toolStateWithMetrics(true)
 	_, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, int64(120), limitAsserted)
+	require.Equal(t, int64(120), limitAsserted)
 }
 
 func TestTopNodes_LimitsFetched(t *testing.T) {
@@ -87,7 +86,7 @@ func TestTopNodes_LimitsFetched(t *testing.T) {
 	// makeFullDeps sets MaxItems to 100
 	_, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, int64(100), limitAsserted)
+	require.Equal(t, int64(100), limitAsserted)
 }
 
 func TestListNodes_EarlyExitAndTruncated(t *testing.T) {
@@ -97,7 +96,7 @@ func TestListNodes_EarlyExitAndTruncated(t *testing.T) {
 		la := action.(k8stesting.ListActionImpl)
 		listCalls++
 		if listCalls == 1 {
-			assert.Equal(t, int64(2), la.ListOptions.Limit)
+			require.Equal(t, int64(2), la.ListOptions.Limit)
 			return true, &corev1.NodeList{
 				ListMeta: metav1.ListMeta{Continue: "next-page-token"},
 				Items: []corev1.Node{
@@ -116,9 +115,9 @@ func TestListNodes_EarlyExitAndTruncated(t *testing.T) {
 	deps.Limits.MaxItems = 2
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.True(t, env.Truncated)
-	assert.Contains(t, env.Summary, "(truncated)")
-	assert.Equal(t, 1, listCalls)
+	require.True(t, env.Truncated)
+	require.Contains(t, env.Summary, "(truncated)")
+	require.Equal(t, 1, listCalls)
 }
 
 func TestGetResourceQuotas_EarlyExitAndTruncated(t *testing.T) {
@@ -128,7 +127,7 @@ func TestGetResourceQuotas_EarlyExitAndTruncated(t *testing.T) {
 		la := action.(k8stesting.ListActionImpl)
 		listCalls++
 		if listCalls == 1 {
-			assert.Equal(t, int64(2), la.ListOptions.Limit)
+			require.Equal(t, int64(2), la.ListOptions.Limit)
 			return true, &corev1.ResourceQuotaList{
 				ListMeta: metav1.ListMeta{Continue: "next-page"},
 				Items: []corev1.ResourceQuota{
@@ -147,9 +146,9 @@ func TestGetResourceQuotas_EarlyExitAndTruncated(t *testing.T) {
 	deps.Limits.MaxItems = 2
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.True(t, env.Truncated)
-	assert.Contains(t, env.Summary, "(truncated)")
-	assert.Equal(t, 1, listCalls)
+	require.True(t, env.Truncated)
+	require.Contains(t, env.Summary, "(truncated)")
+	require.Equal(t, 1, listCalls)
 }
 
 func TestListPendingPVCs_EarlyExitAndTruncated(t *testing.T) {
@@ -159,7 +158,7 @@ func TestListPendingPVCs_EarlyExitAndTruncated(t *testing.T) {
 		la := action.(k8stesting.ListActionImpl)
 		listCalls++
 		if listCalls == 1 {
-			assert.Equal(t, int64(2), la.ListOptions.Limit)
+			require.Equal(t, int64(2), la.ListOptions.Limit)
 			return true, &corev1.PersistentVolumeClaimList{
 				ListMeta: metav1.ListMeta{Continue: "next-page"},
 				Items: []corev1.PersistentVolumeClaim{
@@ -184,9 +183,9 @@ func TestListPendingPVCs_EarlyExitAndTruncated(t *testing.T) {
 	deps.Limits.MaxItems = 2
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.True(t, env.Truncated)
-	assert.Contains(t, env.Summary, "(truncated)")
-	assert.Equal(t, 1, listCalls)
+	require.True(t, env.Truncated)
+	require.Contains(t, env.Summary, "(truncated)")
+	require.Equal(t, 1, listCalls)
 }
 
 func TestTopNodes_EarlyExit(t *testing.T) {
@@ -210,10 +209,10 @@ func TestTopNodes_EarlyExit(t *testing.T) {
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
 
-	assert.Contains(t, env.Summary, "1 node metric(s)")
+	require.Contains(t, env.Summary, "1 node metric(s)")
 	var entries []map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &entries))
-	assert.Len(t, entries, 1)
+	require.Len(t, entries, 1)
 }
 
 func TestListNodes_PageSizeCapped(t *testing.T) {
@@ -231,7 +230,7 @@ func TestListNodes_PageSizeCapped(t *testing.T) {
 	deps.Limits.MaxItems = 600 // Limit > nodePageSize (500)
 	_, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, int64(500), pageSizeAsserted)
+	require.Equal(t, int64(500), pageSizeAsserted)
 }
 
 func TestGetResourceQuotas_PageSizeCapped(t *testing.T) {
@@ -249,7 +248,7 @@ func TestGetResourceQuotas_PageSizeCapped(t *testing.T) {
 	deps.Limits.MaxItems = 600 // Limit > resourcePageSize (500)
 	_, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, int64(500), pageSizeAsserted)
+	require.Equal(t, int64(500), pageSizeAsserted)
 }
 
 func TestListPendingPVCs_PageSizeCapped(t *testing.T) {
@@ -267,5 +266,5 @@ func TestListPendingPVCs_PageSizeCapped(t *testing.T) {
 	deps.Limits.MaxItems = 600 // Limit > resourcePageSize (500)
 	_, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, int64(500), pageSizeAsserted)
+	require.Equal(t, int64(500), pageSizeAsserted)
 }

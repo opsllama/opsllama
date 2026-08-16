@@ -18,7 +18,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/tools"
@@ -34,18 +33,18 @@ func TestValidateNamespaceLabel_Valid(t *testing.T) {
 func TestValidateNamespaceLabel_Invalid(t *testing.T) {
 	env := validateNamespaceLabel("BadCase")
 	require.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
-	assert.Contains(t, env.Summary, "namespace")
-	assert.Contains(t, env.Summary, "DNS label")
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Contains(t, env.Summary, "namespace")
+	require.Contains(t, env.Summary, "DNS label")
 
 	env = validateNamespaceLabel("has.dot")
 	require.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 
 	long := strings.Repeat("a", 64)
 	env = validateNamespaceLabel(long)
 	require.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 }
 
 func TestValidateOptionalNamespaceLabel(t *testing.T) {
@@ -53,7 +52,7 @@ func TestValidateOptionalNamespaceLabel(t *testing.T) {
 	require.Nil(t, validateOptionalNamespaceLabel("kube-system"))
 	env := validateOptionalNamespaceLabel("Invalid_")
 	require.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 }
 
 func TestValidateDNS1123Subdomain_Valid(t *testing.T) {
@@ -65,17 +64,17 @@ func TestValidateDNS1123Subdomain_Valid(t *testing.T) {
 func TestValidateDNS1123Subdomain_Invalid(t *testing.T) {
 	env := validateDNS1123Subdomain("pod", "BAD")
 	require.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
-	assert.Contains(t, env.Summary, "pod")
-	assert.Contains(t, env.Summary, "DNS subdomain")
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Contains(t, env.Summary, "pod")
+	require.Contains(t, env.Summary, "DNS subdomain")
 
 	env = validateDNS1123Subdomain("name", strings.Repeat("a", 254))
 	require.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 
 	env = validateDNS1123Subdomain("name", "bad..dots")
 	require.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 }
 
 func TestValidateDNS1123LabelOptional(t *testing.T) {
@@ -84,8 +83,8 @@ func TestValidateDNS1123LabelOptional(t *testing.T) {
 
 	env := validateDNS1123LabelOptional("container", "NO")
 	require.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
-	assert.Contains(t, env.Summary, "container")
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Contains(t, env.Summary, "container")
 }
 
 func TestEnvelopeDNS1123Helpers_NoErrorsNil(t *testing.T) {
@@ -98,12 +97,12 @@ func TestEnvelopeDNS1123Helpers_NoErrorsNil(t *testing.T) {
 func TestEnvelopeDNS1123Helpers_WithErrors(t *testing.T) {
 	env := envelopeDNS1123Errors("field", []string{"reason one", "reason two"})
 	require.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
-	assert.Contains(t, env.Summary, "field")
-	assert.Contains(t, env.Error, "reason one")
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Contains(t, env.Summary, "field")
+	require.Contains(t, env.Error, "reason one")
 
 	env = envelopeDNS1123SubdomainErrors("pod", []string{"too long"})
 	require.NotNil(t, env)
-	assert.Contains(t, env.Summary, "pod")
-	assert.Contains(t, env.Summary, "DNS subdomain")
+	require.Contains(t, env.Summary, "pod")
+	require.Contains(t, env.Summary, "DNS subdomain")
 }

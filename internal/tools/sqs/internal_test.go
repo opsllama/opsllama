@@ -17,7 +17,7 @@ package sqs
 import (
 	"testing"
 
-	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestQueueNameFromURL(t *testing.T) {
@@ -29,59 +29,57 @@ func TestQueueNameFromURL(t *testing.T) {
 		"https://": "",
 	}
 	for in, want := range cases {
-		assert.Equal(t, want, queueNameFromURL(in), in)
+		require.Equal(t, want, queueNameFromURL(in), in)
 	}
 }
 
 func TestValidatePeriod(t *testing.T) {
 	p, env := validatePeriod(0)
-	assert.Nil(t, env)
-	assert.Equal(t, int32(defaultPeriod), p)
+	require.Nil(t, env)
+	require.Equal(t, int32(defaultPeriod), p)
 
 	_, env = validatePeriod(45)
-	assert.NotNil(t, env)
+	require.NotNil(t, env)
 
 	p, env = validatePeriod(600)
-	assert.Nil(t, env)
-	assert.Equal(t, int32(600), p)
+	require.Nil(t, env)
+	require.Equal(t, int32(600), p)
 }
 
 func TestParseRedrivePolicy(t *testing.T) {
-	assert.Nil(t, parseRedrivePolicy(""))
-	assert.Nil(t, parseRedrivePolicy("not json"))
-	assert.Nil(t, parseRedrivePolicy(`{"maxReceiveCount":3}`)) // no target arn
+	require.Nil(t, parseRedrivePolicy(""))
+	require.Nil(t, parseRedrivePolicy("not json"))
+	require.Nil(t, parseRedrivePolicy(`{"maxReceiveCount":3}`)) // no target arn
 
 	c := parseRedrivePolicy(`{"deadLetterTargetArn":"arn:aws:sqs:us-east-1:1:dlq","maxReceiveCount":"5"}`)
-	if assert.NotNil(t, c) {
-		assert.Equal(t, "5", c.MaxReceiveCount)
-	}
+	require.NotNil(t, c)
+	require.Equal(t, "5", c.MaxReceiveCount)
 
 	c = parseRedrivePolicy(`{"deadLetterTargetArn":"arn:aws:sqs:us-east-1:1:dlq","maxReceiveCount":7}`)
-	if assert.NotNil(t, c) {
-		assert.Equal(t, "7", c.MaxReceiveCount)
-	}
+	require.NotNil(t, c)
+	require.Equal(t, "7", c.MaxReceiveCount)
 }
 
 func TestMaxValue(t *testing.T) {
-	assert.Equal(t, "0", maxValue(nil))
+	require.Equal(t, "0", maxValue(nil))
 	// only an unparseable point => not found => "0"
-	assert.Equal(t, "0", maxValue([]metricPoint{{Value: "bad"}}))
+	require.Equal(t, "0", maxValue([]metricPoint{{Value: "bad"}}))
 	// mix of valid and unparseable; largest valid wins
 	got := maxValue([]metricPoint{{Value: "10"}, {Value: "bad"}, {Value: "42"}, {Value: "7"}})
-	assert.Equal(t, "42", got)
+	require.Equal(t, "42", got)
 }
 
 func TestSumValues(t *testing.T) {
-	assert.Equal(t, "0", sumValues(nil))
+	require.Equal(t, "0", sumValues(nil))
 	// unparseable points are skipped
-	assert.Equal(t, "12", sumValues([]metricPoint{{Value: "5"}, {Value: "bad"}, {Value: "7"}}))
+	require.Equal(t, "12", sumValues([]metricPoint{{Value: "5"}, {Value: "bad"}, {Value: "7"}}))
 }
 
 func TestFormatSecondsLabel(t *testing.T) {
-	assert.Equal(t, "0s", formatSecondsLabel(""))
-	assert.Equal(t, "120s", formatSecondsLabel("120"))
+	require.Equal(t, "0s", formatSecondsLabel(""))
+	require.Equal(t, "120s", formatSecondsLabel("120"))
 }
 
 func TestQueueNameFromURL_TrailingSlashes(t *testing.T) {
-	assert.Equal(t, "q", queueNameFromURL("https://sqs.us-east-1.amazonaws.com/1/q///"))
+	require.Equal(t, "q", queueNameFromURL("https://sqs.us-east-1.amazonaws.com/1/q///"))
 }

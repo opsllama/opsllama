@@ -25,7 +25,10 @@ import (
 	"time"
 
 	ollamaapi "github.com/ollama/ollama/api"
-	"github.com/stretchr/testify/assert"
+	// assert (not require) is required for assertions made inside spawned
+	// goroutines: require calls FailNow, which is runtime.Goexit and must only
+	// run on the test goroutine. See TestClient_GetTools_Concurrency.
+	"github.com/stretchr/testify/assert" //nolint:depguard
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/tools"
@@ -65,7 +68,7 @@ func TestChatStream_IngestErrorAfterHandlerFailure(t *testing.T) {
 		},
 	)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "tool dispatch")
+	require.Contains(t, err.Error(), "tool dispatch")
 }
 
 func TestChatNonStream_TwoToolIngestError(t *testing.T) {
@@ -107,7 +110,7 @@ func TestChatNonStream_TwoToolIngestError(t *testing.T) {
 		},
 	)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "tool dispatch")
+	require.Contains(t, err.Error(), "tool dispatch")
 }
 
 func TestChatStream_StreamErrorAfterAsyncDispatchFailure(t *testing.T) {
@@ -190,7 +193,7 @@ func TestChatWithOptions_FallbackToNonStream(t *testing.T) {
 		ChatOptions{},
 	)
 	require.NoError(t, err)
-	assert.Equal(t, "fallback ok", result.Message.Content)
+	require.Equal(t, "fallback ok", result.Message.Content)
 }
 
 func TestChatStream_WithoutHandlerReassemblesToolCalls(t *testing.T) {
@@ -220,7 +223,7 @@ func TestChatStream_WithoutHandlerReassemblesToolCalls(t *testing.T) {
 	)
 	require.NoError(t, err)
 	require.Len(t, result.Message.ToolCalls, 1)
-	assert.Equal(t, "echo", result.Message.ToolCalls[0].Function.Name)
+	require.Equal(t, "echo", result.Message.ToolCalls[0].Function.Name)
 }
 
 func TestChatStream_WithoutHandlerReassemblesMultiChunkToolCalls(t *testing.T) {
@@ -251,10 +254,10 @@ func TestChatStream_WithoutHandlerReassemblesMultiChunkToolCalls(t *testing.T) {
 	)
 	require.NoError(t, err)
 	require.Len(t, result.Message.ToolCalls, 1)
-	assert.Equal(t, "echo", result.Message.ToolCalls[0].Function.Name)
+	require.Equal(t, "echo", result.Message.ToolCalls[0].Function.Name)
 	v, ok := result.Message.ToolCalls[0].Function.Arguments.Get("k")
 	require.True(t, ok)
-	assert.Equal(t, "v", v)
+	require.Equal(t, "v", v)
 }
 
 func TestChatNonStream_IngestError(t *testing.T) {
@@ -298,7 +301,7 @@ func TestChatNonStream_IngestError(t *testing.T) {
 		},
 	)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "tool dispatch")
+	require.Contains(t, err.Error(), "tool dispatch")
 }
 
 func TestChatNonStream_DispatchesTools(t *testing.T) {
@@ -348,6 +351,10 @@ func TestChatNonStream_DispatchesTools(t *testing.T) {
 		tools.NewRegistry(),
 		false,
 		ChatOptions{
+			// assert, not require: OnToolCall is invoked from the async
+			// dispatch worker goroutine (see newAsyncToolDispatch), where
+			// require's FailNow would runtime.Goexit off the test goroutine
+			// and mask the failure.
 			OnToolCall: func(_ context.Context, tc ollamaapi.ToolCall) error {
 				assert.Equal(t, "echo", tc.Function.Name)
 				dispatched.Add(1)
@@ -356,7 +363,7 @@ func TestChatNonStream_DispatchesTools(t *testing.T) {
 		},
 	)
 	require.NoError(t, err)
-	assert.Equal(t, int32(1), dispatched.Load())
+	require.Equal(t, int32(1), dispatched.Load())
 	require.Len(t, result.Message.ToolCalls, 1)
 }
 
@@ -398,7 +405,7 @@ func TestChatStream_DoneFlushErrorAfterHandlerFailure(t *testing.T) {
 		},
 	)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "tool dispatch")
+	require.Contains(t, err.Error(), "tool dispatch")
 }
 
 func TestChatStream_IngestFailsOnDoneFlush(t *testing.T) {
@@ -431,7 +438,7 @@ func TestChatStream_IngestFailsOnDoneFlush(t *testing.T) {
 		},
 	)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "tool dispatch")
+	require.Contains(t, err.Error(), "tool dispatch")
 }
 
 func TestChatStream_DoneChunkFlushesZeroArgTool(t *testing.T) {
@@ -468,7 +475,7 @@ func TestChatStream_DoneChunkFlushesZeroArgTool(t *testing.T) {
 		},
 	)
 	require.NoError(t, err)
-	assert.Equal(t, int32(1), dispatched.Load())
+	require.Equal(t, int32(1), dispatched.Load())
 }
 
 func TestChatNonStream_ChatError(t *testing.T) {
@@ -495,7 +502,7 @@ func TestChatNonStream_ChatError(t *testing.T) {
 		ChatOptions{},
 	)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "non-streaming")
+	require.Contains(t, err.Error(), "non-streaming")
 }
 
 func TestChatStream_StreamHookErrorWithToolHandler(t *testing.T) {
@@ -528,7 +535,7 @@ func TestChatStream_StreamHookErrorWithToolHandler(t *testing.T) {
 		},
 	)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "chat")
+	require.Contains(t, err.Error(), "chat")
 }
 
 func TestChatStream_DispatchErrorDuringStream(t *testing.T) {
@@ -560,7 +567,7 @@ func TestChatStream_DispatchErrorDuringStream(t *testing.T) {
 		},
 	)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "tool dispatch")
+	require.Contains(t, err.Error(), "tool dispatch")
 }
 
 func TestChatNonStream_DispatchWaitError(t *testing.T) {
@@ -604,7 +611,7 @@ func TestChatNonStream_DispatchWaitError(t *testing.T) {
 		},
 	)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "tool dispatch")
+	require.Contains(t, err.Error(), "tool dispatch")
 }
 
 type internalStubTool struct {
@@ -621,7 +628,7 @@ func (t *internalStubTool) Execute(_ context.Context, _ any, _ tools.Deps) (tool
 
 func TestBuildTools_NilRegistry(t *testing.T) {
 	tools := buildTools(nil)
-	assert.Nil(t, tools)
+	require.Nil(t, tools)
 }
 
 func TestClient_GetTools_Concurrency(t *testing.T) {

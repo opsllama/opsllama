@@ -22,7 +22,6 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awssqs "github.com/aws/aws-sdk-go-v2/service/sqs"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/tools"
@@ -41,7 +40,7 @@ func TestMetricTools_InvalidJSON(t *testing.T) {
 	for _, tool := range metricTools() {
 		_, env := tool.Validate(json.RawMessage(`{`))
 		require.NotNil(t, env, tool.Name())
-		assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome, tool.Name())
+		require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome, tool.Name())
 	}
 }
 
@@ -67,7 +66,7 @@ func TestMetricTools_WindowValidation(t *testing.T) {
 		require.Nil(t, env, raw)
 		got, err := tool.Execute(context.Background(), args, deps(&fakeSQS{}, cw))
 		require.NoError(t, err)
-		assert.Equal(t, tools.OutcomeInvalidArgs, got.Outcome, raw)
+		require.Equal(t, tools.OutcomeInvalidArgs, got.Outcome, raw)
 	}
 }
 
@@ -79,7 +78,7 @@ func TestMetricTools_DatapointCap(t *testing.T) {
 	require.Nil(t, env)
 	got, err := tool.Execute(context.Background(), args, deps(&fakeSQS{}, &fakeCW{}))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeInvalidArgs, got.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, got.Outcome)
 }
 
 func TestMetricTools_GetQueueUrlError(t *testing.T) {
@@ -89,7 +88,7 @@ func TestMetricTools_GetQueueUrlError(t *testing.T) {
 		require.Nil(t, env)
 		got, err := tool.Execute(context.Background(), args, deps(sqs, &fakeCW{}))
 		require.NoError(t, err)
-		assert.NotEqual(t, tools.OutcomeOK, got.Outcome, tool.Name())
+		require.NotEqual(t, tools.OutcomeOK, got.Outcome, tool.Name())
 	}
 }
 
@@ -100,7 +99,7 @@ func TestMetricTools_GetMetricDataError(t *testing.T) {
 		args, _ := tool.Validate(json.RawMessage(`{"queue_url":"` + testQueueURL + `"}`))
 		got, err := tool.Execute(context.Background(), args, deps(sqs, cw))
 		require.NoError(t, err)
-		assert.NotEqual(t, tools.OutcomeOK, got.Outcome, tool.Name())
+		require.NotEqual(t, tools.OutcomeOK, got.Outcome, tool.Name())
 	}
 }
 
@@ -109,7 +108,7 @@ func TestMetricTools_NoSQSClient(t *testing.T) {
 		args, _ := tool.Validate(json.RawMessage(`{"queue_url":"` + testQueueURL + `"}`))
 		got, err := tool.Execute(context.Background(), args, tools.Deps{})
 		require.NoError(t, err)
-		assert.Equal(t, tools.OutcomeError, got.Outcome, tool.Name())
+		require.Equal(t, tools.OutcomeError, got.Outcome, tool.Name())
 	}
 }
 
@@ -120,7 +119,7 @@ func TestQueueURLWithoutName_Invalid(t *testing.T) {
 	require.Nil(t, env)
 	got, err := tool.Execute(context.Background(), args, deps(&fakeSQS{}, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeInvalidArgs, got.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, got.Outcome)
 }
 
 func TestDescribeDLQ_InvalidJSON(t *testing.T) {
@@ -135,7 +134,7 @@ func TestDescribeDLQ_GetQueueUrlError(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"queue_name":"missing"}`))
 	got, err := tool.Execute(context.Background(), args, deps(sqs, nil))
 	require.NoError(t, err)
-	assert.NotEqual(t, tools.OutcomeOK, got.Outcome)
+	require.NotEqual(t, tools.OutcomeOK, got.Outcome)
 }
 
 func TestDescribeDLQ_AttributesError(t *testing.T) {
@@ -144,7 +143,7 @@ func TestDescribeDLQ_AttributesError(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"queue_url":"` + testQueueURL + `"}`))
 	got, err := tool.Execute(context.Background(), args, deps(sqs, nil))
 	require.NoError(t, err)
-	assert.NotEqual(t, tools.OutcomeOK, got.Outcome)
+	require.NotEqual(t, tools.OutcomeOK, got.Outcome)
 }
 
 func TestDescribeDLQ_ListSourcesError(t *testing.T) {
@@ -156,7 +155,7 @@ func TestDescribeDLQ_ListSourcesError(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"queue_url":"` + testQueueURL + `"}`))
 	got, err := tool.Execute(context.Background(), args, deps(sqs, nil))
 	require.NoError(t, err)
-	assert.NotEqual(t, tools.OutcomeOK, got.Outcome)
+	require.NotEqual(t, tools.OutcomeOK, got.Outcome)
 }
 
 func TestDescribeDLQ_EmptyDLQ(t *testing.T) {
@@ -171,7 +170,7 @@ func TestDescribeDLQ_EmptyDLQ(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"queue_url":"https://sqs.us-east-1.amazonaws.com/123456789012/orders-dlq"}`))
 	got, err := tool.Execute(context.Background(), args, deps(sqs, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, got.Outcome)
-	assert.True(t, got.Truncated, "NextToken should mark truncation")
-	assert.Contains(t, got.Summary, "empty")
+	require.Equal(t, tools.OutcomeOK, got.Outcome)
+	require.True(t, got.Truncated, "NextToken should mark truncation")
+	require.Contains(t, got.Summary, "empty")
 }

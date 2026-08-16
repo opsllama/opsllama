@@ -19,7 +19,7 @@ import (
 	"log/slog"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/config"
 )
@@ -37,15 +37,15 @@ func TestLogHelmCapabilities(t *testing.T) {
 		out := captureCapabilityLog(func(l *slog.Logger) {
 			logHelmCapabilities(&config.Config{EnableHelmRollback: false}, l)
 		})
-		assert.Empty(t, out)
+		require.Empty(t, out)
 	})
 
 	t.Run("enabled without delete-stale logs only the capability", func(t *testing.T) {
 		out := captureCapabilityLog(func(l *slog.Logger) {
 			logHelmCapabilities(&config.Config{EnableHelmRollback: true}, l)
 		})
-		assert.Contains(t, out, "helm-rollback capability enabled")
-		assert.NotContains(t, out, "delete-stale")
+		require.Contains(t, out, "helm-rollback capability enabled")
+		require.NotContains(t, out, "delete-stale")
 	})
 
 	t.Run("enabled with delete-stale logs both", func(t *testing.T) {
@@ -55,8 +55,8 @@ func TestLogHelmCapabilities(t *testing.T) {
 				EnableHelmRollbackDeleteStale: true,
 			}, l)
 		})
-		assert.Contains(t, out, "helm-rollback capability enabled")
-		assert.Contains(t, out, "helm-rollback delete-stale enabled")
+		require.Contains(t, out, "helm-rollback capability enabled")
+		require.Contains(t, out, "helm-rollback delete-stale enabled")
 	})
 }
 
@@ -118,26 +118,26 @@ func TestLogEnabledCapabilities(t *testing.T) {
 		"opensearch capability enabled",
 		"lambda capability enabled",
 	} {
-		assert.Contains(t, out, msg)
+		require.Contains(t, out, msg)
 	}
-	assert.Contains(t, out, "us-east-1")
+	require.Contains(t, out, "us-east-1")
 	// The Prometheus URL must be scrubbed to scheme://host (no credentials/path).
-	assert.Contains(t, out, "https://prom.example.com")
-	assert.NotContains(t, out, "secret")
+	require.Contains(t, out, "https://prom.example.com")
+	require.NotContains(t, out, "secret")
 }
 
 func TestLogEnabledCapabilities_noneEnabled(t *testing.T) {
 	out := captureCapabilityLog(func(l *slog.Logger) {
 		logEnabledCapabilities(&config.Config{}, l)
 	})
-	assert.Contains(t, out, "write scope: none configured")
+	require.Contains(t, out, "write scope: none configured")
 }
 
 func TestLogWriteScope_configured(t *testing.T) {
 	out := captureCapabilityLog(func(l *slog.Logger) {
 		logWriteScope(&config.Config{WriteScope: []string{"payments", "billing"}}, l)
 	})
-	assert.Contains(t, out, "write scope configured")
-	assert.Contains(t, out, "payments")
-	assert.Contains(t, out, "billing")
+	require.Contains(t, out, "write scope configured")
+	require.Contains(t, out, "payments")
+	require.Contains(t, out, "billing")
 }

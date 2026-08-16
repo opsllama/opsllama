@@ -19,7 +19,7 @@ import (
 	"log/slog"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestWarnSensitiveFlags(t *testing.T) {
@@ -62,11 +62,11 @@ func TestWarnSensitiveFlags(t *testing.T) {
 
 			output := buf.String()
 			if len(tt.wantWarns) == 0 {
-				assert.Empty(t, output)
+				require.Empty(t, output)
 			} else {
 				for _, flag := range tt.wantWarns {
-					assert.Contains(t, output, flag)
-					assert.Contains(t, output, "sensitive flag passed directly on CLI")
+					require.Contains(t, output, flag)
+					require.Contains(t, output, "sensitive flag passed directly on CLI")
 				}
 			}
 		})

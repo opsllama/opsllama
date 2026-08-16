@@ -27,7 +27,6 @@ import (
 	cwtypes "github.com/aws/aws-sdk-go-v2/service/cloudwatch/types"
 	"github.com/aws/aws-sdk-go-v2/service/ecs"
 	ecstypes "github.com/aws/aws-sdk-go-v2/service/ecs/types"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/clients"
@@ -83,9 +82,9 @@ func (f fixedClocker) Now() time.Time { return f.now }
 
 func TestDescribeService_Metadata(t *testing.T) {
 	tool := ecstools.DescribeServiceTool{}
-	assert.Equal(t, "ecs_describe_service", tool.Name())
-	assert.NotEmpty(t, tool.Description())
-	assert.NotEmpty(t, tool.Schema())
+	require.Equal(t, "ecs_describe_service", tool.Name())
+	require.NotEmpty(t, tool.Description())
+	require.NotEmpty(t, tool.Schema())
 }
 
 func TestDescribeService_Validate(t *testing.T) {
@@ -93,37 +92,37 @@ func TestDescribeService_Validate(t *testing.T) {
 
 	t.Run("valid", func(t *testing.T) {
 		args, failEnv := tool.Validate(json.RawMessage(`{"cluster":"prod-cluster","service":"api-service"}`))
-		assert.Nil(t, failEnv)
+		require.Nil(t, failEnv)
 		a, ok := args.(ecstools.DescribeServiceArgs)
-		assert.True(t, ok)
-		assert.Equal(t, "prod-cluster", a.Cluster)
-		assert.Equal(t, "api-service", a.Service)
+		require.True(t, ok)
+		require.Equal(t, "prod-cluster", a.Cluster)
+		require.Equal(t, "api-service", a.Service)
 	})
 	t.Run("valid with ARN", func(t *testing.T) {
 		args, failEnv := tool.Validate(json.RawMessage(`{"cluster":"arn:aws:ecs:us-east-1:123456789012:cluster/prod-cluster","service":"arn:aws:ecs:us-east-1:123456789012:service/prod-cluster/api-service"}`))
-		assert.Nil(t, failEnv)
+		require.Nil(t, failEnv)
 		a, ok := args.(ecstools.DescribeServiceArgs)
-		assert.True(t, ok)
-		assert.Equal(t, "arn:aws:ecs:us-east-1:123456789012:cluster/prod-cluster", a.Cluster)
-		assert.Equal(t, "arn:aws:ecs:us-east-1:123456789012:service/prod-cluster/api-service", a.Service)
+		require.True(t, ok)
+		require.Equal(t, "arn:aws:ecs:us-east-1:123456789012:cluster/prod-cluster", a.Cluster)
+		require.Equal(t, "arn:aws:ecs:us-east-1:123456789012:service/prod-cluster/api-service", a.Service)
 	})
 
 	t.Run("missing cluster", func(t *testing.T) {
 		_, failEnv := tool.Validate(json.RawMessage(`{"service":"api-service"}`))
-		assert.NotNil(t, failEnv)
-		assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+		require.NotNil(t, failEnv)
+		require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 	})
 
 	t.Run("missing service", func(t *testing.T) {
 		_, failEnv := tool.Validate(json.RawMessage(`{"cluster":"prod-cluster"}`))
-		assert.NotNil(t, failEnv)
-		assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+		require.NotNil(t, failEnv)
+		require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 	})
 
 	t.Run("bad JSON", func(t *testing.T) {
 		_, failEnv := tool.Validate(json.RawMessage(`not-json`))
-		assert.NotNil(t, failEnv)
-		assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+		require.NotNil(t, failEnv)
+		require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 	})
 }
 
@@ -132,8 +131,8 @@ func TestDescribeService_Execute_NoAWSClient(t *testing.T) {
 	deps := tools.Deps{}
 	env, err := tool.Execute(context.Background(), ecstools.DescribeServiceArgs{Cluster: "c", Service: "s"}, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "requires AWS access; start opsllama with --enable-ecs and --region (plus AWS credentials)")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "requires AWS access; start opsllama with --enable-ecs and --region (plus AWS credentials)")
 }
 
 func TestDescribeService_Execute_Success(t *testing.T) {
@@ -141,8 +140,8 @@ func TestDescribeService_Execute_Success(t *testing.T) {
 
 	mock := &mockECSClient{
 		describeServicesFunc: func(_ context.Context, in *ecs.DescribeServicesInput, _ ...func(*ecs.Options)) (*ecs.DescribeServicesOutput, error) {
-			assert.Equal(t, "prod-cluster", *in.Cluster)
-			assert.Equal(t, "api-service", in.Services[0])
+			require.Equal(t, "prod-cluster", *in.Cluster)
+			require.Equal(t, "api-service", in.Services[0])
 
 			return &ecs.DescribeServicesOutput{
 				Services: []ecstypes.Service{
@@ -185,10 +184,10 @@ func TestDescribeService_Execute_Success(t *testing.T) {
 
 	env, err := tool.Execute(context.Background(), ecstools.DescribeServiceArgs{Cluster: "prod-cluster", Service: "api-service"}, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "status=ACTIVE running=3 desired=3 pending=0")
-	assert.Contains(t, string(env.Data), "dep-123")
-	assert.Contains(t, string(env.Data), "steady state")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "status=ACTIVE running=3 desired=3 pending=0")
+	require.Contains(t, string(env.Data), "dep-123")
+	require.Contains(t, string(env.Data), "steady state")
 }
 
 func TestDescribeService_Execute_ServiceNotFound(t *testing.T) {
@@ -212,8 +211,8 @@ func TestDescribeService_Execute_ServiceNotFound(t *testing.T) {
 
 	env, err := tool.Execute(context.Background(), ecstools.DescribeServiceArgs{Cluster: "c", Service: "s"}, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
-	assert.Contains(t, env.Summary, "not found")
+	require.Equal(t, tools.OutcomeNotFound, env.Outcome)
+	require.Contains(t, env.Summary, "not found")
 
 	// Case 2: Not found with API failures
 	mockFailures := &mockECSClient{
@@ -238,27 +237,27 @@ func TestDescribeService_Execute_ServiceNotFound(t *testing.T) {
 	}
 	envFailures, err := tool.Execute(context.Background(), ecstools.DescribeServiceArgs{Cluster: "c", Service: "s"}, depsFailures)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeNotFound, envFailures.Outcome)
-	assert.Contains(t, envFailures.Summary, "Failures: Failure for arn:aws:ecs:us-east-1:123456789012:service/s: MISSING (Service does not exist)")
+	require.Equal(t, tools.OutcomeNotFound, envFailures.Outcome)
+	require.Contains(t, envFailures.Summary, "Failures: Failure for arn:aws:ecs:us-east-1:123456789012:service/s: MISSING (Service does not exist)")
 }
 
 // ─── ecs_list_stopped_tasks ───────────────────────────────────────────────────
 
 func TestListStoppedTasks_Metadata(t *testing.T) {
 	tool := ecstools.ListStoppedTasksTool{}
-	assert.Equal(t, "ecs_list_stopped_tasks", tool.Name())
-	assert.NotEmpty(t, tool.Description())
-	assert.NotEmpty(t, tool.Schema())
+	require.Equal(t, "ecs_list_stopped_tasks", tool.Name())
+	require.NotEmpty(t, tool.Description())
+	require.NotEmpty(t, tool.Schema())
 }
 
 func TestListStoppedTasks_Validate(t *testing.T) {
 	tool := ecstools.ListStoppedTasksTool{}
 
 	args, failEnv := tool.Validate(json.RawMessage(`{"cluster":"prod-cluster","limit":50}`))
-	assert.Nil(t, failEnv)
+	require.Nil(t, failEnv)
 	a := args.(ecstools.ListStoppedTasksArgs)
-	assert.Equal(t, "prod-cluster", a.Cluster)
-	assert.Equal(t, int32(50), a.Limit)
+	require.Equal(t, "prod-cluster", a.Cluster)
+	require.Equal(t, int32(50), a.Limit)
 }
 
 func TestListStoppedTasks_Execute_Success(t *testing.T) {
@@ -266,16 +265,16 @@ func TestListStoppedTasks_Execute_Success(t *testing.T) {
 
 	mock := &mockECSClient{
 		listTasksFunc: func(_ context.Context, in *ecs.ListTasksInput, _ ...func(*ecs.Options)) (*ecs.ListTasksOutput, error) {
-			assert.Equal(t, "prod-cluster", *in.Cluster)
-			assert.Equal(t, "api-service", *in.ServiceName)
-			assert.Equal(t, ecstypes.DesiredStatusStopped, in.DesiredStatus)
+			require.Equal(t, "prod-cluster", *in.Cluster)
+			require.Equal(t, "api-service", *in.ServiceName)
+			require.Equal(t, ecstypes.DesiredStatusStopped, in.DesiredStatus)
 			return &ecs.ListTasksOutput{
 				TaskArns: []string{"arn:aws:ecs:us-west-2:1234:task/task-1"},
 			}, nil
 		},
 		describeTasksFunc: func(_ context.Context, in *ecs.DescribeTasksInput, _ ...func(*ecs.Options)) (*ecs.DescribeTasksOutput, error) {
-			assert.Equal(t, "prod-cluster", *in.Cluster)
-			assert.Equal(t, "arn:aws:ecs:us-west-2:1234:task/task-1", in.Tasks[0])
+			require.Equal(t, "prod-cluster", *in.Cluster)
+			require.Equal(t, "arn:aws:ecs:us-west-2:1234:task/task-1", in.Tasks[0])
 			return &ecs.DescribeTasksOutput{
 				Tasks: []ecstypes.Task{
 					{
@@ -298,18 +297,18 @@ func TestListStoppedTasks_Execute_Success(t *testing.T) {
 
 	env, err := tool.Execute(context.Background(), ecstools.ListStoppedTasksArgs{Cluster: "prod-cluster", Service: "api-service", Limit: 20}, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "Found 1 stopped task")
-	assert.Contains(t, string(env.Data), "OutOfMemoryError")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "Found 1 stopped task")
+	require.Contains(t, string(env.Data), "OutOfMemoryError")
 }
 
 // ─── ecs_describe_task ────────────────────────────────────────────────────────
 
 func TestDescribeTask_Metadata(t *testing.T) {
 	tool := ecstools.DescribeTaskTool{}
-	assert.Equal(t, "ecs_describe_task", tool.Name())
-	assert.NotEmpty(t, tool.Description())
-	assert.NotEmpty(t, tool.Schema())
+	require.Equal(t, "ecs_describe_task", tool.Name())
+	require.NotEmpty(t, tool.Description())
+	require.NotEmpty(t, tool.Schema())
 }
 
 func TestDescribeTask_Validate(t *testing.T) {
@@ -317,10 +316,10 @@ func TestDescribeTask_Validate(t *testing.T) {
 
 	t.Run("valid", func(t *testing.T) {
 		args, failEnv := tool.Validate(json.RawMessage(`{"cluster":"prod-cluster","tasks":["task-1","task-2"]}`))
-		assert.Nil(t, failEnv)
+		require.Nil(t, failEnv)
 		a := args.(ecstools.DescribeTaskArgs)
-		assert.Equal(t, "prod-cluster", a.Cluster)
-		assert.Len(t, a.Tasks, 2)
+		require.Equal(t, "prod-cluster", a.Cluster)
+		require.Len(t, a.Tasks, 2)
 	})
 
 	t.Run("too many tasks", func(t *testing.T) {
@@ -331,8 +330,8 @@ func TestDescribeTask_Validate(t *testing.T) {
 		tasksJSON, err := json.Marshal(tasks)
 		require.NoError(t, err)
 		_, failEnv := tool.Validate(json.RawMessage(fmt.Sprintf(`{"cluster":"c","tasks":%s}`, string(tasksJSON))))
-		assert.NotNil(t, failEnv)
-		assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+		require.NotNil(t, failEnv)
+		require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 	})
 }
 
@@ -341,8 +340,8 @@ func TestDescribeTask_Execute_Success(t *testing.T) {
 
 	mock := &mockECSClient{
 		describeTasksFunc: func(_ context.Context, in *ecs.DescribeTasksInput, _ ...func(*ecs.Options)) (*ecs.DescribeTasksOutput, error) {
-			assert.Equal(t, "prod-cluster", *in.Cluster)
-			assert.Equal(t, "task-1", in.Tasks[0])
+			require.Equal(t, "prod-cluster", *in.Cluster)
+			require.Equal(t, "task-1", in.Tasks[0])
 			return &ecs.DescribeTasksOutput{
 				Tasks: []ecstypes.Task{
 					{
@@ -375,10 +374,10 @@ func TestDescribeTask_Execute_Success(t *testing.T) {
 
 	env, err := tool.Execute(context.Background(), ecstools.DescribeTaskArgs{Cluster: "prod-cluster", Tasks: []string{"task-1"}}, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "Described 1 tasks")
-	assert.Contains(t, string(env.Data), "CannotPullContainer")
-	assert.Contains(t, env.NextTools, "ecs_describe_task_definition")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "Described 1 tasks")
+	require.Contains(t, string(env.Data), "CannotPullContainer")
+	require.Contains(t, env.NextTools, "ecs_describe_task_definition")
 }
 
 func TestDescribeTask_Execute_TasksNotFound(t *testing.T) {
@@ -402,8 +401,8 @@ func TestDescribeTask_Execute_TasksNotFound(t *testing.T) {
 
 	env, err := tool.Execute(context.Background(), ecstools.DescribeTaskArgs{Cluster: "c", Tasks: []string{"task-1"}}, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
-	assert.Contains(t, env.Summary, "not found")
+	require.Equal(t, tools.OutcomeNotFound, env.Outcome)
+	require.Contains(t, env.Summary, "not found")
 
 	// Case 2: Not found with API failures
 	mockFailures := &mockECSClient{
@@ -428,26 +427,26 @@ func TestDescribeTask_Execute_TasksNotFound(t *testing.T) {
 	}
 	envFailures, err := tool.Execute(context.Background(), ecstools.DescribeTaskArgs{Cluster: "c", Tasks: []string{"task-1"}}, depsFailures)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeNotFound, envFailures.Outcome)
-	assert.Contains(t, envFailures.Summary, "Failures: Failure for arn:aws:ecs:us-east-1:123456789012:task/task-1: MISSING (Task does not exist)")
+	require.Equal(t, tools.OutcomeNotFound, envFailures.Outcome)
+	require.Contains(t, envFailures.Summary, "Failures: Failure for arn:aws:ecs:us-east-1:123456789012:task/task-1: MISSING (Task does not exist)")
 }
 
 // ─── ecs_describe_task_definition ─────────────────────────────────────────────
 
 func TestDescribeTaskDef_Metadata(t *testing.T) {
 	tool := ecstools.DescribeTaskDefTool{}
-	assert.Equal(t, "ecs_describe_task_definition", tool.Name())
-	assert.NotEmpty(t, tool.Description())
-	assert.NotEmpty(t, tool.Schema())
+	require.Equal(t, "ecs_describe_task_definition", tool.Name())
+	require.NotEmpty(t, tool.Description())
+	require.NotEmpty(t, tool.Schema())
 }
 
 func TestDescribeTaskDef_Validate(t *testing.T) {
 	tool := ecstools.DescribeTaskDefTool{}
 
 	args, failEnv := tool.Validate(json.RawMessage(`{"task_definition":"api:1"}`))
-	assert.Nil(t, failEnv)
+	require.Nil(t, failEnv)
 	a := args.(ecstools.DescribeTaskDefArgs)
-	assert.Equal(t, "api:1", a.TaskDefinition)
+	require.Equal(t, "api:1", a.TaskDefinition)
 }
 
 func TestDescribeTaskDef_Execute_Success(t *testing.T) {
@@ -455,7 +454,7 @@ func TestDescribeTaskDef_Execute_Success(t *testing.T) {
 
 	mock := &mockECSClient{
 		describeTaskDefinitionFunc: func(_ context.Context, in *ecs.DescribeTaskDefinitionInput, _ ...func(*ecs.Options)) (*ecs.DescribeTaskDefinitionOutput, error) {
-			assert.Equal(t, "api:1", *in.TaskDefinition)
+			require.Equal(t, "api:1", *in.TaskDefinition)
 			return &ecs.DescribeTaskDefinitionOutput{
 				TaskDefinition: &ecstypes.TaskDefinition{
 					TaskDefinitionArn: aws.String("arn:aws:ecs:us-west-2:1234:task-def/api:1"),
@@ -504,26 +503,26 @@ func TestDescribeTaskDef_Execute_Success(t *testing.T) {
 
 	env, err := tool.Execute(context.Background(), ecstools.DescribeTaskDefArgs{TaskDefinition: "api:1"}, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "Task Definition api: CPU=256 Memory=512")
-	assert.Contains(t, string(env.Data), "api-container")
-	assert.Contains(t, string(env.Data), "DATABASE_URL")
-	assert.Contains(t, string(env.Data), "secret_references")
-	assert.Contains(t, string(env.Data), "health_check")
-	assert.Contains(t, string(env.Data), "CMD-SHELL")
-	assert.Contains(t, string(env.Data), `"interval":30`)
-	assert.Contains(t, string(env.Data), `"timeout":5`)
-	assert.Contains(t, string(env.Data), `"retries":3`)
-	assert.Contains(t, string(env.Data), `"start_period":10`)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "Task Definition api: CPU=256 Memory=512")
+	require.Contains(t, string(env.Data), "api-container")
+	require.Contains(t, string(env.Data), "DATABASE_URL")
+	require.Contains(t, string(env.Data), "secret_references")
+	require.Contains(t, string(env.Data), "health_check")
+	require.Contains(t, string(env.Data), "CMD-SHELL")
+	require.Contains(t, string(env.Data), `"interval":30`)
+	require.Contains(t, string(env.Data), `"timeout":5`)
+	require.Contains(t, string(env.Data), `"retries":3`)
+	require.Contains(t, string(env.Data), `"start_period":10`)
 }
 
 // ─── ecs_get_service_metrics ──────────────────────────────────────────────────
 
 func TestGetServiceMetrics_Metadata(t *testing.T) {
 	tool := ecstools.GetServiceMetricsTool{}
-	assert.Equal(t, "ecs_get_service_metrics", tool.Name())
-	assert.NotEmpty(t, tool.Description())
-	assert.NotEmpty(t, tool.Schema())
+	require.Equal(t, "ecs_get_service_metrics", tool.Name())
+	require.NotEmpty(t, tool.Description())
+	require.NotEmpty(t, tool.Schema())
 }
 
 func TestGetServiceMetrics_Validate(t *testing.T) {
@@ -531,18 +530,18 @@ func TestGetServiceMetrics_Validate(t *testing.T) {
 
 	t.Run("valid", func(t *testing.T) {
 		args, failEnv := tool.Validate(json.RawMessage(`{"cluster":"prod-cluster","service":"api-service"}`))
-		assert.Nil(t, failEnv)
+		require.Nil(t, failEnv)
 		a := args.(ecstools.GetServiceMetricsArgs)
-		assert.Equal(t, "prod-cluster", a.Cluster)
-		assert.Equal(t, "api-service", a.Service)
+		require.Equal(t, "prod-cluster", a.Cluster)
+		require.Equal(t, "api-service", a.Service)
 	})
 
 	t.Run("valid with ARN", func(t *testing.T) {
 		args, failEnv := tool.Validate(json.RawMessage(`{"cluster":"arn:aws:ecs:us-west-2:1234:cluster/prod-cluster","service":"arn:aws:ecs:us-west-2:1234:service/prod-cluster/api-service"}`))
-		assert.Nil(t, failEnv)
+		require.Nil(t, failEnv)
 		a := args.(ecstools.GetServiceMetricsArgs)
-		assert.Equal(t, "arn:aws:ecs:us-west-2:1234:cluster/prod-cluster", a.Cluster)
-		assert.Equal(t, "arn:aws:ecs:us-west-2:1234:service/prod-cluster/api-service", a.Service)
+		require.Equal(t, "arn:aws:ecs:us-west-2:1234:cluster/prod-cluster", a.Cluster)
+		require.Equal(t, "arn:aws:ecs:us-west-2:1234:service/prod-cluster/api-service", a.Service)
 	})
 }
 
@@ -554,9 +553,9 @@ func TestGetServiceMetrics_Execute_Success(t *testing.T) {
 	callCount := 0
 	mock := &mockCloudWatchClient{
 		getMetricDataFunc: func(_ context.Context, in *cloudwatch.GetMetricDataInput, _ ...func(*cloudwatch.Options)) (*cloudwatch.GetMetricDataOutput, error) {
-			assert.Equal(t, fixedTime.Add(-1*time.Hour), *in.StartTime)
-			assert.Equal(t, fixedTime, *in.EndTime)
-			assert.Len(t, in.MetricDataQueries, 4, "should batch all 4 specs into a single GetMetricData call")
+			require.Equal(t, fixedTime.Add(-1*time.Hour), *in.StartTime)
+			require.Equal(t, fixedTime, *in.EndTime)
+			require.Len(t, in.MetricDataQueries, 4, "should batch all 4 specs into a single GetMetricData call")
 			callCount++
 
 			// Assert that ARNs are normalized to names for CloudWatch dimensions
@@ -564,18 +563,18 @@ func TestGetServiceMetrics_Execute_Success(t *testing.T) {
 			for _, d := range in.MetricDataQueries[0].MetricStat.Metric.Dimensions {
 				dimMap[*d.Name] = *d.Value
 			}
-			assert.Equal(t, "prod-cluster", dimMap["ClusterName"])
-			assert.Equal(t, "api-service", dimMap["ServiceName"])
+			require.Equal(t, "prod-cluster", dimMap["ClusterName"])
+			require.Equal(t, "api-service", dimMap["ServiceName"])
 
 			// Verify query IDs and namespaces
 			ids := make(map[string]string, 4) // id → namespace
 			for _, q := range in.MetricDataQueries {
 				ids[*q.Id] = *q.MetricStat.Metric.Namespace
 			}
-			assert.Equal(t, "AWS/ECS", ids["cpu"])
-			assert.Equal(t, "AWS/ECS", ids["mem"])
-			assert.Equal(t, "ECS/ContainerInsights", ids["running"])
-			assert.Equal(t, "ECS/ContainerInsights", ids["pending"])
+			require.Equal(t, "AWS/ECS", ids["cpu"])
+			require.Equal(t, "AWS/ECS", ids["mem"])
+			require.Equal(t, "ECS/ContainerInsights", ids["running"])
+			require.Equal(t, "ECS/ContainerInsights", ids["pending"])
 
 			return &cloudwatch.GetMetricDataOutput{
 				MetricDataResults: []cwtypes.MetricDataResult{
@@ -621,15 +620,15 @@ func TestGetServiceMetrics_Execute_Success(t *testing.T) {
 		Service: "arn:aws:ecs:us-west-2:1234:service/prod-cluster/api-service",
 	}, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "Service api-service Metrics: returned 4 data point(s)")
-	assert.Contains(t, string(env.Data), "cpu")
-	assert.Contains(t, string(env.Data), "mem")
-	assert.Contains(t, string(env.Data), "running")
-	assert.Contains(t, string(env.Data), "pending")
-	assert.Contains(t, string(env.Data), "45.2")
-	assert.Contains(t, string(env.Data), "62.8")
-	assert.Equal(t, 1, callCount, "FetchMetricsBulk should issue exactly one GetMetricData call")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "Service api-service Metrics: returned 4 data point(s)")
+	require.Contains(t, string(env.Data), "cpu")
+	require.Contains(t, string(env.Data), "mem")
+	require.Contains(t, string(env.Data), "running")
+	require.Contains(t, string(env.Data), "pending")
+	require.Contains(t, string(env.Data), "45.2")
+	require.Contains(t, string(env.Data), "62.8")
+	require.Equal(t, 1, callCount, "FetchMetricsBulk should issue exactly one GetMetricData call")
 }
 
 // ─── guard integration: breaker open ─────────────────────────────────────────
@@ -651,7 +650,7 @@ func TestDescribeService_Execute_BreakerOpen(t *testing.T) {
 	tool := ecstools.DescribeServiceTool{}
 	env, err := tool.Execute(context.Background(), ecstools.DescribeServiceArgs{Cluster: "c", Service: "s"}, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeBreakerOpen, env.Outcome)
+	require.Equal(t, tools.OutcomeBreakerOpen, env.Outcome)
 }
 
 func TestECS_stoppedReasonCategory(t *testing.T) {
@@ -712,14 +711,14 @@ func TestECS_stoppedReasonCategory(t *testing.T) {
 	tool := ecstools.ListStoppedTasksTool{}
 	env, err := tool.Execute(context.Background(), ecstools.ListStoppedTasksArgs{Cluster: "prod-cluster", Limit: 20}, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 	dataStr := string(env.Data)
-	assert.Contains(t, dataStr, "CannotPullContainer")
-	assert.Contains(t, dataStr, "OutOfMemoryError")
-	assert.Contains(t, dataStr, "ResourceInitializationError")
-	assert.Contains(t, dataStr, "TaskFailedToStart")
-	assert.Contains(t, dataStr, "SpotInterruptionError")
-	assert.Contains(t, dataStr, "ContainerRuntimeError")
+	require.Contains(t, dataStr, "CannotPullContainer")
+	require.Contains(t, dataStr, "OutOfMemoryError")
+	require.Contains(t, dataStr, "ResourceInitializationError")
+	require.Contains(t, dataStr, "TaskFailedToStart")
+	require.Contains(t, dataStr, "SpotInterruptionError")
+	require.Contains(t, dataStr, "ContainerRuntimeError")
 }
 
 func TestListStoppedTasks_Validate_EdgeCases(t *testing.T) {
@@ -727,28 +726,28 @@ func TestListStoppedTasks_Validate_EdgeCases(t *testing.T) {
 
 	t.Run("bad json", func(t *testing.T) {
 		_, failEnv := tool.Validate(json.RawMessage("bad-json"))
-		assert.NotNil(t, failEnv)
-		assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+		require.NotNil(t, failEnv)
+		require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 	})
 
 	t.Run("empty cluster", func(t *testing.T) {
 		_, failEnv := tool.Validate(json.RawMessage(`{"cluster":""}`))
-		assert.NotNil(t, failEnv)
-		assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+		require.NotNil(t, failEnv)
+		require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 	})
 
 	t.Run("limit negative", func(t *testing.T) {
 		args, failEnv := tool.Validate(json.RawMessage(`{"cluster":"c","limit":-1}`))
-		assert.Nil(t, failEnv)
+		require.Nil(t, failEnv)
 		a := args.(ecstools.ListStoppedTasksArgs)
-		assert.Equal(t, int32(20), a.Limit)
+		require.Equal(t, int32(20), a.Limit)
 	})
 
 	t.Run("limit too high", func(t *testing.T) {
 		args, failEnv := tool.Validate(json.RawMessage(`{"cluster":"c","limit":101}`))
-		assert.Nil(t, failEnv)
+		require.Nil(t, failEnv)
 		a := args.(ecstools.ListStoppedTasksArgs)
-		assert.Equal(t, int32(100), a.Limit)
+		require.Equal(t, int32(100), a.Limit)
 	})
 }
 
@@ -757,26 +756,26 @@ func TestDescribeTask_Validate_EdgeCases(t *testing.T) {
 
 	t.Run("bad json", func(t *testing.T) {
 		_, failEnv := tool.Validate(json.RawMessage("bad-json"))
-		assert.NotNil(t, failEnv)
-		assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+		require.NotNil(t, failEnv)
+		require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 	})
 
 	t.Run("empty cluster", func(t *testing.T) {
 		_, failEnv := tool.Validate(json.RawMessage(`{"cluster":"","tasks":["t"]}`))
-		assert.NotNil(t, failEnv)
-		assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+		require.NotNil(t, failEnv)
+		require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 	})
 
 	t.Run("empty tasks list", func(t *testing.T) {
 		_, failEnv := tool.Validate(json.RawMessage(`{"cluster":"c","tasks":[]}`))
-		assert.NotNil(t, failEnv)
-		assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+		require.NotNil(t, failEnv)
+		require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 	})
 
 	t.Run("empty task value", func(t *testing.T) {
 		_, failEnv := tool.Validate(json.RawMessage(`{"cluster":"c","tasks":[""]}`))
-		assert.NotNil(t, failEnv)
-		assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+		require.NotNil(t, failEnv)
+		require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 	})
 
 	t.Run("too many tasks", func(t *testing.T) {
@@ -787,9 +786,9 @@ func TestDescribeTask_Validate_EdgeCases(t *testing.T) {
 		tasksJSON, err := json.Marshal(tasks)
 		require.NoError(t, err)
 		_, failEnv := tool.Validate(json.RawMessage(fmt.Sprintf(`{"cluster":"c","tasks":%s}`, string(tasksJSON))))
-		assert.NotNil(t, failEnv)
-		assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
-		assert.Contains(t, failEnv.Summary, "at most 100 tasks are allowed")
+		require.NotNil(t, failEnv)
+		require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+		require.Contains(t, failEnv.Summary, "at most 100 tasks are allowed")
 	})
 }
 
@@ -798,14 +797,14 @@ func TestDescribeTaskDef_Validate_EdgeCases(t *testing.T) {
 
 	t.Run("bad json", func(t *testing.T) {
 		_, failEnv := tool.Validate(json.RawMessage("bad-json"))
-		assert.NotNil(t, failEnv)
-		assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+		require.NotNil(t, failEnv)
+		require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 	})
 
 	t.Run("empty task definition", func(t *testing.T) {
 		_, failEnv := tool.Validate(json.RawMessage(`{"task_definition":""}`))
-		assert.NotNil(t, failEnv)
-		assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+		require.NotNil(t, failEnv)
+		require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 	})
 }
 
@@ -814,8 +813,8 @@ func TestDescribeTaskDef_Execute_NoAWSClient(t *testing.T) {
 	deps := tools.Deps{}
 	env, err := tool.Execute(context.Background(), ecstools.DescribeTaskDefArgs{TaskDefinition: "td"}, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "requires AWS access; start opsllama with --enable-ecs and --region (plus AWS credentials)")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "requires AWS access; start opsllama with --enable-ecs and --region (plus AWS credentials)")
 }
 
 func TestGetServiceMetrics_Validate_EdgeCases(t *testing.T) {
@@ -823,20 +822,20 @@ func TestGetServiceMetrics_Validate_EdgeCases(t *testing.T) {
 
 	t.Run("bad json", func(t *testing.T) {
 		_, failEnv := tool.Validate(json.RawMessage("bad-json"))
-		assert.NotNil(t, failEnv)
-		assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+		require.NotNil(t, failEnv)
+		require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 	})
 
 	t.Run("empty cluster", func(t *testing.T) {
 		_, failEnv := tool.Validate(json.RawMessage(`{"cluster":"","service":"s"}`))
-		assert.NotNil(t, failEnv)
-		assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+		require.NotNil(t, failEnv)
+		require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 	})
 
 	t.Run("empty service", func(t *testing.T) {
 		_, failEnv := tool.Validate(json.RawMessage(`{"cluster":"c","service":""}`))
-		assert.NotNil(t, failEnv)
-		assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+		require.NotNil(t, failEnv)
+		require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 	})
 }
 
@@ -845,8 +844,8 @@ func TestGetServiceMetrics_Execute_NoAWSClient(t *testing.T) {
 	deps := tools.Deps{}
 	env, err := tool.Execute(context.Background(), ecstools.GetServiceMetricsArgs{Cluster: "c", Service: "s"}, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "requires AWS access")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "requires AWS access")
 }
 
 func TestListStoppedTasks_Execute_NoAWSClient(t *testing.T) {
@@ -854,8 +853,8 @@ func TestListStoppedTasks_Execute_NoAWSClient(t *testing.T) {
 	deps := tools.Deps{}
 	env, err := tool.Execute(context.Background(), ecstools.ListStoppedTasksArgs{Cluster: "c", Limit: 20}, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "requires AWS access; start opsllama with --enable-ecs and --region (plus AWS credentials)")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "requires AWS access; start opsllama with --enable-ecs and --region (plus AWS credentials)")
 }
 
 func TestDescribeTask_Execute_NoAWSClient(t *testing.T) {
@@ -863,8 +862,8 @@ func TestDescribeTask_Execute_NoAWSClient(t *testing.T) {
 	deps := tools.Deps{}
 	env, err := tool.Execute(context.Background(), ecstools.DescribeTaskArgs{Cluster: "c", Tasks: []string{"t"}}, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "requires AWS access; start opsllama with --enable-ecs and --region (plus AWS credentials)")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "requires AWS access; start opsllama with --enable-ecs and --region (plus AWS credentials)")
 }
 
 func TestDescribeService_Execute_APIFailure(t *testing.T) {
@@ -881,8 +880,8 @@ func TestDescribeService_Execute_APIFailure(t *testing.T) {
 	}
 	env, err := tool.Execute(context.Background(), ecstools.DescribeServiceArgs{Cluster: "c", Service: "s"}, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "failed: aws failure")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "failed: aws failure")
 }
 
 func TestGetServiceMetrics_Execute_CloudWatchBreakerOpen(t *testing.T) {
@@ -902,7 +901,7 @@ func TestGetServiceMetrics_Execute_CloudWatchBreakerOpen(t *testing.T) {
 	tool := ecstools.GetServiceMetricsTool{}
 	env, err := tool.Execute(context.Background(), ecstools.GetServiceMetricsArgs{Cluster: "c", Service: "s"}, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeBreakerOpen, env.Outcome)
+	require.Equal(t, tools.OutcomeBreakerOpen, env.Outcome)
 }
 
 func TestDescribeTask_Execute_NextTools(t *testing.T) {
@@ -956,17 +955,17 @@ func TestDescribeTask_Execute_NextTools(t *testing.T) {
 
 	env, err := tool.Execute(context.Background(), ecstools.DescribeTaskArgs{Cluster: "prod-cluster", Tasks: []string{"task-1", "task-2", "task-3", "task-4", "task-5", "task-6"}}, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 
 	// Since we had OutOfMemoryError, SpotInterruptionError, and ContainerRuntimeError:
 	// OutOfMemoryError -> ecs_describe_task_definition, ecs_get_service_metrics
 	// SpotInterruptionError -> ecs_describe_service, ec2_get_instance_status
 	// ContainerRuntimeError -> ecs_describe_service, ec2_get_instance_status
 	// Plus default: ecs_describe_task_definition
-	assert.Contains(t, env.NextTools, "ecs_describe_task_definition")
-	assert.Contains(t, env.NextTools, "ecs_get_service_metrics")
-	assert.Contains(t, env.NextTools, "ecs_describe_service")
-	assert.Contains(t, env.NextTools, "ec2_get_instance_status")
+	require.Contains(t, env.NextTools, "ecs_describe_task_definition")
+	require.Contains(t, env.NextTools, "ecs_get_service_metrics")
+	require.Contains(t, env.NextTools, "ecs_describe_service")
+	require.Contains(t, env.NextTools, "ec2_get_instance_status")
 }
 
 func TestDescribeService_Execute_DeploymentCircuitBreakerAndLimitEventsAndTruncation(t *testing.T) {
@@ -1024,9 +1023,9 @@ func TestDescribeService_Execute_DeploymentCircuitBreakerAndLimitEventsAndTrunca
 
 	env, err := tool.Execute(context.Background(), ecstools.DescribeServiceArgs{Cluster: "c", Service: "s"}, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, string(env.Data), "circuit_breaker")
-	assert.Contains(t, string(env.Data), "rollback")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, string(env.Data), "circuit_breaker")
+	require.Contains(t, string(env.Data), "rollback")
 
 	// 2. Truncation
 	depsTrunc := tools.Deps{
@@ -1037,8 +1036,8 @@ func TestDescribeService_Execute_DeploymentCircuitBreakerAndLimitEventsAndTrunca
 	}
 	envTrunc, err := tool.Execute(context.Background(), ecstools.DescribeServiceArgs{Cluster: "c", Service: "s"}, depsTrunc)
 	require.NoError(t, err)
-	assert.True(t, envTrunc.Truncated)
-	assert.Contains(t, envTrunc.Summary, tools.OutputTruncatedSuffix)
+	require.True(t, envTrunc.Truncated)
+	require.Contains(t, envTrunc.Summary, tools.OutputTruncatedSuffix)
 }
 
 func TestListStoppedTasks_Execute_NoServiceFilterAndErrorsAndTruncation(t *testing.T) {
@@ -1047,7 +1046,7 @@ func TestListStoppedTasks_Execute_NoServiceFilterAndErrorsAndTruncation(t *testi
 	// 1. Success without Service Filter
 	mockSuccess := &mockECSClient{
 		listTasksFunc: func(_ context.Context, in *ecs.ListTasksInput, _ ...func(*ecs.Options)) (*ecs.ListTasksOutput, error) {
-			assert.Nil(t, in.ServiceName)
+			require.Nil(t, in.ServiceName)
 			return &ecs.ListTasksOutput{
 				TaskArns: []string{"arn-1"},
 			}, nil
@@ -1072,7 +1071,7 @@ func TestListStoppedTasks_Execute_NoServiceFilterAndErrorsAndTruncation(t *testi
 	}
 	env, err := tool.Execute(context.Background(), ecstools.ListStoppedTasksArgs{Cluster: "c"}, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 
 	// 2. ListTasks API Failure
 	mockListFail := &mockECSClient{
@@ -1087,8 +1086,8 @@ func TestListStoppedTasks_Execute_NoServiceFilterAndErrorsAndTruncation(t *testi
 	}
 	envLF, err := tool.Execute(context.Background(), ecstools.ListStoppedTasksArgs{Cluster: "c"}, depsListFail)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, envLF.Outcome)
-	assert.Contains(t, envLF.Summary, "ListTasks failed")
+	require.Equal(t, tools.OutcomeError, envLF.Outcome)
+	require.Contains(t, envLF.Summary, "ListTasks failed")
 
 	// 3. No tasks found
 	mockNoTasks := &mockECSClient{
@@ -1103,13 +1102,13 @@ func TestListStoppedTasks_Execute_NoServiceFilterAndErrorsAndTruncation(t *testi
 	}
 	envNT, err := tool.Execute(context.Background(), ecstools.ListStoppedTasksArgs{Cluster: "c"}, depsNoTasks)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, envNT.Outcome)
-	assert.Equal(t, "No stopped tasks found in cluster \"c\"", envNT.Summary)
+	require.Equal(t, tools.OutcomeOK, envNT.Outcome)
+	require.Equal(t, "No stopped tasks found in cluster \"c\"", envNT.Summary)
 
 	envNTWithSvc, err := tool.Execute(context.Background(), ecstools.ListStoppedTasksArgs{Cluster: "c", Service: "s"}, depsNoTasks)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, envNTWithSvc.Outcome)
-	assert.Equal(t, "No stopped tasks found in cluster \"c\" (filter service=\"s\")", envNTWithSvc.Summary)
+	require.Equal(t, tools.OutcomeOK, envNTWithSvc.Outcome)
+	require.Equal(t, "No stopped tasks found in cluster \"c\" (filter service=\"s\")", envNTWithSvc.Summary)
 
 	// 4. DescribeTasks API Failure
 	mockDescFail := &mockECSClient{
@@ -1127,8 +1126,8 @@ func TestListStoppedTasks_Execute_NoServiceFilterAndErrorsAndTruncation(t *testi
 	}
 	envDF, err := tool.Execute(context.Background(), ecstools.ListStoppedTasksArgs{Cluster: "c"}, depsDescFail)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, envDF.Outcome)
-	assert.Contains(t, envDF.Summary, "DescribeTasks failed")
+	require.Equal(t, tools.OutcomeError, envDF.Outcome)
+	require.Contains(t, envDF.Summary, "DescribeTasks failed")
 
 	// 5. Truncation
 	depsTrunc := tools.Deps{
@@ -1139,7 +1138,7 @@ func TestListStoppedTasks_Execute_NoServiceFilterAndErrorsAndTruncation(t *testi
 	}
 	envTrunc, err := tool.Execute(context.Background(), ecstools.ListStoppedTasksArgs{Cluster: "c"}, depsTrunc)
 	require.NoError(t, err)
-	assert.True(t, envTrunc.Truncated)
+	require.True(t, envTrunc.Truncated)
 }
 
 func TestDescribeTask_Execute_ErrorAndTruncation(t *testing.T) {
@@ -1158,7 +1157,7 @@ func TestDescribeTask_Execute_ErrorAndTruncation(t *testing.T) {
 	}
 	envF, err := tool.Execute(context.Background(), ecstools.DescribeTaskArgs{Cluster: "c", Tasks: []string{"t"}}, depsFail)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, envF.Outcome)
+	require.Equal(t, tools.OutcomeError, envF.Outcome)
 
 	// 2. Truncation
 	mockSuccess := &mockECSClient{
@@ -1181,7 +1180,7 @@ func TestDescribeTask_Execute_ErrorAndTruncation(t *testing.T) {
 	}
 	envTrunc, err := tool.Execute(context.Background(), ecstools.DescribeTaskArgs{Cluster: "c", Tasks: []string{"t"}}, depsTrunc)
 	require.NoError(t, err)
-	assert.True(t, envTrunc.Truncated)
+	require.True(t, envTrunc.Truncated)
 }
 
 func TestDescribeTaskDef_Execute_ErrorAndLogConfigAndTruncation(t *testing.T) {
@@ -1200,7 +1199,7 @@ func TestDescribeTaskDef_Execute_ErrorAndLogConfigAndTruncation(t *testing.T) {
 	}
 	envF, err := tool.Execute(context.Background(), ecstools.DescribeTaskDefArgs{TaskDefinition: "td"}, depsFail)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, envF.Outcome)
+	require.Equal(t, tools.OutcomeError, envF.Outcome)
 
 	// 2. LogConfiguration and Truncation
 	mockSuccess := &mockECSClient{
@@ -1234,8 +1233,8 @@ func TestDescribeTaskDef_Execute_ErrorAndLogConfigAndTruncation(t *testing.T) {
 	}
 	env, err := tool.Execute(context.Background(), ecstools.DescribeTaskDefArgs{TaskDefinition: "td"}, depsSuccess)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, string(env.Data), "log_configuration")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, string(env.Data), "log_configuration")
 
 	depsTrunc := tools.Deps{
 		AWS: &clients.AWSClients{
@@ -1245,7 +1244,7 @@ func TestDescribeTaskDef_Execute_ErrorAndLogConfigAndTruncation(t *testing.T) {
 	}
 	envTrunc, err := tool.Execute(context.Background(), ecstools.DescribeTaskDefArgs{TaskDefinition: "td"}, depsTrunc)
 	require.NoError(t, err)
-	assert.True(t, envTrunc.Truncated)
+	require.True(t, envTrunc.Truncated)
 }
 
 func TestGetServiceMetrics_Execute_MissingValuesAndErrorsAndTruncation(t *testing.T) {
@@ -1275,8 +1274,8 @@ func TestGetServiceMetrics_Execute_MissingValuesAndErrorsAndTruncation(t *testin
 	}
 	env, err := tool.Execute(context.Background(), ecstools.GetServiceMetricsArgs{Cluster: "c", Service: "s"}, depsMissing)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "returned 1 data point") // only 1 was processed
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "returned 1 data point") // only 1 was processed
 
 	// 2. API Failure
 	mockFail := &mockCloudWatchClient{
@@ -1292,7 +1291,7 @@ func TestGetServiceMetrics_Execute_MissingValuesAndErrorsAndTruncation(t *testin
 	}
 	envF, err := tool.Execute(context.Background(), ecstools.GetServiceMetricsArgs{Cluster: "c", Service: "s"}, depsFail)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, envF.Outcome)
+	require.Equal(t, tools.OutcomeError, envF.Outcome)
 
 	// 3. Truncation
 	depsTrunc := tools.Deps{
@@ -1304,5 +1303,5 @@ func TestGetServiceMetrics_Execute_MissingValuesAndErrorsAndTruncation(t *testin
 	}
 	envTrunc, err := tool.Execute(context.Background(), ecstools.GetServiceMetricsArgs{Cluster: "c", Service: "s"}, depsTrunc)
 	require.NoError(t, err)
-	assert.True(t, envTrunc.Truncated)
+	require.True(t, envTrunc.Truncated)
 }

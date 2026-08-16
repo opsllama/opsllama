@@ -20,7 +20,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/sanitize"
 	"github.com/devops-thiago/opsllama/internal/tools"
@@ -59,95 +59,95 @@ func logHint(maxLogBytes int) int {
 }
 
 func TestMaxOutputHint(t *testing.T) {
-	assert.Equal(t, 0, tools.MaxOutputHint(plainTool{}))
-	assert.Equal(t, 64*1024, tools.MaxOutputHint(hintTool{hint: 64 * 1024}))
+	require.Equal(t, 0, tools.MaxOutputHint(plainTool{}))
+	require.Equal(t, 64*1024, tools.MaxOutputHint(hintTool{hint: 64 * 1024}))
 }
 
 func TestEffectiveMaxOutputHint(t *testing.T) {
 	t.Run("returns zero when tool does not implement MaxOutputHinter", func(t *testing.T) {
-		assert.Equal(t, 0, tools.EffectiveMaxOutputHint(plainTool{}, tools.Deps{}))
+		require.Equal(t, 0, tools.EffectiveMaxOutputHint(plainTool{}, tools.Deps{}))
 	})
 
 	t.Run("raises truncated hint using MaxToolBytes", func(t *testing.T) {
 		deps := tools.Deps{Limits: tools.Limits{MaxToolBytes: 200 * 1024}}
 		got := tools.EffectiveMaxOutputHint(hintTool{hint: tools.OutputHintCategoryTruncated}, deps)
-		assert.Equal(t, 200*1024+4096, got)
+		require.Equal(t, 200*1024+4096, got)
 	})
 
 	t.Run("log hint uses default MaxLogBytes when unset", func(t *testing.T) {
 		got := tools.EffectiveMaxOutputHint(hintTool{hint: tools.OutputHintCategoryLog}, tools.Deps{})
-		assert.Equal(t, logHint(0), got)
+		require.Equal(t, logHint(0), got)
 	})
 
 	t.Run("raises log hint using MaxLogBytes", func(t *testing.T) {
 		deps := tools.Deps{Limits: tools.Limits{MaxLogBytes: 400 * 1024}}
 		got := tools.EffectiveMaxOutputHint(hintTool{hint: tools.OutputHintCategoryLog}, deps)
-		assert.Equal(t, logHint(400*1024), got)
+		require.Equal(t, logHint(400*1024), got)
 	})
 
 	t.Run("log hint exceeds read bound for scrub expansion", func(t *testing.T) {
 		deps := tools.Deps{Limits: tools.Limits{MaxLogBytes: 256 * 1024}}
 		got := tools.EffectiveMaxOutputHint(hintTool{hint: tools.OutputHintCategoryLog}, deps)
-		assert.Greater(t, got, 256*1024+4096)
+		require.Greater(t, got, 256*1024+4096)
 	})
 
 	t.Run("log hint ignores MaxToolBytes", func(t *testing.T) {
 		deps := tools.Deps{Limits: tools.Limits{MaxLogBytes: 256 * 1024, MaxToolBytes: 64 * 1024}}
 		got := tools.EffectiveMaxOutputHint(hintTool{hint: tools.OutputHintCategoryLog}, deps)
-		assert.Equal(t, logHint(256*1024), got)
+		require.Equal(t, logHint(256*1024), got)
 	})
 
 	t.Run("lowers truncated hint when MaxToolBytes is below static default", func(t *testing.T) {
 		deps := tools.Deps{Limits: tools.Limits{MaxToolBytes: 32 * 1024, MaxLogBytes: 64 * 1024}}
 		got := tools.EffectiveMaxOutputHint(hintTool{hint: tools.OutputHintCategoryTruncated}, deps)
-		assert.Equal(t, 32*1024+4096, got)
+		require.Equal(t, 32*1024+4096, got)
 	})
 
 	t.Run("returns zero for truncated hint when MaxToolBytes is unset", func(t *testing.T) {
-		assert.Equal(t, 0, tools.EffectiveMaxOutputHint(hintTool{hint: tools.OutputHintCategoryTruncated}, tools.Deps{}))
+		require.Equal(t, 0, tools.EffectiveMaxOutputHint(hintTool{hint: tools.OutputHintCategoryTruncated}, tools.Deps{}))
 		deps := tools.Deps{Limits: tools.Limits{MaxLogBytes: 256 * 1024}}
 		got := tools.EffectiveMaxOutputHint(hintTool{hint: tools.OutputHintCategoryTruncated}, deps)
-		assert.Equal(t, 0, got)
+		require.Equal(t, 0, got)
 	})
 
 	t.Run("keeps static log hint when MaxLogBytes matches default cap", func(t *testing.T) {
 		deps := tools.Deps{Limits: tools.Limits{MaxLogBytes: 256 * 1024}}
 		got := tools.EffectiveMaxOutputHint(hintTool{hint: tools.OutputHintCategoryLog}, deps)
-		assert.Equal(t, logHint(256*1024), got)
+		require.Equal(t, logHint(256*1024), got)
 	})
 
 	t.Run("lowers log hint when MaxLogBytes is below static default", func(t *testing.T) {
 		deps := tools.Deps{Limits: tools.Limits{MaxLogBytes: 128 * 1024}}
 		got := tools.EffectiveMaxOutputHint(hintTool{hint: tools.OutputHintCategoryLog}, deps)
-		assert.Equal(t, logHint(128*1024), got)
+		require.Equal(t, logHint(128*1024), got)
 	})
 
 	t.Run("truncated hint clamps overflow to MaxInt", func(t *testing.T) {
 		deps := tools.Deps{Limits: tools.Limits{MaxToolBytes: math.MaxInt}}
 		got := tools.EffectiveMaxOutputHint(hintTool{hint: tools.OutputHintCategoryTruncated}, deps)
-		assert.Equal(t, math.MaxInt, got)
+		require.Equal(t, math.MaxInt, got)
 	})
 
 	t.Run("truncated hint clamps tiny MaxToolBytes to TruncateForModel minimum", func(t *testing.T) {
 		deps := tools.Deps{Limits: tools.Limits{MaxToolBytes: 2}}
 		got := tools.EffectiveMaxOutputHint(hintTool{hint: tools.OutputHintCategoryTruncated}, deps)
-		assert.Equal(t, 4+4096, got)
+		require.Equal(t, 4+4096, got)
 	})
 
 	t.Run("numeric hint is not inflated by runtime limits", func(t *testing.T) {
 		deps := tools.Deps{Limits: tools.Limits{MaxToolBytes: 200 * 1024, MaxLogBytes: 400 * 1024}}
 		got := tools.EffectiveMaxOutputHint(hintTool{hint: 50 * 1024}, deps)
-		assert.Equal(t, 50*1024, got)
+		require.Equal(t, 50*1024, got)
 	})
 
 	t.Run("unknown negative hint treated as unset", func(t *testing.T) {
-		assert.Equal(t, 0, tools.EffectiveMaxOutputHint(hintTool{hint: -99}, tools.Deps{}))
+		require.Equal(t, 0, tools.EffectiveMaxOutputHint(hintTool{hint: -99}, tools.Deps{}))
 	})
 
 	t.Run("numeric hint equal to old truncated marker is not remapped", func(t *testing.T) {
 		const legacyMarker = 96 * 1024
 		deps := tools.Deps{Limits: tools.Limits{MaxToolBytes: 32 * 1024}}
 		got := tools.EffectiveMaxOutputHint(hintTool{hint: legacyMarker}, deps)
-		assert.Equal(t, legacyMarker, got)
+		require.Equal(t, legacyMarker, got)
 	})
 }

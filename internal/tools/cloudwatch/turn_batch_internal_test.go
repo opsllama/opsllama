@@ -19,7 +19,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/tools"
@@ -45,7 +44,7 @@ func TestRegisterBatchPlanner_DuplicatePanics(t *testing.T) {
 	RegisterBatchPlanner(name, func(context.Context, tools.Deps, any) (BatchContribution, bool) {
 		return BatchContribution{}, false
 	})
-	assert.Panics(t, func() {
+	require.Panics(t, func() {
 		RegisterBatchPlanner(name, func(context.Context, tools.Deps, any) (BatchContribution, bool) {
 			return BatchContribution{}, false
 		})
@@ -60,7 +59,7 @@ func TestMergeContribution_SkipsEmptyKeyOrSpecs(t *testing.T) {
 
 	mergeContribution(batch, BatchContribution{GroupKey: "", Specs: []MetricSpec{spec}, Start: start, End: end})
 	mergeContribution(batch, BatchContribution{GroupKey: "g1", Specs: nil, Start: start, End: end})
-	assert.Empty(t, batch.groups)
+	require.Empty(t, batch.groups)
 }
 
 func TestMergeContribution_SkipsAfterFetchEnvSet(t *testing.T) {
@@ -84,7 +83,7 @@ func TestMergeContribution_SkipsAfterFetchEnvSet(t *testing.T) {
 		Specs: []MetricSpec{{ID: "other", MetricName: "FreeableMemory", Stat: "Average", Period: 300}},
 		Start: start, End: end,
 	})
-	assert.Len(t, batch.groups["g1"].allSpecs, 1)
+	require.Len(t, batch.groups["g1"].allSpecs, 1)
 }
 
 func TestMergeContribution_ConflictingDimensionValues(t *testing.T) {
@@ -111,13 +110,13 @@ func TestMergeContribution_ConflictingDimensionValues(t *testing.T) {
 
 	group := batch.groups["g1"]
 	require.NotNil(t, group.fetchEnv)
-	assert.Equal(t, tools.OutcomeInvalidArgs, group.fetchEnv.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, group.fetchEnv.Outcome)
 }
 
 func TestFetchTurnGroup_SkipsEmptySpecs(t *testing.T) {
 	group := &turnBatchGroup{start: time.Now().Add(-time.Hour), end: time.Now()}
 	fetchTurnGroup(context.Background(), tools.Deps{}, group)
-	assert.Nil(t, group.series)
+	require.Nil(t, group.series)
 }
 
 func TestPrefetchTurnMetrics_PlannerWithoutRegistryTool(t *testing.T) {
@@ -140,7 +139,7 @@ func TestPrefetchTurnMetrics_PlannerWithoutRegistryTool(t *testing.T) {
 		Name: name, RawArgs: []byte(`{}`),
 	}})
 	batch := turnBatch(deps)
-	assert.Empty(t, batch.groups)
+	require.Empty(t, batch.groups)
 }
 
 func TestMergeContribution_ConflictingWindow(t *testing.T) {
@@ -160,7 +159,7 @@ func TestMergeContribution_ConflictingWindow(t *testing.T) {
 	group := batch.groups["g1"]
 	require.NotNil(t, group)
 	require.NotNil(t, group.fetchEnv)
-	assert.Equal(t, tools.OutcomeInvalidArgs, group.fetchEnv.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, group.fetchEnv.Outcome)
 }
 
 func TestMergeContribution_ConflictingDuplicateID(t *testing.T) {
@@ -181,7 +180,7 @@ func TestMergeContribution_ConflictingDuplicateID(t *testing.T) {
 	group := batch.groups["g1"]
 	require.NotNil(t, group)
 	require.NotNil(t, group.fetchEnv)
-	assert.Equal(t, tools.OutcomeInvalidArgs, group.fetchEnv.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, group.fetchEnv.Outcome)
 }
 
 func TestMergeContribution_AllowsExactDuplicate(t *testing.T) {
@@ -202,6 +201,6 @@ func TestMergeContribution_AllowsExactDuplicate(t *testing.T) {
 
 	group := batch.groups["g1"]
 	require.NotNil(t, group)
-	assert.Nil(t, group.fetchEnv)
-	assert.Len(t, group.allSpecs, 1)
+	require.Nil(t, group.fetchEnv)
+	require.Len(t, group.allSpecs, 1)
 }

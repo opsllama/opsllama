@@ -18,7 +18,6 @@ import (
 	"context"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/clients"
@@ -43,8 +42,8 @@ func TestArgoListApps_UnknownCluster_Execute(t *testing.T) {
 	env, err := gitops.ArgoListAppsTool{}.Execute(context.Background(),
 		gitops.ArgoListAppsArgs{Cluster: "staging"}, deps)
 	require.NoError(t, err)
-	assert.Equal(t, toolspkg.OutcomeInvalidArgs, env.Outcome)
-	assert.Contains(t, env.Summary, "staging")
+	require.Equal(t, toolspkg.OutcomeInvalidArgs, env.Outcome)
+	require.Contains(t, env.Summary, "staging")
 }
 
 func TestArgoGetApp_UnknownCluster_Execute(t *testing.T) {
@@ -52,8 +51,8 @@ func TestArgoGetApp_UnknownCluster_Execute(t *testing.T) {
 	env, err := gitops.ArgoGetAppTool{}.Execute(context.Background(),
 		gitops.ArgoGetAppArgs{Namespace: "argocd", Name: "myapp", Cluster: "staging"}, deps)
 	require.NoError(t, err)
-	assert.Equal(t, toolspkg.OutcomeInvalidArgs, env.Outcome)
-	assert.Contains(t, env.Summary, "staging")
+	require.Equal(t, toolspkg.OutcomeInvalidArgs, env.Outcome)
+	require.Contains(t, env.Summary, "staging")
 }
 
 func TestFluxListKustomizations_UnknownCluster_Execute(t *testing.T) {
@@ -61,8 +60,8 @@ func TestFluxListKustomizations_UnknownCluster_Execute(t *testing.T) {
 	env, err := gitops.FluxListKustomizationsTool{}.Execute(context.Background(),
 		gitops.FluxListKustomizationsArgs{Cluster: "staging"}, deps)
 	require.NoError(t, err)
-	assert.Equal(t, toolspkg.OutcomeInvalidArgs, env.Outcome)
-	assert.Contains(t, env.Summary, "staging")
+	require.Equal(t, toolspkg.OutcomeInvalidArgs, env.Outcome)
+	require.Contains(t, env.Summary, "staging")
 }
 
 func TestFluxListHelmReleases_UnknownCluster_Execute(t *testing.T) {
@@ -70,6 +69,6 @@ func TestFluxListHelmReleases_UnknownCluster_Execute(t *testing.T) {
 	env, err := gitops.FluxListHelmReleasesTool{}.Execute(context.Background(),
 		gitops.FluxListHelmReleasesArgs{Cluster: "staging"}, deps)
 	require.NoError(t, err)
-	assert.Equal(t, toolspkg.OutcomeInvalidArgs, env.Outcome)
-	assert.Contains(t, env.Summary, "staging")
+	require.Equal(t, toolspkg.OutcomeInvalidArgs, env.Outcome)
+	require.Contains(t, env.Summary, "staging")
 }

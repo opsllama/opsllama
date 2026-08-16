@@ -17,7 +17,6 @@ package tools_test
 import (
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/tools"
@@ -74,8 +73,8 @@ func TestCheckWriteNamespaceScope(t *testing.T) {
 				return
 			}
 			require.NotNil(t, env)
-			assert.Equal(t, tools.OutcomeBlocked, env.Outcome)
-			assert.Contains(t, env.Summary, tc.wantSub)
+			require.Equal(t, tools.OutcomeBlocked, env.Outcome)
+			require.Contains(t, env.Summary, tc.wantSub)
 		})
 	}
 }

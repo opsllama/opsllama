@@ -30,7 +30,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/propagation"
@@ -40,31 +39,31 @@ import (
 
 func TestSetup_NoopWhenNoEndpoint(t *testing.T) {
 	p := telemetry.Setup(context.Background(), telemetry.Config{})
-	assert.NotNil(t, p.Logger)
-	assert.NotNil(t, p.Tracer)
-	assert.NotNil(t, p.Meter)
-	assert.NotNil(t, p.Shutdown)
+	require.NotNil(t, p.Logger)
+	require.NotNil(t, p.Tracer)
+	require.NotNil(t, p.Meter)
+	require.NotNil(t, p.Shutdown)
 	p.Shutdown(context.Background())
 }
 
 func TestSetup_WithServiceName(t *testing.T) {
 	p := telemetry.Setup(context.Background(), telemetry.Config{ServiceName: "my-svc"})
-	assert.NotNil(t, p.Logger)
+	require.NotNil(t, p.Logger)
 }
 
 func TestSetup_WithServiceVersion(t *testing.T) {
 	p := telemetry.Setup(context.Background(), telemetry.Config{ServiceVersion: "v0.1.0"})
-	assert.NotNil(t, p.Logger)
+	require.NotNil(t, p.Logger)
 }
 
 func TestSetup_TextLogFormat(t *testing.T) {
 	p := telemetry.Setup(context.Background(), telemetry.Config{LogFormat: "text"})
-	assert.NotNil(t, p.Logger)
+	require.NotNil(t, p.Logger)
 }
 
 func TestSetup_JSONLogFormat(t *testing.T) {
 	p := telemetry.Setup(context.Background(), telemetry.Config{LogFormat: "json"})
-	assert.NotNil(t, p.Logger)
+	require.NotNil(t, p.Logger)
 }
 
 func TestSetup_DefaultsApplied(t *testing.T) {
@@ -74,19 +73,19 @@ func TestSetup_DefaultsApplied(t *testing.T) {
 
 func TestSetup_LogLevelDebug(t *testing.T) {
 	p := telemetry.Setup(context.Background(), telemetry.Config{LogLevel: "debug"})
-	assert.True(t, p.Logger.Enabled(context.Background(), slog.LevelDebug))
+	require.True(t, p.Logger.Enabled(context.Background(), slog.LevelDebug))
 }
 
 func TestSetup_LogLevelWarn(t *testing.T) {
 	p := telemetry.Setup(context.Background(), telemetry.Config{LogLevel: "warn"})
-	assert.False(t, p.Logger.Enabled(context.Background(), slog.LevelInfo))
-	assert.True(t, p.Logger.Enabled(context.Background(), slog.LevelWarn))
+	require.False(t, p.Logger.Enabled(context.Background(), slog.LevelInfo))
+	require.True(t, p.Logger.Enabled(context.Background(), slog.LevelWarn))
 }
 
 func TestSetup_LogLevelError(t *testing.T) {
 	p := telemetry.Setup(context.Background(), telemetry.Config{LogLevel: "error"})
-	assert.False(t, p.Logger.Enabled(context.Background(), slog.LevelWarn))
-	assert.True(t, p.Logger.Enabled(context.Background(), slog.LevelError))
+	require.False(t, p.Logger.Enabled(context.Background(), slog.LevelWarn))
+	require.True(t, p.Logger.Enabled(context.Background(), slog.LevelError))
 }
 
 func TestSetup_LogFile_TeesToFile(t *testing.T) {
@@ -97,7 +96,7 @@ func TestSetup_LogFile_TeesToFile(t *testing.T) {
 
 	data, err := os.ReadFile(filepath.Clean(logPath))
 	require.NoError(t, err)
-	assert.Contains(t, string(data), "hello from test")
+	require.Contains(t, string(data), "hello from test")
 }
 
 func TestSetup_LogFile_ChmodEnforced(t *testing.T) {
@@ -114,7 +113,7 @@ func TestSetup_LogFile_ChmodEnforced(t *testing.T) {
 
 	info, err := os.Stat(logPath)
 	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
 }
 
 func TestSetup_LogFile_ChmodFailure_FallsBackToStderr(t *testing.T) {
@@ -132,78 +131,78 @@ func TestSetup_LogFile_ChmodFailure_FallsBackToStderr(t *testing.T) {
 	// The file writer must be discarded: the log line must not land in the file.
 	data, err := os.ReadFile(filepath.Clean(logPath))
 	require.NoError(t, err)
-	assert.NotContains(t, string(data), "should not reach file")
+	require.NotContains(t, string(data), "should not reach file")
 
 	// The stderr (Writer) path keeps working and the failure is surfaced.
 	out := buf.String()
-	assert.Contains(t, out, "should not reach file")
-	assert.Contains(t, out, "logging to stderr only")
+	require.Contains(t, out, "should not reach file")
+	require.Contains(t, out, "logging to stderr only")
 }
 
 func TestSetup_LogFile_BadPath_DoesNotPanic(t *testing.T) {
 	p := telemetry.Setup(context.Background(), telemetry.Config{
 		LogFile: filepath.Join(t.TempDir(), "nonexistent-subdir", "run.log"),
 	})
-	assert.NotNil(t, p.Logger)
+	require.NotNil(t, p.Logger)
 	p.Shutdown(context.Background())
 }
 
 func TestSetup_LogLevel_Unrecognized(t *testing.T) {
 	p := telemetry.Setup(context.Background(), telemetry.Config{LogLevel: "foobar"})
-	assert.NotNil(t, p.Logger)
-	assert.True(t, p.Logger.Enabled(context.Background(), slog.LevelInfo))
+	require.NotNil(t, p.Logger)
+	require.True(t, p.Logger.Enabled(context.Background(), slog.LevelInfo))
 	p.Shutdown(context.Background())
 }
 
 func TestSetup_LogFile_NonRegular_DoesNotPanic(t *testing.T) {
 	dir := t.TempDir()
 	p := telemetry.Setup(context.Background(), telemetry.Config{LogFile: dir})
-	assert.NotNil(t, p.Logger)
+	require.NotNil(t, p.Logger)
 	p.Shutdown(context.Background())
 }
 
 func TestSetup_SampleRatio_Clamped(t *testing.T) {
 	nan := math.NaN()
 	pNaN := telemetry.Setup(context.Background(), telemetry.Config{SampleRatio: &nan})
-	assert.NotNil(t, pNaN.Logger)
+	require.NotNil(t, pNaN.Logger)
 	pNaN.Shutdown(context.Background())
 
 	neg := -1.0
 	pNeg := telemetry.Setup(context.Background(), telemetry.Config{SampleRatio: &neg})
-	assert.NotNil(t, pNeg.Logger)
+	require.NotNil(t, pNeg.Logger)
 	pNeg.Shutdown(context.Background())
 
 	over := 2.0
 	pOver := telemetry.Setup(context.Background(), telemetry.Config{SampleRatio: &over})
-	assert.NotNil(t, pOver.Logger)
+	require.NotNil(t, pOver.Logger)
 	pOver.Shutdown(context.Background())
 }
 
 func TestParseHeaders_Empty(t *testing.T) {
-	assert.Nil(t, telemetry.ParseHeaders(""))
+	require.Nil(t, telemetry.ParseHeaders(""))
 }
 
 func TestParseHeaders_Single(t *testing.T) {
-	assert.Equal(t, map[string]string{"Authorization": "Bearer tok"}, telemetry.ParseHeaders("Authorization=Bearer tok"))
+	require.Equal(t, map[string]string{"Authorization": "Bearer tok"}, telemetry.ParseHeaders("Authorization=Bearer tok"))
 }
 
 func TestParseHeaders_Multiple(t *testing.T) {
 	got := telemetry.ParseHeaders("k1=v1,k2=v2")
-	assert.Equal(t, map[string]string{"k1": "v1", "k2": "v2"}, got)
+	require.Equal(t, map[string]string{"k1": "v1", "k2": "v2"}, got)
 }
 
 func TestParseHeaders_SkipsMalformed(t *testing.T) {
 	got := telemetry.ParseHeaders("good=val,badpair,other=ok")
-	assert.Equal(t, map[string]string{"good": "val", "other": "ok"}, got)
+	require.Equal(t, map[string]string{"good": "val", "other": "ok"}, got)
 }
 
 func TestParseHeaders_AllMalformed_ReturnsNil(t *testing.T) {
-	assert.Nil(t, telemetry.ParseHeaders("noequalssign"))
+	require.Nil(t, telemetry.ParseHeaders("noequalssign"))
 }
 
 func TestParseHeaders_TrimsSpaces(t *testing.T) {
 	got := telemetry.ParseHeaders("  key  =  value  ")
-	assert.Equal(t, map[string]string{"key": "value"}, got)
+	require.Equal(t, map[string]string{"key": "value"}, got)
 }
 
 func TestSetup_OTelEndpoint_GracefulDegradation(t *testing.T) {
@@ -211,10 +210,10 @@ func TestSetup_OTelEndpoint_GracefulDegradation(t *testing.T) {
 		ServiceName:  "test",
 		OTelEndpoint: "localhost:19999",
 	})
-	assert.NotNil(t, p.Logger)
-	assert.NotNil(t, p.Tracer)
-	assert.NotNil(t, p.Meter)
-	assert.NotNil(t, p.Shutdown)
+	require.NotNil(t, p.Logger)
+	require.NotNil(t, p.Tracer)
+	require.NotNil(t, p.Meter)
+	require.NotNil(t, p.Shutdown)
 	ctx, cancel := context.WithTimeout(context.Background(), 0)
 	defer cancel()
 	p.Shutdown(ctx)
@@ -226,10 +225,10 @@ func TestSetup_OTelEndpoint_Insecure(t *testing.T) {
 		OTelEndpoint: "localhost:19999",
 		Insecure:     true,
 	})
-	assert.NotNil(t, p.Logger)
-	assert.NotNil(t, p.Tracer)
-	assert.NotNil(t, p.Meter)
-	assert.NotNil(t, p.Shutdown)
+	require.NotNil(t, p.Logger)
+	require.NotNil(t, p.Tracer)
+	require.NotNil(t, p.Meter)
+	require.NotNil(t, p.Shutdown)
 	ctx, cancel := context.WithTimeout(context.Background(), 0)
 	defer cancel()
 	p.Shutdown(ctx)
@@ -240,7 +239,7 @@ func TestSetup_OTelLogs_GrpcBridge(t *testing.T) {
 		ServiceName:  "test",
 		OTelEndpoint: "localhost:19999",
 	})
-	assert.NotNil(t, p.Logger)
+	require.NotNil(t, p.Logger)
 	p.Logger.Info("grpc bridge", "k", "v")
 	ctx, cancel := context.WithTimeout(context.Background(), 0)
 	defer cancel()
@@ -253,7 +252,7 @@ func TestSetup_OTelLogs_HTTPBridge(t *testing.T) {
 		OTelEndpoint: "localhost:19999",
 		Protocol:     "http/protobuf",
 	})
-	assert.NotNil(t, p.Logger)
+	require.NotNil(t, p.Logger)
 	p.Logger.Info("http bridge", "k", "v")
 	ctx, cancel := context.WithTimeout(context.Background(), 0)
 	defer cancel()
@@ -302,7 +301,7 @@ func TestSetup_OTelLogs_WithHeaders(t *testing.T) {
 
 	select {
 	case h := <-gotHeaders:
-		assert.Equal(t, headerVal, h.Get(headerKey),
+		require.Equal(t, headerVal, h.Get(headerKey),
 			"configured OTLP header must be forwarded to the log exporter")
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for OTLP export request; configured headers never reached the exporter")
@@ -315,7 +314,7 @@ func TestSetup_OTelLogs_Insecure(t *testing.T) {
 		OTelEndpoint: "localhost:19999",
 		Insecure:     true,
 	})
-	assert.NotNil(t, p.Logger)
+	require.NotNil(t, p.Logger)
 	ctx, cancel := context.WithTimeout(context.Background(), 0)
 	defer cancel()
 	p.Shutdown(ctx)
@@ -337,10 +336,10 @@ func TestSetup_OTelLogs_LoggerWith(t *testing.T) {
 	p.Shutdown(ctx)
 
 	out := buf.String()
-	assert.Contains(t, out, "run_id")
-	assert.Contains(t, out, "abc")
-	assert.Contains(t, out, "tool")
-	assert.Contains(t, out, "msg_key")
+	require.Contains(t, out, "run_id")
+	require.Contains(t, out, "abc")
+	require.Contains(t, out, "tool")
+	require.Contains(t, out, "msg_key")
 }
 
 func TestSetup_OTelHTTP_WithHTTPProxy(t *testing.T) {
@@ -351,9 +350,9 @@ func TestSetup_OTelHTTP_WithHTTPProxy(t *testing.T) {
 		Insecure:     true,
 		ProxyURL:     "http://127.0.0.1:9",
 	})
-	assert.NotNil(t, p.Logger)
-	assert.NotNil(t, p.Tracer)
-	assert.NotNil(t, p.Meter)
+	require.NotNil(t, p.Logger)
+	require.NotNil(t, p.Tracer)
+	require.NotNil(t, p.Meter)
 	ctx, cancel := context.WithTimeout(context.Background(), 0)
 	defer cancel()
 	p.Shutdown(ctx)
@@ -367,9 +366,9 @@ func TestSetup_OTelHTTP_WithSOCKS5Proxy(t *testing.T) {
 		Insecure:     true,
 		ProxyURL:     "socks5://127.0.0.1:1080",
 	})
-	assert.NotNil(t, p.Logger)
-	assert.NotNil(t, p.Tracer)
-	assert.NotNil(t, p.Meter)
+	require.NotNil(t, p.Logger)
+	require.NotNil(t, p.Tracer)
+	require.NotNil(t, p.Meter)
 	ctx, cancel := context.WithTimeout(context.Background(), 0)
 	defer cancel()
 	p.Shutdown(ctx)
@@ -385,14 +384,14 @@ func TestSetup_OTelHTTP_WithInvalidProxy(t *testing.T) {
 		ProxyURL:     "ftp://proxy:21",
 		Writer:       &buf,
 	})
-	assert.NotNil(t, p.Logger)
-	assert.NotNil(t, p.Tracer)
-	assert.NotNil(t, p.Meter)
+	require.NotNil(t, p.Logger)
+	require.NotNil(t, p.Tracer)
+	require.NotNil(t, p.Meter)
 	out := buf.String()
-	assert.Contains(t, out, "invalid proxy URL; traces disabled")
-	assert.Contains(t, out, "invalid proxy URL; metrics disabled")
-	assert.Contains(t, out, "invalid proxy URL; OTel logs disabled")
-	assert.Contains(t, out, "unsupported scheme")
+	require.Contains(t, out, "invalid proxy URL; traces disabled")
+	require.Contains(t, out, "invalid proxy URL; metrics disabled")
+	require.Contains(t, out, "invalid proxy URL; OTel logs disabled")
+	require.Contains(t, out, "unsupported scheme")
 	ctx, cancel := context.WithTimeout(context.Background(), 0)
 	defer cancel()
 	p.Shutdown(ctx)
@@ -410,7 +409,7 @@ func TestSetup_OTelLogs_InsecureHTTP(t *testing.T) {
 		Insecure:     true,
 		Headers:      map[string]string{"x-key": "val"},
 	})
-	assert.NotNil(t, p.Logger)
+	require.NotNil(t, p.Logger)
 	p.Logger.Info("insecure http smoke", "key", "value")
 	ctx, cancel := context.WithTimeout(context.Background(), 0)
 	defer cancel()
@@ -430,7 +429,7 @@ func TestSetup_OTel_RegistersTraceContextPropagator(t *testing.T) {
 		otel.SetTextMapPropagator(prev)
 	})
 	_, ok := otel.GetTextMapPropagator().(propagation.TraceContext)
-	assert.True(t, ok, "W3C TraceContext propagator must be registered for trace/log correlation")
+	require.True(t, ok, "W3C TraceContext propagator must be registered for trace/log correlation")
 }
 
 type secretGroupValuer struct{}
@@ -465,14 +464,14 @@ func TestScrubbingHandler_ScrubsSecrets(t *testing.T) {
 	p.Shutdown(context.Background())
 	out := buf.String()
 
-	assert.Contains(t, out, "[REDACTED]")
-	assert.NotContains(t, out, "AKIAIOSFODNN7EXAMPLE")
-	assert.NotContains(t, out, "Bearer 123")
-	assert.NotContains(t, out, "password=foo")
-	assert.NotContains(t, out, "password=bar")
-	assert.NotContains(t, out, "password=supersecret")
-	assert.Contains(t, out, `"int_val":42`)
-	assert.Contains(t, out, `"non_secret_field":100`)
+	require.Contains(t, out, "[REDACTED]")
+	require.NotContains(t, out, "AKIAIOSFODNN7EXAMPLE")
+	require.NotContains(t, out, "Bearer 123")
+	require.NotContains(t, out, "password=foo")
+	require.NotContains(t, out, "password=bar")
+	require.NotContains(t, out, "password=supersecret")
+	require.Contains(t, out, `"int_val":42`)
+	require.Contains(t, out, `"non_secret_field":100`)
 }
 
 // TestSetup_LocalSinkScrubbedExactlyOnce asserts that, when OTLP log export is
@@ -505,8 +504,8 @@ func TestSetup_LocalSinkScrubbedExactlyOnce(t *testing.T) {
 	p.Shutdown(ctx)
 
 	// The local sink must still be scrubbed (marker present)...
-	assert.Contains(t, out, marker, "local sink output should be scrubbed")
+	require.Contains(t, out, marker, "local sink output should be scrubbed")
 	// ...but exactly once: a double scrub would append the marker twice.
-	assert.Equal(t, 1, strings.Count(out, marker),
+	require.Equal(t, 1, strings.Count(out, marker),
 		"local sink record should be scrubbed exactly once, got %q", out)
 }

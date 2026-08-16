@@ -64,6 +64,8 @@ linters:
               desc: "Use 'errors' or 'fmt' instead."
             - pkg: golang.org/x/exp/slices
               desc: "Use 'slices' from the standard library instead."
+            - pkg: github.com/stretchr/testify/assert
+              desc: "Use github.com/stretchr/testify/require instead"
 
 formatters:
   enable:
@@ -77,3 +79,4 @@ formatters:
 issues:
   max-issues-per-linter: 0
   max-same-issues: 0
+

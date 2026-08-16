@@ -21,15 +21,14 @@ import (
 
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/config"
 )
 
 func TestEnvVar(t *testing.T) {
-	assert.Equal(t, "OPSLLAMA_OLLAMA_HOST", config.EnvVar("ollama-host"))
-	assert.Equal(t, "OPSLLAMA_MODEL", config.EnvVar("model"))
+	require.Equal(t, "OPSLLAMA_OLLAMA_HOST", config.EnvVar("ollama-host"))
+	require.Equal(t, "OPSLLAMA_MODEL", config.EnvVar("model"))
 }
 
 func resolvedByKey(rs []config.Resolved, key string) config.Resolved {
@@ -45,14 +44,14 @@ func TestResolveAll_Default(t *testing.T) {
 	t.Setenv("OPSLLAMA_MODEL", "") // hermetic: ignore any ambient OPSLLAMA_MODEL
 	v := newViper()
 	rs := config.ResolveAll(v, nil, nil)
-	assert.Equal(t, config.SourceDefault, resolvedByKey(rs, "model").Source)
+	require.Equal(t, config.SourceDefault, resolvedByKey(rs, "model").Source)
 }
 
 func TestResolveAll_Env(t *testing.T) {
 	t.Setenv("OPSLLAMA_MODEL", "env-model")
 	v := newViper()
 	rs := config.ResolveAll(v, nil, nil)
-	assert.Equal(t, config.SourceEnv, resolvedByKey(rs, "model").Source)
+	require.Equal(t, config.SourceEnv, resolvedByKey(rs, "model").Source)
 }
 
 func TestResolveAll_File(t *testing.T) {
@@ -62,7 +61,7 @@ func TestResolveAll_File(t *testing.T) {
 
 	v := newViper()
 	rs := config.ResolveAll(v, nil, fv)
-	assert.Equal(t, config.SourceFile, resolvedByKey(rs, "model").Source)
+	require.Equal(t, config.SourceFile, resolvedByKey(rs, "model").Source)
 }
 
 func TestResolveAll_EmptyEnvIsNotASource(t *testing.T) {
@@ -77,9 +76,9 @@ func TestResolveAll_EmptyEnvIsNotASource(t *testing.T) {
 	rs := config.ResolveAll(v, nil, fv)
 
 	resolved := resolvedByKey(rs, "model")
-	assert.Equal(t, "file-model", resolved.Value, "empty env var must not override the file value")
-	assert.Equal(t, config.SourceFile, resolved.Source)
-	assert.NotEqual(t, config.SourceEnv, resolved.Source, "empty env var must not be reported as source")
+	require.Equal(t, "file-model", resolved.Value, "empty env var must not override the file value")
+	require.Equal(t, config.SourceFile, resolved.Source)
+	require.NotEqual(t, config.SourceEnv, resolved.Source, "empty env var must not be reported as source")
 }
 
 func TestResolveAll_RedactsSecretHeaders(t *testing.T) {
@@ -95,21 +94,21 @@ func TestResolveAll_RedactsSecretHeaders(t *testing.T) {
 	rs := config.ResolveAll(v, nil, fv)
 
 	dd := resolvedByKey(rs, "datadog-headers")
-	assert.Equal(t, "[REDACTED]", dd.Value)
-	assert.NotContains(t, dd.Value, "supersecret")
-	assert.Equal(t, config.SourceFile, dd.Source)
+	require.Equal(t, "[REDACTED]", dd.Value)
+	require.NotContains(t, dd.Value, "supersecret")
+	require.Equal(t, config.SourceFile, dd.Source)
 
 	// An unset secret key stays empty (not redacted), so users can tell it is
 	// not configured.
-	assert.Empty(t, resolvedByKey(rs, "newrelic-headers").Value)
+	require.Empty(t, resolvedByKey(rs, "newrelic-headers").Value)
 }
 
 func TestIsSecret(t *testing.T) {
-	assert.True(t, config.IsSecret("datadog-headers"))
-	assert.True(t, config.IsSecret("newrelic-headers"))
-	assert.True(t, config.IsSecret("otel-headers"))
-	assert.True(t, config.IsSecret("proxy"))
-	assert.False(t, config.IsSecret("model"))
+	require.True(t, config.IsSecret("datadog-headers"))
+	require.True(t, config.IsSecret("newrelic-headers"))
+	require.True(t, config.IsSecret("otel-headers"))
+	require.True(t, config.IsSecret("proxy"))
+	require.False(t, config.IsSecret("model"))
 }
 
 func TestResolveAll_Flag(t *testing.T) {
@@ -119,7 +118,7 @@ func TestResolveAll_Flag(t *testing.T) {
 
 	v := newViper()
 	rs := config.ResolveAll(v, flags, nil)
-	assert.Equal(t, config.SourceFlag, resolvedByKey(rs, "model").Source)
+	require.Equal(t, config.SourceFlag, resolvedByKey(rs, "model").Source)
 }
 
 func TestResolveAll_FlagBeatsEnvBeatsFile(t *testing.T) {
@@ -132,7 +131,7 @@ func TestResolveAll_FlagBeatsEnvBeatsFile(t *testing.T) {
 
 	v := newViper()
 	rs := config.ResolveAll(v, flags, fv)
-	assert.Equal(t, config.SourceFlag, resolvedByKey(rs, "model").Source)
+	require.Equal(t, config.SourceFlag, resolvedByKey(rs, "model").Source)
 }
 
 func TestResolveAll_SecretsFile(t *testing.T) {
@@ -152,6 +151,6 @@ func TestResolveAll_SecretsFile(t *testing.T) {
 
 	rs := config.ResolveAll(v, nil, nil)
 	dd := resolvedByKey(rs, "datadog-headers")
-	assert.Equal(t, "[REDACTED]", dd.Value)
-	assert.Equal(t, "secrets-file", dd.Source)
+	require.Equal(t, "[REDACTED]", dd.Value)
+	require.Equal(t, "secrets-file", dd.Source)
 }

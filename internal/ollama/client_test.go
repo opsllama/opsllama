@@ -25,7 +25,10 @@ import (
 	"time"
 
 	ollamaapi "github.com/ollama/ollama/api"
-	"github.com/stretchr/testify/assert"
+	// assert (not require) is required for assertions made inside spawned
+	// goroutines: require calls FailNow, which is runtime.Goexit and must only
+	// run on the test goroutine. See TestChat_ToolSchemaMemoization_Concurrent.
+	"github.com/stretchr/testify/assert" //nolint:depguard
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/ollama"
@@ -46,8 +49,8 @@ func newTestClient(t *testing.T, turns []testfakes.OllamaTurn) *ollama.Client {
 
 func TestNew_CreatesClient(t *testing.T) {
 	client := newTestClient(t, nil)
-	assert.NotNil(t, client)
-	assert.Equal(t, "test-model", client.Model())
+	require.NotNil(t, client)
+	require.Equal(t, "test-model", client.Model())
 }
 
 // ─── Ping ────────────────────────────────────────────────────────────────────
@@ -79,9 +82,9 @@ func TestChat_PlainTextResponse(t *testing.T) {
 
 	result, err := client.Chat(context.Background(), msgs, reg, false)
 	require.NoError(t, err)
-	assert.Equal(t, "I found no issues.", result.Message.Content)
-	assert.Equal(t, 50, result.Usage.PromptEvalCount)
-	assert.Equal(t, 10, result.Usage.EvalCount)
+	require.Equal(t, "I found no issues.", result.Message.Content)
+	require.Equal(t, 50, result.Usage.PromptEvalCount)
+	require.Equal(t, 10, result.Usage.EvalCount)
 }
 
 func TestChat_StreamingRolePreservation(t *testing.T) {
@@ -109,10 +112,10 @@ func TestChat_StreamingRolePreservation(t *testing.T) {
 
 	result, err := client.Chat(context.Background(), msgs, reg, false)
 	require.NoError(t, err)
-	assert.Equal(t, "assistant", result.Message.Role, "assembled role must be assistant")
-	assert.Equal(t, "hello world!", result.Message.Content)
-	assert.Equal(t, 10, result.Usage.PromptEvalCount)
-	assert.Equal(t, 5, result.Usage.EvalCount)
+	require.Equal(t, "assistant", result.Message.Role, "assembled role must be assistant")
+	require.Equal(t, "hello world!", result.Message.Content)
+	require.Equal(t, 10, result.Usage.PromptEvalCount)
+	require.Equal(t, 5, result.Usage.EvalCount)
 }
 
 func TestChat_ToolCallResponse(t *testing.T) {
@@ -132,7 +135,7 @@ func TestChat_ToolCallResponse(t *testing.T) {
 	result, err := client.Chat(context.Background(), msgs, reg, false)
 	require.NoError(t, err)
 	require.Len(t, result.Message.ToolCalls, 1)
-	assert.Equal(t, "k8s_list_unhealthy_pods", result.Message.ToolCalls[0].Function.Name)
+	require.Equal(t, "k8s_list_unhealthy_pods", result.Message.ToolCalls[0].Function.Name)
 }
 
 func TestChat_FinalTurnKeepsThinking(t *testing.T) {
@@ -145,7 +148,7 @@ func TestChat_FinalTurnKeepsThinking(t *testing.T) {
 	// isFinalTurn=true → thinking NOT stripped
 	result, err := client.Chat(context.Background(), msgs, reg, true)
 	require.NoError(t, err)
-	assert.Equal(t, thinking, result.Message.Content)
+	require.Equal(t, thinking, result.Message.Content)
 }
 
 func TestChat_ToolTurnStripsThinking(t *testing.T) {
@@ -157,8 +160,8 @@ func TestChat_ToolTurnStripsThinking(t *testing.T) {
 	// isFinalTurn=false → thinking stripped
 	result, err := client.Chat(context.Background(), msgs, reg, false)
 	require.NoError(t, err)
-	assert.Equal(t, "actual answer", result.Message.Content)
-	assert.NotContains(t, result.Message.Content, "<think>")
+	require.Equal(t, "actual answer", result.Message.Content)
+	require.NotContains(t, result.Message.Content, "<think>")
 }
 
 func TestChat_EnableThinkingAllTurns(t *testing.T) {
@@ -173,7 +176,7 @@ func TestChat_EnableThinkingAllTurns(t *testing.T) {
 	result, err := client.Chat(context.Background(), msgs, reg, false)
 	require.NoError(t, err)
 	// thinking is NOT stripped when EnableThinkingAllTurns=true
-	assert.Contains(t, result.Message.Content, "<think>")
+	require.Contains(t, result.Message.Content, "<think>")
 }
 
 // ─── AppendAssistantAndToolResults ───────────────────────────────────────────
@@ -186,9 +189,9 @@ func TestAppendAssistantAndToolResults_AppendsTool(t *testing.T) {
 	}
 	out := ollama.AppendAssistantAndToolResults(msgs, assistant, results, false, false)
 	require.Len(t, out, 3) // user + assistant + tool
-	assert.Equal(t, "assistant", out[1].Role)
-	assert.Equal(t, "tool", out[2].Role)
-	assert.Contains(t, out[2].Content, `"outcome":"ok"`)
+	require.Equal(t, "assistant", out[1].Role)
+	require.Equal(t, "tool", out[2].Role)
+	require.Contains(t, out[2].Content, `"outcome":"ok"`)
 }
 
 func TestAppendAssistantAndToolResults_FinalTurnPreservesThinking(t *testing.T) {
@@ -196,7 +199,7 @@ func TestAppendAssistantAndToolResults_FinalTurnPreservesThinking(t *testing.T) 
 	assistant := ollamaapi.Message{Role: "assistant", Content: "<think>reasoning</think>answer"}
 	out := ollama.AppendAssistantAndToolResults(msgs, assistant, nil, true, false)
 	require.Len(t, out, 1)
-	assert.Contains(t, out[0].Content, "<think>")
+	require.Contains(t, out[0].Content, "<think>")
 }
 
 func TestAppendAssistantAndToolResults_ToolTurnStripsThinking(t *testing.T) {
@@ -204,8 +207,8 @@ func TestAppendAssistantAndToolResults_ToolTurnStripsThinking(t *testing.T) {
 	assistant := ollamaapi.Message{Role: "assistant", Content: "<think>reasoning</think>action"}
 	out := ollama.AppendAssistantAndToolResults(msgs, assistant, nil, false, false)
 	require.Len(t, out, 1)
-	assert.Equal(t, "action", out[0].Content)
-	assert.NotContains(t, out[0].Content, "<think>")
+	require.Equal(t, "action", out[0].Content)
+	require.NotContains(t, out[0].Content, "<think>")
 }
 
 func TestAppendAssistantAndToolResults_EnableThinkingAllTurns_ToolTurnPreservesThinking(t *testing.T) {
@@ -213,8 +216,8 @@ func TestAppendAssistantAndToolResults_EnableThinkingAllTurns_ToolTurnPreservesT
 	assistant := ollamaapi.Message{Role: "assistant", Content: "<think>reasoning</think>action"}
 	out := ollama.AppendAssistantAndToolResults(msgs, assistant, nil, false, true)
 	require.Len(t, out, 1)
-	assert.Contains(t, out[0].Content, "<think>")
-	assert.Contains(t, out[0].Content, "action")
+	require.Contains(t, out[0].Content, "<think>")
+	require.Contains(t, out[0].Content, "action")
 }
 
 // ─── stripThinking edge cases (exercised via Chat/AppendAssistantAndToolResults) ──
@@ -226,7 +229,7 @@ func TestChat_StripThinking_UnclosedTag(t *testing.T) {
 	reg := tools.NewRegistry()
 	result, err := client.Chat(context.Background(), []ollamaapi.Message{{Role: "user", Content: "x"}}, reg, false)
 	require.NoError(t, err)
-	assert.Equal(t, "prefix", result.Message.Content)
+	require.Equal(t, "prefix", result.Message.Content)
 }
 
 func TestChat_StripThinking_MultipleBlocks(t *testing.T) {
@@ -235,7 +238,7 @@ func TestChat_StripThinking_MultipleBlocks(t *testing.T) {
 	reg := tools.NewRegistry()
 	result, err := client.Chat(context.Background(), []ollamaapi.Message{{Role: "user", Content: "x"}}, reg, false)
 	require.NoError(t, err)
-	assert.Equal(t, "midend", result.Message.Content)
+	require.Equal(t, "midend", result.Message.Content)
 }
 
 func TestChat_StripThinking_NoThinking(t *testing.T) {
@@ -244,7 +247,7 @@ func TestChat_StripThinking_NoThinking(t *testing.T) {
 	reg := tools.NewRegistry()
 	result, err := client.Chat(context.Background(), []ollamaapi.Message{{Role: "user", Content: "x"}}, reg, false)
 	require.NoError(t, err)
-	assert.Equal(t, "plain answer", result.Message.Content)
+	require.Equal(t, "plain answer", result.Message.Content)
 }
 
 // ─── Inference options ────────────────────────────────────────────────────────
@@ -331,12 +334,12 @@ func TestChat_InferenceOptionsSetInRequest(t *testing.T) {
 	require.NoError(t, json.Unmarshal(getBody(), &body))
 	opts, ok := body["options"].(map[string]any)
 	require.True(t, ok, "expected options in request body")
-	assert.InDelta(t, float64(8192), opts["num_ctx"], 0.0001)
-	assert.InDelta(t, 0.2, opts["temperature"], 0.0001)
-	assert.InDelta(t, float64(20), opts["top_k"], 0.0001)
-	assert.InDelta(t, 0.8, opts["top_p"], 0.0001)
-	assert.InDelta(t, 1.3, opts["repeat_penalty"], 0.0001)
-	assert.InDelta(t, float64(42), opts["seed"], 0.0001)
+	require.InDelta(t, float64(8192), opts["num_ctx"], 0.0001)
+	require.InDelta(t, 0.2, opts["temperature"], 0.0001)
+	require.InDelta(t, float64(20), opts["top_k"], 0.0001)
+	require.InDelta(t, 0.8, opts["top_p"], 0.0001)
+	require.InDelta(t, 1.3, opts["repeat_penalty"], 0.0001)
+	require.InDelta(t, float64(42), opts["seed"], 0.0001)
 }
 
 func TestChat_ZeroTemperatureIsIncluded(t *testing.T) {
@@ -356,7 +359,7 @@ func TestChat_ZeroTemperatureIsIncluded(t *testing.T) {
 	require.NoError(t, json.Unmarshal(getBody(), &body))
 	opts, ok := body["options"].(map[string]any)
 	require.True(t, ok, "expected options in request body")
-	assert.InDelta(t, float64(0), opts["temperature"], 0.0001, "temperature=0 must be sent for greedy decoding")
+	require.InDelta(t, float64(0), opts["temperature"], 0.0001, "temperature=0 must be sent for greedy decoding")
 }
 
 func TestChat_NilInferenceOptionsOmitted(t *testing.T) {
@@ -375,13 +378,13 @@ func TestChat_NilInferenceOptionsOmitted(t *testing.T) {
 	var body map[string]any
 	require.NoError(t, json.Unmarshal(getBody(), &body))
 	opts, _ := body["options"].(map[string]any)
-	assert.NotContains(t, opts, "num_ctx")
-	assert.NotContains(t, opts, "temperature")
-	assert.NotContains(t, opts, "top_k")
-	assert.NotContains(t, opts, "top_p")
-	assert.NotContains(t, opts, "repeat_penalty")
-	assert.NotContains(t, opts, "seed")
-	assert.NotContains(t, opts, "think")
+	require.NotContains(t, opts, "num_ctx")
+	require.NotContains(t, opts, "temperature")
+	require.NotContains(t, opts, "top_k")
+	require.NotContains(t, opts, "top_p")
+	require.NotContains(t, opts, "repeat_penalty")
+	require.NotContains(t, opts, "seed")
+	require.NotContains(t, opts, "think")
 }
 
 // ─── buildTools (exercised via Chat which calls buildTools) ───────────────────
@@ -435,12 +438,12 @@ func TestChat_ToolSchemaMemoization(t *testing.T) {
 	// First Chat call: should call Schema() once to parse and build schemas
 	_, err := client.Chat(context.Background(), msgs, reg, false)
 	require.NoError(t, err)
-	assert.Equal(t, int32(1), atomic.LoadInt32(&schemaCalls))
+	require.Equal(t, int32(1), atomic.LoadInt32(&schemaCalls))
 
 	// Second Chat call: should hit the cache and NOT call Schema() again
 	_, err = client.Chat(context.Background(), msgs, reg, false)
 	require.NoError(t, err)
-	assert.Equal(t, int32(1), atomic.LoadInt32(&schemaCalls))
+	require.Equal(t, int32(1), atomic.LoadInt32(&schemaCalls))
 }
 
 func TestChat_ToolSchemaMemoization_Concurrent(t *testing.T) {
@@ -472,7 +475,7 @@ func TestChat_ToolSchemaMemoization_Concurrent(t *testing.T) {
 	wg.Wait()
 
 	// Should still only have called Schema() exactly once!
-	assert.Equal(t, int32(1), atomic.LoadInt32(&schemaCalls))
+	require.Equal(t, int32(1), atomic.LoadInt32(&schemaCalls))
 }
 
 func TestChat_NilRegistry(t *testing.T) {
@@ -525,10 +528,14 @@ func TestChatWithOptions_IncrementalToolDispatch(t *testing.T) {
 		tools.NewRegistry(),
 		false,
 		ollama.ChatOptions{
+			// assert, not require: OnToolCall is invoked from the async
+			// dispatch worker goroutine (see newAsyncToolDispatch), where
+			// require's FailNow would runtime.Goexit off the test goroutine
+			// and mask the failure.
 			OnToolCall: func(_ context.Context, tc ollamaapi.ToolCall) error {
 				assert.Equal(t, "slow_tool", tc.Function.Name)
 				v, ok := tc.Function.Arguments.Get("namespace")
-				require.True(t, ok)
+				assert.True(t, ok)
 				assert.Equal(t, "default", v)
 				dispatched <- struct{}{}
 				return nil
@@ -591,8 +598,8 @@ func TestChatWithOptions_NonStreamingFallback(t *testing.T) {
 		ollama.ChatOptions{},
 	)
 	require.NoError(t, err)
-	assert.Equal(t, "fallback ok", result.Message.Content)
-	assert.Equal(t, int32(1), streamAttempts.Load())
+	require.Equal(t, "fallback ok", result.Message.Content)
+	require.Equal(t, int32(1), streamAttempts.Load())
 }
 
 func TestChatWithOptions_NoStreamFallbackWhenToolHandlerSet(t *testing.T) {
@@ -629,7 +636,7 @@ func TestChatWithOptions_NoStreamFallbackWhenToolHandlerSet(t *testing.T) {
 		},
 	)
 	require.Error(t, err)
-	assert.Equal(t, int32(1), streamAttempts.Load())
+	require.Equal(t, int32(1), streamAttempts.Load())
 }
 
 func TestChatWithOptions_DispatchErrorAborts(t *testing.T) {
@@ -651,7 +658,7 @@ func TestChatWithOptions_DispatchErrorAborts(t *testing.T) {
 		},
 	)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "tool dispatch")
+	require.Contains(t, err.Error(), "tool dispatch")
 }
 
 func TestChatWithOptions_OnStreamChunkWithoutToolHandler(t *testing.T) {
@@ -686,7 +693,7 @@ func TestChatWithOptions_OnStreamChunkWithoutToolHandler(t *testing.T) {
 		},
 	)
 	require.NoError(t, err)
-	assert.Equal(t, int32(1), chunks.Load())
+	require.Equal(t, int32(1), chunks.Load())
 }
 
 func TestChatWithOptions_StreamHookErrorAborts(t *testing.T) {
@@ -715,7 +722,7 @@ func TestChatWithOptions_StreamHookErrorAborts(t *testing.T) {
 		},
 	)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "chat")
+	require.Contains(t, err.Error(), "chat")
 }
 
 // ─── stub tool ────────────────────────────────────────────────────────────────

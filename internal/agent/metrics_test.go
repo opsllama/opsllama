@@ -19,7 +19,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/metric"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
@@ -156,10 +155,10 @@ func TestMetrics_HallucinatedToolNameSanitised(t *testing.T) {
 
 	toolAttrs := attributeValues(rm, "opsllama.tool_calls", "tool")
 	for _, v := range toolAttrs {
-		assert.NotEqual(t, "hallucinated_tool", v,
+		require.NotEqual(t, "hallucinated_tool", v,
 			"raw LLM-generated tool name must never appear as a metric label")
 	}
-	assert.Contains(t, toolAttrs, "__unknown__",
+	require.Contains(t, toolAttrs, "__unknown__",
 		"hallucinated names should be mapped to the __unknown__ sentinel")
 }
 
@@ -177,8 +176,8 @@ func TestMetrics_ToolCallsHaveToolAndOutcomeLabels(t *testing.T) {
 
 	toolNames := attributeValues(rm, "opsllama.tool_calls", "tool")
 	outcomes := attributeValues(rm, "opsllama.tool_calls", "outcome")
-	assert.Contains(t, toolNames, "my_tool")
-	assert.NotEmpty(t, outcomes, "opsllama.tool_calls must carry an outcome label")
+	require.Contains(t, toolNames, "my_tool")
+	require.NotEmpty(t, outcomes, "opsllama.tool_calls must carry an outcome label")
 }
 
 func TestMetrics_LLMCallsHaveModelAndOutcomeLabels(t *testing.T) {
@@ -189,9 +188,9 @@ func TestMetrics_LLMCallsHaveModelAndOutcomeLabels(t *testing.T) {
 		{ToolCalls: []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
 	}, reg, testfakes.NewInMemoryMeterReader(), minBudget())
 
-	assert.NotEmpty(t, attributeValues(rm, "opsllama.llm_calls", "model"),
+	require.NotEmpty(t, attributeValues(rm, "opsllama.llm_calls", "model"),
 		"opsllama.llm_calls must carry a model label")
-	assert.NotEmpty(t, attributeValues(rm, "opsllama.llm_calls", "outcome"),
+	require.NotEmpty(t, attributeValues(rm, "opsllama.llm_calls", "outcome"),
 		"opsllama.llm_calls must carry an outcome label")
 }
 
@@ -215,10 +214,10 @@ func TestMetrics_BreakerTrip_RepeatedCall(t *testing.T) {
 	}, reg, testfakes.NewInMemoryMeterReader(), budget)
 
 	breakers := attributeValues(rm, "opsllama.breaker_trips", "breaker")
-	assert.NotEmpty(t, breakers, "expected opsllama.breaker_trips to be emitted")
-	assert.Contains(t, breakers, "repeated-call")
+	require.NotEmpty(t, breakers, "expected opsllama.breaker_trips to be emitted")
+	require.Contains(t, breakers, "repeated-call")
 	for _, v := range breakers {
-		assert.Contains(t, []string{"repeated-call", "dependency"}, v,
+		require.Contains(t, []string{"repeated-call", "dependency"}, v,
 			"breaker label must be one of the allowed low-cardinality values")
 	}
 }
@@ -239,7 +238,7 @@ func TestMetrics_BreakerTrip_Dependency(t *testing.T) {
 		{ToolCalls: []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
 	}, reg, testfakes.NewInMemoryMeterReader(), minBudget())
 
-	assert.Contains(t, attributeValues(rm, "opsllama.breaker_trips", "breaker"), "dependency",
+	require.Contains(t, attributeValues(rm, "opsllama.breaker_trips", "breaker"), "dependency",
 		"tools returning OutcomeBreakerOpen should set breaker=dependency")
 }
 
@@ -256,8 +255,8 @@ func TestMetrics_BudgetExhausted_Iterations(t *testing.T) {
 		{ToolCalls: []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
 	}, reg, testfakes.NewInMemoryMeterReader(), budget)
 
-	assert.Equal(t, agent.StatusBudgetExhausted, report.Status)
-	assert.NotEmpty(t, attributeValues(rm, "opsllama.budget_exhausted", "budget"),
+	require.Equal(t, agent.StatusBudgetExhausted, report.Status)
+	require.NotEmpty(t, attributeValues(rm, "opsllama.budget_exhausted", "budget"),
 		"expected opsllama.budget_exhausted to be emitted")
 }
 
@@ -276,8 +275,8 @@ func TestMetrics_BudgetExhausted_ToolCalls(t *testing.T) {
 		{ToolCalls: []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
 	}, reg, testfakes.NewInMemoryMeterReader(), budget)
 
-	assert.Equal(t, agent.StatusBudgetExhausted, report.Status)
-	assert.Contains(t, attributeValues(rm, "opsllama.budget_exhausted", "budget"), "tool_calls")
+	require.Equal(t, agent.StatusBudgetExhausted, report.Status)
+	require.Contains(t, attributeValues(rm, "opsllama.budget_exhausted", "budget"), "tool_calls")
 }
 
 func TestMetrics_BudgetExhausted_ToolBytes(t *testing.T) {
@@ -292,8 +291,8 @@ func TestMetrics_BudgetExhausted_ToolBytes(t *testing.T) {
 		{ToolCalls: []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
 	}, reg, testfakes.NewInMemoryMeterReader(), budget)
 
-	assert.Equal(t, agent.StatusBudgetExhausted, report.Status)
-	assert.Contains(t, attributeValues(rm, "opsllama.budget_exhausted", "budget"), "tool_bytes")
+	require.Equal(t, agent.StatusBudgetExhausted, report.Status)
+	require.Contains(t, attributeValues(rm, "opsllama.budget_exhausted", "budget"), "tool_bytes")
 }
 
 func TestMetrics_BudgetExhausted_WallClock(t *testing.T) {
@@ -309,8 +308,8 @@ func TestMetrics_BudgetExhausted_WallClock(t *testing.T) {
 	}
 	report, rm := runLoopWithMeter(t, nil, reg, testfakes.NewInMemoryMeterReader(), budget)
 
-	assert.Equal(t, agent.StatusBudgetExhausted, report.Status)
-	assert.Contains(t, attributeValues(rm, "opsllama.budget_exhausted", "budget"), "wall_clock")
+	require.Equal(t, agent.StatusBudgetExhausted, report.Status)
+	require.Contains(t, attributeValues(rm, "opsllama.budget_exhausted", "budget"), "wall_clock")
 }
 
 func TestMetrics_BudgetExhausted_ContextTokens(t *testing.T) {
@@ -323,8 +322,8 @@ func TestMetrics_BudgetExhausted_ContextTokens(t *testing.T) {
 		{Content: "", PromptTokens: 1, EvalTokens: 1}, // 2 total > MaxContextTokens=1
 	}, reg, testfakes.NewInMemoryMeterReader(), budget)
 
-	assert.Equal(t, agent.StatusBudgetExhausted, report.Status)
-	assert.Contains(t, attributeValues(rm, "opsllama.budget_exhausted", "budget"), "context_tokens")
+	require.Equal(t, agent.StatusBudgetExhausted, report.Status)
+	require.Contains(t, attributeValues(rm, "opsllama.budget_exhausted", "budget"), "context_tokens")
 }
 
 func TestMetrics_ContextTokensUsed(t *testing.T) {
@@ -346,13 +345,13 @@ func TestMetrics_ContextTokensUsed(t *testing.T) {
 			if m.Name == "opsllama.context_tokens_used" {
 				found = true
 				if d, ok := m.Data.(metricdata.Gauge[int64]); ok {
-					assert.NotEmpty(t, d.DataPoints)
-					assert.Equal(t, int64(300), d.DataPoints[0].Value)
+					require.NotEmpty(t, d.DataPoints)
+					require.Equal(t, int64(300), d.DataPoints[0].Value)
 				} else {
 					t.Errorf("expected opsllama.context_tokens_used to be an Int64 Gauge")
 				}
 			}
 		}
 	}
-	assert.True(t, found, "expected metric opsllama.context_tokens_used to be emitted")
+	require.True(t, found, "expected metric opsllama.context_tokens_used to be emitted")
 }

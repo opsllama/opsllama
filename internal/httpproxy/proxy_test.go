@@ -20,7 +20,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/httpproxy"
@@ -45,26 +44,26 @@ func TestValidateURL_SOCKS5(t *testing.T) {
 func TestValidateURL_Malformed(t *testing.T) {
 	err := httpproxy.ValidateURL("://bad")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "invalid --proxy")
+	require.Contains(t, err.Error(), "invalid --proxy")
 }
 
 func TestValidateURL_UnsupportedScheme(t *testing.T) {
 	err := httpproxy.ValidateURL("ftp://proxy:21")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "ftp")
+	require.Contains(t, err.Error(), "ftp")
 }
 
 func TestValidateURL_MissingHost(t *testing.T) {
 	err := httpproxy.ValidateURL("http://")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "missing host")
+	require.Contains(t, err.Error(), "missing host")
 }
 
 func TestNewTransport_EmptyUsesEnvironment(t *testing.T) {
 	transport, err := httpproxy.NewTransport("")
 	require.NoError(t, err)
 	require.NotNil(t, transport)
-	assert.NotNil(t, transport.Proxy)
+	require.NotNil(t, transport.Proxy)
 }
 
 func TestNewTransport_HTTP(t *testing.T) {
@@ -82,13 +81,13 @@ func TestNewTransport_HTTPS(t *testing.T) {
 func TestNewTransport_SOCKS5(t *testing.T) {
 	transport, err := httpproxy.NewTransport("socks5://127.0.0.1:1080")
 	require.NoError(t, err)
-	assert.Nil(t, transport.Proxy)
-	assert.NotNil(t, transport.DialContext)
+	require.Nil(t, transport.Proxy)
+	require.NotNil(t, transport.DialContext)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
 	defer cancel()
 	_, dialErr := transport.DialContext(ctx, "tcp", "127.0.0.1:1")
-	assert.Error(t, dialErr)
+	require.Error(t, dialErr)
 }
 
 func TestNewTransport_InvalidURL(t *testing.T) {
@@ -99,7 +98,7 @@ func TestNewTransport_InvalidURL(t *testing.T) {
 func TestProxyFunc_SOCKS5RequiresCustomTransport(t *testing.T) {
 	_, err := httpproxy.ProxyFunc("socks5://127.0.0.1:1080")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "custom HTTP client transport")
+	require.Contains(t, err.Error(), "custom HTTP client transport")
 }
 
 func TestProxyFunc_HTTP(t *testing.T) {
@@ -141,13 +140,13 @@ func TestProxyFunc_EmptyUsesEnvironment(t *testing.T) {
 func TestProxyFunc_UnsupportedScheme(t *testing.T) {
 	_, err := httpproxy.ProxyFunc("ftp://proxy:21")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "unsupported scheme")
+	require.Contains(t, err.Error(), "unsupported scheme")
 }
 
 func TestNewTransport_UnsupportedScheme(t *testing.T) {
 	_, err := httpproxy.NewTransport("ftp://proxy:21")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "unsupported scheme")
+	require.Contains(t, err.Error(), "unsupported scheme")
 }
 
 func TestNewClient_InvalidURL(t *testing.T) {
@@ -168,5 +167,5 @@ func TestNewTransport_UnexpectedDefaultTransport(t *testing.T) {
 
 	_, err := httpproxy.NewTransport("")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "unexpected DefaultTransport")
+	require.Contains(t, err.Error(), "unexpected DefaultTransport")
 }

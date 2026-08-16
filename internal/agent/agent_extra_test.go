@@ -22,7 +22,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/metric/noop"
@@ -68,22 +67,22 @@ func TestFinalReportTool_Validate(t *testing.T) {
 	tool := agent.FinalReportTool{}
 	raw := json.RawMessage(`{"status":"no_findings","summary":"ok","next_action":"none","confidence":"high"}`)
 	args, failEnv := tool.Validate(raw)
-	assert.Nil(t, failEnv)
-	assert.Equal(t, raw, args.(json.RawMessage))
+	require.Nil(t, failEnv)
+	require.Equal(t, raw, args.(json.RawMessage))
 }
 
 func TestFinalReportTool_Execute(t *testing.T) {
 	tool := agent.FinalReportTool{}
 	env, err := tool.Execute(context.Background(), json.RawMessage(`{}`), tools.Deps{})
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 }
 
 func TestFinalReportTool_Metadata(t *testing.T) {
 	tool := agent.FinalReportTool{}
-	assert.Equal(t, "final_report", tool.Name())
-	assert.NotEmpty(t, tool.Description())
-	assert.NotEmpty(t, tool.Schema())
+	require.Equal(t, "final_report", tool.Name())
+	require.NotEmpty(t, tool.Description())
+	require.NotEmpty(t, tool.Schema())
 }
 
 // ─── Render: wrap and println coverage ───────────────────────────────────────
@@ -100,7 +99,7 @@ func TestRender_LongSummaryWraps(t *testing.T) {
 	var sb strings.Builder
 	require.NoError(t, agent.Render(&sb, r, false))
 	out := sb.String()
-	assert.Contains(t, out, "deliberately long")
+	require.Contains(t, out, "deliberately long")
 }
 
 func TestRender_ActionsTaken_CallsPrintln(t *testing.T) {
@@ -114,8 +113,8 @@ func TestRender_ActionsTaken_CallsPrintln(t *testing.T) {
 	var sb strings.Builder
 	require.NoError(t, agent.Render(&sb, r, false))
 	out := sb.String()
-	assert.Contains(t, out, "restarted deployment")
-	assert.Contains(t, out, "scaled up replicas")
+	require.Contains(t, out, "restarted deployment")
+	require.Contains(t, out, "scaled up replicas")
 }
 
 func TestRender_Limitations(t *testing.T) {
@@ -129,8 +128,8 @@ func TestRender_Limitations(t *testing.T) {
 	var sb strings.Builder
 	require.NoError(t, agent.Render(&sb, r, false))
 	out := sb.String()
-	assert.Contains(t, out, "Limitations")
-	assert.Contains(t, out, "metrics server")
+	require.Contains(t, out, "Limitations")
+	require.Contains(t, out, "metrics server")
 }
 
 func TestRender_AllStatusEmojis(t *testing.T) {
@@ -147,7 +146,7 @@ func TestRender_AllStatusEmojis(t *testing.T) {
 		var sb strings.Builder
 		r := agent.FinalReport{Status: s, Summary: "ok", NextAction: "done", Confidence: "high"}
 		require.NoError(t, agent.Render(&sb, r, false))
-		assert.NotEmpty(t, sb.String())
+		require.NotEmpty(t, sb.String())
 	}
 }
 
@@ -159,7 +158,7 @@ func TestRender_WriterError(t *testing.T) {
 		Confidence: "high",
 	}
 	err := agent.Render(errorWriter{}, r, false)
-	assert.Error(t, err)
+	require.Error(t, err)
 }
 
 type errorWriter struct{}
@@ -176,7 +175,7 @@ func TestLoop_ModelError_ReturnsBlockedReport(t *testing.T) {
 
 	report, runErr := runLoopWithCtx(context.Background(), t, nil, reg, buildDeps(), minBudget())
 	require.NoError(t, runErr, "model HTTP error is converted to a blocked force-report, not a Go error")
-	assert.Equal(t, agent.StatusBlocked, report.Status)
+	require.Equal(t, agent.StatusBlocked, report.Status)
 }
 
 // ─── Loop: updateScopeFromTool — LogsAvailable path ──────────────────────────
@@ -192,7 +191,7 @@ func TestLoop_LogToolSetsLogsAvailable(t *testing.T) {
 	}, reg, buildDeps(), minBudget())
 
 	require.NoError(t, err)
-	assert.True(t, report.Scope.LogsAvailable, "scope.logs_available should be true after successful log tool")
+	require.True(t, report.Scope.LogsAvailable, "scope.logs_available should be true after successful log tool")
 }
 
 func TestLoop_RestartEvidenceToolSetsLogsAvailable(t *testing.T) {
@@ -206,7 +205,7 @@ func TestLoop_RestartEvidenceToolSetsLogsAvailable(t *testing.T) {
 	}, reg, buildDeps(), minBudget())
 
 	require.NoError(t, err)
-	assert.True(t, report.Scope.LogsAvailable)
+	require.True(t, report.Scope.LogsAvailable)
 }
 
 // ─── Loop: context cancelled ──────────────────────────────────────────────────
@@ -219,7 +218,7 @@ func TestLoop_ContextCancelled_ReturnsError(t *testing.T) {
 	cancel() // cancel before the loop even starts
 
 	_, runErr := runLoopWithCtx(ctx, t, nil, reg, buildDeps(), minBudget())
-	assert.Error(t, runErr)
+	require.Error(t, runErr)
 }
 
 // ─── Loop: newAgentMetrics error fallback ─────────────────────────────────────
@@ -248,6 +247,6 @@ func TestLoop_MetricsError_FallsBackToNoop(t *testing.T) {
 	}, reg, deps, minBudget())
 
 	require.NoError(t, err)
-	assert.Equal(t, agent.StatusNoFindings, report.Status,
+	require.Equal(t, agent.StatusNoFindings, report.Status,
 		"Run should complete normally even when meter initialisation fails")
 }

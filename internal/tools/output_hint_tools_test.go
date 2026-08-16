@@ -17,7 +17,7 @@ package tools_test
 import (
 	"testing"
 
-	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/tools"
 	cwtools "github.com/devops-thiago/opsllama/internal/tools/cloudwatch"
@@ -25,7 +25,7 @@ import (
 )
 
 func TestAnnotatedTools_MaxOutputHint(t *testing.T) {
-	assert.Equal(t, tools.OutputHintCategoryLog, tools.MaxOutputHint(k8stools.GetPodLogsTool{}))
-	assert.Equal(t, tools.OutputHintCategoryTruncated, tools.MaxOutputHint(k8stools.DescribeNodeTool{}))
-	assert.Equal(t, tools.OutputHintCategoryTruncated, tools.MaxOutputHint(cwtools.GetMetricTool{}))
+	require.Equal(t, tools.OutputHintCategoryLog, tools.MaxOutputHint(k8stools.GetPodLogsTool{}))
+	require.Equal(t, tools.OutputHintCategoryTruncated, tools.MaxOutputHint(k8stools.DescribeNodeTool{}))
+	require.Equal(t, tools.OutputHintCategoryTruncated, tools.MaxOutputHint(cwtools.GetMetricTool{}))
 }

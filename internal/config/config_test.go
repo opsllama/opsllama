@@ -25,7 +25,6 @@ import (
 	"time"
 
 	"github.com/spf13/viper"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/config"
@@ -41,13 +40,13 @@ func newViper() *viper.Viper {
 func TestLoad_DefaultsAreValid(t *testing.T) {
 	cfg, err := config.Load(newViper())
 	require.NoError(t, err)
-	assert.Equal(t, config.DefaultModel, cfg.Model)
-	assert.NotZero(t, cfg.Budget.MaxIterations)
-	assert.NotZero(t, cfg.Budget.MaxToolCalls)
-	assert.NotZero(t, cfg.Budget.MaxRepeatedKey)
-	assert.NotZero(t, cfg.Budget.MaxWallClock)
-	assert.NotZero(t, cfg.Budget.MaxToolBytes)
-	assert.NotZero(t, cfg.Budget.MaxContextTokens)
+	require.Equal(t, config.DefaultModel, cfg.Model)
+	require.NotZero(t, cfg.Budget.MaxIterations)
+	require.NotZero(t, cfg.Budget.MaxToolCalls)
+	require.NotZero(t, cfg.Budget.MaxRepeatedKey)
+	require.NotZero(t, cfg.Budget.MaxWallClock)
+	require.NotZero(t, cfg.Budget.MaxToolBytes)
+	require.NotZero(t, cfg.Budget.MaxContextTokens)
 }
 
 func TestLoad_CustomModel(t *testing.T) {
@@ -55,7 +54,7 @@ func TestLoad_CustomModel(t *testing.T) {
 	v.Set("model", "llama3:8b")
 	cfg, err := config.Load(v)
 	require.NoError(t, err)
-	assert.Equal(t, "llama3:8b", cfg.Model)
+	require.Equal(t, "llama3:8b", cfg.Model)
 }
 
 func TestLoad_EmptyModelFallsBackToDefault(t *testing.T) {
@@ -63,7 +62,7 @@ func TestLoad_EmptyModelFallsBackToDefault(t *testing.T) {
 	v.Set("model", "")
 	cfg, err := config.Load(v)
 	require.NoError(t, err)
-	assert.Equal(t, config.DefaultModel, cfg.Model)
+	require.Equal(t, config.DefaultModel, cfg.Model)
 }
 
 func TestLoad_ValidationErrors(t *testing.T) {
@@ -110,7 +109,7 @@ func TestLoad_ValidationErrors(t *testing.T) {
 			v.Set(tt.key, tt.value)
 			_, err := config.Load(v)
 			require.Error(t, err)
-			assert.Contains(t, err.Error(), tt.errSubstr)
+			require.Contains(t, err.Error(), tt.errSubstr)
 		})
 	}
 }
@@ -127,7 +126,7 @@ func TestLoad_ValidProxyURLs(t *testing.T) {
 			v.Set("proxy", raw)
 			cfg, err := config.Load(v)
 			require.NoError(t, err)
-			assert.Equal(t, raw, cfg.ProxyURL)
+			require.Equal(t, raw, cfg.ProxyURL)
 		})
 	}
 }
@@ -137,7 +136,7 @@ func TestLoad_ProxyURLWhitespaceNormalized(t *testing.T) {
 	v.Set("proxy", "  http://proxy:3128  ")
 	cfg, err := config.Load(v)
 	require.NoError(t, err)
-	assert.Equal(t, "http://proxy:3128", cfg.ProxyURL)
+	require.Equal(t, "http://proxy:3128", cfg.ProxyURL)
 }
 
 func TestLoad_ZeroBudgetFieldsSubstituteDefaults(t *testing.T) {
@@ -153,12 +152,12 @@ func TestLoad_ZeroBudgetFieldsSubstituteDefaults(t *testing.T) {
 	require.NoError(t, err)
 
 	def := guard.DefaultBudget()
-	assert.Equal(t, def.MaxIterations, cfg.Budget.MaxIterations)
-	assert.Equal(t, def.MaxToolCalls, cfg.Budget.MaxToolCalls)
-	assert.Equal(t, def.MaxRepeatedKey, cfg.Budget.MaxRepeatedKey)
-	assert.Equal(t, def.MaxWallClock, cfg.Budget.MaxWallClock)
-	assert.Equal(t, def.MaxToolBytes, cfg.Budget.MaxToolBytes)
-	assert.Equal(t, def.MaxContextTokens, cfg.Budget.MaxContextTokens)
+	require.Equal(t, def.MaxIterations, cfg.Budget.MaxIterations)
+	require.Equal(t, def.MaxToolCalls, cfg.Budget.MaxToolCalls)
+	require.Equal(t, def.MaxRepeatedKey, cfg.Budget.MaxRepeatedKey)
+	require.Equal(t, def.MaxWallClock, cfg.Budget.MaxWallClock)
+	require.Equal(t, def.MaxToolBytes, cfg.Budget.MaxToolBytes)
+	require.Equal(t, def.MaxContextTokens, cfg.Budget.MaxContextTokens)
 }
 
 func TestLoad_BudgetOverrides(t *testing.T) {
@@ -167,8 +166,8 @@ func TestLoad_BudgetOverrides(t *testing.T) {
 	v.Set("max-tool-calls", 10)
 	cfg, err := config.Load(v)
 	require.NoError(t, err)
-	assert.Equal(t, 5, cfg.Budget.MaxIterations)
-	assert.Equal(t, 10, cfg.Budget.MaxToolCalls)
+	require.Equal(t, 5, cfg.Budget.MaxIterations)
+	require.Equal(t, 10, cfg.Budget.MaxToolCalls)
 }
 
 func TestLoad_JSONOutput(t *testing.T) {
@@ -176,7 +175,7 @@ func TestLoad_JSONOutput(t *testing.T) {
 	v.Set("json", true)
 	cfg, err := config.Load(v)
 	require.NoError(t, err)
-	assert.True(t, cfg.JSONOutput)
+	require.True(t, cfg.JSONOutput)
 }
 
 func TestLoad_Target(t *testing.T) {
@@ -186,17 +185,17 @@ func TestLoad_Target(t *testing.T) {
 	v.Set("namespace", "production")
 	cfg, err := config.Load(v)
 	require.NoError(t, err)
-	assert.Equal(t, "my-cluster", cfg.Cluster)
-	assert.Equal(t, "eu-west-1", cfg.Region)
-	assert.Equal(t, "production", cfg.Namespace)
+	require.Equal(t, "my-cluster", cfg.Cluster)
+	require.Equal(t, "eu-west-1", cfg.Region)
+	require.Equal(t, "production", cfg.Namespace)
 }
 
 func TestLoad_LoggingFlags(t *testing.T) {
 	cfg, err := config.Load(newViper())
 	require.NoError(t, err)
-	assert.Equal(t, "info", cfg.LogLevel, "LogLevel must default to info")
-	assert.Empty(t, cfg.LogFile, "LogFile must default to empty")
-	assert.False(t, cfg.LogToolBodies, "LogToolBodies must default to false")
+	require.Equal(t, "info", cfg.LogLevel, "LogLevel must default to info")
+	require.Empty(t, cfg.LogFile, "LogFile must default to empty")
+	require.False(t, cfg.LogToolBodies, "LogToolBodies must default to false")
 
 	v := newViper()
 	v.Set("log-level", "debug")
@@ -204,9 +203,9 @@ func TestLoad_LoggingFlags(t *testing.T) {
 	v.Set("log-tool-bodies", true)
 	cfg, err = config.Load(v)
 	require.NoError(t, err)
-	assert.Equal(t, "debug", cfg.LogLevel)
-	assert.Equal(t, "/tmp/test.log", cfg.LogFile)
-	assert.True(t, cfg.LogToolBodies)
+	require.Equal(t, "debug", cfg.LogLevel)
+	require.Equal(t, "/tmp/test.log", cfg.LogFile)
+	require.True(t, cfg.LogToolBodies)
 }
 
 func TestLoad_ValidOTelProtocol(t *testing.T) {
@@ -214,24 +213,24 @@ func TestLoad_ValidOTelProtocol(t *testing.T) {
 	v.Set("otel-protocol", "Http/Protobuf")
 	cfg, err := config.Load(v)
 	require.NoError(t, err)
-	assert.Equal(t, "http/protobuf", cfg.OTelProtocol)
+	require.Equal(t, "http/protobuf", cfg.OTelProtocol)
 
 	v = newViper()
 	v.Set("otel-protocol", "GRPC")
 	cfg, err = config.Load(v)
 	require.NoError(t, err)
-	assert.Equal(t, "grpc", cfg.OTelProtocol)
+	require.Equal(t, "grpc", cfg.OTelProtocol)
 }
 
 func TestSetDefaults_RegistersAllBudgetFields(t *testing.T) {
 	v := viper.New()
 	config.SetDefaults(v)
-	assert.NotZero(t, v.GetInt("max-iterations"))
-	assert.NotZero(t, v.GetInt("max-tool-calls"))
-	assert.NotZero(t, v.GetInt("max-repeated-calls"))
-	assert.NotZero(t, v.GetDuration("max-duration"))
-	assert.NotZero(t, v.GetInt("max-tool-bytes"))
-	assert.NotZero(t, v.GetInt("max-context-tokens"))
+	require.NotZero(t, v.GetInt("max-iterations"))
+	require.NotZero(t, v.GetInt("max-tool-calls"))
+	require.NotZero(t, v.GetInt("max-repeated-calls"))
+	require.NotZero(t, v.GetDuration("max-duration"))
+	require.NotZero(t, v.GetInt("max-tool-bytes"))
+	require.NotZero(t, v.GetInt("max-context-tokens"))
 }
 
 func TestLoad_MultiCluster_CommaList(t *testing.T) {
@@ -239,7 +238,7 @@ func TestLoad_MultiCluster_CommaList(t *testing.T) {
 	v.Set("cluster", "prod-us-east-1,prod-eu-west-1")
 	cfg, err := config.Load(v)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"prod-us-east-1", "prod-eu-west-1"}, cfg.Clusters)
+	require.Equal(t, []string{"prod-us-east-1", "prod-eu-west-1"}, cfg.Clusters)
 }
 
 func TestLoad_MultiCluster_Whitespace(t *testing.T) {
@@ -247,7 +246,7 @@ func TestLoad_MultiCluster_Whitespace(t *testing.T) {
 	v.Set("cluster", " prod-us-east-1 , prod-eu-west-1 ")
 	cfg, err := config.Load(v)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"prod-us-east-1", "prod-eu-west-1"}, cfg.Clusters)
+	require.Equal(t, []string{"prod-us-east-1", "prod-eu-west-1"}, cfg.Clusters)
 }
 
 func TestLoad_MultiCluster_Dedup(t *testing.T) {
@@ -255,7 +254,7 @@ func TestLoad_MultiCluster_Dedup(t *testing.T) {
 	v.Set("cluster", "prod,staging,prod")
 	cfg, err := config.Load(v)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"prod", "staging"}, cfg.Clusters)
+	require.Equal(t, []string{"prod", "staging"}, cfg.Clusters)
 }
 
 func TestLoad_MultiCluster_Empty(t *testing.T) {
@@ -263,7 +262,7 @@ func TestLoad_MultiCluster_Empty(t *testing.T) {
 	v.Set("cluster", "")
 	cfg, err := config.Load(v)
 	require.NoError(t, err)
-	assert.Empty(t, cfg.Clusters)
+	require.Empty(t, cfg.Clusters)
 }
 
 func TestLoad_MultiCluster_Single(t *testing.T) {
@@ -271,7 +270,7 @@ func TestLoad_MultiCluster_Single(t *testing.T) {
 	v.Set("cluster", "my-cluster")
 	cfg, err := config.Load(v)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"my-cluster"}, cfg.Clusters)
+	require.Equal(t, []string{"my-cluster"}, cfg.Clusters)
 }
 
 func TestLoad_DeleteStaleRequiresHelmRollback(t *testing.T) {
@@ -280,7 +279,7 @@ func TestLoad_DeleteStaleRequiresHelmRollback(t *testing.T) {
 	// enable-helm-rollback intentionally left false.
 	_, err := config.Load(v)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "--enable-helm-rollback-delete-stale requires --enable-helm-rollback")
+	require.Contains(t, err.Error(), "--enable-helm-rollback-delete-stale requires --enable-helm-rollback")
 }
 
 func TestLoad_DeleteStaleWithHelmRollback_OK(t *testing.T) {
@@ -289,8 +288,8 @@ func TestLoad_DeleteStaleWithHelmRollback_OK(t *testing.T) {
 	v.Set("enable-helm-rollback-delete-stale", true)
 	cfg, err := config.Load(v)
 	require.NoError(t, err)
-	assert.True(t, cfg.EnableHelmRollback)
-	assert.True(t, cfg.EnableHelmRollbackDeleteStale)
+	require.True(t, cfg.EnableHelmRollback)
+	require.True(t, cfg.EnableHelmRollbackDeleteStale)
 }
 
 func TestLoad_PrometheusURLValidation(t *testing.T) {
@@ -326,7 +325,7 @@ func runURLValidationTests(t *testing.T, enableFlag, urlFlag string) {
 	v.Set(urlFlag, "")
 	_, err := config.Load(v)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), fmt.Sprintf("--%s is required", urlFlag))
+	require.Contains(t, err.Error(), fmt.Sprintf("--%s is required", urlFlag))
 
 	// 2. Invalid URL scheme (non-http/https)
 	v2 := setupViper()
@@ -334,7 +333,7 @@ func runURLValidationTests(t *testing.T, enableFlag, urlFlag string) {
 	v2.Set(urlFlag, "ftp://localhost")
 	_, err = config.Load(v2)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "must use http or https scheme")
+	require.Contains(t, err.Error(), "must use http or https scheme")
 
 	// 3. Unparseable URL
 	v3 := setupViper()
@@ -342,7 +341,7 @@ func runURLValidationTests(t *testing.T, enableFlag, urlFlag string) {
 	v3.Set(urlFlag, "::invalid-url::")
 	_, err = config.Load(v3)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "invalid --"+urlFlag)
+	require.Contains(t, err.Error(), "invalid --"+urlFlag)
 
 	// 4. Missing Host in URL
 	v4 := setupViper()
@@ -350,7 +349,7 @@ func runURLValidationTests(t *testing.T, enableFlag, urlFlag string) {
 	v4.Set(urlFlag, "http://")
 	_, err = config.Load(v4)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "missing host")
+	require.Contains(t, err.Error(), "missing host")
 
 	// 5. Userinfo in URL (only for Datadog and NewRelic)
 	if urlFlag == "datadog-url" || urlFlag == "newrelic-url" {
@@ -359,7 +358,7 @@ func runURLValidationTests(t *testing.T, enableFlag, urlFlag string) {
 		v5.Set(urlFlag, "https://user:pass@localhost")
 		_, err = config.Load(v5)
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "must not contain userinfo/credentials")
+		require.Contains(t, err.Error(), "must not contain userinfo/credentials")
 
 		// 6. Query parameter in URL
 		v6 := setupViper()
@@ -367,7 +366,7 @@ func runURLValidationTests(t *testing.T, enableFlag, urlFlag string) {
 		v6.Set(urlFlag, "https://localhost/?token=secret")
 		_, err = config.Load(v6)
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "must not contain query parameters or fragments")
+		require.Contains(t, err.Error(), "must not contain query parameters or fragments")
 
 		// 7. Fragment in URL
 		v7 := setupViper()
@@ -375,7 +374,7 @@ func runURLValidationTests(t *testing.T, enableFlag, urlFlag string) {
 		v7.Set(urlFlag, "https://localhost/#secret")
 		_, err = config.Load(v7)
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "must not contain query parameters or fragments")
+		require.Contains(t, err.Error(), "must not contain query parameters or fragments")
 	}
 }
 
@@ -385,7 +384,7 @@ func TestLoad_DatadogMissingHeaders(t *testing.T) {
 	v.Set("datadog-headers", "")
 	_, err := config.Load(v)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "--datadog-headers is required")
+	require.Contains(t, err.Error(), "--datadog-headers is required")
 }
 
 func TestLoad_NewRelicMissingHeaders(t *testing.T) {
@@ -394,7 +393,7 @@ func TestLoad_NewRelicMissingHeaders(t *testing.T) {
 	v.Set("newrelic-headers", "")
 	_, err := config.Load(v)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "--newrelic-headers is required")
+	require.Contains(t, err.Error(), "--newrelic-headers is required")
 }
 
 func TestLoad_AWSFlagsRequireRegion(t *testing.T) {
@@ -419,7 +418,7 @@ func TestLoad_AWSFlagsRequireRegion(t *testing.T) {
 			v.Set("region", "")
 			_, err := config.Load(v)
 			require.Error(t, err)
-			assert.Contains(t, err.Error(), tt.wantErr)
+			require.Contains(t, err.Error(), tt.wantErr)
 		})
 	}
 }
@@ -446,8 +445,8 @@ func TestLoad_AWSFlagsWithRegion(t *testing.T) {
 			v.Set("region", "us-east-1")
 			cfg, err := config.Load(v)
 			require.NoError(t, err)
-			assert.True(t, tt.enabled(cfg))
-			assert.Equal(t, "us-east-1", cfg.Region)
+			require.True(t, tt.enabled(cfg))
+			require.Equal(t, "us-east-1", cfg.Region)
 		})
 	}
 }
@@ -459,7 +458,7 @@ func TestLoad_DatadogMalformedHeaders(t *testing.T) {
 	v.Set("datadog-url", "https://api.datadoghq.com")
 	_, err := config.Load(v)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "--datadog-headers contains no valid key=value pairs")
+	require.Contains(t, err.Error(), "--datadog-headers contains no valid key=value pairs")
 }
 
 func TestLoad_NewRelicMalformedHeaders(t *testing.T) {
@@ -469,7 +468,7 @@ func TestLoad_NewRelicMalformedHeaders(t *testing.T) {
 	v.Set("newrelic-url", "https://api.newrelic.com")
 	_, err := config.Load(v)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "--newrelic-headers contains no valid key=value pairs")
+	require.Contains(t, err.Error(), "--newrelic-headers contains no valid key=value pairs")
 }
 
 // ─── Inference parameters ─────────────────────────────────────────────────────
@@ -477,12 +476,12 @@ func TestLoad_NewRelicMalformedHeaders(t *testing.T) {
 func TestLoad_DefaultInferenceParams(t *testing.T) {
 	cfg, err := config.Load(newViper())
 	require.NoError(t, err)
-	assert.Equal(t, config.DefaultNumCtx, cfg.NumCtx)
-	assert.InDelta(t, config.DefaultTemperature, cfg.Temperature, 0.0001)
-	assert.Equal(t, config.DefaultTopK, cfg.TopK)
-	assert.InDelta(t, config.DefaultTopP, cfg.TopP, 0.0001)
-	assert.InDelta(t, config.DefaultRepeatPenalty, cfg.RepeatPenalty, 0.0001)
-	assert.Equal(t, 0, cfg.Seed)
+	require.Equal(t, config.DefaultNumCtx, cfg.NumCtx)
+	require.InDelta(t, config.DefaultTemperature, cfg.Temperature, 0.0001)
+	require.Equal(t, config.DefaultTopK, cfg.TopK)
+	require.InDelta(t, config.DefaultTopP, cfg.TopP, 0.0001)
+	require.InDelta(t, config.DefaultRepeatPenalty, cfg.RepeatPenalty, 0.0001)
+	require.Equal(t, 0, cfg.Seed)
 }
 
 func TestLoad_CustomInferenceParams(t *testing.T) {
@@ -495,12 +494,12 @@ func TestLoad_CustomInferenceParams(t *testing.T) {
 	v.Set("seed", 42)
 	cfg, err := config.Load(v)
 	require.NoError(t, err)
-	assert.Equal(t, 8192, cfg.NumCtx)
-	assert.InDelta(t, 0.2, cfg.Temperature, 0.0001)
-	assert.Equal(t, 20, cfg.TopK)
-	assert.InDelta(t, 0.8, cfg.TopP, 0.0001)
-	assert.InDelta(t, 1.3, cfg.RepeatPenalty, 0.0001)
-	assert.Equal(t, 42, cfg.Seed)
+	require.Equal(t, 8192, cfg.NumCtx)
+	require.InDelta(t, 0.2, cfg.Temperature, 0.0001)
+	require.Equal(t, 20, cfg.TopK)
+	require.InDelta(t, 0.8, cfg.TopP, 0.0001)
+	require.InDelta(t, 1.3, cfg.RepeatPenalty, 0.0001)
+	require.Equal(t, 42, cfg.Seed)
 }
 
 func TestLoad_ZeroNumCtxIsAllowed(t *testing.T) {
@@ -528,19 +527,19 @@ func TestLoad_TemperatureZeroIsValid(t *testing.T) {
 func TestSetDefaults_RegistersInferenceFields(t *testing.T) {
 	v := viper.New()
 	config.SetDefaults(v)
-	assert.Equal(t, config.DefaultNumCtx, v.GetInt("num-ctx"))
-	assert.InDelta(t, config.DefaultTemperature, v.GetFloat64("temperature"), 0.0001)
-	assert.Equal(t, config.DefaultTopK, v.GetInt("top-k"))
-	assert.InDelta(t, config.DefaultTopP, v.GetFloat64("top-p"), 0.0001)
-	assert.InDelta(t, config.DefaultRepeatPenalty, v.GetFloat64("repeat-penalty"), 0.0001)
-	assert.Equal(t, 0, v.GetInt("seed"))
+	require.Equal(t, config.DefaultNumCtx, v.GetInt("num-ctx"))
+	require.InDelta(t, config.DefaultTemperature, v.GetFloat64("temperature"), 0.0001)
+	require.Equal(t, config.DefaultTopK, v.GetInt("top-k"))
+	require.InDelta(t, config.DefaultTopP, v.GetFloat64("top-p"), 0.0001)
+	require.InDelta(t, config.DefaultRepeatPenalty, v.GetFloat64("repeat-penalty"), 0.0001)
+	require.Equal(t, 0, v.GetInt("seed"))
 }
 
 func TestLoad_ContextSummarizationThreshold_Default(t *testing.T) {
 	v := newViper()
 	cfg, err := config.Load(v)
 	require.NoError(t, err)
-	assert.InDelta(t, 0.8, cfg.ContextSummarizationThreshold, 0.0001)
+	require.InDelta(t, 0.8, cfg.ContextSummarizationThreshold, 0.0001)
 }
 
 func TestLoad_ContextSummarizationThreshold_Valid(t *testing.T) {
@@ -548,12 +547,12 @@ func TestLoad_ContextSummarizationThreshold_Valid(t *testing.T) {
 	v.Set("context-summarization-threshold", 0.5)
 	cfg, err := config.Load(v)
 	require.NoError(t, err)
-	assert.InDelta(t, 0.5, cfg.ContextSummarizationThreshold, 0.0001)
+	require.InDelta(t, 0.5, cfg.ContextSummarizationThreshold, 0.0001)
 
 	v.Set("context-summarization-threshold", 1.0)
 	cfg, err = config.Load(v)
 	require.NoError(t, err)
-	assert.InDelta(t, 1.0, cfg.ContextSummarizationThreshold, 0.0001)
+	require.InDelta(t, 1.0, cfg.ContextSummarizationThreshold, 0.0001)
 }
 
 func TestLoad_ClampMaxContextTokens(t *testing.T) {
@@ -568,8 +567,8 @@ func TestLoad_ClampMaxContextTokens(t *testing.T) {
 	config.SetWarningWriter(oldWriter)
 
 	require.NoError(t, err)
-	assert.Equal(t, 4096, cfg.Budget.MaxContextTokens)
-	assert.Contains(t, buf.String(), "WARNING: --max-context-tokens (8192) exceeds --num-ctx (4096)")
+	require.Equal(t, 4096, cfg.Budget.MaxContextTokens)
+	require.Contains(t, buf.String(), "WARNING: --max-context-tokens (8192) exceeds --num-ctx (4096)")
 }
 
 func TestLoad_NoClampWhenNumCtxZero(t *testing.T) {
@@ -584,8 +583,8 @@ func TestLoad_NoClampWhenNumCtxZero(t *testing.T) {
 	config.SetWarningWriter(oldWriter)
 
 	require.NoError(t, err)
-	assert.Equal(t, 8192, cfg.Budget.MaxContextTokens)
-	assert.Empty(t, buf.String())
+	require.Equal(t, 8192, cfg.Budget.MaxContextTokens)
+	require.Empty(t, buf.String())
 }
 
 func TestLoad_NoClampWhenNumCtxInvalid(t *testing.T) {
@@ -600,8 +599,8 @@ func TestLoad_NoClampWhenNumCtxInvalid(t *testing.T) {
 	config.SetWarningWriter(oldWriter)
 
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "num-ctx")
-	assert.Empty(t, buf.String())
+	require.Contains(t, err.Error(), "num-ctx")
+	require.Empty(t, buf.String())
 }
 
 func TestLoad_ClampMaxContextTokensDefaults(t *testing.T) {
@@ -614,10 +613,10 @@ func TestLoad_ClampMaxContextTokensDefaults(t *testing.T) {
 	config.SetWarningWriter(oldWriter)
 
 	require.NoError(t, err)
-	assert.Equal(t, config.DefaultNumCtx, cfg.Budget.MaxContextTokens)
+	require.Equal(t, config.DefaultNumCtx, cfg.Budget.MaxContextTokens)
 
 	defaultMaxTokens := guard.DefaultBudget().MaxContextTokens
-	assert.Contains(t, buf.String(), fmt.Sprintf("WARNING: --max-context-tokens (%d) exceeds --num-ctx (%d)", defaultMaxTokens, config.DefaultNumCtx))
+	require.Contains(t, buf.String(), fmt.Sprintf("WARNING: --max-context-tokens (%d) exceeds --num-ctx (%d)", defaultMaxTokens, config.DefaultNumCtx))
 }
 
 func TestLoad_SecretsFile_InvalidPermissions(t *testing.T) {
@@ -637,7 +636,7 @@ func TestLoad_SecretsFile_InvalidPermissions(t *testing.T) {
 
 	_, err = config.Load(v)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "must have 0600 permissions")
+	require.Contains(t, err.Error(), "must have 0600 permissions")
 }
 
 func TestLoad_SecretsFile_Valid(t *testing.T) {
@@ -653,7 +652,7 @@ func TestLoad_SecretsFile_Valid(t *testing.T) {
 
 	cfg, err := config.Load(v)
 	require.NoError(t, err)
-	assert.Equal(t, "xxx", cfg.DatadogHeaders)
+	require.Equal(t, "xxx", cfg.DatadogHeaders)
 }
 
 func TestLoad_ProxyURL_WhitespaceOnlyTreatedAsEmpty(t *testing.T) {
@@ -661,7 +660,7 @@ func TestLoad_ProxyURL_WhitespaceOnlyTreatedAsEmpty(t *testing.T) {
 	v.Set("proxy", "   ")
 	cfg, err := config.Load(v)
 	require.NoError(t, err)
-	assert.Empty(t, cfg.ProxyURL)
+	require.Empty(t, cfg.ProxyURL)
 }
 
 func TestLoad_SecretsFile_NotExist(t *testing.T) {

@@ -21,7 +21,6 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -37,9 +36,9 @@ import (
 
 func TestClusterOverview_Metadata(t *testing.T) {
 	tool := k8stools.ClusterOverviewTool{}
-	assert.Equal(t, "k8s_cluster_overview", tool.Name())
-	assert.NotEmpty(t, tool.Description())
-	assert.NotEmpty(t, tool.Schema())
+	require.Equal(t, "k8s_cluster_overview", tool.Name())
+	require.NotEmpty(t, tool.Description())
+	require.NotEmpty(t, tool.Schema())
 }
 
 func TestClusterOverview_Validate(t *testing.T) {
@@ -48,17 +47,17 @@ func TestClusterOverview_Validate(t *testing.T) {
 	// Valid validation
 	args, failEnv := tool.Validate([]byte(`{"namespace":"default"}`))
 	require.Nil(t, failEnv)
-	assert.Equal(t, "default", args.(k8stools.ClusterOverviewArgs).Namespace)
+	require.Equal(t, "default", args.(k8stools.ClusterOverviewArgs).Namespace)
 
 	// Invalid JSON validation
 	_, failEnv = tool.Validate([]byte(`{`))
 	require.NotNil(t, failEnv)
-	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 
 	// Invalid namespace validation
 	_, failEnv = tool.Validate([]byte(`{"namespace":"invalid_ns!"}`))
 	require.NotNil(t, failEnv)
-	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 }
 
 func TestClusterOverview_Empty(t *testing.T) {
@@ -70,18 +69,18 @@ func TestClusterOverview_Empty(t *testing.T) {
 
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "0 node(s)")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "0 node(s)")
 
 	var overview k8stools.ClusterOverview
 	err = json.Unmarshal(env.Data, &overview)
 	require.NoError(t, err)
 
-	assert.Equal(t, "default", overview.Namespace)
-	assert.Equal(t, 0, overview.Nodes.TotalCount)
-	assert.Equal(t, 0, overview.Workloads.Deployments.TotalCount)
-	assert.Equal(t, 0, overview.Pods.TotalCount)
-	assert.Equal(t, 0, overview.Events.WarningCount)
+	require.Equal(t, "default", overview.Namespace)
+	require.Equal(t, 0, overview.Nodes.TotalCount)
+	require.Equal(t, 0, overview.Workloads.Deployments.TotalCount)
+	require.Equal(t, 0, overview.Pods.TotalCount)
+	require.Equal(t, 0, overview.Events.WarningCount)
 }
 
 func TestClusterOverview_Healthy(t *testing.T) {
@@ -118,23 +117,23 @@ func TestClusterOverview_Healthy(t *testing.T) {
 
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 
 	var overview k8stools.ClusterOverview
 	err = json.Unmarshal(env.Data, &overview)
 	require.NoError(t, err)
 
-	assert.Equal(t, 1, overview.Nodes.TotalCount)
-	assert.Equal(t, 1, overview.Nodes.HealthyCount)
-	assert.Equal(t, 0, overview.Nodes.UnhealthyCount)
+	require.Equal(t, 1, overview.Nodes.TotalCount)
+	require.Equal(t, 1, overview.Nodes.HealthyCount)
+	require.Equal(t, 0, overview.Nodes.UnhealthyCount)
 
-	assert.Equal(t, 1, overview.Workloads.Deployments.TotalCount)
-	assert.Equal(t, 1, overview.Workloads.Deployments.HealthyCount)
-	assert.Equal(t, 0, overview.Workloads.Deployments.DegradedCount)
+	require.Equal(t, 1, overview.Workloads.Deployments.TotalCount)
+	require.Equal(t, 1, overview.Workloads.Deployments.HealthyCount)
+	require.Equal(t, 0, overview.Workloads.Deployments.DegradedCount)
 
-	assert.Equal(t, 1, overview.Pods.TotalCount)
-	assert.Equal(t, 1, overview.Pods.RunningCount)
-	assert.Equal(t, 0, overview.Pods.UnhealthyCount)
+	require.Equal(t, 1, overview.Pods.TotalCount)
+	require.Equal(t, 1, overview.Pods.RunningCount)
+	require.Equal(t, 0, overview.Pods.UnhealthyCount)
 }
 
 func TestClusterOverview_Unhealthy(t *testing.T) {
@@ -198,23 +197,23 @@ func TestClusterOverview_Unhealthy(t *testing.T) {
 	require.NoError(t, err)
 
 	// Nodes
-	assert.Equal(t, 1, overview.Nodes.TotalCount)
-	assert.Equal(t, 1, overview.Nodes.UnhealthyCount)
-	assert.Contains(t, overview.Nodes.UnhealthyNodes, "node-broken")
+	require.Equal(t, 1, overview.Nodes.TotalCount)
+	require.Equal(t, 1, overview.Nodes.UnhealthyCount)
+	require.Contains(t, overview.Nodes.UnhealthyNodes, "node-broken")
 
 	// Workloads
-	assert.Equal(t, 1, overview.Workloads.Deployments.TotalCount)
-	assert.Equal(t, 1, overview.Workloads.Deployments.DegradedCount)
-	assert.Contains(t, overview.Workloads.Deployments.DegradedList, "default/deploy-broken")
+	require.Equal(t, 1, overview.Workloads.Deployments.TotalCount)
+	require.Equal(t, 1, overview.Workloads.Deployments.DegradedCount)
+	require.Contains(t, overview.Workloads.Deployments.DegradedList, "default/deploy-broken")
 
 	// Pods
-	assert.Equal(t, 1, overview.Pods.TotalCount)
-	assert.Equal(t, 1, overview.Pods.PendingCount)
-	assert.Equal(t, 1, overview.Pods.UnhealthyCount)
-	assert.Contains(t, overview.Pods.UnhealthyList, "default/pod-broken")
+	require.Equal(t, 1, overview.Pods.TotalCount)
+	require.Equal(t, 1, overview.Pods.PendingCount)
+	require.Equal(t, 1, overview.Pods.UnhealthyCount)
+	require.Contains(t, overview.Pods.UnhealthyList, "default/pod-broken")
 
 	// Events
-	assert.Equal(t, 1, overview.Events.WarningCount)
+	require.Equal(t, 1, overview.Events.WarningCount)
 }
 
 func TestClusterOverview_StatefulSetAndDaemonSet(t *testing.T) {
@@ -277,16 +276,16 @@ func TestClusterOverview_StatefulSetAndDaemonSet(t *testing.T) {
 	require.NoError(t, err)
 
 	// StatefulSets
-	assert.Equal(t, 2, overview.Workloads.StatefulSets.TotalCount)
-	assert.Equal(t, 1, overview.Workloads.StatefulSets.HealthyCount)
-	assert.Equal(t, 1, overview.Workloads.StatefulSets.DegradedCount)
-	assert.Contains(t, overview.Workloads.StatefulSets.DegradedList, "default/ss-broken")
+	require.Equal(t, 2, overview.Workloads.StatefulSets.TotalCount)
+	require.Equal(t, 1, overview.Workloads.StatefulSets.HealthyCount)
+	require.Equal(t, 1, overview.Workloads.StatefulSets.DegradedCount)
+	require.Contains(t, overview.Workloads.StatefulSets.DegradedList, "default/ss-broken")
 
 	// DaemonSets
-	assert.Equal(t, 2, overview.Workloads.DaemonSets.TotalCount)
-	assert.Equal(t, 1, overview.Workloads.DaemonSets.HealthyCount)
-	assert.Equal(t, 1, overview.Workloads.DaemonSets.DegradedCount)
-	assert.Contains(t, overview.Workloads.DaemonSets.DegradedList, "default/ds-broken")
+	require.Equal(t, 2, overview.Workloads.DaemonSets.TotalCount)
+	require.Equal(t, 1, overview.Workloads.DaemonSets.HealthyCount)
+	require.Equal(t, 1, overview.Workloads.DaemonSets.DegradedCount)
+	require.Contains(t, overview.Workloads.DaemonSets.DegradedList, "default/ds-broken")
 }
 
 func TestClusterOverview_PodPhases(t *testing.T) {
@@ -323,12 +322,12 @@ func TestClusterOverview_PodPhases(t *testing.T) {
 	err = json.Unmarshal(env.Data, &overview)
 	require.NoError(t, err)
 
-	assert.Equal(t, 5, overview.Pods.TotalCount)
-	assert.Equal(t, 1, overview.Pods.RunningCount)
-	assert.Equal(t, 1, overview.Pods.PendingCount)
-	assert.Equal(t, 1, overview.Pods.FailedCount)
-	assert.Equal(t, 1, overview.Pods.SucceededCount)
-	assert.Equal(t, 1, overview.Pods.UnknownCount)
+	require.Equal(t, 5, overview.Pods.TotalCount)
+	require.Equal(t, 1, overview.Pods.RunningCount)
+	require.Equal(t, 1, overview.Pods.PendingCount)
+	require.Equal(t, 1, overview.Pods.FailedCount)
+	require.Equal(t, 1, overview.Pods.SucceededCount)
+	require.Equal(t, 1, overview.Pods.UnknownCount)
 }
 
 func TestClusterOverview_Pagination(t *testing.T) {
@@ -497,18 +496,18 @@ func TestClusterOverview_Pagination(t *testing.T) {
 
 	env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 
 	var overview k8stools.ClusterOverview
 	err = json.Unmarshal(env.Data, &overview)
 	require.NoError(t, err)
 
-	assert.Equal(t, 2, overview.Nodes.TotalCount)
-	assert.Equal(t, 2, overview.Workloads.Deployments.TotalCount)
-	assert.Equal(t, 2, overview.Workloads.StatefulSets.TotalCount)
-	assert.Equal(t, 2, overview.Workloads.DaemonSets.TotalCount)
-	assert.Equal(t, 2, overview.Pods.TotalCount)
-	assert.Equal(t, 2, overview.Events.WarningCount)
+	require.Equal(t, 2, overview.Nodes.TotalCount)
+	require.Equal(t, 2, overview.Workloads.Deployments.TotalCount)
+	require.Equal(t, 2, overview.Workloads.StatefulSets.TotalCount)
+	require.Equal(t, 2, overview.Workloads.DaemonSets.TotalCount)
+	require.Equal(t, 2, overview.Pods.TotalCount)
+	require.Equal(t, 2, overview.Events.WarningCount)
 }
 
 func TestClusterOverview_Errors(t *testing.T) {
@@ -534,7 +533,7 @@ func TestClusterOverview_Errors(t *testing.T) {
 			args, _ := tool.Validate([]byte(`{"namespace":"default"}`))
 			env, err := tool.Execute(context.Background(), args, makeDeps(kube))
 			require.NoError(t, err)
-			assert.Equal(t, tools.OutcomeError, env.Outcome)
+			require.Equal(t, tools.OutcomeError, env.Outcome)
 		})
 	}
 }
@@ -559,9 +558,9 @@ func TestClusterOverview_Truncation(t *testing.T) {
 
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.True(t, env.Truncated)
-	assert.Contains(t, env.Summary, "(truncated)")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.True(t, env.Truncated)
+	require.Contains(t, env.Summary, "(truncated)")
 }
 
 func TestClusterOverview_ListsCapping(t *testing.T) {
@@ -620,26 +619,26 @@ func TestClusterOverview_ListsCapping(t *testing.T) {
 	require.NoError(t, err)
 
 	// Verify that counts reflect the actual total
-	assert.Equal(t, 11, overview.Nodes.TotalCount)
-	assert.Equal(t, 11, overview.Nodes.UnhealthyCount)
+	require.Equal(t, 11, overview.Nodes.TotalCount)
+	require.Equal(t, 11, overview.Nodes.UnhealthyCount)
 	// But the lists are capped at 10 items
-	assert.Len(t, overview.Nodes.UnhealthyNodes, 10)
+	require.Len(t, overview.Nodes.UnhealthyNodes, 10)
 
-	assert.Equal(t, 11, overview.Workloads.Deployments.TotalCount)
-	assert.Equal(t, 11, overview.Workloads.Deployments.DegradedCount)
-	assert.Len(t, overview.Workloads.Deployments.DegradedList, 10)
+	require.Equal(t, 11, overview.Workloads.Deployments.TotalCount)
+	require.Equal(t, 11, overview.Workloads.Deployments.DegradedCount)
+	require.Len(t, overview.Workloads.Deployments.DegradedList, 10)
 
-	assert.Equal(t, 11, overview.Workloads.StatefulSets.TotalCount)
-	assert.Equal(t, 11, overview.Workloads.StatefulSets.DegradedCount)
-	assert.Len(t, overview.Workloads.StatefulSets.DegradedList, 10)
+	require.Equal(t, 11, overview.Workloads.StatefulSets.TotalCount)
+	require.Equal(t, 11, overview.Workloads.StatefulSets.DegradedCount)
+	require.Len(t, overview.Workloads.StatefulSets.DegradedList, 10)
 
-	assert.Equal(t, 11, overview.Workloads.DaemonSets.TotalCount)
-	assert.Equal(t, 11, overview.Workloads.DaemonSets.DegradedCount)
-	assert.Len(t, overview.Workloads.DaemonSets.DegradedList, 10)
+	require.Equal(t, 11, overview.Workloads.DaemonSets.TotalCount)
+	require.Equal(t, 11, overview.Workloads.DaemonSets.DegradedCount)
+	require.Len(t, overview.Workloads.DaemonSets.DegradedList, 10)
 
-	assert.Equal(t, 11, overview.Pods.TotalCount)
-	assert.Equal(t, 11, overview.Pods.UnhealthyCount)
-	assert.Len(t, overview.Pods.UnhealthyList, 10)
+	require.Equal(t, 11, overview.Pods.TotalCount)
+	require.Equal(t, 11, overview.Pods.UnhealthyCount)
+	require.Len(t, overview.Pods.UnhealthyList, 10)
 }
 
 func int32Ptr(i int32) *int32 {
@@ -688,32 +687,32 @@ func TestClusterOverview_MaxItemsCapping(t *testing.T) {
 
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.True(t, env.Truncated)
-	assert.Contains(t, env.Summary, " (truncated)")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.True(t, env.Truncated)
+	require.Contains(t, env.Summary, " (truncated)")
 
 	var overview k8stools.ClusterOverview
 	err = json.Unmarshal(env.Data, &overview)
 	require.NoError(t, err)
 
 	// Verify that each resource count is capped at 2 and Truncated is true
-	assert.Equal(t, 2, overview.Nodes.TotalCount)
-	assert.True(t, overview.Nodes.Truncated)
+	require.Equal(t, 2, overview.Nodes.TotalCount)
+	require.True(t, overview.Nodes.Truncated)
 
-	assert.Equal(t, 2, overview.Workloads.Deployments.TotalCount)
-	assert.True(t, overview.Workloads.Deployments.Truncated)
+	require.Equal(t, 2, overview.Workloads.Deployments.TotalCount)
+	require.True(t, overview.Workloads.Deployments.Truncated)
 
-	assert.Equal(t, 2, overview.Workloads.StatefulSets.TotalCount)
-	assert.True(t, overview.Workloads.StatefulSets.Truncated)
+	require.Equal(t, 2, overview.Workloads.StatefulSets.TotalCount)
+	require.True(t, overview.Workloads.StatefulSets.Truncated)
 
-	assert.Equal(t, 2, overview.Workloads.DaemonSets.TotalCount)
-	assert.True(t, overview.Workloads.DaemonSets.Truncated)
+	require.Equal(t, 2, overview.Workloads.DaemonSets.TotalCount)
+	require.True(t, overview.Workloads.DaemonSets.Truncated)
 
-	assert.Equal(t, 2, overview.Pods.TotalCount)
-	assert.True(t, overview.Pods.Truncated)
+	require.Equal(t, 2, overview.Pods.TotalCount)
+	require.True(t, overview.Pods.Truncated)
 
-	assert.Equal(t, 2, overview.Events.WarningCount)
-	assert.True(t, overview.Events.Truncated)
+	require.Equal(t, 2, overview.Events.WarningCount)
+	require.True(t, overview.Events.Truncated)
 }
 
 func TestClusterOverview_MaxItemsCapping_Pagination(t *testing.T) {
@@ -739,18 +738,18 @@ func TestClusterOverview_MaxItemsCapping_Pagination(t *testing.T) {
 
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.True(t, env.Truncated)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.True(t, env.Truncated)
 
 	var overview k8stools.ClusterOverview
 	err = json.Unmarshal(env.Data, &overview)
 	require.NoError(t, err)
 
 	// Since we capped at 1, total count should be 1
-	assert.Equal(t, 1, overview.Pods.TotalCount)
-	assert.True(t, overview.Pods.Truncated)
+	require.Equal(t, 1, overview.Pods.TotalCount)
+	require.True(t, overview.Pods.Truncated)
 	// And calls should be exactly 1, since errLimitReached broke early and prevented page 2 from being fetched!
-	assert.Equal(t, 1, calls)
+	require.Equal(t, 1, calls)
 }
 
 func TestClusterOverview_DynamicPageSize(t *testing.T) {
@@ -805,9 +804,9 @@ func TestClusterOverview_DynamicPageSize(t *testing.T) {
 			_, err := tool.Execute(context.Background(), args, deps)
 			require.NoError(t, err)
 
-			assert.NotEmpty(t, observedLimits)
+			require.NotEmpty(t, observedLimits)
 			for _, limit := range observedLimits {
-				assert.Equal(t, tc.expectedPageSize, limit)
+				require.Equal(t, tc.expectedPageSize, limit)
 			}
 		})
 	}
@@ -831,12 +830,12 @@ func TestClusterOverview_DefaultMaxItems(t *testing.T) {
 
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 
 	var overview k8stools.ClusterOverview
 	err = json.Unmarshal(env.Data, &overview)
 	require.NoError(t, err)
 
-	assert.Equal(t, 100, overview.Pods.TotalCount)
-	assert.True(t, overview.Pods.Truncated)
+	require.Equal(t, 100, overview.Pods.TotalCount)
+	require.True(t, overview.Pods.Truncated)
 }

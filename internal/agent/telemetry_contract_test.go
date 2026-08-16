@@ -20,7 +20,6 @@ import (
 	"log/slog"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"go.opentelemetry.io/otel"
@@ -139,19 +138,19 @@ func TestTelemetryContract_SpanHierarchyAndAttributes(t *testing.T) {
 	// 1. Span hierarchy assertions
 	agentRunSpan, ok := spanMap["agent_run"]
 	require.True(t, ok, "missing agent_run span")
-	assert.False(t, agentRunSpan.Parent.SpanID().IsValid(), "agent_run must be the root span")
+	require.False(t, agentRunSpan.Parent.SpanID().IsValid(), "agent_run must be the root span")
 
 	iter0Span, ok := spanMap["iteration.0"]
 	require.True(t, ok, "missing iteration.0 span")
-	assert.Equal(t, agentRunSpan.SpanContext.SpanID(), iter0Span.Parent.SpanID(), "iteration.0 parent must be agent_run")
+	require.Equal(t, agentRunSpan.SpanContext.SpanID(), iter0Span.Parent.SpanID(), "iteration.0 parent must be agent_run")
 
 	iter1Span, ok := spanMap["iteration.1"]
 	require.True(t, ok, "missing iteration.1 span")
-	assert.Equal(t, agentRunSpan.SpanContext.SpanID(), iter1Span.Parent.SpanID(), "iteration.1 parent must be agent_run")
+	require.Equal(t, agentRunSpan.SpanContext.SpanID(), iter1Span.Parent.SpanID(), "iteration.1 parent must be agent_run")
 
 	toolSpan, ok := spanMap["tool_call.echo"]
 	require.True(t, ok, "missing tool_call.echo span")
-	assert.Equal(t, iter0Span.SpanContext.SpanID(), toolSpan.Parent.SpanID(), "tool_call.echo parent must be iteration.0")
+	require.Equal(t, iter0Span.SpanContext.SpanID(), toolSpan.Parent.SpanID(), "tool_call.echo parent must be iteration.0")
 
 	// There should be at least two llm_call spans
 	var llmSpans []tracetest.SpanStub
@@ -163,7 +162,7 @@ func TestTelemetryContract_SpanHierarchyAndAttributes(t *testing.T) {
 	require.Len(t, llmSpans, 2)
 
 	// One llm_call should be child of iteration.0, other under iteration.1
-	assert.True(
+	require.True(
 		t,
 		(llmSpans[0].Parent.SpanID() == iter0Span.SpanContext.SpanID() && llmSpans[1].Parent.SpanID() == iter1Span.SpanContext.SpanID()) ||
 			(llmSpans[0].Parent.SpanID() == iter1Span.SpanContext.SpanID() && llmSpans[1].Parent.SpanID() == iter0Span.SpanContext.SpanID()),
@@ -177,11 +176,11 @@ func TestTelemetryContract_SpanHierarchyAndAttributes(t *testing.T) {
 			attrs[string(attr.Key)] = attr.Value
 		}
 
-		assert.Equal(t, "ollama", attrs["gen_ai.system"].AsString())
-		assert.Equal(t, "test-model", attrs["gen_ai.request.model"].AsString())
+		require.Equal(t, "ollama", attrs["gen_ai.system"].AsString())
+		require.Equal(t, "test-model", attrs["gen_ai.request.model"].AsString())
 
-		assert.Contains(t, []int64{10, 15}, attrs["gen_ai.usage.input_tokens"].AsInt64())
-		assert.Contains(t, []int64{20, 25}, attrs["gen_ai.usage.output_tokens"].AsInt64())
+		require.Contains(t, []int64{10, 15}, attrs["gen_ai.usage.input_tokens"].AsInt64())
+		require.Contains(t, []int64{20, 25}, attrs["gen_ai.usage.output_tokens"].AsInt64())
 	}
 
 	// 3. Tool span attributes assertions
@@ -190,9 +189,9 @@ func TestTelemetryContract_SpanHierarchyAndAttributes(t *testing.T) {
 		toolAttrs[string(attr.Key)] = attr.Value
 	}
 
-	assert.Equal(t, "echo", toolAttrs["tool.name"].AsString())
-	assert.Equal(t, "ok", toolAttrs["tool.outcome"].AsString())
-	assert.GreaterOrEqual(t, toolAttrs["tool.duration_ms"].AsInt64(), int64(0), "tool.duration_ms must be non-negative")
+	require.Equal(t, "echo", toolAttrs["tool.name"].AsString())
+	require.Equal(t, "ok", toolAttrs["tool.outcome"].AsString())
+	require.GreaterOrEqual(t, toolAttrs["tool.duration_ms"].AsInt64(), int64(0), "tool.duration_ms must be non-negative")
 }
 
 func TestTelemetryContract_MetricNamesAndLabels(t *testing.T) {
@@ -278,7 +277,7 @@ func TestTelemetryContract_MetricNamesAndLabels(t *testing.T) {
 	}
 
 	for _, want := range expectedMetrics {
-		assert.True(t, metricNames[want], "expected metric %q to be emitted", want)
+		require.True(t, metricNames[want], "expected metric %q to be emitted", want)
 	}
 
 	// Allowed label keys assertions to prevent cardinality explosion
@@ -316,7 +315,7 @@ func assertMetricLabels(t *testing.T, dps []metricdata.DataPoint[int64], allowed
 	require.NotEmpty(t, dps, "%s metric must have data points", metricName)
 	for _, dp := range dps {
 		for _, attr := range dp.Attributes.ToSlice() {
-			assert.Contains(t, allowedKeys, string(attr.Key), "%s has illegal label: %s", metricName, attr.Key)
+			require.Contains(t, allowedKeys, string(attr.Key), "%s has illegal label: %s", metricName, attr.Key)
 		}
 	}
 }
@@ -341,10 +340,10 @@ func TestTelemetryContract_Scrubber(t *testing.T) {
 	require.NotEmpty(t, output)
 
 	// 5. Scrubber verification on final log text
-	assert.NotContains(t, output, "secret_token_123456")
-	assert.NotContains(t, output, "AKIAIOSFODNN7EXAMPLE")
-	assert.NotContains(t, output, "my-super-secret-password-999")
-	assert.Contains(t, output, "[REDACTED]")
+	require.NotContains(t, output, "secret_token_123456")
+	require.NotContains(t, output, "AKIAIOSFODNN7EXAMPLE")
+	require.NotContains(t, output, "my-super-secret-password-999")
+	require.Contains(t, output, "[REDACTED]")
 }
 
 func TestTelemetryContract_NoopPath(t *testing.T) {
@@ -359,11 +358,11 @@ func TestTelemetryContract_NoopPath(t *testing.T) {
 	})
 	defer telProviders.Shutdown(ctx)
 
-	assert.NotNil(t, telProviders.Logger)
-	assert.NotNil(t, telProviders.Tracer)
-	assert.NotNil(t, telProviders.Meter)
+	require.NotNil(t, telProviders.Logger)
+	require.NotNil(t, telProviders.Tracer)
+	require.NotNil(t, telProviders.Meter)
 
 	// Direct and stable assertions: global providers must be entirely unchanged
-	assert.Equal(t, oldTP, otel.GetTracerProvider(), "global TracerProvider must not change when OTelEndpoint is empty")
-	assert.Equal(t, oldMP, otel.GetMeterProvider(), "global MeterProvider must not change when OTelEndpoint is empty")
+	require.Equal(t, oldTP, otel.GetTracerProvider(), "global TracerProvider must not change when OTelEndpoint is empty")
+	require.Equal(t, oldMP, otel.GetMeterProvider(), "global MeterProvider must not change when OTelEndpoint is empty")
 }

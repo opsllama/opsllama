@@ -19,7 +19,6 @@ import (
 	"testing"
 
 	ollamaapi "github.com/ollama/ollama/api"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -42,7 +41,7 @@ func TestToolCallAccumulator_MergesPartialArguments(t *testing.T) {
 		toolCallChunk(0, "k8s_list_pods", map[string]any{}),
 	}, false)
 	require.NoError(t, err)
-	assert.Empty(t, dispatched, "incomplete args must not dispatch")
+	require.Empty(t, dispatched, "incomplete args must not dispatch")
 
 	err = acc.ingest([]ollamaapi.ToolCall{
 		toolCallChunk(0, "", map[string]any{"namespace": "default"}),
@@ -52,17 +51,17 @@ func TestToolCallAccumulator_MergesPartialArguments(t *testing.T) {
 
 	assembled := acc.assembled()
 	require.Len(t, assembled, 1)
-	assert.Equal(t, "k8s_list_pods", assembled[0].Function.Name)
+	require.Equal(t, "k8s_list_pods", assembled[0].Function.Name)
 	v, ok := assembled[0].Function.Arguments.Get("namespace")
 	require.True(t, ok)
-	assert.Equal(t, "default", v)
+	require.Equal(t, "default", v)
 }
 
 func TestToolCallAccumulator_SameIndexCompleteCalls(t *testing.T) {
 	var count int
 	acc := newToolCallAccumulator(func(tc ollamaapi.ToolCall) error {
 		count++
-		assert.Equal(t, "my_tool", tc.Function.Name)
+		require.Equal(t, "my_tool", tc.Function.Name)
 		return nil
 	})
 
@@ -71,8 +70,8 @@ func TestToolCallAccumulator_SameIndexCompleteCalls(t *testing.T) {
 		toolCallChunk(0, "my_tool", map[string]any{"b": 2}),
 	}, true)
 	require.NoError(t, err)
-	assert.Equal(t, 2, count)
-	assert.Len(t, acc.assembled(), 2)
+	require.Equal(t, 2, count)
+	require.Len(t, acc.assembled(), 2)
 }
 
 func TestToolCallAccumulator_MultipleIndices(t *testing.T) {
@@ -87,8 +86,8 @@ func TestToolCallAccumulator_MultipleIndices(t *testing.T) {
 		toolCallChunk(1, "tool_b", map[string]any{"y": 2}),
 	}, true)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"tool_a", "tool_b"}, names)
-	assert.Len(t, acc.assembled(), 2)
+	require.Equal(t, []string{"tool_a", "tool_b"}, names)
+	require.Len(t, acc.assembled(), 2)
 }
 
 func TestToolCallAccumulator_NegativeIndexAllocatesSlot(t *testing.T) {
@@ -99,7 +98,7 @@ func TestToolCallAccumulator_NegativeIndexAllocatesSlot(t *testing.T) {
 	require.NoError(t, err)
 	assembled := acc.assembled()
 	require.Len(t, assembled, 1)
-	assert.Equal(t, "tool_a", assembled[0].Function.Name)
+	require.Equal(t, "tool_a", assembled[0].Function.Name)
 }
 
 func TestToolCallAccumulator_DispatchErrorPropagates(t *testing.T) {
@@ -110,7 +109,7 @@ func TestToolCallAccumulator_DispatchErrorPropagates(t *testing.T) {
 		toolCallChunk(0, "tool_a", map[string]any{"k": "v"}),
 	}, false)
 	require.Error(t, err)
-	assert.ErrorIs(t, err, context.Canceled)
+	require.ErrorIs(t, err, context.Canceled)
 }
 
 func TestToolCallAccumulator_DifferentNamesSameIndex(t *testing.T) {
@@ -124,17 +123,17 @@ func TestToolCallAccumulator_DifferentNamesSameIndex(t *testing.T) {
 		toolCallChunk(0, "tool_b", map[string]any{"b": 2}),
 	}, true)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"tool_a", "tool_b"}, names)
+	require.Equal(t, []string{"tool_a", "tool_b"}, names)
 }
 
 func TestStreamChunkCountsTowardHook(t *testing.T) {
-	assert.True(t, streamChunkCountsTowardHook(ollamaapi.ChatResponse{
+	require.True(t, streamChunkCountsTowardHook(ollamaapi.ChatResponse{
 		Message: ollamaapi.Message{Content: "thinking"},
 	}))
-	assert.True(t, streamChunkCountsTowardHook(ollamaapi.ChatResponse{
+	require.True(t, streamChunkCountsTowardHook(ollamaapi.ChatResponse{
 		Message: ollamaapi.Message{ToolCalls: []ollamaapi.ToolCall{{Function: ollamaapi.ToolCallFunction{Name: "echo"}}}},
 	}))
-	assert.False(t, streamChunkCountsTowardHook(ollamaapi.ChatResponse{Done: true}))
+	require.False(t, streamChunkCountsTowardHook(ollamaapi.ChatResponse{Done: true}))
 }
 
 func TestToolCallAccumulator_SkipsFinalReportInTryDispatch(t *testing.T) {
@@ -147,7 +146,7 @@ func TestToolCallAccumulator_SkipsFinalReportInTryDispatch(t *testing.T) {
 		toolCallChunk(0, "final_report", map[string]any{"status": "ok"}),
 	}, false)
 	require.NoError(t, err)
-	assert.Empty(t, names)
+	require.Empty(t, names)
 }
 
 func TestToolCallAccumulator_SkipsDispatchOnMixedFinalReportDoneChunk(t *testing.T) {
@@ -161,7 +160,7 @@ func TestToolCallAccumulator_SkipsDispatchOnMixedFinalReportDoneChunk(t *testing
 		toolCallChunk(1, "final_report", map[string]any{"status": "ok"}),
 	}, true)
 	require.NoError(t, err)
-	assert.Empty(t, names, "mixed final_report chunk must not dispatch during stream")
+	require.Empty(t, names, "mixed final_report chunk must not dispatch during stream")
 }
 
 func TestToolCallAccumulator_PreservesExplicitIndex(t *testing.T) {
@@ -172,7 +171,7 @@ func TestToolCallAccumulator_PreservesExplicitIndex(t *testing.T) {
 	require.NoError(t, err)
 	assembled := acc.assembled()
 	require.Len(t, assembled, 1)
-	assert.Equal(t, 1, assembled[0].Function.Index)
+	require.Equal(t, 1, assembled[0].Function.Index)
 }
 
 func TestToolCallAccumulator_SkipsDispatchAfterLaterFinalReportChunk(t *testing.T) {
@@ -190,7 +189,7 @@ func TestToolCallAccumulator_SkipsDispatchAfterLaterFinalReportChunk(t *testing.
 	require.NoError(t, acc.ingest([]ollamaapi.ToolCall{
 		toolCallChunk(1, "final_report", map[string]any{"status": "ok"}),
 	}, true))
-	assert.Empty(t, names)
+	require.Empty(t, names)
 }
 
 func TestToolCallAccumulator_LargeIndexAppendsAtEnd(t *testing.T) {
@@ -201,27 +200,27 @@ func TestToolCallAccumulator_LargeIndexAppendsAtEnd(t *testing.T) {
 	require.NoError(t, err)
 	assembled := acc.assembled()
 	require.Len(t, assembled, 1)
-	assert.Equal(t, 0, assembled[0].Function.Index)
-	assert.Equal(t, "far_tool", assembled[0].Function.Name)
+	require.Equal(t, 0, assembled[0].Function.Index)
+	require.Equal(t, "far_tool", assembled[0].Function.Name)
 }
 
 func TestHasValidToolCallJSON(t *testing.T) {
-	assert.False(t, hasValidToolCallJSON(toolCallChunk(0, "", map[string]any{"a": 1})))
-	assert.True(t, hasValidToolCallJSON(toolCallChunk(0, "fn", map[string]any{})))
-	assert.True(t, hasValidToolCallJSON(toolCallChunk(0, "fn", map[string]any{"a": 1})))
+	require.False(t, hasValidToolCallJSON(toolCallChunk(0, "", map[string]any{"a": 1})))
+	require.True(t, hasValidToolCallJSON(toolCallChunk(0, "fn", map[string]any{})))
+	require.True(t, hasValidToolCallJSON(toolCallChunk(0, "fn", map[string]any{"a": 1})))
 }
 
 func TestShouldDispatchAfterChunk(t *testing.T) {
 	merged := toolCallChunk(0, "slow_tool", map[string]any{"namespace": "default"})
-	assert.True(t, shouldDispatchAfterChunk(
+	require.True(t, shouldDispatchAfterChunk(
 		merged,
 		toolCallChunk(0, "slow_tool", map[string]any{"namespace": "default"}),
 	))
-	assert.False(t, shouldDispatchAfterChunk(
+	require.False(t, shouldDispatchAfterChunk(
 		merged,
 		toolCallChunk(0, "", map[string]any{"namespace": "default"}),
 	))
-	assert.False(t, shouldDispatchAfterChunk(
+	require.False(t, shouldDispatchAfterChunk(
 		toolCallChunk(0, "slow_tool", map[string]any{}),
 		toolCallChunk(0, "slow_tool", map[string]any{}),
 	))
@@ -249,7 +248,7 @@ func TestToolCallAccumulator_DispatchesZeroArgOnNextIndex(t *testing.T) {
 		toolCallChunk(1, "echo", map[string]any{"x": 1}),
 	}, false)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"ping", "echo"}, names)
+	require.Equal(t, []string{"ping", "echo"}, names)
 }
 
 func TestToolCallAccumulator_FlushRemainingSkipsNameless(t *testing.T) {
@@ -263,7 +262,7 @@ func TestToolCallAccumulator_FlushRemainingSkipsNameless(t *testing.T) {
 		toolCallChunk(1, "echo", map[string]any{"x": 1}),
 	}, true)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"echo"}, names)
+	require.Equal(t, []string{"echo"}, names)
 }
 
 func TestToolCallAccumulator_ResolveIndexAfterDispatched(t *testing.T) {
@@ -281,8 +280,8 @@ func TestToolCallAccumulator_ResolveIndexAfterDispatched(t *testing.T) {
 		toolCallChunk(0, "tool_a", map[string]any{"b": 2}),
 	}, true)
 	require.NoError(t, err)
-	assert.Equal(t, 2, count)
-	assert.Len(t, acc.assembled(), 2)
+	require.Equal(t, 2, count)
+	require.Len(t, acc.assembled(), 2)
 }
 
 func TestToolCallAccumulator_MergeIntoNameMismatchAllocatesNewSlot(t *testing.T) {
@@ -300,7 +299,7 @@ func TestToolCallAccumulator_MergeIntoNameMismatchAllocatesNewSlot(t *testing.T)
 		toolCallChunk(1, "tool_c", map[string]any{"c": 3}),
 	}, true)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"tool_a", "tool_b", "tool_c"}, names)
+	require.Equal(t, []string{"tool_a", "tool_b", "tool_c"}, names)
 }
 
 func TestToolCallAccumulator_MergeIntoSetsID(t *testing.T) {
@@ -311,7 +310,7 @@ func TestToolCallAccumulator_MergeIntoSetsID(t *testing.T) {
 	require.NoError(t, err)
 	assembled := acc.assembled()
 	require.Len(t, assembled, 1)
-	assert.Equal(t, "call-1", assembled[0].ID)
+	require.Equal(t, "call-1", assembled[0].ID)
 }
 
 func TestToolCallAccumulator_SkipDispatchMidStreamWithFinalReport(t *testing.T) {
@@ -325,7 +324,7 @@ func TestToolCallAccumulator_SkipDispatchMidStreamWithFinalReport(t *testing.T) 
 		toolCallChunk(1, "final_report", map[string]any{"status": "ok"}),
 	}, false)
 	require.NoError(t, err)
-	assert.Empty(t, names)
+	require.Empty(t, names)
 }
 
 func TestToolCallAccumulator_TryDispatchNilHandler(t *testing.T) {
@@ -334,7 +333,7 @@ func TestToolCallAccumulator_TryDispatchNilHandler(t *testing.T) {
 		toolCallChunk(0, "echo", map[string]any{"x": 1}),
 	}, true)
 	require.NoError(t, err)
-	assert.Len(t, acc.assembled(), 1)
+	require.Len(t, acc.assembled(), 1)
 }
 
 func TestToolCallAccumulator_FlushRemainingHonorsSkipDispatch(t *testing.T) {
@@ -348,7 +347,7 @@ func TestToolCallAccumulator_FlushRemainingHonorsSkipDispatch(t *testing.T) {
 		toolCallChunk(1, "final_report", map[string]any{"status": "ok"}),
 	}, true)
 	require.NoError(t, err)
-	assert.Empty(t, names)
+	require.Empty(t, names)
 }
 
 func TestToolCallAccumulator_ResolveIndexOverMax(t *testing.T) {
@@ -376,7 +375,7 @@ func TestToolCallAccumulator_ArgOnlyFragmentAfterDispatchIsIgnored(t *testing.T)
 	require.NoError(t, err)
 	require.Equal(t, "prod", dispatchedArgs["namespace"])
 	_, hasLimit := dispatchedArgs["limit"]
-	assert.False(t, hasLimit)
+	require.False(t, hasLimit)
 
 	// Trailing arg-only fragments after dispatch must be ignored so assembled()
 	// stays aligned with what onComplete executed.
@@ -387,12 +386,12 @@ func TestToolCallAccumulator_ArgOnlyFragmentAfterDispatchIsIgnored(t *testing.T)
 
 	assembled := acc.assembled()
 	require.Len(t, assembled, 1)
-	assert.Equal(t, "list_pods", assembled[0].Function.Name)
+	require.Equal(t, "list_pods", assembled[0].Function.Name)
 	ns, ok := assembled[0].Function.Arguments.Get("namespace")
 	require.True(t, ok)
-	assert.Equal(t, "prod", ns)
+	require.Equal(t, "prod", ns)
 	_, ok = assembled[0].Function.Arguments.Get("limit")
-	assert.False(t, ok)
+	require.False(t, ok)
 }
 
 func TestToolCallAccumulator_ReassemblesHighIndexAcrossChunks(t *testing.T) {
@@ -407,10 +406,10 @@ func TestToolCallAccumulator_ReassemblesHighIndexAcrossChunks(t *testing.T) {
 	require.NoError(t, err)
 	assembled := acc.assembled()
 	require.Len(t, assembled, 1)
-	assert.Equal(t, "list_pods", assembled[0].Function.Name)
+	require.Equal(t, "list_pods", assembled[0].Function.Name)
 	v, ok := assembled[0].Function.Arguments.Get("namespace")
 	require.True(t, ok)
-	assert.Equal(t, "prod", v)
+	require.Equal(t, "prod", v)
 }
 
 func TestToolCallAccumulator_ResolveIndexZeroArgCollision(t *testing.T) {
@@ -424,8 +423,8 @@ func TestToolCallAccumulator_ResolveIndexZeroArgCollision(t *testing.T) {
 		toolCallChunk(0, "pong", map[string]any{}),
 	}, true)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"ping", "pong"}, names)
-	assert.Len(t, acc.assembled(), 2)
+	require.Equal(t, []string{"ping", "pong"}, names)
+	require.Len(t, acc.assembled(), 2)
 }
 
 func TestToolCallAccumulator_FlushRemainingDispatchError(t *testing.T) {
@@ -460,18 +459,18 @@ func TestToolCallAccumulator_WaitsForArgFragments(t *testing.T) {
 		toolCallChunk(0, "list_pods", map[string]any{}),
 	}, false)
 	require.NoError(t, err)
-	assert.Equal(t, 0, dispatched)
+	require.Equal(t, 0, dispatched)
 	err = acc.ingest([]ollamaapi.ToolCall{
 		toolCallChunk(0, "", map[string]any{"namespace": "default"}),
 	}, false)
 	require.NoError(t, err)
-	assert.Equal(t, 0, dispatched)
+	require.Equal(t, 0, dispatched)
 	err = acc.ingest([]ollamaapi.ToolCall{
 		toolCallChunk(0, "", map[string]any{"limit": 5}),
 	}, true)
 	require.NoError(t, err)
-	assert.Equal(t, 1, dispatched)
+	require.Equal(t, 1, dispatched)
 	v, ok := acc.assembled()[0].Function.Arguments.Get("limit")
 	require.True(t, ok)
-	assert.Equal(t, 5, v)
+	require.Equal(t, 5, v)
 }

@@ -27,7 +27,6 @@ import (
 	cwtypes "github.com/aws/aws-sdk-go-v2/service/cloudwatch/types"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	ddbtypes "github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/clients"
@@ -108,14 +107,14 @@ func assertLegacyMetricField(t *testing.T, raw any, wantMetricName, wantValue st
 	require.Len(t, field, 1)
 	series, ok := field[0].(map[string]any)
 	require.True(t, ok, "series must be a JSON object")
-	assert.Equal(t, "m1", series["id"])
-	assert.Equal(t, wantMetricName, series["metric_name"])
+	require.Equal(t, "m1", series["id"])
+	require.Equal(t, wantMetricName, series["metric_name"])
 	points, ok := series["points"].([]any)
 	require.True(t, ok, "points must be a JSON array")
 	require.Len(t, points, 1)
 	point, ok := points[0].(map[string]any)
 	require.True(t, ok, "point must be a JSON object")
-	assert.Equal(t, wantValue, point["value"])
+	require.Equal(t, wantValue, point["value"])
 }
 
 func depsWithClients(ddb clients.DynamoDBAPI, cw clients.CloudWatchAPI) tools.Deps {
@@ -130,9 +129,9 @@ func depsWithClients(ddb clients.DynamoDBAPI, cw clients.CloudWatchAPI) tools.De
 
 func TestDescribeTable_Metadata(t *testing.T) {
 	tool := ddbtools.DescribeTableTool{}
-	assert.Equal(t, "dynamodb_describe_table", tool.Name())
-	assert.NotEmpty(t, tool.Description())
-	assert.NotEmpty(t, tool.Schema())
+	require.Equal(t, "dynamodb_describe_table", tool.Name())
+	require.NotEmpty(t, tool.Description())
+	require.NotEmpty(t, tool.Schema())
 }
 
 func TestDescribeTable_Validate(t *testing.T) {
@@ -199,21 +198,21 @@ func TestDescribeTable_Execute_OK(t *testing.T) {
 	}
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "Table my-table")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "Table my-table")
 
 	var got map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &got))
-	assert.Equal(t, "my-table", got["table_name"])
-	assert.Equal(t, "ACTIVE", got["table_status"])
-	assert.Equal(t, "PAY_PER_REQUEST", got["billing_mode"])
-	assert.Equal(t, "ENABLED", got["ttl_status"])
-	assert.Equal(t, "ttl_attr", got["ttl_attribute_name"])
+	require.Equal(t, "my-table", got["table_name"])
+	require.Equal(t, "ACTIVE", got["table_status"])
+	require.Equal(t, "PAY_PER_REQUEST", got["billing_mode"])
+	require.Equal(t, "ENABLED", got["ttl_status"])
+	require.Equal(t, "ttl_attr", got["ttl_attribute_name"])
 
 	require.NotNil(t, ddb.lastDesc)
-	assert.Equal(t, "my-table", *ddb.lastDesc.TableName)
+	require.Equal(t, "my-table", *ddb.lastDesc.TableName)
 	require.NotNil(t, ddb.lastTTL)
-	assert.Equal(t, "my-table", *ddb.lastTTL.TableName)
+	require.Equal(t, "my-table", *ddb.lastTTL.TableName)
 }
 
 func TestDescribeTable_Execute_BreakerOpen(t *testing.T) {
@@ -230,17 +229,17 @@ func TestDescribeTable_Execute_BreakerOpen(t *testing.T) {
 func TestDescribeTable_Execute_APIError(t *testing.T) {
 	ddb := &fakeDDB{descErr: errors.New("access denied")}
 	env := testfakes.ExecuteTool(t, ddbtools.DescribeTableTool{}, `{"table_name":"my-table"}`, depsWithClients(ddb, nil))
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.True(t, env.Retryable)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.True(t, env.Retryable)
 }
 
 // ─── GetThrottleMetricsTool Tests ─────────────────────────────────────────────
 
 func TestGetThrottleMetrics_Metadata(t *testing.T) {
 	tool := ddbtools.GetThrottleMetricsTool{}
-	assert.Equal(t, "dynamodb_get_throttle_metrics", tool.Name())
-	assert.NotEmpty(t, tool.Description())
-	assert.NotEmpty(t, tool.Schema())
+	require.Equal(t, "dynamodb_get_throttle_metrics", tool.Name())
+	require.NotEmpty(t, tool.Description())
+	require.NotEmpty(t, tool.Schema())
 }
 
 func TestGetThrottleMetrics_Validate(t *testing.T) {
@@ -258,14 +257,14 @@ func TestGetThrottleMetrics_Execute_OK(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"table_name":"my-table","period":60}`))
 	env, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 
 	var got map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &got))
-	assert.Equal(t, "my-table", got["table_name"])
-	assert.NotEmpty(t, got["read_throttle_events"])
-	assert.NotEmpty(t, got["write_throttle_events"])
-	assert.NotEmpty(t, got["throttled_requests"])
+	require.Equal(t, "my-table", got["table_name"])
+	require.NotEmpty(t, got["read_throttle_events"])
+	require.NotEmpty(t, got["write_throttle_events"])
+	require.NotEmpty(t, got["throttled_requests"])
 }
 
 func TestGetThrottleMetrics_Execute_FieldShape(t *testing.T) {
@@ -292,9 +291,9 @@ func TestGetThrottleMetrics_Execute_FieldShape(t *testing.T) {
 
 func TestGetCapacityMetrics_Metadata(t *testing.T) {
 	tool := ddbtools.GetCapacityMetricsTool{}
-	assert.Equal(t, "dynamodb_get_capacity_metrics", tool.Name())
-	assert.NotEmpty(t, tool.Description())
-	assert.NotEmpty(t, tool.Schema())
+	require.Equal(t, "dynamodb_get_capacity_metrics", tool.Name())
+	require.NotEmpty(t, tool.Description())
+	require.NotEmpty(t, tool.Schema())
 }
 
 func TestGetCapacityMetrics_Execute_OK(t *testing.T) {
@@ -304,11 +303,11 @@ func TestGetCapacityMetrics_Execute_OK(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"table_name":"my-table","period":60}`))
 	env, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 
 	var got map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &got))
-	assert.Equal(t, "my-table", got["table_name"])
+	require.Equal(t, "my-table", got["table_name"])
 	assertLegacyMetricField(t, got["consumed_read_capacity_units"], "ConsumedReadCapacityUnits", "10")
 	assertLegacyMetricField(t, got["consumed_write_capacity_units"], "ConsumedWriteCapacityUnits", "10")
 	assertLegacyMetricField(t, got["provisioned_read_capacity_units"], "ProvisionedReadCapacityUnits", "10")
@@ -320,9 +319,9 @@ func TestGetCapacityMetrics_Execute_OK(t *testing.T) {
 
 func TestGetLatencyMetrics_Metadata(t *testing.T) {
 	tool := ddbtools.GetLatencyMetricsTool{}
-	assert.Equal(t, "dynamodb_get_latency_metrics", tool.Name())
-	assert.NotEmpty(t, tool.Description())
-	assert.NotEmpty(t, tool.Schema())
+	require.Equal(t, "dynamodb_get_latency_metrics", tool.Name())
+	require.NotEmpty(t, tool.Description())
+	require.NotEmpty(t, tool.Schema())
 }
 
 func TestGetLatencyMetrics_Execute_OK(t *testing.T) {
@@ -333,15 +332,15 @@ func TestGetLatencyMetrics_Execute_OK(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"table_name":"my-table","operation":"GetItem","period":60}`))
 	env, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 
 	var got map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &got))
-	assert.Equal(t, "my-table", got["table_name"])
+	require.Equal(t, "my-table", got["table_name"])
 	opsList := got["operations"].([]any)
 	require.Len(t, opsList, 1)
 	opDetails := opsList[0].(map[string]any)
-	assert.Equal(t, "GetItem", opDetails["operation"])
+	require.Equal(t, "GetItem", opDetails["operation"])
 	assertLegacyMetricField(t, opDetails["p50"], "SuccessfulRequestLatency", "2.5")
 	assertLegacyMetricField(t, opDetails["p95"], "SuccessfulRequestLatency", "2.5")
 	assertLegacyMetricField(t, opDetails["p99"], "SuccessfulRequestLatency", "2.5")
@@ -350,7 +349,7 @@ func TestGetLatencyMetrics_Execute_OK(t *testing.T) {
 	args2, _ := tool.Validate(json.RawMessage(`{"table_name":"my-table","period":60}`))
 	env2, err := tool.Execute(context.Background(), args2, depsWithClients(nil, cw))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env2.Outcome)
+	require.Equal(t, tools.OutcomeOK, env2.Outcome)
 
 	var got2 map[string]any
 	require.NoError(t, json.Unmarshal(env2.Data, &got2))
@@ -384,6 +383,6 @@ func TestDescribeTable_Execute_TTLErr(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"table_name":"my-table"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithClients(ddb, nil))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "DescribeTimeToLive failed")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "DescribeTimeToLive failed")
 }

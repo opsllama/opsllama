@@ -20,7 +20,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/agent"
 	"github.com/devops-thiago/opsllama/internal/testfakes"
@@ -47,8 +47,8 @@ func TestLoop_ToolOutputCacheHit(t *testing.T) {
 		{ToolCalls: []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
 	}, reg, testfakes.NewInMemoryMeterReader(), minBudget())
 
-	assert.Equal(t, int32(1), execCount.Load(), "second identical call should be served from cache")
-	assert.Contains(t, attributeValues(rm, "opsllama.tool_calls", "outcome"), "cache_hit")
+	require.Equal(t, int32(1), execCount.Load(), "second identical call should be served from cache")
+	require.Contains(t, attributeValues(rm, "opsllama.tool_calls", "outcome"), "cache_hit")
 }
 
 func TestLoop_ToolOutputCacheSkipsRetryable(t *testing.T) {
@@ -73,7 +73,7 @@ func TestLoop_ToolOutputCacheSkipsRetryable(t *testing.T) {
 		{ToolCalls: []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
 	}, reg, testfakes.NewInMemoryMeterReader(), minBudget())
 
-	assert.Equal(t, int32(2), execCount.Load(), "retryable outcomes must not be cached")
+	require.Equal(t, int32(2), execCount.Load(), "retryable outcomes must not be cached")
 }
 
 func TestLoop_ToolOutputCacheInvalidatedByMutation(t *testing.T) {
@@ -102,7 +102,7 @@ func TestLoop_ToolOutputCacheInvalidatedByMutation(t *testing.T) {
 		{ToolCalls: []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
 	}, reg, testfakes.NewInMemoryMeterReader(), minBudget())
 
-	assert.Equal(t, int32(2), execCount.Load(), "cache must be cleared after a mutation tool runs")
+	require.Equal(t, int32(2), execCount.Load(), "cache must be cleared after a mutation tool runs")
 }
 
 func TestLoop_ToolOutputCacheSkippedWhenBatchHasMutation(t *testing.T) {
@@ -133,6 +133,6 @@ func TestLoop_ToolOutputCacheSkippedWhenBatchHasMutation(t *testing.T) {
 		{ToolCalls: []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
 	}, reg, testfakes.NewInMemoryMeterReader(), minBudget())
 
-	assert.Equal(t, int32(2), execCount.Load(),
+	require.Equal(t, int32(2), execCount.Load(),
 		"parallel batch with a mutation tool must not serve or retain cached reads")
 }

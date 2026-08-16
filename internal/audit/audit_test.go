@@ -21,7 +21,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/audit"
@@ -52,10 +51,10 @@ func TestWriter_EmitsJSONL(t *testing.T) {
 
 	var ev audit.Event
 	require.NoError(t, json.Unmarshal([]byte(lines[0]), &ev))
-	assert.Equal(t, "k8s_rollout_restart", ev.Action)
-	assert.Equal(t, "prod", ev.Cluster)
-	assert.Equal(t, "ok", ev.Outcome)
-	assert.False(t, ev.Timestamp.IsZero())
+	require.Equal(t, "k8s_rollout_restart", ev.Action)
+	require.Equal(t, "prod", ev.Cluster)
+	require.Equal(t, "ok", ev.Outcome)
+	require.False(t, ev.Timestamp.IsZero())
 }
 
 func TestEvent_CorrelationFieldsRoundTrip(t *testing.T) {
@@ -68,15 +67,15 @@ func TestEvent_CorrelationFieldsRoundTrip(t *testing.T) {
 	}
 	b, err := json.Marshal(ev)
 	require.NoError(t, err)
-	assert.Contains(t, string(b), `"run_id":"run-abc123"`)
-	assert.Contains(t, string(b), `"trace_id":"4bf92f3577b34da6a3ce929d0e0e4736"`)
-	assert.Contains(t, string(b), `"span_id":"00f067aa0ba902b7"`)
+	require.Contains(t, string(b), `"run_id":"run-abc123"`)
+	require.Contains(t, string(b), `"trace_id":"4bf92f3577b34da6a3ce929d0e0e4736"`)
+	require.Contains(t, string(b), `"span_id":"00f067aa0ba902b7"`)
 
 	var out audit.Event
 	require.NoError(t, json.Unmarshal(b, &out))
-	assert.Equal(t, ev.RunID, out.RunID)
-	assert.Equal(t, ev.TraceID, out.TraceID)
-	assert.Equal(t, ev.SpanID, out.SpanID)
+	require.Equal(t, ev.RunID, out.RunID)
+	require.Equal(t, ev.TraceID, out.TraceID)
+	require.Equal(t, ev.SpanID, out.SpanID)
 }
 
 func TestWriter_NoFile(t *testing.T) {
@@ -90,7 +89,7 @@ func TestWriter_NoFile(t *testing.T) {
 func TestWriter_EmitNilPanics(t *testing.T) {
 	w, err := audit.NewWriter("")
 	require.NoError(t, err)
-	assert.PanicsWithValue(t, "audit: Emit received nil event", func() {
+	require.PanicsWithValue(t, "audit: Emit received nil event", func() {
 		w.Emit(nil)
 	})
 	require.NoError(t, w.Close())
@@ -98,7 +97,7 @@ func TestWriter_EmitNilPanics(t *testing.T) {
 
 func TestNop_EmitNilPanics(t *testing.T) {
 	nop := audit.Nop{}
-	assert.PanicsWithValue(t, "audit: Emit received nil event", func() {
+	require.PanicsWithValue(t, "audit: Emit received nil event", func() {
 		nop.Emit(nil)
 	})
 }

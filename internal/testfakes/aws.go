@@ -26,7 +26,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/sony/gobreaker/v2"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/tools"
@@ -83,8 +82,8 @@ func ExecuteTool(t *testing.T, tool tools.Tool, raw string, deps tools.Deps) too
 func AssertToolNoClient(t *testing.T, tool tools.Tool, raw, wantSummary string) {
 	t.Helper()
 	env := ExecuteTool(t, tool, raw, tools.Deps{})
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, wantSummary)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, wantSummary)
 }
 
 // AssertToolBreakerOpen asserts that running tool with deps whose relevant
@@ -92,7 +91,7 @@ func AssertToolNoClient(t *testing.T, tool tools.Tool, raw, wantSummary string) 
 func AssertToolBreakerOpen(t *testing.T, tool tools.Tool, raw string, deps tools.Deps) {
 	t.Helper()
 	env := ExecuteTool(t, tool, raw, deps)
-	assert.Equal(t, tools.OutcomeBreakerOpen, env.Outcome)
+	require.Equal(t, tools.OutcomeBreakerOpen, env.Outcome)
 }
 
 // ValidateCase is one Tool.Validate table row: a name, raw JSON args, and whether
@@ -112,10 +111,10 @@ func AssertValidateCases(t *testing.T, tool tools.Tool, cases []ValidateCase) {
 		t.Run(tc.Name, func(t *testing.T) {
 			_, failEnv := tool.Validate(json.RawMessage(tc.Raw))
 			if tc.OK {
-				assert.Nil(t, failEnv)
+				require.Nil(t, failEnv)
 			} else {
 				require.NotNil(t, failEnv)
-				assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+				require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 			}
 		})
 	}

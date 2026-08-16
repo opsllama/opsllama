@@ -22,7 +22,6 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/ollama"
@@ -46,7 +45,7 @@ func TestPing_ErrUnreachable(t *testing.T) {
 	err = client.Ping(context.Background())
 	require.Error(t, err)
 	require.ErrorIs(t, err, ollama.ErrUnreachable)
-	assert.Contains(t, err.Error(), "ollama: server unreachable")
+	require.Contains(t, err.Error(), "ollama: server unreachable")
 	unwrapped := errors.Unwrap(err)
 	require.Error(t, unwrapped, "underlying List error must remain in the unwrap chain")
 }
@@ -72,7 +71,7 @@ func TestCheckToolCapability_ErrModelNotFound(t *testing.T) {
 	err = client.CheckToolCapability(context.Background())
 	require.Error(t, err)
 	require.ErrorIs(t, err, ollama.ErrModelNotFound)
-	assert.Equal(t, `ollama: show model "missing": model 'missing' not found`, err.Error())
+	require.Equal(t, `ollama: show model "missing": model 'missing' not found`, err.Error())
 }
 
 func TestCheckToolCapability_ShowErrorWithoutModelNotFound(t *testing.T) {
@@ -96,7 +95,7 @@ func TestCheckToolCapability_ShowErrorWithoutModelNotFound(t *testing.T) {
 	err = client.CheckToolCapability(context.Background())
 	require.Error(t, err)
 	require.NotErrorIs(t, err, ollama.ErrModelNotFound)
-	assert.Contains(t, err.Error(), `ollama: show model "test-model"`)
+	require.Contains(t, err.Error(), `ollama: show model "test-model"`)
 }
 
 func TestCheckToolCapability_Generic404NotModelNotFound(t *testing.T) {
@@ -165,5 +164,5 @@ func TestCheckToolCapability_ErrNoToolSupport(t *testing.T) {
 	err = client.CheckToolCapability(context.Background())
 	require.Error(t, err)
 	require.ErrorIs(t, err, ollama.ErrNoToolSupport)
-	assert.Equal(t, `ollama: model "plain-model" does not support tool calling (capabilities: [completion])`, err.Error())
+	require.Equal(t, `ollama: model "plain-model" does not support tool calling (capabilities: [completion])`, err.Error())
 }

@@ -34,7 +34,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/eks"
 	eksTypes "github.com/aws/aws-sdk-go-v2/service/eks/types"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -67,14 +66,14 @@ func TestNewAWSClients_WithProxy_Succeeds(t *testing.T) {
 	isolateAWSConfig(t)
 	c, err := clients.NewAWSClients(context.Background(), "", "us-east-1", "http://127.0.0.1:9")
 	require.NoError(t, err)
-	assert.NotNil(t, c)
+	require.NotNil(t, c)
 }
 
 func TestNewAWSClients_WithInvalidProxy_Fails(t *testing.T) {
 	isolateAWSConfig(t)
 	_, err := clients.NewAWSClients(context.Background(), "", "us-east-1", "://bad")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "proxy transport")
+	require.Contains(t, err.Error(), "proxy transport")
 }
 
 func TestNewAWSClients_WithRegion_Succeeds(t *testing.T) {
@@ -82,14 +81,14 @@ func TestNewAWSClients_WithRegion_Succeeds(t *testing.T) {
 	// With an explicit region the config loads successfully (credentials not required for client construction).
 	c, err := clients.NewAWSClients(context.Background(), "", "us-east-1", "")
 	require.NoError(t, err)
-	assert.NotNil(t, c)
-	assert.NotNil(t, c.EKS)
-	assert.NotNil(t, c.CloudWatch)
-	assert.NotNil(t, c.CloudWatchLogs)
-	assert.NotNil(t, c.SQS)
-	assert.NotNil(t, c.DynamoDB)
-	assert.NotNil(t, c.RDS)
-	assert.NotNil(t, c.ElastiCache)
+	require.NotNil(t, c)
+	require.NotNil(t, c.EKS)
+	require.NotNil(t, c.CloudWatch)
+	require.NotNil(t, c.CloudWatchLogs)
+	require.NotNil(t, c.SQS)
+	require.NotNil(t, c.DynamoDB)
+	require.NotNil(t, c.RDS)
+	require.NotNil(t, c.ElastiCache)
 }
 
 func TestNewAWSClients_OtelMiddleware_Attached(t *testing.T) {
@@ -142,7 +141,7 @@ func TestNewAWSClients_OtelMiddleware_Attached(t *testing.T) {
 			break
 		}
 	}
-	assert.True(t, found,
+	require.True(t, found,
 		"NewAWSClients must append the otelaws middleware: expected a span for the EKS ListClusters operation recorded by the otelaws instrumentation scope")
 }
 
@@ -159,7 +158,7 @@ func TestNewAWSClients_EmptyRegion_ReturnsError(t *testing.T) {
 	// if the SDK still finds a region from another source, skip the assertion.
 	_, err := clients.NewAWSClients(context.Background(), "", "", "")
 	if err != nil {
-		assert.Contains(t, err.Error(), "region")
+		require.Contains(t, err.Error(), "region")
 	}
 }
 
@@ -168,7 +167,7 @@ func TestNewAWSClients_EmptyRegion_ReturnsError(t *testing.T) {
 func TestNewKubeClientsFromKubeconfig_NonExistentFile(t *testing.T) {
 	_, err := clients.NewKubeClientsFromKubeconfig("/no/such/kubeconfig", "")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "kube")
+	require.Contains(t, err.Error(), "kube")
 }
 
 func TestNewKubeClientsFromKubeconfig_ExecPlugin_Rejected(t *testing.T) {
@@ -196,7 +195,7 @@ users:
 	f := writeKubeconfig(t, kubeconfig)
 	_, err := clients.NewKubeClientsFromKubeconfig(f, "")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "exec plugin")
+	require.Contains(t, err.Error(), "exec plugin")
 }
 
 func TestNewKubeClientsFromKubeconfig_ProxyURL_Rejected(t *testing.T) {
@@ -221,7 +220,7 @@ users:
 	f := writeKubeconfig(t, kubeconfig)
 	_, err := clients.NewKubeClientsFromKubeconfig(f, "")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "proxy-url")
+	require.Contains(t, err.Error(), "proxy-url")
 }
 
 func TestNewKubeClientsFromKubeconfig_AuthProvider_Rejected(t *testing.T) {
@@ -247,7 +246,7 @@ users:
 	f := writeKubeconfig(t, kubeconfig)
 	_, err := clients.NewKubeClientsFromKubeconfig(f, "")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "auth-provider")
+	require.Contains(t, err.Error(), "auth-provider")
 }
 
 func TestNewKubeClientsFromKubeconfig_CleanConfig_BuildsClients(t *testing.T) {
@@ -277,7 +276,7 @@ users:
 	kc, err := clients.NewKubeClientsFromKubeconfig(f, "")
 	// The kubeconfig is valid, so clients should be built (no real server needed for creation).
 	require.NoError(t, err)
-	assert.NotNil(t, kc)
+	require.NotNil(t, kc)
 }
 
 // ─── NewKubeClientsFromEKS ────────────────────────────────────────────────────
@@ -287,7 +286,7 @@ func TestNewKubeClientsFromEKS_NilEndpoint_ReturnsError(t *testing.T) {
 	fakeAWS := &clients.AWSClients{}
 	_, err := clients.NewKubeClientsFromEKS(context.Background(), &eksTypes.Cluster{}, fakeAWS)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "missing endpoint")
+	require.Contains(t, err.Error(), "missing endpoint")
 }
 
 func TestNewKubeClientsFromEKS_NamedCluster_NilEndpoint_ReturnsError(t *testing.T) {
@@ -296,8 +295,8 @@ func TestNewKubeClientsFromEKS_NamedCluster_NilEndpoint_ReturnsError(t *testing.
 	fakeAWS := &clients.AWSClients{}
 	_, err := clients.NewKubeClientsFromEKS(context.Background(), &eksTypes.Cluster{Name: &name}, fakeAWS)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "my-cluster")
-	assert.Contains(t, err.Error(), "missing endpoint")
+	require.Contains(t, err.Error(), "my-cluster")
+	require.Contains(t, err.Error(), "missing endpoint")
 }
 
 func TestNewKubeClientsFromEKS_InvalidBase64CA_ReturnsError(t *testing.T) {
@@ -311,7 +310,7 @@ func TestNewKubeClientsFromEKS_InvalidBase64CA_ReturnsError(t *testing.T) {
 		CertificateAuthority: &eksTypes.Certificate{Data: &badCA},
 	}, fakeAWS)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "decode CA")
+	require.Contains(t, err.Error(), "decode CA")
 }
 
 // ─── ListClusters / DescribeCluster ──────────────────────────────────────────
@@ -386,8 +385,8 @@ func TestAWSClients_ListClusters_DescribeCluster_Mocked(t *testing.T) {
 		c := &clients.AWSClients{EKS: fake}
 		res, err := c.DescribeCluster(context.Background(), "my-cluster")
 		require.NoError(t, err)
-		assert.Equal(t, "my-cluster", *res.Name)
-		assert.Equal(t, "my-cluster", *fake.lastDesc.Name)
+		require.Equal(t, "my-cluster", *res.Name)
+		require.Equal(t, "my-cluster", *fake.lastDesc.Name)
 	})
 
 	t.Run("DescribeCluster_Error", func(t *testing.T) {
@@ -397,7 +396,7 @@ func TestAWSClients_ListClusters_DescribeCluster_Mocked(t *testing.T) {
 		c := &clients.AWSClients{EKS: fake}
 		_, err := c.DescribeCluster(context.Background(), "my-cluster")
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "some error")
+		require.Contains(t, err.Error(), "some error")
 	})
 
 	t.Run("ListClusters_Success_NoPagination", func(t *testing.T) {
@@ -409,7 +408,7 @@ func TestAWSClients_ListClusters_DescribeCluster_Mocked(t *testing.T) {
 		c := &clients.AWSClients{EKS: fake}
 		res, err := c.ListClusters(context.Background())
 		require.NoError(t, err)
-		assert.Equal(t, []string{"cluster1", "cluster2"}, res)
+		require.Equal(t, []string{"cluster1", "cluster2"}, res)
 	})
 
 	t.Run("ListClusters_Success_WithPagination", func(t *testing.T) {
@@ -428,7 +427,7 @@ func TestAWSClients_ListClusters_DescribeCluster_Mocked(t *testing.T) {
 		c := &clients.AWSClients{EKS: fake}
 		res, err := c.ListClusters(context.Background())
 		require.NoError(t, err)
-		assert.Equal(t, []string{"cluster1", "cluster2"}, res)
+		require.Equal(t, []string{"cluster1", "cluster2"}, res)
 	})
 
 	t.Run("ListClusters_Error", func(t *testing.T) {
@@ -438,7 +437,7 @@ func TestAWSClients_ListClusters_DescribeCluster_Mocked(t *testing.T) {
 		c := &clients.AWSClients{EKS: fake}
 		_, err := c.ListClusters(context.Background())
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "list error")
+		require.Contains(t, err.Error(), "list error")
 	})
 }
 
@@ -451,7 +450,7 @@ func TestNewAWSClients_WithProfile_Success(t *testing.T) {
 func TestNewKubeClientsFromEKS_NilAWSClients_ReturnsError(t *testing.T) {
 	_, err := clients.NewKubeClientsFromEKS(context.Background(), &eksTypes.Cluster{}, nil)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "AWS clients required")
+	require.Contains(t, err.Error(), "AWS clients required")
 }
 
 func TestNewKubeClientsFromEKS_Success(t *testing.T) {
@@ -469,7 +468,7 @@ func TestNewKubeClientsFromEKS_Success(t *testing.T) {
 		CertificateAuthority: &eksTypes.Certificate{Data: &caData},
 	}, c)
 	require.NoError(t, err)
-	assert.NotNil(t, kc)
+	require.NotNil(t, kc)
 }
 
 func generateTestCertPEM(t *testing.T) string {

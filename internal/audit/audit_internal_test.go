@@ -15,10 +15,10 @@
 package audit
 
 import (
+	"errors"
 	"os"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -35,11 +35,11 @@ func TestWriter_FailingWriterDroppedEvents(t *testing.T) {
 		Outcome: "error",
 	})
 
-	assert.Equal(t, int64(1), w.DroppedEvents())
+	require.Equal(t, int64(1), w.DroppedEvents())
 
 	// Close the writer (expecting error because the file was already manually closed)
 	require.Error(t, w.Close())
-	assert.Equal(t, int64(1), w.DroppedEvents())
+	require.Equal(t, int64(1), w.DroppedEvents())
 }
 
 func TestWriter_MarshalFailure(t *testing.T) {
@@ -50,7 +50,7 @@ func TestWriter_MarshalFailure(t *testing.T) {
 	var marshalCalls int
 	marshalJSON = func(v any) ([]byte, error) {
 		marshalCalls++
-		return nil, assert.AnError
+		return nil, errors.New("assert.AnError")
 	}
 
 	w, err := NewWriter(t.TempDir() + "/marshal-fail.jsonl")
@@ -65,8 +65,8 @@ func TestWriter_MarshalFailure(t *testing.T) {
 		})
 	}
 
-	assert.Equal(t, int64(100), w.DroppedEvents())
-	assert.Equal(t, 100, marshalCalls)
+	require.Equal(t, int64(100), w.DroppedEvents())
+	require.Equal(t, 100, marshalCalls)
 }
 
 func TestWriter_RateLimitedFileWriteFailure(t *testing.T) {
@@ -85,7 +85,7 @@ func TestWriter_RateLimitedFileWriteFailure(t *testing.T) {
 		})
 	}
 
-	assert.Equal(t, int64(100), w.DroppedEvents())
+	require.Equal(t, int64(100), w.DroppedEvents())
 	require.Error(t, w.Close())
 }
 
@@ -100,16 +100,16 @@ func TestSetMarshalJSONForTestAndNop(t *testing.T) {
 		return []byte("{}"), nil
 	})
 	_, _ = marshalJSON(nil)
-	assert.True(t, called)
+	require.True(t, called)
 
 	SetMarshalJSONForTest(nil)
 	called = false
 	_, _ = marshalJSON(nil)
-	assert.False(t, called)
+	require.False(t, called)
 
 	// Test Nop.Close coverage
 	var nop Nop
-	assert.NoError(t, nop.Close())
+	require.NoError(t, nop.Close())
 }
 
 func TestWriter_NewWriterStatError(t *testing.T) {
@@ -122,15 +122,15 @@ func TestWriter_NewWriterStatError(t *testing.T) {
 
 	w, err := NewWriter("some-path")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "audit: stat")
-	assert.Nil(t, w)
+	require.Contains(t, err.Error(), "audit: stat")
+	require.Nil(t, w)
 }
 
 func TestWriter_NewWriterNonRegularFile(t *testing.T) {
 	w, err := NewWriter(os.DevNull)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "is not a regular file")
-	assert.Nil(t, w)
+	require.Contains(t, err.Error(), "is not a regular file")
+	require.Nil(t, w)
 }
 
 func TestWriter_EmitAfterClose(t *testing.T) {
@@ -156,11 +156,12 @@ func TestWriter_Hooks(t *testing.T) {
 
 	w, err := NewWriter(t.TempDir() + "/hooks-test.jsonl")
 	require.NoError(t, err)
-	assert.Equal(t, w, created)
+	require.Equal(t, w, created)
 
-	CloseErrForTest = assert.AnError
+	errTest := errors.New("assert.AnError")
+	CloseErrForTest = errTest
 	defer func() { CloseErrForTest = nil }()
 
 	err = w.Close()
-	assert.ErrorIs(t, err, assert.AnError)
+	require.ErrorIs(t, err, errTest)
 }

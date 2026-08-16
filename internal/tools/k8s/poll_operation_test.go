@@ -19,7 +19,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/tools"
@@ -45,8 +44,8 @@ func TestPollOperation_NilJobStore(t *testing.T) {
 
 	env, err := tool.Execute(context.Background(), args, tools.Deps{})
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "not enabled")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "not enabled")
 }
 
 func TestPollOperation_NotFound(t *testing.T) {
@@ -57,7 +56,7 @@ func TestPollOperation_NotFound(t *testing.T) {
 	deps := tools.Deps{Jobs: &fakeJobStore{ok: false}}
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
+	require.Equal(t, tools.OutcomeNotFound, env.Outcome)
 }
 
 func TestPollOperation_Running(t *testing.T) {
@@ -78,9 +77,9 @@ func TestPollOperation_Running(t *testing.T) {
 	}
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomePending, env.Outcome)
+	require.Equal(t, tools.OutcomePending, env.Outcome)
 	require.NotNil(t, env.OperationID)
-	assert.Equal(t, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", *env.OperationID)
+	require.Equal(t, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", *env.OperationID)
 	require.NotNil(t, env.NextPollAfter)
 }
 
@@ -102,8 +101,8 @@ func TestPollOperation_Done(t *testing.T) {
 	}
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Equal(t, "rollout complete", env.Summary)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, "rollout complete", env.Summary)
 }
 
 func TestPollOperation_Failed(t *testing.T) {
@@ -123,37 +122,37 @@ func TestPollOperation_Failed(t *testing.T) {
 	}
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "context cancelled")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "context cancelled")
 }
 
 func TestPollOperation_InvalidArgs_MissingID(t *testing.T) {
 	tool := k8stools.PollOperationTool{}
 	_, failEnv := tool.Validate([]byte(`{}`))
 	require.NotNil(t, failEnv)
-	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 }
 
 func TestPollOperation_InvalidArgs_BadUUID(t *testing.T) {
 	tool := k8stools.PollOperationTool{}
 	_, failEnv := tool.Validate([]byte(`{"operation_id":"not-a-uuid"}`))
 	require.NotNil(t, failEnv)
-	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
-	assert.Contains(t, failEnv.Summary, "UUID")
+	require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+	require.Contains(t, failEnv.Summary, "UUID")
 }
 
 func TestPollOperation_InvalidArgs_MalformedJSON(t *testing.T) {
 	tool := k8stools.PollOperationTool{}
 	_, failEnv := tool.Validate([]byte(`{invalid json`))
 	require.NotNil(t, failEnv)
-	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 }
 
 func TestPollOperation_ToolMethods(t *testing.T) {
 	tool := k8stools.PollOperationTool{}
-	assert.Equal(t, "k8s_poll_operation", tool.Name())
-	assert.NotEmpty(t, tool.Description())
-	assert.NotEmpty(t, tool.Schema())
+	require.Equal(t, "k8s_poll_operation", tool.Name())
+	require.NotEmpty(t, tool.Description())
+	require.NotEmpty(t, tool.Schema())
 }
 
 func TestPollOperation_ErrorStates(t *testing.T) {
@@ -190,8 +189,8 @@ func TestPollOperation_ErrorStates(t *testing.T) {
 			deps := tools.Deps{Jobs: &fakeJobStore{ok: true, snap: tt.snap}}
 			env, err := tool.Execute(context.Background(), args, deps)
 			require.NoError(t, err)
-			assert.Equal(t, tools.OutcomeError, env.Outcome)
-			assert.Contains(t, env.Summary, tt.wantContain)
+			require.Equal(t, tools.OutcomeError, env.Outcome)
+			require.Contains(t, env.Summary, tt.wantContain)
 		})
 	}
 }

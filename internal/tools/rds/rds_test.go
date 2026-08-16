@@ -26,7 +26,6 @@ import (
 	cwtypes "github.com/aws/aws-sdk-go-v2/service/cloudwatch/types"
 	awsrds "github.com/aws/aws-sdk-go-v2/service/rds"
 	rdstypes "github.com/aws/aws-sdk-go-v2/service/rds/types"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/clients"
@@ -104,9 +103,9 @@ func depsWithCW(cw clients.CloudWatchAPI) tools.Deps {
 
 func TestDescribeInstance_Metadata(t *testing.T) {
 	tool := rdstools.DescribeInstanceTool{}
-	assert.Equal(t, "rds_describe_instance", tool.Name())
-	assert.NotEmpty(t, tool.Description())
-	assert.NotEmpty(t, tool.Schema())
+	require.Equal(t, "rds_describe_instance", tool.Name())
+	require.NotEmpty(t, tool.Description())
+	require.NotEmpty(t, tool.Schema())
 }
 
 func TestDescribeInstance_Validate(t *testing.T) {
@@ -126,10 +125,10 @@ func TestDescribeInstance_Validate(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, failEnv := tool.Validate(json.RawMessage(tc.raw))
 			if tc.ok {
-				assert.Nil(t, failEnv)
+				require.Nil(t, failEnv)
 			} else {
 				require.NotNil(t, failEnv)
-				assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+				require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 			}
 		})
 	}
@@ -157,15 +156,15 @@ func TestDescribeInstance_Execute_OK(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithRDS(f))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "prod-db")
-	assert.Contains(t, env.Summary, "available")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "prod-db")
+	require.Contains(t, env.Summary, "available")
 
 	var got map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &got))
-	assert.Equal(t, "postgres", got["engine"])
-	assert.Equal(t, "prod-db.abc.us-east-1.rds.amazonaws.com:5432", got["endpoint"])
-	assert.Equal(t, true, got["multi_az"])
+	require.Equal(t, "postgres", got["engine"])
+	require.Equal(t, "prod-db.abc.us-east-1.rds.amazonaws.com:5432", got["endpoint"])
+	require.Equal(t, true, got["multi_az"])
 }
 
 func TestDescribeInstance_Execute_NotFound(t *testing.T) {
@@ -174,7 +173,7 @@ func TestDescribeInstance_Execute_NotFound(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"missing"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithRDS(f))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
+	require.Equal(t, tools.OutcomeNotFound, env.Outcome)
 }
 
 func TestDescribeInstance_Execute_NoClient(t *testing.T) {
@@ -182,8 +181,8 @@ func TestDescribeInstance_Execute_NoClient(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db"}`))
 	env, err := tool.Execute(context.Background(), args, tools.Deps{})
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "requires AWS access")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "requires AWS access")
 }
 
 func TestDescribeInstance_Execute_APIError(t *testing.T) {
@@ -192,8 +191,8 @@ func TestDescribeInstance_Execute_APIError(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithRDS(f))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.True(t, env.Retryable)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.True(t, env.Retryable)
 }
 
 func TestDescribeInstance_Execute_BreakerOpen(t *testing.T) {
@@ -210,16 +209,16 @@ func TestDescribeInstance_Execute_BreakerOpen(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db"}`))
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeBreakerOpen, env.Outcome)
+	require.Equal(t, tools.OutcomeBreakerOpen, env.Outcome)
 }
 
 // ─── rds_describe_cluster ───────────────────────────────────────────────────
 
 func TestDescribeCluster_Metadata(t *testing.T) {
 	tool := rdstools.DescribeClusterTool{}
-	assert.Equal(t, "rds_describe_cluster", tool.Name())
-	assert.NotEmpty(t, tool.Description())
-	assert.NotEmpty(t, tool.Schema())
+	require.Equal(t, "rds_describe_cluster", tool.Name())
+	require.NotEmpty(t, tool.Description())
+	require.NotEmpty(t, tool.Schema())
 }
 
 func TestDescribeCluster_Execute_OK(t *testing.T) {
@@ -242,18 +241,18 @@ func TestDescribeCluster_Execute_OK(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_cluster_identifier":"prod-aurora"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithRDS(f))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "2 member(s) (1 writer)")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "2 member(s) (1 writer)")
 
 	var got map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &got))
 	members := got["members"].([]any)
 	require.Len(t, members, 2)
-	assert.Equal(t, "writer", members[0].(map[string]any)["role"])
-	assert.Equal(t, "reader", members[1].(map[string]any)["role"])
+	require.Equal(t, "writer", members[0].(map[string]any)["role"])
+	require.Equal(t, "reader", members[1].(map[string]any)["role"])
 	// Promotion tier 0 (highest-priority failover) must be emitted, not dropped.
-	assert.InDelta(t, float64(0), members[0].(map[string]any)["promotion_tier"], 0.0001)
-	assert.InDelta(t, float64(1), members[1].(map[string]any)["promotion_tier"], 0.0001)
+	require.InDelta(t, float64(0), members[0].(map[string]any)["promotion_tier"], 0.0001)
+	require.InDelta(t, float64(1), members[1].(map[string]any)["promotion_tier"], 0.0001)
 }
 
 func TestDescribeCluster_Execute_NotFound(t *testing.T) {
@@ -262,7 +261,7 @@ func TestDescribeCluster_Execute_NotFound(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_cluster_identifier":"missing"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithRDS(f))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
+	require.Equal(t, tools.OutcomeNotFound, env.Outcome)
 }
 
 func TestDescribeCluster_Execute_NoClient(t *testing.T) {
@@ -270,8 +269,8 @@ func TestDescribeCluster_Execute_NoClient(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_cluster_identifier":"prod-aurora"}`))
 	env, err := tool.Execute(context.Background(), args, tools.Deps{})
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "requires AWS access")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "requires AWS access")
 }
 
 func TestDescribeCluster_Execute_APIError(t *testing.T) {
@@ -280,8 +279,8 @@ func TestDescribeCluster_Execute_APIError(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_cluster_identifier":"prod-aurora"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithRDS(f))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.True(t, env.Retryable)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.True(t, env.Retryable)
 }
 
 func TestDescribeCluster_Validate(t *testing.T) {
@@ -289,7 +288,7 @@ func TestDescribeCluster_Validate(t *testing.T) {
 	for _, raw := range []string{`{}`, `nope`, `{"db_cluster_identifier":"` + strings256() + `"}`} {
 		_, failEnv := tool.Validate(json.RawMessage(raw))
 		require.NotNil(t, failEnv, raw)
-		assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+		require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 	}
 }
 
@@ -297,9 +296,9 @@ func TestDescribeCluster_Validate(t *testing.T) {
 
 func TestDescribeEvents_Metadata(t *testing.T) {
 	tool := rdstools.DescribeEventsTool{}
-	assert.Equal(t, "rds_describe_events", tool.Name())
-	assert.NotEmpty(t, tool.Description())
-	assert.NotEmpty(t, tool.Schema())
+	require.Equal(t, "rds_describe_events", tool.Name())
+	require.NotEmpty(t, tool.Description())
+	require.NotEmpty(t, tool.Schema())
 }
 
 func TestDescribeEvents_Validate(t *testing.T) {
@@ -321,7 +320,7 @@ func TestDescribeEvents_Validate(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, failEnv := tool.Validate(json.RawMessage(tc.raw))
 			if tc.ok {
-				assert.Nil(t, failEnv)
+				require.Nil(t, failEnv)
 			} else {
 				require.NotNil(t, failEnv)
 			}
@@ -343,12 +342,12 @@ func TestDescribeEvents_Execute_OK(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"source_identifier":"prod-db"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithRDS(f))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "1 event(s)")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "1 event(s)")
 	// Default look-back of 24h and instance source type flow into the request.
 	require.NotNil(t, f.lastEvIn)
-	assert.Equal(t, int32(1440), aws.ToInt32(f.lastEvIn.Duration))
-	assert.Equal(t, rdstypes.SourceTypeDbInstance, f.lastEvIn.SourceType)
+	require.Equal(t, int32(1440), aws.ToInt32(f.lastEvIn.Duration))
+	require.Equal(t, rdstypes.SourceTypeDbInstance, f.lastEvIn.SourceType)
 }
 
 func TestDescribeEvents_Execute_MorePages(t *testing.T) {
@@ -360,8 +359,8 @@ func TestDescribeEvents_Execute_MorePages(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"source_identifier":"prod-db"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithRDS(f))
 	require.NoError(t, err)
-	assert.True(t, env.Truncated)
-	assert.Contains(t, env.Summary, "beyond the page cap")
+	require.True(t, env.Truncated)
+	require.Contains(t, env.Summary, "beyond the page cap")
 }
 
 func TestDescribeEvents_Execute_ClusterDurationFlow(t *testing.T) {
@@ -370,11 +369,11 @@ func TestDescribeEvents_Execute_ClusterDurationFlow(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"source_identifier":"prod-aurora","source_type":"db-cluster","duration_minutes":120}`))
 	env, err := tool.Execute(context.Background(), args, depsWithRDS(f))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 	require.NotNil(t, f.lastEvIn)
-	assert.Equal(t, int32(120), aws.ToInt32(f.lastEvIn.Duration))
-	assert.Equal(t, rdstypes.SourceTypeDbCluster, f.lastEvIn.SourceType)
-	assert.Contains(t, env.Summary, "db-cluster")
+	require.Equal(t, int32(120), aws.ToInt32(f.lastEvIn.Duration))
+	require.Equal(t, rdstypes.SourceTypeDbCluster, f.lastEvIn.SourceType)
+	require.Contains(t, env.Summary, "db-cluster")
 }
 
 func TestDescribeEvents_Execute_NoClient(t *testing.T) {
@@ -382,8 +381,8 @@ func TestDescribeEvents_Execute_NoClient(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"source_identifier":"prod-db"}`))
 	env, err := tool.Execute(context.Background(), args, tools.Deps{})
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "requires AWS access")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "requires AWS access")
 }
 
 func TestDescribeEvents_Execute_APIError(t *testing.T) {
@@ -392,17 +391,17 @@ func TestDescribeEvents_Execute_APIError(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"source_identifier":"prod-db"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithRDS(f))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.True(t, env.Retryable)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.True(t, env.Retryable)
 }
 
 // ─── rds_describe_pending_maintenance ───────────────────────────────────────
 
 func TestDescribePendingMaintenance_Metadata(t *testing.T) {
 	tool := rdstools.DescribePendingMaintenanceTool{}
-	assert.Equal(t, "rds_describe_pending_maintenance", tool.Name())
-	assert.NotEmpty(t, tool.Description())
-	assert.NotEmpty(t, tool.Schema())
+	require.Equal(t, "rds_describe_pending_maintenance", tool.Name())
+	require.NotEmpty(t, tool.Description())
+	require.NotEmpty(t, tool.Schema())
 }
 
 func TestDescribePendingMaintenance_Execute_OK(t *testing.T) {
@@ -422,10 +421,10 @@ func TestDescribePendingMaintenance_Execute_OK(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"resource_identifier":"arn:aws:rds:us-east-1:111122223333:db:prod-db"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithRDS(f))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "1 pending maintenance action(s)")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "1 pending maintenance action(s)")
 	require.NotNil(t, f.lastPmIn)
-	assert.Equal(t, "arn:aws:rds:us-east-1:111122223333:db:prod-db", aws.ToString(f.lastPmIn.ResourceIdentifier))
+	require.Equal(t, "arn:aws:rds:us-east-1:111122223333:db:prod-db", aws.ToString(f.lastPmIn.ResourceIdentifier))
 }
 
 func TestDescribePendingMaintenance_Execute_EmptyOK(t *testing.T) {
@@ -435,8 +434,8 @@ func TestDescribePendingMaintenance_Execute_EmptyOK(t *testing.T) {
 	require.Nil(t, failEnv)
 	env, err := tool.Execute(context.Background(), args, depsWithRDS(f))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "0 pending maintenance action(s)")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "0 pending maintenance action(s)")
 }
 
 func TestDescribePendingMaintenance_Execute_AllDateBranchesAndMorePages(t *testing.T) {
@@ -459,9 +458,9 @@ func TestDescribePendingMaintenance_Execute_AllDateBranchesAndMorePages(t *testi
 	args, _ := tool.Validate(json.RawMessage(`{}`))
 	env, err := tool.Execute(context.Background(), args, depsWithRDS(f))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.True(t, env.Truncated)
-	assert.Contains(t, env.Summary, "beyond the page cap")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.True(t, env.Truncated)
+	require.Contains(t, env.Summary, "beyond the page cap")
 
 	var got []map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &got))
@@ -469,15 +468,15 @@ func TestDescribePendingMaintenance_Execute_AllDateBranchesAndMorePages(t *testi
 	actions := got[0]["actions"].([]any)
 	require.Len(t, actions, 1)
 	a0 := actions[0].(map[string]any)
-	assert.Equal(t, "2026-06-10T00:00:00Z", a0["auto_applied_after_date"])
-	assert.Equal(t, "2026-06-20T00:00:00Z", a0["forced_apply_date"])
+	require.Equal(t, "2026-06-10T00:00:00Z", a0["auto_applied_after_date"])
+	require.Equal(t, "2026-06-20T00:00:00Z", a0["forced_apply_date"])
 }
 
 func TestDescribePendingMaintenance_Validate_TooLong(t *testing.T) {
 	tool := rdstools.DescribePendingMaintenanceTool{}
 	_, failEnv := tool.Validate(json.RawMessage(`{"resource_identifier":"` + strings256() + `"}`))
 	require.NotNil(t, failEnv)
-	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 }
 
 func TestDescribePendingMaintenance_Execute_NoClient(t *testing.T) {
@@ -485,8 +484,8 @@ func TestDescribePendingMaintenance_Execute_NoClient(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{}`))
 	env, err := tool.Execute(context.Background(), args, tools.Deps{})
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "requires AWS access")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "requires AWS access")
 }
 
 func TestDescribePendingMaintenance_Execute_APIError(t *testing.T) {
@@ -495,8 +494,8 @@ func TestDescribePendingMaintenance_Execute_APIError(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{}`))
 	env, err := tool.Execute(context.Background(), args, depsWithRDS(f))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.True(t, env.Retryable)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.True(t, env.Retryable)
 }
 
 // strings256 returns a 256-character string for max-length validation tests.
@@ -529,16 +528,16 @@ func TestMetricTools_Metadata(t *testing.T) {
 		rdstools.GetIOMetricsTool{},
 		rdstools.GetCapacityMetricsTool{},
 	} {
-		assert.NotEmpty(t, tool.Name())
-		assert.NotEmpty(t, tool.Description())
-		assert.NotEmpty(t, tool.Schema())
+		require.NotEmpty(t, tool.Name())
+		require.NotEmpty(t, tool.Description())
+		require.NotEmpty(t, tool.Schema())
 	}
 }
 
 func TestMetricTools_Names(t *testing.T) {
-	assert.Equal(t, "rds_get_connections_metric", rdstools.GetConnectionsMetricTool{}.Name())
-	assert.Equal(t, "rds_get_io_metrics", rdstools.GetIOMetricsTool{}.Name())
-	assert.Equal(t, "rds_get_capacity_metrics", rdstools.GetCapacityMetricsTool{}.Name())
+	require.Equal(t, "rds_get_connections_metric", rdstools.GetConnectionsMetricTool{}.Name())
+	require.Equal(t, "rds_get_io_metrics", rdstools.GetIOMetricsTool{}.Name())
+	require.Equal(t, "rds_get_capacity_metrics", rdstools.GetCapacityMetricsTool{}.Name())
 }
 
 func TestMetric_Validate(t *testing.T) {
@@ -558,10 +557,10 @@ func TestMetric_Validate(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, failEnv := tool.Validate(json.RawMessage(tc.raw))
 			if tc.ok {
-				assert.Nil(t, failEnv)
+				require.Nil(t, failEnv)
 			} else {
 				require.NotNil(t, failEnv)
-				assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+				require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 			}
 		})
 	}
@@ -573,17 +572,17 @@ func TestMetric_Execute_OK(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithCW(cw))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "prod-db")
-	assert.Contains(t, env.Summary, "datapoint")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "prod-db")
+	require.Contains(t, env.Summary, "datapoint")
 	// All four capacity metrics queried against the AWS/RDS namespace, keyed by
 	// DBInstanceIdentifier.
 	require.NotNil(t, cw.lastGetIn)
 	require.Len(t, cw.lastGetIn.MetricDataQueries, 4)
 	q := cw.lastGetIn.MetricDataQueries[0]
-	assert.Equal(t, "AWS/RDS", aws.ToString(q.MetricStat.Metric.Namespace))
-	assert.Equal(t, "DBInstanceIdentifier", aws.ToString(q.MetricStat.Metric.Dimensions[0].Name))
-	assert.Equal(t, "prod-db", aws.ToString(q.MetricStat.Metric.Dimensions[0].Value))
+	require.Equal(t, "AWS/RDS", aws.ToString(q.MetricStat.Metric.Namespace))
+	require.Equal(t, "DBInstanceIdentifier", aws.ToString(q.MetricStat.Metric.Dimensions[0].Name))
+	require.Equal(t, "prod-db", aws.ToString(q.MetricStat.Metric.Dimensions[0].Value))
 }
 
 func TestMetric_Execute_IODimensionCount(t *testing.T) {
@@ -593,7 +592,7 @@ func TestMetric_Execute_IODimensionCount(t *testing.T) {
 	_, err := tool.Execute(context.Background(), args, depsWithCW(cw))
 	require.NoError(t, err)
 	require.NotNil(t, cw.lastGetIn)
-	assert.Len(t, cw.lastGetIn.MetricDataQueries, 5)
+	require.Len(t, cw.lastGetIn.MetricDataQueries, 5)
 }
 
 func TestMetric_Execute_NoClient(t *testing.T) {
@@ -601,11 +600,11 @@ func TestMetric_Execute_NoClient(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db"}`))
 	env, err := tool.Execute(context.Background(), args, tools.Deps{})
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "requires AWS access")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "requires AWS access")
 	// The hint points at --enable-rds (the gate for these tools), not
 	// --enable-cloudwatch, even though they read through CloudWatch.
-	assert.Contains(t, env.Summary, "--enable-rds")
+	require.Contains(t, env.Summary, "--enable-rds")
 }
 
 func TestMetric_Execute_TooManyDatapoints(t *testing.T) {
@@ -615,8 +614,8 @@ func TestMetric_Execute_TooManyDatapoints(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db","period":60,"start_time":"2026-05-30T00:00:00Z","end_time":"2026-05-31T12:00:00Z"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithCW(cw))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
-	assert.Contains(t, env.Summary, "datapoints")
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Contains(t, env.Summary, "datapoints")
 }
 
 func TestMetric_Execute_CombinedDatapointsExceedCap(t *testing.T) {
@@ -628,9 +627,9 @@ func TestMetric_Execute_CombinedDatapointsExceedCap(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db","period":300,"start_time":"2026-05-29T00:00:00Z","end_time":"2026-05-31T00:00:00Z"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithCW(cw))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
-	assert.Contains(t, env.Summary, "datapoints")
-	assert.Contains(t, env.Summary, "metric(s)")
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Contains(t, env.Summary, "datapoints")
+	require.Contains(t, env.Summary, "metric(s)")
 }
 
 func TestMetric_Execute_APIError(t *testing.T) {
@@ -639,8 +638,8 @@ func TestMetric_Execute_APIError(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithCW(cw))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.True(t, env.Retryable)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.True(t, env.Retryable)
 }
 
 func TestMetric_Execute_ConnectionsOK(t *testing.T) {
@@ -649,10 +648,10 @@ func TestMetric_Execute_ConnectionsOK(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db","period":300}`))
 	env, err := tool.Execute(context.Background(), args, depsWithCW(cw))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 	require.NotNil(t, cw.lastGetIn)
 	require.Len(t, cw.lastGetIn.MetricDataQueries, 1)
-	assert.Equal(t, "DatabaseConnections", aws.ToString(cw.lastGetIn.MetricDataQueries[0].MetricStat.Metric.MetricName))
+	require.Equal(t, "DatabaseConnections", aws.ToString(cw.lastGetIn.MetricDataQueries[0].MetricStat.Metric.MetricName))
 }
 
 func TestMetric_Execute_WindowTooLarge(t *testing.T) {
@@ -663,8 +662,8 @@ func TestMetric_Execute_WindowTooLarge(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db","period":3600,"start_time":"2026-05-01T00:00:00Z","end_time":"2026-05-09T00:00:00Z"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithCW(cw))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
-	assert.Contains(t, env.Summary, "maximum")
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Contains(t, env.Summary, "maximum")
 }
 
 func TestMetric_Execute_BreakerOpen(t *testing.T) {
@@ -681,7 +680,7 @@ func TestMetric_Execute_BreakerOpen(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db"}`))
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeBreakerOpen, env.Outcome)
+	require.Equal(t, tools.OutcomeBreakerOpen, env.Outcome)
 }
 
 func TestMetric_Validate_ErrorBranches(t *testing.T) {
@@ -693,7 +692,7 @@ func TestMetric_Validate_ErrorBranches(t *testing.T) {
 	} {
 		_, failEnv := tool.Validate(json.RawMessage(`{"db_instance_identifier":"` + strings256() + `"}`))
 		require.NotNil(t, failEnv, tool.Name())
-		assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+		require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 	}
 }
 
@@ -712,7 +711,7 @@ func TestMetricBatchPlanner_InvalidWindowSkippedDuringPrefetch(t *testing.T) {
 		Name:    "rds_get_connections_metric",
 		RawArgs: json.RawMessage(`{"db_instance_identifier":"prod-db","start_time":"not-a-date"}`),
 	}})
-	assert.Nil(t, cw.lastGetIn)
+	require.Nil(t, cw.lastGetIn)
 }
 
 func TestMetricBatchPlanner_PrefetchBuildsSpecs(t *testing.T) {
@@ -738,7 +737,7 @@ func TestMetricBatchPlanner_PrefetchBuildsSpecs(t *testing.T) {
 		{Name: "rds_get_io_metrics", RawArgs: json.RawMessage(raw)},
 	})
 	require.NotNil(t, cw.lastGetIn)
-	assert.Len(t, cw.lastGetIn.MetricDataQueries, 6)
+	require.Len(t, cw.lastGetIn.MetricDataQueries, 6)
 }
 
 func TestMetric_Execute_WithTurnBatchUsesPrefetchedCache(t *testing.T) {
@@ -759,5 +758,5 @@ func TestMetric_Execute_WithTurnBatchUsesPrefetchedCache(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(raw))
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 }

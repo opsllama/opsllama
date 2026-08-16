@@ -31,7 +31,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/eks"
 	eksTypes "github.com/aws/aws-sdk-go-v2/service/eks/types"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/spf13/viper"
@@ -95,43 +94,43 @@ users:
 func TestBuildToolRegistry_NoRollout(t *testing.T) {
 	cfg := &config.Config{EnableRolloutRestart: false}
 	reg := buildToolRegistry(cfg, slog.Default())
-	assert.NotNil(t, reg)
+	require.NotNil(t, reg)
 }
 
 func TestBuildToolRegistry_WithRollout(t *testing.T) {
 	cfg := &config.Config{EnableRolloutRestart: true}
 	reg := buildToolRegistry(cfg, slog.Default())
-	assert.NotNil(t, reg)
+	require.NotNil(t, reg)
 }
 
 func TestBuildToolRegistry_WithRolloutUndo(t *testing.T) {
 	cfg := &config.Config{EnableRolloutUndo: true}
 	reg := buildToolRegistry(cfg, slog.Default())
-	assert.NotNil(t, reg)
+	require.NotNil(t, reg)
 }
 
 func TestBuildToolRegistry_WithKEDA(t *testing.T) {
 	cfg := &config.Config{EnableKEDA: true}
 	reg := buildToolRegistry(cfg, slog.Default())
-	assert.NotNil(t, reg)
+	require.NotNil(t, reg)
 	_, ok := reg.Lookup("keda_list_scaledobjects")
-	assert.True(t, ok)
+	require.True(t, ok)
 }
 
 func TestBuildToolRegistry_WithArgoCD(t *testing.T) {
 	cfg := &config.Config{EnableArgoCD: true}
 	reg := buildToolRegistry(cfg, slog.Default())
-	assert.NotNil(t, reg)
+	require.NotNil(t, reg)
 	_, ok := reg.Lookup("argo_list_apps")
-	assert.True(t, ok)
+	require.True(t, ok)
 }
 
 func TestBuildToolRegistry_WithFlux(t *testing.T) {
 	cfg := &config.Config{EnableFlux: true}
 	reg := buildToolRegistry(cfg, slog.Default())
-	assert.NotNil(t, reg)
+	require.NotNil(t, reg)
 	_, ok := reg.Lookup("flux_list_kustomizations")
-	assert.True(t, ok)
+	require.True(t, ok)
 }
 
 // ─── connectKubernetes ────────────────────────────────────────────────────────
@@ -140,14 +139,14 @@ func TestConnectKubernetes_AmbiguousFlags_ReturnsError(t *testing.T) {
 	cfg := &config.Config{Cluster: "my-cluster", Kubeconfig: "/some/path"}
 	_, _, err := connectKubernetes(context.Background(), cfg, slog.Default())
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "ambiguous")
+	require.Contains(t, err.Error(), "ambiguous")
 }
 
 func TestConnectKubernetes_InvalidKubeconfig_ReturnsError(t *testing.T) {
 	cfg := &config.Config{Kubeconfig: "/no/such/kubeconfig/file"}
 	_, _, err := connectKubernetes(context.Background(), cfg, slog.Default())
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "kubernetes")
+	require.Contains(t, err.Error(), "kubernetes")
 }
 
 func TestConnectKubernetes_EKSPath_ReturnsError(t *testing.T) {
@@ -164,7 +163,7 @@ func TestConnectKubernetes_EKSPath_ReturnsError(t *testing.T) {
 	_, _, err := connectKubernetes(ctx, cfg, slog.Default())
 	require.Error(t, err)
 	require.ErrorIs(t, err, sentinel)
-	assert.Contains(t, err.Error(), "test-cluster")
+	require.Contains(t, err.Error(), "test-cluster")
 }
 
 func TestConnectKubernetes_EKSPath_NoDuplicateDescribeClusterPrefix(t *testing.T) {
@@ -179,7 +178,7 @@ func TestConnectKubernetes_EKSPath_NoDuplicateDescribeClusterPrefix(t *testing.T
 	cfg := &config.Config{Cluster: "test-cluster", Region: "us-east-1"}
 	_, _, err := connectKubernetes(ctx, cfg, slog.Default())
 	require.Error(t, err)
-	assert.Equal(t, 1, strings.Count(err.Error(), "describe cluster"),
+	require.Equal(t, 1, strings.Count(err.Error(), "describe cluster"),
 		"error message should not repeat 'describe cluster': %q", err.Error())
 }
 
@@ -200,7 +199,7 @@ func TestConnectKubernetes_EKSPath_DecodeError(t *testing.T) {
 	cfg := &config.Config{Cluster: "test-cluster", Region: "us-east-1"}
 	_, _, err := connectKubernetes(ctx, cfg, slog.Default())
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "decode CA")
+	require.Contains(t, err.Error(), "decode CA")
 }
 
 func TestConnectViaEKS_NoRegion_ReturnsError(t *testing.T) {
@@ -215,7 +214,7 @@ func TestConnectViaEKS_NoRegion_ReturnsError(t *testing.T) {
 	cfg := &config.Config{Cluster: "test-cluster"}
 	_, _, err := connectViaEKS(context.Background(), cfg, slog.Default())
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "region")
+	require.Contains(t, err.Error(), "region")
 }
 
 // ─── connectViaKubeconfig ─────────────────────────────────────────────────────
@@ -228,7 +227,7 @@ func TestConnectViaKubeconfig_ValidKubeconfig_Succeeds(t *testing.T) {
 	cfg := &config.Config{Kubeconfig: f}
 	kc, err := connectViaKubeconfig(cfg, slog.Default())
 	require.NoError(t, err)
-	assert.NotNil(t, kc)
+	require.NotNil(t, kc)
 }
 
 func TestConnectViaKubeconfig_NonExistentPath(t *testing.T) {
@@ -242,7 +241,7 @@ func TestConnectViaKubeconfig_EmptyPath_FallsBackToDefault(t *testing.T) {
 	cfg := &config.Config{}
 	_, err := connectViaKubeconfig(cfg, slog.Default())
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "kubernetes")
+	require.Contains(t, err.Error(), "kubernetes")
 }
 
 func TestConnectViaKubeconfig_ExecPluginInPath_Rejected(t *testing.T) {
@@ -274,7 +273,7 @@ users:
 	cfg := &config.Config{Kubeconfig: f}
 	_, err := connectViaKubeconfig(cfg, slog.Default())
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "exec plugin")
+	require.Contains(t, err.Error(), "exec plugin")
 }
 
 // ─── buildDeps ────────────────────────────────────────────────────────────────
@@ -296,13 +295,13 @@ func TestBuildDeps_ReturnsPopulatedDeps(t *testing.T) {
 	deps, err := buildDeps(cfg, "run-abc", allClusters, nil, audit.Nop{}, tel, nil)
 	require.NoError(t, err)
 
-	assert.Equal(t, "test-cluster", deps.Target.Cluster)
-	assert.Equal(t, "default", deps.Target.Namespace)
-	assert.Equal(t, []string{"default"}, deps.Target.WriteNamespaces)
-	assert.Equal(t, "us-east-1", deps.Target.Region)
-	assert.NotNil(t, deps.Breakers)
-	assert.NotNil(t, deps.State)
-	assert.Equal(t, "run-abc", deps.RunID)
+	require.Equal(t, "test-cluster", deps.Target.Cluster)
+	require.Equal(t, "default", deps.Target.Namespace)
+	require.Equal(t, []string{"default"}, deps.Target.WriteNamespaces)
+	require.Equal(t, "us-east-1", deps.Target.Region)
+	require.NotNil(t, deps.Breakers)
+	require.NotNil(t, deps.State)
+	require.Equal(t, "run-abc", deps.RunID)
 }
 
 func TestBuildDeps_PrometheusWithProxy(t *testing.T) {
@@ -325,7 +324,7 @@ func TestBuildDeps_PrometheusWithProxy(t *testing.T) {
 
 	deps, err := buildDeps(cfg, "run-proxy", allClusters, nil, audit.Nop{}, tel, nil)
 	require.NoError(t, err)
-	assert.NotNil(t, deps.Prometheus)
+	require.NotNil(t, deps.Prometheus)
 }
 
 func TestBuildDeps_PrometheusWithInvalidProxy(t *testing.T) {
@@ -343,7 +342,7 @@ func TestBuildDeps_PrometheusWithInvalidProxy(t *testing.T) {
 
 	_, err := buildDeps(cfg, "run-proxy", allClusters, nil, audit.Nop{}, tel, nil)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "prometheus: proxy client")
+	require.Contains(t, err.Error(), "prometheus: proxy client")
 }
 
 func TestBuildDeps_MultiCluster(t *testing.T) {
@@ -368,10 +367,10 @@ func TestBuildDeps_MultiCluster(t *testing.T) {
 	require.NoError(t, err)
 
 	// Primary should be cfg.Clusters[0] = "prod"
-	assert.Equal(t, "prod", deps.Target.Cluster)
-	assert.Equal(t, []string{"prod", "staging"}, deps.Target.Clusters)
-	assert.Equal(t, allClusters, deps.AllClusters)
-	assert.Equal(t, "run-multi", deps.RunID)
+	require.Equal(t, "prod", deps.Target.Cluster)
+	require.Equal(t, []string{"prod", "staging"}, deps.Target.Clusters)
+	require.Equal(t, allClusters, deps.AllClusters)
+	require.Equal(t, "run-multi", deps.RunID)
 }
 
 // ─── initJobStore ─────────────────────────────────────────────────────────────
@@ -394,19 +393,19 @@ func TestInitJobStore_ReturnsNilWhenNewStoreFails(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(opsDir, "jobs"), []byte("x"), 0o600))
 
 	store := initJobStore(context.Background(), slog.Default())
-	assert.Nil(t, store, "initJobStore should return nil when the job store cannot be initialised")
+	require.Nil(t, store, "initJobStore should return nil when the job store cannot be initialised")
 }
 
 // ─── nonZeroFloat64Ptr ────────────────────────────────────────────────────────
 
 func TestNonZeroFloat64Ptr_ZeroReturnsNil(t *testing.T) {
-	assert.Nil(t, nonZeroFloat64Ptr(0), "zero should map to nil (server default)")
+	require.Nil(t, nonZeroFloat64Ptr(0), "zero should map to nil (server default)")
 }
 
 func TestNonZeroFloat64Ptr_NonZeroReturnsPointer(t *testing.T) {
 	p := nonZeroFloat64Ptr(1.1)
 	require.NotNil(t, p)
-	assert.InDelta(t, 1.1, *p, 0.0001)
+	require.InDelta(t, 1.1, *p, 0.0001)
 }
 
 // ─── runAsk & newOllamaClient Integration ──────────────────────────────────────
@@ -488,7 +487,7 @@ func TestRunAsk_Success(t *testing.T) {
 	// 4. Run runAsk
 	err := runAsk(cmd, v, "Check cluster health")
 	require.NoError(t, err)
-	assert.Equal(t, 1, fakeSrv.TurnsConsumed())
+	require.Equal(t, 1, fakeSrv.TurnsConsumed())
 }
 
 func TestRunAsk_ConfigError(t *testing.T) {
@@ -501,7 +500,7 @@ func TestRunAsk_ConfigError(t *testing.T) {
 
 	err := runAsk(cmd, v, "Check cluster health")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "log-level")
+	require.Contains(t, err.Error(), "log-level")
 }
 
 func TestRunAsk_OllamaError(t *testing.T) {
@@ -540,8 +539,8 @@ func TestRunAsk_AgentRunError(t *testing.T) {
 	require.NoError(t, err)
 
 	output := buf.String()
-	assert.Contains(t, output, "blocked")
-	assert.Contains(t, output, "Ollama returned an error")
+	require.Contains(t, output, "blocked")
+	require.Contains(t, output, "Ollama returned an error")
 }
 
 func TestInitRunContext_BuildDepsErrorResourceCleanup(t *testing.T) {
@@ -575,7 +574,7 @@ func TestInitRunContext_BuildDepsErrorResourceCleanup(t *testing.T) {
 	// Call initRunContext directly
 	_, err := initRunContext(context.Background(), cfg, "test-run", nil, tel, slog.Default())
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "prometheus: failed to build client")
+	require.Contains(t, err.Error(), "prometheus: failed to build client")
 }
 
 func TestInitRunContext_BuildDepsErrorWithDroppedAuditEventsAndCloseFailure(t *testing.T) {
@@ -629,16 +628,16 @@ func TestInitRunContext_BuildDepsErrorWithDroppedAuditEventsAndCloseFailure(t *t
 	// Call initRunContext directly
 	_, err := initRunContext(context.Background(), cfg, "test-run", nil, tel, tel.Logger)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "prometheus: failed to build client")
+	require.Contains(t, err.Error(), "prometheus: failed to build client")
 
 	// Verify that the log contains the expected warning about dropped events and audit close failure during init
 	logData, err := os.ReadFile(filepath.Clean(logFile)) //nolint:gosec
 	require.NoError(t, err)
 	logStr := string(logData)
-	assert.Contains(t, logStr, "run completed with dropped audit events")
-	assert.Contains(t, logStr, "dropped_count")
-	assert.Contains(t, logStr, "audit close during initialization failure")
-	assert.Contains(t, logStr, "simulated audit close error")
+	require.Contains(t, logStr, "run completed with dropped audit events")
+	require.Contains(t, logStr, "dropped_count")
+	require.Contains(t, logStr, "audit close during initialization failure")
+	require.Contains(t, logStr, "simulated audit close error")
 }
 
 func TestInitRunContext_InvalidProxyError(t *testing.T) {
@@ -655,7 +654,7 @@ func TestInitRunContext_InvalidProxyError(t *testing.T) {
 
 	_, err := initRunContext(context.Background(), cfg, "test-run", nil, tel, slog.Default())
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "proxy:")
+	require.Contains(t, err.Error(), "proxy:")
 }
 
 func TestInitRunContext_ConnectKubernetesError(t *testing.T) {
@@ -672,7 +671,7 @@ func TestInitRunContext_ConnectKubernetesError(t *testing.T) {
 
 	_, err := initRunContext(context.Background(), cfg, "test-run", nil, tel, slog.Default())
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "kubernetes")
+	require.Contains(t, err.Error(), "kubernetes")
 }
 
 func TestInitRunContext_AuditWriterError(t *testing.T) {
@@ -740,8 +739,8 @@ func TestRunAsk_SecretsFile(t *testing.T) {
 
 	logData, err := os.ReadFile(filepath.Clean(logFile)) //nolint:gosec
 	require.NoError(t, err)
-	assert.Contains(t, string(logData), "loaded secrets file")
-	assert.Contains(t, string(logData), secretsFile)
+	require.Contains(t, string(logData), "loaded secrets file")
+	require.Contains(t, string(logData), secretsFile)
 }
 
 func TestRunAsk_WithDroppedAuditEvents(t *testing.T) {
@@ -802,6 +801,6 @@ func TestRunAsk_WithDroppedAuditEvents(t *testing.T) {
 	logData, err := os.ReadFile(filepath.Clean(logFile)) //nolint:gosec
 	require.NoError(t, err)
 	logStr := string(logData)
-	assert.Contains(t, logStr, "run completed with dropped audit events")
-	assert.Contains(t, logStr, "dropped_count")
+	require.Contains(t, logStr, "run completed with dropped audit events")
+	require.Contains(t, logStr, "dropped_count")
 }

@@ -24,7 +24,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/cloudwatch"
 	cwtypes "github.com/aws/aws-sdk-go-v2/service/cloudwatch/types"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/clients"
@@ -63,11 +62,11 @@ func TestFetchMetricsBulk_MultiNamespace(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, env)
 	require.Len(t, series, 2)
-	assert.Equal(t, 2, total)
+	require.Equal(t, 2, total)
 	require.NotNil(t, cw.lastGetIn)
 	require.Len(t, cw.lastGetIn.MetricDataQueries, 2)
-	assert.Equal(t, "AWS/RDS", aws.ToString(cw.lastGetIn.MetricDataQueries[0].MetricStat.Metric.Namespace))
-	assert.Equal(t, "AWS/EC2", aws.ToString(cw.lastGetIn.MetricDataQueries[1].MetricStat.Metric.Namespace))
+	require.Equal(t, "AWS/RDS", aws.ToString(cw.lastGetIn.MetricDataQueries[0].MetricStat.Metric.Namespace))
+	require.Equal(t, "AWS/EC2", aws.ToString(cw.lastGetIn.MetricDataQueries[1].MetricStat.Metric.Namespace))
 }
 
 func TestPrefetchTurnMetrics_SingleGetMetricDataForRDS(t *testing.T) {
@@ -98,20 +97,20 @@ func TestPrefetchTurnMetrics_SingleGetMetricDataForRDS(t *testing.T) {
 	}
 	cwtools.BeginTurnBatch(deps)
 	cwtools.PrefetchTurnMetrics(context.Background(), deps, reg, calls)
-	assert.Equal(t, 1, cw.calls)
+	require.Equal(t, 1, cw.calls)
 
 	// Each tool reads its partition from the turn cache without extra API calls.
 	connArgs, _ := rdstools.GetConnectionsMetricTool{}.Validate(json.RawMessage(raw))
 	env, err := rdstools.GetConnectionsMetricTool{}.Execute(context.Background(), connArgs, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Equal(t, 1, cw.calls)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, 1, cw.calls)
 
 	ioArgs, _ := rdstools.GetIOMetricsTool{}.Validate(json.RawMessage(raw))
 	env, err = rdstools.GetIOMetricsTool{}.Execute(context.Background(), ioArgs, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Equal(t, 1, cw.calls)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, 1, cw.calls)
 }
 
 func TestFetchForTurn_PartialMetricStatus(t *testing.T) {
@@ -132,8 +131,8 @@ func TestFetchForTurn_PartialMetricStatus(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, env)
 	require.Len(t, series, 2)
-	assert.Equal(t, string(cwtypes.StatusCodeComplete), series[0].StatusCode)
-	assert.Equal(t, string(cwtypes.StatusCodeInternalError), series[1].StatusCode)
+	require.Equal(t, string(cwtypes.StatusCodeComplete), series[0].StatusCode)
+	require.Equal(t, string(cwtypes.StatusCodeInternalError), series[1].StatusCode)
 }
 
 func TestFetchForTurn_MissingResultReturnsEmptySeries(t *testing.T) {
@@ -177,10 +176,10 @@ func TestFetchForTurn_MissingResultReturnsEmptySeries(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, env)
 	require.Len(t, series, 2)
-	assert.Equal(t, "connections", series[0].ID)
-	assert.Equal(t, "missing", series[1].ID)
-	assert.Empty(t, series[1].Points)
-	assert.Equal(t, 1, total)
+	require.Equal(t, "connections", series[0].ID)
+	require.Equal(t, "missing", series[1].ID)
+	require.Empty(t, series[1].Points)
+	require.Equal(t, 1, total)
 }
 
 func TestBeginTurnBatch_NilState(t *testing.T) {
@@ -189,19 +188,19 @@ func TestBeginTurnBatch_NilState(t *testing.T) {
 
 func TestTurnBatchActive(t *testing.T) {
 	deps := tools.Deps{State: &tools.ToolState{}}
-	assert.False(t, cwtools.TurnBatchActive(deps))
+	require.False(t, cwtools.TurnBatchActive(deps))
 	cwtools.BeginTurnBatch(deps)
-	assert.True(t, cwtools.TurnBatchActive(deps))
+	require.True(t, cwtools.TurnBatchActive(deps))
 }
 
 func TestPrefetchTurnMetrics_NoOpWithoutBatchOrRegistry(t *testing.T) {
 	cw := &countingCW{}
 	deps := tools.Deps{AWS: &clients.AWSClients{CloudWatch: cw}, State: &tools.ToolState{}}
 	cwtools.PrefetchTurnMetrics(context.Background(), deps, nil, nil)
-	assert.Equal(t, 0, cw.calls)
+	require.Equal(t, 0, cw.calls)
 
 	cwtools.PrefetchTurnMetrics(context.Background(), tools.Deps{}, tools.NewRegistry(), nil)
-	assert.Equal(t, 0, cw.calls)
+	require.Equal(t, 0, cw.calls)
 }
 
 func TestPrefetchTurnMetrics_SkipsInvalidAndUnknownTools(t *testing.T) {
@@ -219,7 +218,7 @@ func TestPrefetchTurnMetrics_SkipsInvalidAndUnknownTools(t *testing.T) {
 		{Name: "unknown_tool", RawArgs: json.RawMessage(`{}`)},
 		{Name: "rds_get_connections_metric", RawArgs: json.RawMessage(`{"db_instance_identifier":""}`)},
 	})
-	assert.Equal(t, 0, cw.calls)
+	require.Equal(t, 0, cw.calls)
 }
 
 func TestFetchForTurn_FallbackWithoutBatch(t *testing.T) {
@@ -240,7 +239,7 @@ func TestFetchForTurn_FallbackWithoutBatch(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Nil(t, env)
-	assert.Equal(t, 1, total)
+	require.Equal(t, 1, total)
 	require.Len(t, series, 1)
 }
 
@@ -266,7 +265,7 @@ func TestFetchForTurn_GroupNotFoundFallback(t *testing.T) {
 		Start: ts.Add(-time.Hour), End: ts,
 	})
 	require.NoError(t, err)
-	assert.Equal(t, 1, cw.calls)
+	require.Equal(t, 1, cw.calls)
 }
 
 func TestPrefetchTurnMetrics_GroupFetchEnvPropagates(t *testing.T) {
@@ -284,13 +283,13 @@ func TestPrefetchTurnMetrics_GroupFetchEnvPropagates(t *testing.T) {
 	cwtools.PrefetchTurnMetrics(context.Background(), deps, reg, []cwtools.ToolCallInput{
 		{Name: "rds_get_io_metrics", RawArgs: json.RawMessage(raw)},
 	})
-	assert.Equal(t, 0, cw.calls)
+	require.Equal(t, 0, cw.calls)
 
 	ioArgs, _ := rdstools.GetIOMetricsTool{}.Validate(json.RawMessage(raw))
 	env, err := rdstools.GetIOMetricsTool{}.Execute(context.Background(), ioArgs, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
-	assert.Equal(t, 0, cw.calls)
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Equal(t, 0, cw.calls)
 }
 
 func TestPrefetchTurnMetrics_GroupFetchErrPropagates(t *testing.T) {
@@ -308,12 +307,12 @@ func TestPrefetchTurnMetrics_GroupFetchErrPropagates(t *testing.T) {
 	cwtools.PrefetchTurnMetrics(context.Background(), deps, reg, []cwtools.ToolCallInput{
 		{Name: "rds_get_connections_metric", RawArgs: json.RawMessage(raw)},
 	})
-	assert.Equal(t, 1, cw.calls)
+	require.Equal(t, 1, cw.calls)
 
 	connArgs, _ := rdstools.GetConnectionsMetricTool{}.Validate(json.RawMessage(raw))
 	env, err := rdstools.GetConnectionsMetricTool{}.Execute(context.Background(), connArgs, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
 }
 
 func TestPrefetchTurnMetrics_SingleGetMetricDataForElastiCache(t *testing.T) {
@@ -340,13 +339,13 @@ func TestPrefetchTurnMetrics_SingleGetMetricDataForElastiCache(t *testing.T) {
 		{Name: "elasticache_get_evictions_metric", RawArgs: json.RawMessage(raw)},
 		{Name: "elasticache_get_capacity_metrics", RawArgs: json.RawMessage(raw)},
 	})
-	assert.Equal(t, 1, cw.calls)
+	require.Equal(t, 1, cw.calls)
 
 	evArgs, _ := ectools.GetEvictionsMetricTool{}.Validate(json.RawMessage(raw))
 	env, err := ectools.GetEvictionsMetricTool{}.Execute(context.Background(), evArgs, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Equal(t, 1, cw.calls)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, 1, cw.calls)
 }
 
 func TestFetchMetricsBulk_DuplicateQueryIDRejected(t *testing.T) {
@@ -359,7 +358,7 @@ func TestFetchMetricsBulk_DuplicateQueryIDRejected(t *testing.T) {
 	_, _, env, err := cwtools.FetchMetricsBulk(context.Background(), deps, specs, ts.Add(-time.Hour), ts)
 	require.NoError(t, err)
 	require.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
 }
 
 func TestFetchMetricsBulk_EmptyNamespaceRejected(t *testing.T) {
@@ -372,8 +371,8 @@ func TestFetchMetricsBulk_EmptyNamespaceRejected(t *testing.T) {
 	_, _, env, err := cwtools.FetchMetricsBulk(context.Background(), deps, specs, ts.Add(-time.Hour), ts)
 	require.NoError(t, err)
 	require.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
-	assert.Equal(t, 0, cw.calls)
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Equal(t, 0, cw.calls)
 }
 
 func TestPrefetchTurnMetrics_DeduplicatesRepeatedToolCalls(t *testing.T) {
@@ -397,9 +396,9 @@ func TestPrefetchTurnMetrics_DeduplicatesRepeatedToolCalls(t *testing.T) {
 		{Name: "rds_get_connections_metric", RawArgs: json.RawMessage(raw)},
 		{Name: "rds_get_connections_metric", RawArgs: json.RawMessage(raw)},
 	})
-	assert.Equal(t, 1, cw.calls)
+	require.Equal(t, 1, cw.calls)
 	require.NotNil(t, cw.lastGetIn)
-	assert.Len(t, cw.lastGetIn.MetricDataQueries, 1)
+	require.Len(t, cw.lastGetIn.MetricDataQueries, 1)
 }
 
 type fakeCoalescer struct{}
@@ -426,11 +425,11 @@ func TestResolveMetricWindow_UsesTurnAnchor(t *testing.T) {
 
 	start, end, env := cwtools.ResolveMetricWindow(deps, "", "")
 	require.Nil(t, env)
-	assert.Equal(t, anchor, end)
-	assert.Equal(t, anchor.Add(-time.Hour), start)
+	require.Equal(t, anchor, end)
+	require.Equal(t, anchor.Add(-time.Hour), start)
 }
 
 func TestTurnBatch_WrongCoalescerTypeIgnored(t *testing.T) {
 	deps := tools.Deps{State: &tools.ToolState{MetricTurn: fakeCoalescer{}}}
-	assert.False(t, cwtools.TurnBatchActive(deps))
+	require.False(t, cwtools.TurnBatchActive(deps))
 }

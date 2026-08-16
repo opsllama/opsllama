@@ -23,7 +23,6 @@ import (
 
 	k8sfake "k8s.io/client-go/kubernetes/fake"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/trace"
 
@@ -38,10 +37,10 @@ func TestEquivalentCallKey_StableAndCanonical(t *testing.T) {
 
 	k1 := tools.EquivalentCallKey("k8s_get_pod", raw1, scope, "blocked")
 	k2 := tools.EquivalentCallKey("k8s_get_pod", raw2, scope, "blocked")
-	assert.Equal(t, k1, k2, "different key ordering should hash the same")
+	require.Equal(t, k1, k2, "different key ordering should hash the same")
 
 	kOther := tools.EquivalentCallKey("k8s_get_pod", raw1, scope, "ok")
-	assert.NotEqual(t, k1, kOther, "different errClass should produce different key")
+	require.NotEqual(t, k1, kOther, "different errClass should produce different key")
 }
 
 func TestRealClocker_Now(t *testing.T) {
@@ -49,8 +48,8 @@ func TestRealClocker_Now(t *testing.T) {
 	before := time.Now()
 	got := c.Now()
 	after := time.Now()
-	assert.False(t, got.Before(before))
-	assert.False(t, got.After(after))
+	require.False(t, got.Before(before))
+	require.False(t, got.After(after))
 }
 
 func TestEquivalentCallKey_InvalidJSONUsesRawBytes(t *testing.T) {
@@ -58,7 +57,7 @@ func TestEquivalentCallKey_InvalidJSONUsesRawBytes(t *testing.T) {
 	raw := json.RawMessage(`not-json`)
 	k1 := tools.EquivalentCallKey("tool", raw, scope, "")
 	k2 := tools.EquivalentCallKey("tool", json.RawMessage(`other!!!`), scope, "")
-	assert.NotEqual(t, k1, k2, "distinct invalid payloads must not collapse")
+	require.NotEqual(t, k1, k2, "distinct invalid payloads must not collapse")
 }
 
 func TestEquivalentCallKey_NestedMapsAndArrays(t *testing.T) {
@@ -66,7 +65,7 @@ func TestEquivalentCallKey_NestedMapsAndArrays(t *testing.T) {
 	raw := json.RawMessage(`{"outer":{"inner":[1,2,3]},"list":[{"k":"v"}]}`)
 	k1 := tools.EquivalentCallKey("t", raw, scope, "")
 	k2 := tools.EquivalentCallKey("t", json.RawMessage(`{"list":[{"k":"v"}],"outer":{"inner":[1,2,3]}}`), scope, "")
-	assert.Equal(t, k1, k2, "nested structures should canonicalize to the same key")
+	require.Equal(t, k1, k2, "nested structures should canonicalize to the same key")
 }
 
 func TestEquivalentCallKey_NormalizesScope(t *testing.T) {
@@ -80,12 +79,12 @@ func TestEquivalentCallKey_NormalizesScope(t *testing.T) {
 	raw2 := json.RawMessage(`{"namespace":"default","cluster":"staging"}`)
 	k2 := tools.EquivalentCallKey("k8s_list_unhealthy_pods", raw2, scope2, "")
 
-	assert.Equal(t, k1, k2, "scope-matched args should normalise to the same sentinel key regardless of concrete values")
+	require.Equal(t, k1, k2, "scope-matched args should normalise to the same sentinel key regardless of concrete values")
 
 	// A call whose args do NOT match the scope should hash differently.
 	rawOther := json.RawMessage(`{"namespace":"other-ns","cluster":"prod"}`)
 	kOther := tools.EquivalentCallKey("k8s_list_unhealthy_pods", rawOther, scope1, "")
-	assert.NotEqual(t, k1, kOther, "non-scope-matching namespace should produce a different key")
+	require.NotEqual(t, k1, kOther, "non-scope-matching namespace should produce a different key")
 }
 
 func TestScrubRedact_RemovesSecrets(t *testing.T) {
@@ -100,30 +99,30 @@ func TestScrubRedact_RemovesSecrets(t *testing.T) {
 	}
 	for _, c := range cases {
 		scrubbed := tools.ScrubRedact(c.input)
-		assert.NotContains(t, scrubbed, c.missing, "scrubbed output should not contain %q", c.missing)
-		assert.Contains(t, scrubbed, "[REDACTED]")
+		require.NotContains(t, scrubbed, c.missing, "scrubbed output should not contain %q", c.missing)
+		require.Contains(t, scrubbed, "[REDACTED]")
 	}
 }
 
 func TestTruncateForModel_Caps(t *testing.T) {
 	data := []string{"a", "b", "c", "d", "e"}
 	raw, truncated := tools.TruncateForModel(data, 5) // tiny cap
-	assert.True(t, truncated)
-	assert.LessOrEqual(t, len(raw), 5)
+	require.True(t, truncated)
+	require.LessOrEqual(t, len(raw), 5)
 }
 
 func TestTruncateForModel_NoCap(t *testing.T) {
 	data := map[string]string{"key": "value"}
 	_, truncated := tools.TruncateForModel(data, 0) // 0 = unlimited
-	assert.False(t, truncated)
+	require.False(t, truncated)
 }
 
 func TestTruncateForModel_LongString(t *testing.T) {
 	// A long plain string should be truncated at a UTF-8 boundary with an ellipsis.
 	long := string(make([]byte, 500))
 	raw, truncated := tools.TruncateForModel(long, 100)
-	assert.True(t, truncated)
-	assert.LessOrEqual(t, len(raw), 100)
+	require.True(t, truncated)
+	require.LessOrEqual(t, len(raw), 100)
 	// Result must be valid JSON
 	var decoded string
 	require.NoError(t, json.Unmarshal(raw, &decoded))
@@ -133,8 +132,8 @@ func TestTruncateForModel_LongStringMultiByte(t *testing.T) {
 	// Multi-byte UTF-8 characters: truncation must not split a rune.
 	s := "prefix" + "日本語テスト" + "suffix_long_suffix_long_suffix_long_suffix_long_suffix"
 	raw, truncated := tools.TruncateForModel(s, 30)
-	assert.True(t, truncated)
-	assert.LessOrEqual(t, len(raw), 30)
+	require.True(t, truncated)
+	require.LessOrEqual(t, len(raw), 30)
 	var decoded string
 	require.NoError(t, json.Unmarshal(raw, &decoded))
 }
@@ -145,8 +144,8 @@ func TestTruncateForModel_ArrayTruncation(t *testing.T) {
 		items[i] = "item"
 	}
 	raw, truncated := tools.TruncateForModel(items, 50)
-	assert.True(t, truncated)
-	assert.LessOrEqual(t, len(raw), 50)
+	require.True(t, truncated)
+	require.LessOrEqual(t, len(raw), 50)
 	var decoded []json.RawMessage
 	require.NoError(t, json.Unmarshal(raw, &decoded))
 }
@@ -155,16 +154,16 @@ func TestTruncateForModel_NonMarshalable_FallsBackToNote(t *testing.T) {
 	// A struct/map that doesn't fit as string or array returns a truncation note.
 	big := map[string]string{"key": "this value is long enough to exceed the tiny limit"}
 	raw, truncated := tools.TruncateForModel(big, 40)
-	assert.True(t, truncated)
-	assert.LessOrEqual(t, len(raw), 40)
+	require.True(t, truncated)
+	require.LessOrEqual(t, len(raw), 40)
 }
 
 func TestTruncateForModel_NoteExceedsLimit_ReturnsNull(t *testing.T) {
 	// When even the truncation note doesn't fit, we get JSON null.
 	big := map[string]string{"key": "value"}
 	raw, truncated := tools.TruncateForModel(big, 1)
-	assert.True(t, truncated)
-	assert.Equal(t, `null`, string(raw))
+	require.True(t, truncated)
+	require.Equal(t, `null`, string(raw))
 }
 
 func TestTruncateForModel_MinClamp(t *testing.T) {
@@ -172,30 +171,30 @@ func TestTruncateForModel_MinClamp(t *testing.T) {
 	// valid JSON within the clamped budget.
 	data := "hello world this is a longer string"
 	raw, truncated := tools.TruncateForModel(data, 2)
-	assert.True(t, truncated)
+	require.True(t, truncated)
 	// Budget 2 can only fit "" (2 bytes); ellipsis won't fit.
-	assert.Equal(t, `""`, string(raw))
+	require.Equal(t, `""`, string(raw))
 }
 
 func TestTruncateForModel_FitsExactly(t *testing.T) {
 	data := "ab"
 	b, _ := json.Marshal(data)
 	raw, truncated := tools.TruncateForModel(data, len(b))
-	assert.False(t, truncated)
-	assert.Equal(t, string(b), string(raw))
+	require.False(t, truncated)
+	require.Equal(t, string(b), string(raw))
 }
 
 func TestTruncateForModel_Unrepresentable(t *testing.T) {
 	raw, truncated := tools.TruncateForModel(make(chan int), 100)
-	assert.True(t, truncated)
-	assert.Equal(t, `null`, string(raw))
+	require.True(t, truncated)
+	require.Equal(t, `null`, string(raw))
 }
 
 func TestTruncateMarshaled_MarshalErrorFallsBack(t *testing.T) {
 	ch := make(chan int)
 	data, truncated := tools.TruncateMarshaled(ch, nil, errors.New("marshal failed"), 100)
-	assert.True(t, truncated)
-	assert.Equal(t, `null`, string(data))
+	require.True(t, truncated)
+	require.Equal(t, `null`, string(data))
 }
 
 func TestTruncateMarshaled_UsesRawPath(t *testing.T) {
@@ -204,23 +203,23 @@ func TestTruncateMarshaled_UsesRawPath(t *testing.T) {
 	require.NoError(t, err)
 	fromMarshaled, truncM := tools.TruncateMarshaled(v, raw, err, 0)
 	fromAny, truncA := tools.TruncateForModel(v, 0)
-	assert.Equal(t, truncA, truncM)
-	assert.Equal(t, string(fromAny), string(fromMarshaled))
+	require.Equal(t, truncA, truncM)
+	require.Equal(t, string(fromAny), string(fromMarshaled))
 }
 
 func TestTruncateRawForModel_EmptyRaw(t *testing.T) {
 	for _, raw := range [][]byte{nil, {}} {
 		out, truncated := tools.TruncateRawForModel(raw, 0)
-		assert.False(t, truncated)
-		assert.Equal(t, `null`, string(out))
+		require.False(t, truncated)
+		require.Equal(t, `null`, string(out))
 	}
 }
 
 func TestTruncateRawForModel_InvalidJSONArray(t *testing.T) {
 	invalid := json.RawMessage(`[not-valid-json-with-enough-bytes-to-exceed-the-limit]`)
 	raw, truncated := tools.TruncateRawForModel(invalid, 20)
-	assert.True(t, truncated)
-	assert.LessOrEqual(t, len(raw), 20)
+	require.True(t, truncated)
+	require.LessOrEqual(t, len(raw), 20)
 }
 
 func TestTruncateRawForModel_MatchesTruncateForModel(t *testing.T) {
@@ -241,8 +240,8 @@ func TestTruncateRawForModel_MatchesTruncateForModel(t *testing.T) {
 			require.NoError(t, err)
 			fromAny, truncAny := tools.TruncateForModel(tc.data, tc.maxBytes)
 			fromRaw, truncRaw := tools.TruncateRawForModel(b, tc.maxBytes)
-			assert.Equal(t, truncAny, truncRaw)
-			assert.Equal(t, string(fromAny), string(fromRaw))
+			require.Equal(t, truncAny, truncRaw)
+			require.Equal(t, string(fromAny), string(fromRaw))
 		})
 	}
 }
@@ -250,13 +249,13 @@ func TestTruncateRawForModel_MatchesTruncateForModel(t *testing.T) {
 func TestRegistry_DuplicatePanics(t *testing.T) {
 	reg := tools.NewRegistry()
 	reg.Register(stubTool("mytool"))
-	assert.Panics(t, func() { reg.Register(stubTool("mytool")) })
+	require.Panics(t, func() { reg.Register(stubTool("mytool")) })
 }
 
 func TestRegistry_LookupMiss(t *testing.T) {
 	reg := tools.NewRegistry()
 	_, ok := reg.Lookup("nonexistent")
-	assert.False(t, ok)
+	require.False(t, ok)
 }
 
 func TestRegistry_AllInOrder(t *testing.T) {
@@ -268,7 +267,7 @@ func TestRegistry_AllInOrder(t *testing.T) {
 	for _, t := range reg.All() {
 		names = append(names, t.Name())
 	}
-	assert.Equal(t, []string{"a", "b", "c"}, names)
+	require.Equal(t, []string{"a", "b", "c"}, names)
 }
 
 // ── stub tool ──────────────────────────────────────────────────────────────
@@ -313,8 +312,8 @@ func TestForCluster_Noop_EmptyName(t *testing.T) {
 		Target:      tools.Target{Cluster: "prod", Clusters: []string{"prod", "staging"}},
 	}
 	got, env := deps.ForCluster("")
-	assert.Nil(t, env)
-	assert.Equal(t, deps.Kube, got.Kube, "empty name should return original deps unchanged")
+	require.Nil(t, env)
+	require.Equal(t, deps.Kube, got.Kube, "empty name should return original deps unchanged")
 }
 
 func TestForCluster_Noop_NilAllClusters(t *testing.T) {
@@ -325,8 +324,8 @@ func TestForCluster_Noop_NilAllClusters(t *testing.T) {
 		Target:      tools.Target{Cluster: "prod"},
 	}
 	got, env := deps.ForCluster("staging")
-	assert.Nil(t, env)
-	assert.Equal(t, kube, got.Kube, "nil AllClusters should be a no-op")
+	require.Nil(t, env)
+	require.Equal(t, kube, got.Kube, "nil AllClusters should be a no-op")
 }
 
 func TestForCluster_Noop_AlreadyPrimary(t *testing.T) {
@@ -337,8 +336,8 @@ func TestForCluster_Noop_AlreadyPrimary(t *testing.T) {
 		Target:      tools.Target{Cluster: "prod", Clusters: []string{"prod", "staging"}},
 	}
 	got, env := deps.ForCluster("prod")
-	assert.Nil(t, env)
-	assert.Equal(t, primary.Kube, got.Kube, "targeting current cluster should be a no-op")
+	require.Nil(t, env)
+	require.Equal(t, primary.Kube, got.Kube, "targeting current cluster should be a no-op")
 }
 
 func TestForCluster_Unknown(t *testing.T) {
@@ -350,8 +349,8 @@ func TestForCluster_Unknown(t *testing.T) {
 	}
 	_, env := deps.ForCluster("nonexistent")
 	require.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
-	assert.Contains(t, env.Summary, "nonexistent")
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Contains(t, env.Summary, "nonexistent")
 }
 
 func TestForCluster_Swaps(t *testing.T) {
@@ -363,11 +362,11 @@ func TestForCluster_Swaps(t *testing.T) {
 	}
 	got, env := deps.ForCluster("staging")
 	require.Nil(t, env)
-	assert.Equal(t, secondary.Kube, got.Kube, "swapped Kube should match staging client")
-	assert.Equal(t, "staging", got.Target.Cluster, "Target.Cluster should be updated")
+	require.Equal(t, secondary.Kube, got.Kube, "swapped Kube should match staging client")
+	require.Equal(t, "staging", got.Target.Cluster, "Target.Cluster should be updated")
 	// Original deps must be unmodified.
-	assert.Equal(t, primary.Kube, deps.Kube, "original Kube must not change")
-	assert.Equal(t, "prod", deps.Target.Cluster, "original Target.Cluster must not change")
+	require.Equal(t, primary.Kube, deps.Kube, "original Kube must not change")
+	require.Equal(t, "prod", deps.Target.Cluster, "original Target.Cluster must not change")
 }
 
 func TestForCluster_Unknown_EmptyClusters(t *testing.T) {
@@ -384,8 +383,8 @@ func TestForCluster_Unknown_EmptyClusters(t *testing.T) {
 	}
 	_, env := deps.ForCluster("nonexistent")
 	require.NotNil(t, env)
-	assert.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
-	assert.Contains(t, env.Summary, "(none)")
+	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
+	require.Contains(t, env.Summary, "(none)")
 }
 
 func TestForCluster_SeparatesState(t *testing.T) {
@@ -399,32 +398,32 @@ func TestForCluster_SeparatesState(t *testing.T) {
 	}
 	got, env := deps.ForCluster("staging")
 	require.Nil(t, env)
-	assert.NotNil(t, got.State, "ForCluster must allocate a fresh ToolState")
-	assert.NotSame(t, shared, got.State, "ForCluster must not share State with the original")
+	require.NotNil(t, got.State, "ForCluster must allocate a fresh ToolState")
+	require.NotSame(t, shared, got.State, "ForCluster must not share State with the original")
 }
 
 func TestToolState_NilReceiver(t *testing.T) {
 	var s *tools.ToolState
 	avail, ok := s.CachedMetricsAvailable()
-	assert.False(t, avail)
-	assert.False(t, ok)
+	require.False(t, avail)
+	require.False(t, ok)
 	s.SetMetricsAvailable(true)
 }
 
 func TestToolState_CacheRoundTrip(t *testing.T) {
 	s := &tools.ToolState{}
 	_, ok := s.CachedMetricsAvailable()
-	assert.False(t, ok)
+	require.False(t, ok)
 
 	s.SetMetricsAvailable(true)
 	avail, ok := s.CachedMetricsAvailable()
 	require.True(t, ok)
-	assert.True(t, avail)
+	require.True(t, avail)
 
 	s.SetMetricsAvailable(false)
 	avail, ok = s.CachedMetricsAvailable()
 	require.True(t, ok)
-	assert.False(t, avail)
+	require.False(t, avail)
 }
 
 func TestToolState_ConcurrentAccess(t *testing.T) {
@@ -450,10 +449,10 @@ func TestDeps_ParseAuditParams(t *testing.T) {
 
 	err := errors.New("some secret password=123")
 	errStr, runHash, traceID, spanID := deps.ParseAuditParams(ctx, err)
-	assert.Contains(t, errStr, "password=[REDACTED]")
-	assert.NotEmpty(t, runHash)
-	assert.Empty(t, traceID)
-	assert.Empty(t, spanID)
+	require.Contains(t, errStr, "password=[REDACTED]")
+	require.NotEmpty(t, runHash)
+	require.Empty(t, traceID)
+	require.Empty(t, spanID)
 
 	traceIDHex := "4bf92f3577b34da6a3ce929d0e0e4736"
 	spanIDHex := "00f067aa0ba902b7"
@@ -465,6 +464,6 @@ func TestDeps_ParseAuditParams(t *testing.T) {
 	})
 	ctxWithSpan := trace.ContextWithSpanContext(ctx, sc)
 	_, _, gotTraceID, gotSpanID := deps.ParseAuditParams(ctxWithSpan, nil)
-	assert.Equal(t, traceIDHex, gotTraceID)
-	assert.Equal(t, spanIDHex, gotSpanID)
+	require.Equal(t, traceIDHex, gotTraceID)
+	require.Equal(t, spanIDHex, gotSpanID)
 }

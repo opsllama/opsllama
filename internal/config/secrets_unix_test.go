@@ -22,7 +22,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/config"
@@ -43,7 +42,7 @@ func TestLoadSecretsFile_UnixErrorPaths(t *testing.T) {
 
 		_, err := config.ExportLoadSecretsFile(secretsPath)
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "invalid file descriptor")
+		require.Contains(t, err.Error(), "invalid file descriptor")
 	})
 
 	t.Run("fileStat returns error", func(t *testing.T) {
@@ -56,7 +55,7 @@ func TestLoadSecretsFile_UnixErrorPaths(t *testing.T) {
 
 		_, err := config.ExportLoadSecretsFile(secretsPath)
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "stat error")
+		require.Contains(t, err.Error(), "stat error")
 	})
 
 	t.Run("setNonblock returns error", func(t *testing.T) {
@@ -69,6 +68,6 @@ func TestLoadSecretsFile_UnixErrorPaths(t *testing.T) {
 
 		_, err := config.ExportLoadSecretsFile(secretsPath)
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "nonblock error")
+		require.Contains(t, err.Error(), "nonblock error")
 	})
 }

@@ -3,7 +3,6 @@ package registry_test
 import (
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/devops-thiago/opsllama/internal/registry"
@@ -44,7 +43,7 @@ func TestRegisterStandard_BaselineTools(t *testing.T) {
 	}
 	for _, name := range alwaysPresent {
 		_, ok := reg.Lookup(name)
-		assert.True(t, ok, "tool %q should always be registered", name)
+		require.True(t, ok, "tool %q should always be registered", name)
 	}
 }
 
@@ -53,7 +52,7 @@ func TestRegisterStandard_RolloutToolsGated(t *testing.T) {
 	registry.RegisterStandard(reg, registry.StandardOptions{EnableRolloutRestart: false})
 
 	_, ok := reg.Lookup("k8s_rollout_restart")
-	assert.False(t, ok, "k8s_rollout_restart must be absent without EnableRolloutRestart")
+	require.False(t, ok, "k8s_rollout_restart must be absent without EnableRolloutRestart")
 }
 
 func TestRegisterStandard_RolloutToolsEnabled(t *testing.T) {
@@ -61,9 +60,9 @@ func TestRegisterStandard_RolloutToolsEnabled(t *testing.T) {
 	registry.RegisterStandard(reg, registry.StandardOptions{EnableRolloutRestart: true})
 
 	_, ok := reg.Lookup("k8s_rollout_restart")
-	assert.True(t, ok)
+	require.True(t, ok)
 	_, ok = reg.Lookup("k8s_watch_rollout_status")
-	assert.True(t, ok)
+	require.True(t, ok)
 }
 
 func TestRegisterStandard_RolloutUndoGated(t *testing.T) {
@@ -71,7 +70,7 @@ func TestRegisterStandard_RolloutUndoGated(t *testing.T) {
 	registry.RegisterStandard(reg, registry.StandardOptions{EnableRolloutUndo: false})
 
 	_, ok := reg.Lookup("k8s_rollout_undo")
-	assert.False(t, ok, "k8s_rollout_undo must be absent without EnableRolloutUndo")
+	require.False(t, ok, "k8s_rollout_undo must be absent without EnableRolloutUndo")
 }
 
 func TestRegisterStandard_RolloutUndoEnabled(t *testing.T) {
@@ -79,7 +78,7 @@ func TestRegisterStandard_RolloutUndoEnabled(t *testing.T) {
 	registry.RegisterStandard(reg, registry.StandardOptions{EnableRolloutUndo: true})
 
 	_, ok := reg.Lookup("k8s_rollout_undo")
-	assert.True(t, ok)
+	require.True(t, ok)
 }
 
 func TestRegisterStandard_ArgoCDToolsGated(t *testing.T) {
@@ -87,7 +86,7 @@ func TestRegisterStandard_ArgoCDToolsGated(t *testing.T) {
 	registry.RegisterStandard(reg, registry.StandardOptions{EnableArgoCD: false})
 
 	_, ok := reg.Lookup("argo_list_apps")
-	assert.False(t, ok, "argo_list_apps must be absent without EnableArgoCD")
+	require.False(t, ok, "argo_list_apps must be absent without EnableArgoCD")
 }
 
 func TestRegisterStandard_ArgoCDToolsEnabled(t *testing.T) {
@@ -95,9 +94,9 @@ func TestRegisterStandard_ArgoCDToolsEnabled(t *testing.T) {
 	registry.RegisterStandard(reg, registry.StandardOptions{EnableArgoCD: true})
 
 	_, ok := reg.Lookup("argo_list_apps")
-	assert.True(t, ok)
+	require.True(t, ok)
 	_, ok = reg.Lookup("argo_get_app")
-	assert.True(t, ok)
+	require.True(t, ok)
 }
 
 func TestRegisterStandard_FluxToolsGated(t *testing.T) {
@@ -105,7 +104,7 @@ func TestRegisterStandard_FluxToolsGated(t *testing.T) {
 	registry.RegisterStandard(reg, registry.StandardOptions{EnableFlux: false})
 
 	_, ok := reg.Lookup("flux_list_kustomizations")
-	assert.False(t, ok, "flux_list_kustomizations must be absent without EnableFlux")
+	require.False(t, ok, "flux_list_kustomizations must be absent without EnableFlux")
 }
 
 func TestRegisterStandard_FluxToolsEnabled(t *testing.T) {
@@ -113,9 +112,9 @@ func TestRegisterStandard_FluxToolsEnabled(t *testing.T) {
 	registry.RegisterStandard(reg, registry.StandardOptions{EnableFlux: true})
 
 	_, ok := reg.Lookup("flux_list_kustomizations")
-	assert.True(t, ok)
+	require.True(t, ok)
 	_, ok = reg.Lookup("flux_list_helmreleases")
-	assert.True(t, ok)
+	require.True(t, ok)
 }
 
 func TestRegisterStandard_KEDAToolsGated(t *testing.T) {
@@ -123,7 +122,7 @@ func TestRegisterStandard_KEDAToolsGated(t *testing.T) {
 	registry.RegisterStandard(reg, registry.StandardOptions{EnableKEDA: false})
 
 	_, ok := reg.Lookup("keda_list_scaledobjects")
-	assert.False(t, ok, "keda_list_scaledobjects must be absent without EnableKEDA")
+	require.False(t, ok, "keda_list_scaledobjects must be absent without EnableKEDA")
 }
 
 func TestRegisterStandard_KEDAToolsEnabled(t *testing.T) {
@@ -131,11 +130,11 @@ func TestRegisterStandard_KEDAToolsEnabled(t *testing.T) {
 	registry.RegisterStandard(reg, registry.StandardOptions{EnableKEDA: true})
 
 	_, ok := reg.Lookup("keda_list_scaledobjects")
-	assert.True(t, ok)
+	require.True(t, ok)
 	_, ok = reg.Lookup("keda_list_scaledjobs")
-	assert.True(t, ok)
+	require.True(t, ok)
 	_, ok = reg.Lookup("keda_get_scaledobject")
-	assert.True(t, ok)
+	require.True(t, ok)
 }
 
 func TestRegisterStandard_KarpenterToolsGated(t *testing.T) {
@@ -143,11 +142,11 @@ func TestRegisterStandard_KarpenterToolsGated(t *testing.T) {
 	registry.RegisterStandard(reg, registry.StandardOptions{EnableKarpenter: false})
 
 	_, ok := reg.Lookup("karpenter_list_nodepools")
-	assert.False(t, ok, "karpenter_list_nodepools must be absent without EnableKarpenter")
+	require.False(t, ok, "karpenter_list_nodepools must be absent without EnableKarpenter")
 	_, ok = reg.Lookup("karpenter_list_nodeclaims")
-	assert.False(t, ok, "karpenter_list_nodeclaims must be absent without EnableKarpenter")
+	require.False(t, ok, "karpenter_list_nodeclaims must be absent without EnableKarpenter")
 	_, ok = reg.Lookup("karpenter_get_nodepool")
-	assert.False(t, ok, "karpenter_get_nodepool must be absent without EnableKarpenter")
+	require.False(t, ok, "karpenter_get_nodepool must be absent without EnableKarpenter")
 }
 
 func TestRegisterStandard_KarpenterToolsEnabled(t *testing.T) {
@@ -155,11 +154,11 @@ func TestRegisterStandard_KarpenterToolsEnabled(t *testing.T) {
 	registry.RegisterStandard(reg, registry.StandardOptions{EnableKarpenter: true})
 
 	_, ok := reg.Lookup("karpenter_list_nodepools")
-	assert.True(t, ok)
+	require.True(t, ok)
 	_, ok = reg.Lookup("karpenter_list_nodeclaims")
-	assert.True(t, ok)
+	require.True(t, ok)
 	_, ok = reg.Lookup("karpenter_get_nodepool")
-	assert.True(t, ok)
+	require.True(t, ok)
 }
 
 func TestRegisterStandard_HelmRollbackGated(t *testing.T) {
@@ -167,7 +166,7 @@ func TestRegisterStandard_HelmRollbackGated(t *testing.T) {
 	registry.RegisterStandard(reg, registry.StandardOptions{EnableHelmRollback: false})
 
 	_, ok := reg.Lookup("helm_rollback")
-	assert.False(t, ok, "helm_rollback must be absent without EnableHelmRollback")
+	require.False(t, ok, "helm_rollback must be absent without EnableHelmRollback")
 }
 
 func TestRegisterStandard_HelmRollbackEnabled(t *testing.T) {
@@ -175,10 +174,10 @@ func TestRegisterStandard_HelmRollbackEnabled(t *testing.T) {
 	registry.RegisterStandard(reg, registry.StandardOptions{EnableHelmRollback: true})
 
 	tool, ok := reg.Lookup("helm_rollback")
-	assert.True(t, ok)
+	require.True(t, ok)
 	rb, isRollback := tool.(helmtools.RollbackTool)
 	require.True(t, isRollback, "helm_rollback must be a RollbackTool")
-	assert.False(t, rb.DeleteStale, "DeleteStale must be off unless explicitly enabled")
+	require.False(t, rb.DeleteStale, "DeleteStale must be off unless explicitly enabled")
 }
 
 func TestRegisterStandard_HelmRollbackDeleteStaleEnabled(t *testing.T) {
@@ -192,7 +191,7 @@ func TestRegisterStandard_HelmRollbackDeleteStaleEnabled(t *testing.T) {
 	require.True(t, ok)
 	rb, isRollback := tool.(helmtools.RollbackTool)
 	require.True(t, isRollback, "helm_rollback must be a RollbackTool")
-	assert.True(t, rb.DeleteStale, "DeleteStale must be set when EnableHelmRollbackDeleteStale is true")
+	require.True(t, rb.DeleteStale, "DeleteStale must be set when EnableHelmRollbackDeleteStale is true")
 }
 
 func TestRegisterStandard_DatadogToolsGated(t *testing.T) {
@@ -200,9 +199,9 @@ func TestRegisterStandard_DatadogToolsGated(t *testing.T) {
 	registry.RegisterStandard(reg, registry.StandardOptions{EnableDatadog: false})
 
 	_, ok := reg.Lookup("datadog_query_metrics")
-	assert.False(t, ok, "datadog_query_metrics must be absent without EnableDatadog")
+	require.False(t, ok, "datadog_query_metrics must be absent without EnableDatadog")
 	_, ok = reg.Lookup("datadog_list_monitors")
-	assert.False(t, ok, "datadog_list_monitors must be absent without EnableDatadog")
+	require.False(t, ok, "datadog_list_monitors must be absent without EnableDatadog")
 }
 
 func TestRegisterStandard_DatadogToolsEnabled(t *testing.T) {
@@ -210,9 +209,9 @@ func TestRegisterStandard_DatadogToolsEnabled(t *testing.T) {
 	registry.RegisterStandard(reg, registry.StandardOptions{EnableDatadog: true})
 
 	_, ok := reg.Lookup("datadog_query_metrics")
-	assert.True(t, ok)
+	require.True(t, ok)
 	_, ok = reg.Lookup("datadog_list_monitors")
-	assert.True(t, ok)
+	require.True(t, ok)
 }
 
 func TestRegisterStandard_NewRelicToolsGated(t *testing.T) {
@@ -220,7 +219,7 @@ func TestRegisterStandard_NewRelicToolsGated(t *testing.T) {
 	registry.RegisterStandard(reg, registry.StandardOptions{EnableNewRelic: false})
 
 	_, ok := reg.Lookup("newrelic_nrql_query")
-	assert.False(t, ok, "newrelic_nrql_query must be absent without EnableNewRelic")
+	require.False(t, ok, "newrelic_nrql_query must be absent without EnableNewRelic")
 }
 
 func TestRegisterStandard_NewRelicToolsEnabled(t *testing.T) {
@@ -228,7 +227,7 @@ func TestRegisterStandard_NewRelicToolsEnabled(t *testing.T) {
 	registry.RegisterStandard(reg, registry.StandardOptions{EnableNewRelic: true})
 
 	_, ok := reg.Lookup("newrelic_nrql_query")
-	assert.True(t, ok)
+	require.True(t, ok)
 }
 
 func TestRegisterStandard_PrometheusToolsGated(t *testing.T) {
@@ -236,7 +235,7 @@ func TestRegisterStandard_PrometheusToolsGated(t *testing.T) {
 	registry.RegisterStandard(reg, registry.StandardOptions{EnablePrometheus: false})
 
 	_, ok := reg.Lookup("prometheus_query")
-	assert.False(t, ok, "prometheus_query must be absent without EnablePrometheus")
+	require.False(t, ok, "prometheus_query must be absent without EnablePrometheus")
 }
 
 func TestRegisterStandard_PrometheusToolsEnabled(t *testing.T) {
@@ -244,9 +243,9 @@ func TestRegisterStandard_PrometheusToolsEnabled(t *testing.T) {
 	registry.RegisterStandard(reg, registry.StandardOptions{EnablePrometheus: true})
 
 	_, ok := reg.Lookup("prometheus_query")
-	assert.True(t, ok)
+	require.True(t, ok)
 	_, ok = reg.Lookup("prometheus_list_metrics")
-	assert.True(t, ok)
+	require.True(t, ok)
 }
 
 func TestRegisterStandard_CloudWatchToolsGated(t *testing.T) {
@@ -260,7 +259,7 @@ func TestRegisterStandard_CloudWatchToolsGated(t *testing.T) {
 	}
 	for _, name := range gatedTools {
 		_, ok := reg.Lookup(name)
-		assert.False(t, ok, name+" must be absent without EnableCloudWatch")
+		require.False(t, ok, name+" must be absent without EnableCloudWatch")
 	}
 }
 
@@ -275,7 +274,7 @@ func TestRegisterStandard_CloudWatchToolsEnabled(t *testing.T) {
 	}
 	for _, name := range enabled {
 		_, ok := reg.Lookup(name)
-		assert.True(t, ok, name+" must be present when EnableCloudWatch is true")
+		require.True(t, ok, name+" must be present when EnableCloudWatch is true")
 	}
 }
 
@@ -301,7 +300,7 @@ func TestRegisterStandard_RDSToolsGated(t *testing.T) {
 
 	for _, name := range rdsToolNames {
 		_, ok := reg.Lookup(name)
-		assert.False(t, ok, name+" must be absent without EnableRDS")
+		require.False(t, ok, name+" must be absent without EnableRDS")
 	}
 }
 
@@ -311,7 +310,7 @@ func TestRegisterStandard_RDSToolsEnabled(t *testing.T) {
 
 	for _, name := range rdsToolNames {
 		_, ok := reg.Lookup(name)
-		assert.True(t, ok, name+" must be present with EnableRDS")
+		require.True(t, ok, name+" must be present with EnableRDS")
 	}
 }
 
@@ -321,7 +320,7 @@ func TestRegisterStandard_SQSToolsGated(t *testing.T) {
 
 	for _, name := range []string{"sqs_get_queue_depth", "sqs_get_age_of_oldest_message", "sqs_get_throughput_metrics", "sqs_describe_dlq"} {
 		_, ok := reg.Lookup(name)
-		assert.False(t, ok, name+" must be absent without EnableSQS")
+		require.False(t, ok, name+" must be absent without EnableSQS")
 	}
 }
 
@@ -331,7 +330,7 @@ func TestRegisterStandard_SQSToolsEnabled(t *testing.T) {
 
 	for _, name := range []string{"sqs_get_queue_depth", "sqs_get_age_of_oldest_message", "sqs_get_throughput_metrics", "sqs_describe_dlq"} {
 		_, ok := reg.Lookup(name)
-		assert.True(t, ok)
+		require.True(t, ok)
 	}
 }
 
@@ -347,7 +346,7 @@ func TestRegisterStandard_ElastiCacheToolsGated(t *testing.T) {
 		"elasticache_describe_events",
 	} {
 		_, ok := reg.Lookup(name)
-		assert.False(t, ok, name+" must be absent without EnableElastiCache")
+		require.False(t, ok, name+" must be absent without EnableElastiCache")
 	}
 }
 
@@ -363,7 +362,7 @@ func TestRegisterStandard_ElastiCacheToolsEnabled(t *testing.T) {
 		"elasticache_describe_events",
 	} {
 		_, ok := reg.Lookup(name)
-		assert.True(t, ok)
+		require.True(t, ok)
 	}
 }
 
@@ -380,7 +379,7 @@ func TestRegisterStandard_ECSToolsGated(t *testing.T) {
 	}
 	for _, name := range ecsTools {
 		_, ok := reg.Lookup(name)
-		assert.False(t, ok, name+" must be absent without EnableECS")
+		require.False(t, ok, name+" must be absent without EnableECS")
 	}
 }
 
@@ -397,7 +396,7 @@ func TestRegisterStandard_ECSToolsEnabled(t *testing.T) {
 	}
 	for _, name := range ecsTools {
 		_, ok := reg.Lookup(name)
-		assert.True(t, ok, name+" must be registered with EnableECS")
+		require.True(t, ok, name+" must be registered with EnableECS")
 	}
 }
 
@@ -424,7 +423,7 @@ func TestRegisterStandard_AllGatesEnabled(t *testing.T) {
 		EnableMSK:            true,
 		EnableLambda:         true,
 	})
-	assert.Greater(t, reg.Len(), 14)
+	require.Greater(t, reg.Len(), 14)
 }
 
 func TestRegisterStandard_OpenSearchToolsGated(t *testing.T) {
@@ -437,7 +436,7 @@ func TestRegisterStandard_OpenSearchToolsGated(t *testing.T) {
 		"opensearch_get_capacity_metrics",
 	} {
 		_, ok := reg.Lookup(name)
-		assert.False(t, ok, name+" must be absent without EnableOpenSearch")
+		require.False(t, ok, name+" must be absent without EnableOpenSearch")
 	}
 }
 
@@ -451,7 +450,7 @@ func TestRegisterStandard_OpenSearchToolsEnabled(t *testing.T) {
 		"opensearch_get_capacity_metrics",
 	} {
 		_, ok := reg.Lookup(name)
-		assert.True(t, ok)
+		require.True(t, ok)
 	}
 }
 
@@ -467,7 +466,7 @@ func TestRegisterStandard_EC2ToolsGated(t *testing.T) {
 		"ec2_describe_spot_interruptions",
 	} {
 		_, ok := reg.Lookup(name)
-		assert.False(t, ok, name+" must be absent without EnableEC2")
+		require.False(t, ok, name+" must be absent without EnableEC2")
 	}
 }
 
@@ -483,7 +482,7 @@ func TestRegisterStandard_EC2ToolsEnabled(t *testing.T) {
 		"ec2_describe_spot_interruptions",
 	} {
 		_, ok := reg.Lookup(name)
-		assert.True(t, ok)
+		require.True(t, ok)
 	}
 }
 
@@ -497,7 +496,7 @@ func TestRegisterStandard_MSKToolsGated(t *testing.T) {
 		"msk_get_broker_metrics",
 	} {
 		_, ok := reg.Lookup(name)
-		assert.False(t, ok, name+" must be absent without EnableMSK")
+		require.False(t, ok, name+" must be absent without EnableMSK")
 	}
 }
 
@@ -511,7 +510,7 @@ func TestRegisterStandard_MSKToolsEnabled(t *testing.T) {
 		"msk_get_broker_metrics",
 	} {
 		_, ok := reg.Lookup(name)
-		assert.True(t, ok)
+		require.True(t, ok)
 	}
 }
 
@@ -526,7 +525,7 @@ func TestRegisterStandard_LambdaToolsGated(t *testing.T) {
 		"lambda_query_error_logs",
 	} {
 		_, ok := reg.Lookup(name)
-		assert.False(t, ok, name+" must be absent without EnableLambda")
+		require.False(t, ok, name+" must be absent without EnableLambda")
 	}
 }
 
@@ -541,6 +540,6 @@ func TestRegisterStandard_LambdaToolsEnabled(t *testing.T) {
 		"lambda_query_error_logs",
 	} {
 		_, ok := reg.Lookup(name)
-		assert.True(t, ok, name+" must be registered with EnableLambda")
+		require.True(t, ok, name+" must be registered with EnableLambda")
 	}
 }

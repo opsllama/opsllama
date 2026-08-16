@@ -17,16 +17,15 @@ package keda
 import (
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func TestAllConditions_EdgeCases(t *testing.T) {
 	// Nil status
-	assert.Nil(t, allConditions(nil))
+	require.Nil(t, allConditions(nil))
 
 	// Wrong conditions type
-	assert.Nil(t, allConditions(map[string]any{"conditions": "not-an-array"}))
+	require.Nil(t, allConditions(map[string]any{"conditions": "not-an-array"}))
 
 	// Wrong element type in array
 	status := map[string]any{
@@ -37,5 +36,5 @@ func TestAllConditions_EdgeCases(t *testing.T) {
 	}
 	conds := allConditions(status)
 	require.Len(t, conds, 1)
-	assert.Equal(t, "Ready", conds[0].Type)
+	require.Equal(t, "Ready", conds[0].Type)
 }

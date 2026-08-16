@@ -20,7 +20,6 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -66,13 +65,13 @@ func assertAuditEvent(t *testing.T, auditSink *testfakes.CaptureAudit, expected 
 	t.Helper()
 	require.Len(t, auditSink.Events, 1)
 	ev := auditSink.Events[0]
-	assert.Equal(t, expected.Action, ev.Action)
-	assert.Equal(t, expected.Cluster, ev.Cluster)
-	assert.Equal(t, expected.Namespace, ev.Namespace)
-	assert.Equal(t, expected.Kind, ev.Kind)
-	assert.Equal(t, expected.Name, ev.Name)
-	assert.NotEmpty(t, ev.PromptHash)
-	assert.Equal(t, expected.RunID, ev.RunID)
+	require.Equal(t, expected.Action, ev.Action)
+	require.Equal(t, expected.Cluster, ev.Cluster)
+	require.Equal(t, expected.Namespace, ev.Namespace)
+	require.Equal(t, expected.Kind, ev.Kind)
+	require.Equal(t, expected.Name, ev.Name)
+	require.NotEmpty(t, ev.PromptHash)
+	require.Equal(t, expected.RunID, ev.RunID)
 }
 
 func runRolloutUndoErr(workload runtime.Object, args string) (tools.Envelope, error) {
@@ -160,42 +159,42 @@ func TestRolloutUndo_Validate_InvalidJSON(t *testing.T) {
 	tool := k8stools.RolloutUndoTool{}
 	_, failEnv := tool.Validate(json.RawMessage(`not json`))
 	require.NotNil(t, failEnv)
-	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 }
 
 func TestRolloutUndo_Validate_BadNamespace(t *testing.T) {
 	tool := k8stools.RolloutUndoTool{}
 	_, failEnv := tool.Validate(json.RawMessage(`{"namespace":"UPPER","kind":"Deployment","name":"web"}`))
 	require.NotNil(t, failEnv)
-	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 }
 
 func TestRolloutUndo_Validate_BadName(t *testing.T) {
 	tool := k8stools.RolloutUndoTool{}
 	_, failEnv := tool.Validate(json.RawMessage(`{"namespace":"default","kind":"Deployment","name":"UPPER_INVALID"}`))
 	require.NotNil(t, failEnv)
-	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 }
 
 func TestRolloutUndo_Validate_InvalidKind(t *testing.T) {
 	tool := k8stools.RolloutUndoTool{}
 	_, failEnv := tool.Validate(json.RawMessage(`{"namespace":"default","kind":"CronJob","name":"x"}`))
 	require.NotNil(t, failEnv)
-	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 }
 
 func TestRolloutUndo_Validate_MissingName(t *testing.T) {
 	tool := k8stools.RolloutUndoTool{}
 	_, failEnv := tool.Validate(json.RawMessage(`{"namespace":"default","kind":"Deployment"}`))
 	require.NotNil(t, failEnv)
-	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 }
 
 func TestRolloutUndo_Validate_NegativeRevision(t *testing.T) {
 	tool := k8stools.RolloutUndoTool{}
 	_, failEnv := tool.Validate(json.RawMessage(`{"namespace":"default","kind":"Deployment","name":"web","revision":-1}`))
 	require.NotNil(t, failEnv)
-	assert.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
+	require.Equal(t, tools.OutcomeInvalidArgs, failEnv.Outcome)
 }
 
 func TestRolloutUndo_Deployment_Success(t *testing.T) {
@@ -210,8 +209,8 @@ func TestRolloutUndo_Deployment_Success(t *testing.T) {
 
 	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "revision 1")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "revision 1")
 }
 
 func TestRolloutUndo_Deployment_SpecificRevision(t *testing.T) {
@@ -226,8 +225,8 @@ func TestRolloutUndo_Deployment_SpecificRevision(t *testing.T) {
 
 	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "revision 1")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "revision 1")
 }
 
 func TestRolloutUndo_Deployment_SpecificRevisionNotFound(t *testing.T) {
@@ -240,11 +239,11 @@ func TestRolloutUndo_Deployment_SpecificRevisionNotFound(t *testing.T) {
 
 	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Error, "revision 5 not found")
-	assert.Contains(t, env.Summary, "revision 5 not found")
-	assert.Equal(t, env.Summary, env.Error)
-	assert.False(t, env.Retryable)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Error, "revision 5 not found")
+	require.Contains(t, env.Summary, "revision 5 not found")
+	require.Equal(t, env.Summary, env.Error)
+	require.False(t, env.Retryable)
 }
 
 func TestRolloutUndo_Deployment_NotFound(t *testing.T) {
@@ -254,7 +253,7 @@ func TestRolloutUndo_Deployment_NotFound(t *testing.T) {
 
 	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
+	require.Equal(t, tools.OutcomeNotFound, env.Outcome)
 }
 
 func TestRolloutUndo_Deployment_NoHistory(t *testing.T) {
@@ -267,11 +266,11 @@ func TestRolloutUndo_Deployment_NoHistory(t *testing.T) {
 
 	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Error, "no previous revision")
-	assert.Contains(t, env.Summary, "no previous revision")
-	assert.Equal(t, env.Summary, env.Error)
-	assert.False(t, env.Retryable)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Error, "no previous revision")
+	require.Contains(t, env.Summary, "no previous revision")
+	require.Equal(t, env.Summary, env.Error)
+	require.False(t, env.Retryable)
 }
 
 func TestRolloutUndo_Deployment_RBACDenied(t *testing.T) {
@@ -290,7 +289,7 @@ func TestRolloutUndo_Deployment_RBACDenied(t *testing.T) {
 
 	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeBlocked, env.Outcome)
+	require.Equal(t, tools.OutcomeBlocked, env.Outcome)
 }
 
 func TestRolloutUndo_ControllerRevision_Success(t *testing.T) {
@@ -339,8 +338,8 @@ func TestRolloutUndo_ControllerRevision_Success(t *testing.T) {
 
 			env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
 			require.NoError(t, err)
-			assert.Equal(t, tools.OutcomeOK, env.Outcome)
-			assert.Contains(t, env.Summary, "revision 1")
+			require.Equal(t, tools.OutcomeOK, env.Outcome)
+			require.Contains(t, env.Summary, "revision 1")
 		})
 	}
 }
@@ -366,8 +365,8 @@ func TestRolloutUndo_ControllerRevision_SpecificRevision(t *testing.T) {
 
 	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "revision 1")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "revision 1")
 }
 
 func TestRolloutUndo_ControllerRevision_ErrorCases(t *testing.T) {
@@ -447,10 +446,10 @@ func TestRolloutUndo_ControllerRevision_ErrorCases(t *testing.T) {
 
 			env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
 			require.NoError(t, err)
-			assert.Equal(t, tools.OutcomeError, env.Outcome)
-			assert.Contains(t, env.Error, tc.wantError)
-			assert.Contains(t, env.Summary, tc.wantError)
-			assert.False(t, env.Retryable)
+			require.Equal(t, tools.OutcomeError, env.Outcome)
+			require.Contains(t, env.Error, tc.wantError)
+			require.Contains(t, env.Summary, tc.wantError)
+			require.False(t, env.Retryable)
 		})
 	}
 }
@@ -462,7 +461,7 @@ func TestRolloutUndo_StatefulSet_NotFound(t *testing.T) {
 
 	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
+	require.Equal(t, tools.OutcomeNotFound, env.Outcome)
 }
 
 func TestRolloutUndo_AuditEmitted(t *testing.T) {
@@ -476,7 +475,7 @@ func TestRolloutUndo_AuditEmitted(t *testing.T) {
 
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
+	require.Equal(t, tools.OutcomeNotFound, env.Outcome)
 
 	assertAuditEvent(t, auditSink, audit.Event{
 		Action:    "k8s_rollout_undo",
@@ -518,7 +517,7 @@ func TestRolloutUndo_AuditOutcomeOnContextCanceled(t *testing.T) {
 
 	// The deferred audit must have fired and must carry a non-empty Outcome.
 	require.Len(t, auditSink.Events, 1)
-	assert.NotEmpty(t, auditSink.Events[0].Outcome, "audit Outcome must not be empty on context cancellation")
+	require.NotEmpty(t, auditSink.Events[0].Outcome, "audit Outcome must not be empty on context cancellation")
 }
 
 func TestRolloutUndo_Deployment_NilSelector(t *testing.T) {
@@ -530,8 +529,8 @@ func TestRolloutUndo_Deployment_NilSelector(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"namespace":"default","kind":"Deployment","name":"web"}`))
 	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Error, "has no selector")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Error, "has no selector")
 }
 
 func TestRolloutUndo_Deployment_EmptySelector(t *testing.T) {
@@ -544,8 +543,8 @@ func TestRolloutUndo_Deployment_EmptySelector(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"namespace":"default","kind":"Deployment","name":"web"}`))
 	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Error, "empty selector")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Error, "empty selector")
 }
 
 func TestRolloutUndo_Deployment_InvalidSelector(t *testing.T) {
@@ -567,12 +566,12 @@ func TestRolloutUndo_Deployment_InvalidSelector(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"namespace":"default","kind":"Deployment","name":"web"}`))
 	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.False(t, env.Retryable)
-	assert.Contains(t, env.Error, "invalid selector for Deployment default/web")
-	assert.Contains(t, env.Summary, "invalid selector for Deployment default/web")
-	assert.NotEqual(t, "kubernetes error", env.Summary)
-	assert.Equal(t, env.Error, env.Summary)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.False(t, env.Retryable)
+	require.Contains(t, env.Error, "invalid selector for Deployment default/web")
+	require.Contains(t, env.Summary, "invalid selector for Deployment default/web")
+	require.NotEqual(t, "kubernetes error", env.Summary)
+	require.Equal(t, env.Error, env.Summary)
 }
 
 func TestRolloutUndo_Deployment_RSListError(t *testing.T) {
@@ -585,10 +584,10 @@ func TestRolloutUndo_Deployment_RSListError(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"namespace":"default","kind":"Deployment","name":"web"}`))
 	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "etcd unavailable")
-	assert.Equal(t, env.Summary, env.Error)
-	assert.False(t, env.Retryable)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "etcd unavailable")
+	require.Equal(t, env.Summary, env.Error)
+	require.False(t, env.Retryable)
 }
 
 func TestRolloutUndo_Deployment_SkipsWrongOwnerAndBadAnnotation(t *testing.T) {
@@ -602,8 +601,8 @@ func TestRolloutUndo_Deployment_SkipsWrongOwnerAndBadAnnotation(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"namespace":"default","kind":"Deployment","name":"web"}`))
 	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
-	assert.Contains(t, env.Summary, "revision 1")
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Contains(t, env.Summary, "revision 1")
 }
 
 func TestRolloutUndo_DaemonSet_NotFound(t *testing.T) {
@@ -612,7 +611,7 @@ func TestRolloutUndo_DaemonSet_NotFound(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"namespace":"default","kind":"DaemonSet","name":"missing"}`))
 	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
+	require.Equal(t, tools.OutcomeNotFound, env.Outcome)
 }
 
 func TestRolloutUndo_NilSelector(t *testing.T) {
@@ -640,8 +639,8 @@ func TestRolloutUndo_NilSelector(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			env, err := runRolloutUndoErr(tc.workload, tc.args)
 			require.NoError(t, err)
-			assert.Equal(t, tools.OutcomeError, env.Outcome)
-			assert.Contains(t, env.Error, "has no selector")
+			require.Equal(t, tools.OutcomeError, env.Outcome)
+			require.Contains(t, env.Error, "has no selector")
 		})
 	}
 }
@@ -656,8 +655,8 @@ func TestRolloutUndo_DaemonSet_EmptySelector(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"namespace":"default","kind":"DaemonSet","name":"agent"}`))
 	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Error, "empty selector")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Error, "empty selector")
 }
 
 func TestRolloutUndo_DaemonSet_InvalidSelector(t *testing.T) {
@@ -679,8 +678,8 @@ func TestRolloutUndo_DaemonSet_InvalidSelector(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"namespace":"default","kind":"DaemonSet","name":"agent"}`))
 	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Error, "invalid selector")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Error, "invalid selector")
 }
 
 func TestRolloutUndo_DaemonSet_CRListError(t *testing.T) {
@@ -696,10 +695,10 @@ func TestRolloutUndo_DaemonSet_CRListError(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"namespace":"default","kind":"DaemonSet","name":"agent"}`))
 	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "etcd unavailable")
-	assert.Equal(t, env.Summary, env.Error)
-	assert.False(t, env.Retryable)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "etcd unavailable")
+	require.Equal(t, env.Summary, env.Error)
+	require.False(t, env.Retryable)
 }
 
 func TestRolloutUndo_BreakerOpen(t *testing.T) {
@@ -718,7 +717,7 @@ func TestRolloutUndo_BreakerOpen(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"namespace":"default","kind":"Deployment","name":"web"}`))
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeBreakerOpen, env.Outcome)
+	require.Equal(t, tools.OutcomeBreakerOpen, env.Outcome)
 }
 
 func TestRolloutUndo_UnsupportedKind(t *testing.T) {
@@ -731,8 +730,8 @@ func TestRolloutUndo_UnsupportedKind(t *testing.T) {
 	}
 	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Error, "unsupported workload kind")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Error, "unsupported workload kind")
 }
 
 func TestRolloutUndo_LabelStripping_Deployment(t *testing.T) {
@@ -769,11 +768,11 @@ func TestRolloutUndo_LabelStripping_Deployment(t *testing.T) {
 
 	template := parsePatchTemplate(t, kube.Actions(), "deployments")
 
-	assert.Equal(t, "nginx:1.20", template.Spec.Containers[0].Image)
-	assert.Equal(t, "web", template.Labels["app"])
-	assert.NotContains(t, template.Labels, "pod-template-hash")
-	assert.NotContains(t, template.Labels, "controller.kubernetes.io/hash")
-	assert.NotContains(t, template.Labels, "controller-revision-hash")
+	require.Equal(t, "nginx:1.20", template.Spec.Containers[0].Image)
+	require.Equal(t, "web", template.Labels["app"])
+	require.NotContains(t, template.Labels, "pod-template-hash")
+	require.NotContains(t, template.Labels, "controller.kubernetes.io/hash")
+	require.NotContains(t, template.Labels, "controller-revision-hash")
 }
 
 func TestRolloutUndo_LabelStripping_ControllerRevision(t *testing.T) {
@@ -808,11 +807,11 @@ func TestRolloutUndo_LabelStripping_ControllerRevision(t *testing.T) {
 
 	template := parsePatchTemplate(t, kube.Actions(), "statefulsets")
 
-	assert.Equal(t, "postgres:13", template.Spec.Containers[0].Image)
-	assert.Equal(t, "db", template.Labels["app"])
-	assert.NotContains(t, template.Labels, "controller-revision-hash")
-	assert.NotContains(t, template.Labels, "controller.kubernetes.io/hash")
-	assert.NotContains(t, template.Labels, "pod-template-hash")
+	require.Equal(t, "postgres:13", template.Spec.Containers[0].Image)
+	require.Equal(t, "db", template.Labels["app"])
+	require.NotContains(t, template.Labels, "controller-revision-hash")
+	require.NotContains(t, template.Labels, "controller.kubernetes.io/hash")
+	require.NotContains(t, template.Labels, "pod-template-hash")
 }
 
 // TestRolloutUndo_Execute_ErrorBranches verifies Execute classifies undo failures
@@ -890,11 +889,11 @@ func TestRolloutUndo_Execute_ErrorBranches(t *testing.T) {
 
 			env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
 			require.NoError(t, err)
-			assert.Equal(t, tools.OutcomeError, env.Outcome)
-			assert.Contains(t, env.Summary, tc.wantSummary)
-			assert.Equal(t, tc.wantRetry, env.Retryable)
+			require.Equal(t, tools.OutcomeError, env.Outcome)
+			require.Contains(t, env.Summary, tc.wantSummary)
+			require.Equal(t, tc.wantRetry, env.Retryable)
 			if !tc.wantRetry {
-				assert.Equal(t, env.Summary, env.Error)
+				require.Equal(t, env.Summary, env.Error)
 			}
 		})
 	}
@@ -917,9 +916,9 @@ func TestRolloutUndo_Deployment_PatchTransientError(t *testing.T) {
 
 	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Equal(t, "transient error", env.Summary)
-	assert.True(t, env.Retryable)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Equal(t, "transient error", env.Summary)
+	require.True(t, env.Retryable)
 }
 
 func TestRolloutUndo_Deployment_PatchGenericError(t *testing.T) {
@@ -937,10 +936,10 @@ func TestRolloutUndo_Deployment_PatchGenericError(t *testing.T) {
 
 	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.False(t, env.Retryable)
-	assert.Equal(t, "custom patch error message", env.Summary)
-	assert.Equal(t, env.Summary, env.Error)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.False(t, env.Retryable)
+	require.Equal(t, "custom patch error message", env.Summary)
+	require.Equal(t, env.Summary, env.Error)
 }
 
 func TestRolloutUndo_DaemonSet_PatchTransientError(t *testing.T) {
@@ -966,7 +965,7 @@ func TestRolloutUndo_DaemonSet_PatchTransientError(t *testing.T) {
 
 	env, err := tool.Execute(context.Background(), args, makeUndoDeps(kube))
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Equal(t, "transient error", env.Summary)
-	assert.True(t, env.Retryable)
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Equal(t, "transient error", env.Summary)
+	require.True(t, env.Retryable)
 }

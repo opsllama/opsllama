@@ -20,7 +20,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -56,14 +55,14 @@ func TestWatchRolloutStatus_AsyncPath_ReturnsOperationID(t *testing.T) {
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
 
-	assert.Equal(t, tools.OutcomePending, env.Outcome)
+	require.Equal(t, tools.OutcomePending, env.Outcome)
 	require.NotNil(t, env.OperationID, "should return an operation_id")
 	require.NotNil(t, env.NextPollAfter, "should return next_poll_after")
 
 	// next_poll_after must be a valid RFC3339 timestamp in the future.
 	next, parseErr := time.Parse(time.RFC3339, *env.NextPollAfter)
 	require.NoError(t, parseErr)
-	assert.True(t, next.After(time.Now().Add(-time.Second)), "next_poll_after should be in the near future")
+	require.True(t, next.After(time.Now().Add(-time.Second)), "next_poll_after should be in the near future")
 
 	select {
 	case <-submitted:
@@ -88,8 +87,8 @@ func TestWatchRolloutStatus_AsyncPath_ReadyImmediately_Sync(t *testing.T) {
 
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome, "should return OutcomeOK synchronously when already ready")
-	assert.Nil(t, env.OperationID, "should not return an operation_id when ready immediately")
+	require.Equal(t, tools.OutcomeOK, env.Outcome, "should return OutcomeOK synchronously when already ready")
+	require.Nil(t, env.OperationID, "should not return an operation_id when ready immediately")
 }
 
 func TestWatchRolloutStatus_SyncFallback_WhenJobsNil(t *testing.T) {
@@ -106,8 +105,8 @@ func TestWatchRolloutStatus_SyncFallback_WhenJobsNil(t *testing.T) {
 
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome, "sync fallback: timeout should produce OutcomeError")
-	assert.Nil(t, env.OperationID)
+	require.Equal(t, tools.OutcomeError, env.Outcome, "sync fallback: timeout should produce OutcomeError")
+	require.Nil(t, env.OperationID)
 }
 
 // capturingJobStore records that Submit was called and returns a fixed id.
@@ -183,7 +182,7 @@ func TestWatchRolloutStatus_AsyncFn_CtxCancelled(t *testing.T) {
 	env, err := tool.Execute(cancelledCtx, args, deps)
 	require.NoError(t, err)
 	// Submit succeeded, so Execute returns OutcomePending regardless of fn outcome.
-	assert.Equal(t, tools.OutcomePending, env.Outcome)
+	require.Equal(t, tools.OutcomePending, env.Outcome)
 	require.NotNil(t, env.OperationID)
 }
 
@@ -212,7 +211,7 @@ func TestWatchRolloutStatus_AsyncFn_KubeError(t *testing.T) {
 
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomePending, env.Outcome)
+	require.Equal(t, tools.OutcomePending, env.Outcome)
 }
 
 // TestWatchRolloutStatus_AsyncFn_BecomesReady covers the `if r` branch inside
@@ -246,7 +245,7 @@ func TestWatchRolloutStatus_AsyncFn_BecomesReady(t *testing.T) {
 
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomePending, env.Outcome)
+	require.Equal(t, tools.OutcomePending, env.Outcome)
 }
 
 // TestWatchRolloutStatus_AsyncFn_Timeout covers the deadline expiry branch inside
@@ -266,7 +265,7 @@ func TestWatchRolloutStatus_AsyncFn_Timeout(t *testing.T) {
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
 	// Submit succeeded → Execute returns OutcomePending.
-	assert.Equal(t, tools.OutcomePending, env.Outcome)
+	require.Equal(t, tools.OutcomePending, env.Outcome)
 }
 
 // TestWatchRolloutStatus_AsyncFn_SubmitError covers the submitErr != nil branch
@@ -281,8 +280,8 @@ func TestWatchRolloutStatus_AsyncFn_SubmitError(t *testing.T) {
 
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeError, env.Outcome)
-	assert.Contains(t, env.Summary, "failed to start async rollout watch")
+	require.Equal(t, tools.OutcomeError, env.Outcome)
+	require.Contains(t, env.Summary, "failed to start async rollout watch")
 }
 
 // ─── watchRolloutSync coverage ────────────────────────────────────────────────
@@ -323,7 +322,7 @@ func TestWatchRolloutStatus_SyncLoop_BecomesReady(t *testing.T) {
 
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-	assert.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
 }
 
 // TestWatchRolloutStatus_SyncLoop_KubeError covers the err != nil return inside
@@ -356,5 +355,5 @@ func TestWatchRolloutStatus_SyncLoop_KubeError(t *testing.T) {
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
 	// not-found maps to OutcomeNotFound
-	assert.Equal(t, tools.OutcomeNotFound, env.Outcome)
+	require.Equal(t, tools.OutcomeNotFound, env.Outcome)
 }
