@@ -21,6 +21,7 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/metric"
@@ -88,7 +89,17 @@ func TestFinalReportTool_Metadata(t *testing.T) {
 // ─── Render: wrap and println coverage ───────────────────────────────────────
 
 func TestRender_LongSummaryWraps(t *testing.T) {
-	// Summary longer than 56 characters exercises the wrap word-breaking path.
+	// Assert the summary is actually wrapped, not merely present. Checking only
+	// Contains(out, "deliberately long") passed even with wrapping removed
+	// entirely, since the words survive either way.
+	//
+	// Summary wraps at column 56 with a two-space indent (render.go), so no
+	// rendered line may exceed 58 columns. The input is a single long run of
+	// short words, so every word fits and no line can legitimately overflow.
+	const (
+		wrapWidth  = 56
+		indentCols = 2
+	)
 	long := "This is a deliberately long summary string that will definitely exceed the fifty-six character column width used in the wrap helper"
 	r := agent.FinalReport{
 		Status:     agent.StatusFindingsOnly,
@@ -100,6 +111,33 @@ func TestRender_LongSummaryWraps(t *testing.T) {
 	require.NoError(t, agent.Render(&sb, r, false))
 	out := sb.String()
 	require.Contains(t, out, "deliberately long")
+
+	// Collect the lines the summary was wrapped onto. The horizontal rules are
+	// decorative and intentionally wider, so the column bound applies to the
+	// wrapped text itself.
+	var summaryLines []string
+	for _, line := range strings.Split(out, "\n") {
+		if trimmed := strings.TrimSpace(line); trimmed != "" && strings.Contains(long, trimmed) {
+			summaryLines = append(summaryLines, line)
+		}
+	}
+
+	require.Greaterf(t, len(summaryLines), 1,
+		"a %d-char summary must wrap onto multiple lines at width %d", len(long), wrapWidth)
+
+	for i, line := range summaryLines {
+		require.LessOrEqualf(t, utf8.RuneCountInString(line), wrapWidth+indentCols,
+			"wrapped summary line %d exceeds the wrap column: %q", i, line)
+	}
+
+	// Reassembling the wrapped lines must reproduce the original text — wrapping
+	// must not drop or duplicate words.
+	var joined []string
+	for _, line := range summaryLines {
+		joined = append(joined, strings.TrimSpace(line))
+	}
+	require.Equal(t, long, strings.Join(joined, " "),
+		"wrapping must preserve the summary text exactly")
 }
 
 func TestRender_ActionsTaken_CallsPrintln(t *testing.T) {
@@ -142,11 +180,30 @@ func TestRender_AllStatusEmojis(t *testing.T) {
 		agent.StatusActionNotSupported,
 		agent.StatusBudgetExhausted,
 	}
+	// Assert the specific icon per status. NotEmpty could never fail — the
+	// report header, summary and next-action text are always written, so a
+	// missing or wrong emoji went undetected.
+	wantEmoji := map[agent.FinalStatus]string{
+		agent.StatusResolved:           "✅",
+		agent.StatusFindingsOnly:       "🔍",
+		agent.StatusNoFindings:         "✓",
+		agent.StatusInconclusive:       "⚠️",
+		agent.StatusBlocked:            "🚫",
+		agent.StatusActionNotSupported: "ℹ️",
+		agent.StatusBudgetExhausted:    "⏱",
+	}
 	for _, s := range statuses {
-		var sb strings.Builder
-		r := agent.FinalReport{Status: s, Summary: "ok", NextAction: "done", Confidence: "high"}
-		require.NoError(t, agent.Render(&sb, r, false))
-		require.NotEmpty(t, sb.String())
+		t.Run(string(s), func(t *testing.T) {
+			var sb strings.Builder
+			r := agent.FinalReport{Status: s, Summary: "ok", NextAction: "done", Confidence: "high"}
+			require.NoError(t, agent.Render(&sb, r, false))
+			want, known := wantEmoji[s]
+			require.Truef(t, known, "status %s has no expected icon in this test", s)
+			require.Containsf(t, sb.String(), want+"  SRE Agent Report",
+				"status %s must render icon %q in the report header", s, want)
+			require.NotContains(t, sb.String(), "•  SRE Agent Report",
+				"a known status must not fall back to the placeholder icon")
+		})
 	}
 }
 

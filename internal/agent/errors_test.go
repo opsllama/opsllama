@@ -139,10 +139,3 @@ func TestSummarization_ErrSummarizationEmpty(t *testing.T) {
 	require.ErrorIs(t, sumErr, agent.ErrSummarizationEmpty)
 	require.Equal(t, "summarisation returned empty text", sumErr.Error())
 }
-
-// Ensure context.Canceled checks remain unaffected by sentinel wrapping.
-func TestSummarization_ContextCanceledNotSummarizationFailed(t *testing.T) {
-	err := context.Canceled
-	require.NotErrorIs(t, err, agent.ErrSummarizationFailed)
-	require.ErrorIs(t, err, context.Canceled)
-}

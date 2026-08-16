@@ -17,11 +17,13 @@ package agent_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -659,13 +661,52 @@ func slowStubTool(name string, delay time.Duration, summary string) stubTool {
 // TestLoop_ParallelToolBatch verifies independent tool calls in one turn run
 // concurrently rather than sequentially.
 func TestLoop_ParallelToolBatch(t *testing.T) {
+	// Prove concurrency with a start barrier rather than a wall-clock budget.
+	// The previous version asserted elapsed < 450ms for 3x150ms tools plus two
+	// fake-LLM round trips, which a loaded runner can blow through with no real
+	// bug. Here each tool blocks until all three have started: if the batch ran
+	// sequentially the first tool would never be released, so the barrier times
+	// out and the run fails with a specific message instead of a flaky duration.
 	const (
-		toolCount = 3
-		toolDelay = 150 * time.Millisecond
+		toolCount      = 3
+		barrierTimeout = 10 * time.Second
 	)
+
+	var (
+		mu         sync.Mutex
+		started    int
+		allStarted = make(chan struct{})
+	)
+	waitForAll := func(ctx context.Context) error {
+		mu.Lock()
+		started++
+		if started == toolCount {
+			close(allStarted)
+		}
+		mu.Unlock()
+
+		select {
+		case <-allStarted:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(barrierTimeout):
+			return errors.New("tool batch did not run concurrently: timed out waiting for all tools to start")
+		}
+	}
+
 	reg := tools.NewRegistry()
 	for i := range toolCount {
-		reg.Register(slowStubTool(fmt.Sprintf("slow_%d", i), toolDelay, fmt.Sprintf("done-%d", i)))
+		idx := i
+		reg.Register(stubTool{
+			name: fmt.Sprintf("slow_%d", idx),
+			execute: func(ctx context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
+				if err := waitForAll(ctx); err != nil {
+					return tools.Envelope{}, err
+				}
+				return tools.Envelope{Outcome: tools.OutcomeOK, Summary: fmt.Sprintf("done-%d", idx)}, nil
+			},
+		})
 	}
 	reg.Register(agent.FinalReportTool{})
 
@@ -674,44 +715,62 @@ func TestLoop_ParallelToolBatch(t *testing.T) {
 		toolCalls[i] = testfakes.OllamaToolCall{Name: fmt.Sprintf("slow_%d", i), Arguments: map[string]any{}}
 	}
 
-	start := time.Now()
 	report, err := runLoop(t, []testfakes.OllamaTurn{
 		{ToolCalls: toolCalls},
 		{ToolCalls: []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
 	}, reg, buildDeps(), minBudget())
-	elapsed := time.Since(start)
 
 	require.NoError(t, err)
 	require.Equal(t, agent.StatusNoFindings, report.Status)
-	sequentialBudget := time.Duration(toolCount) * toolDelay
-	require.Less(t, elapsed, sequentialBudget,
-		"parallel batch should finish faster than sequential (%s vs budget %s)", elapsed, sequentialBudget)
+
+	select {
+	case <-allStarted:
+	default:
+		t.Fatal("tools did not all start: the batch was not executed concurrently")
+	}
 }
 
 // TestLoop_ParallelToolBatch_PreservesOrder verifies tool results are recorded
 // in the same order as the model's tool_calls list.
 func TestLoop_ParallelToolBatch_PreservesOrder(t *testing.T) {
-	var running atomic.Int32
+	// Force completion order to be the exact reverse of call order, then assert
+	// results are still recorded in call order. The previous version relied on a
+	// 50/100/150ms stagger, which scheduler jitter can reorder — masking an
+	// ordering bug. Chaining each tool on the next one's completion makes the
+	// reversal deterministic, and also proves the batch is concurrent: tool 0
+	// cannot finish until tool 2 has, which is impossible if they run serially.
+	const (
+		toolCount = 3
+		chainWait = 10 * time.Second
+	)
+
+	finished := make([]chan struct{}, toolCount)
+	for i := range finished {
+		finished[i] = make(chan struct{})
+	}
+
 	reg := tools.NewRegistry()
-	for i := range 3 {
+	for i := range toolCount {
 		idx := i
 		reg.Register(stubTool{
 			name: fmt.Sprintf("order_%d", idx),
 			execute: func(ctx context.Context, _ any, _ tools.Deps) (tools.Envelope, error) {
-				running.Add(1)
-				defer running.Add(-1)
-				// Stagger completion so later-index tools finish first.
-				delay := time.Duration(3-idx) * 50 * time.Millisecond
-				select {
-				case <-time.After(delay):
-					return tools.Envelope{
-						Outcome: tools.OutcomeOK,
-						Summary: fmt.Sprintf("result-%d", idx),
-						Data:    json.RawMessage(fmt.Sprintf(`{"idx":%d}`, idx)),
-					}, nil
-				case <-ctx.Done():
-					return tools.Envelope{}, ctx.Err()
+				if idx+1 < toolCount {
+					select {
+					case <-finished[idx+1]:
+					case <-ctx.Done():
+						return tools.Envelope{}, ctx.Err()
+					case <-time.After(chainWait):
+						return tools.Envelope{}, fmt.Errorf(
+							"tool order_%d timed out waiting for order_%d: batch is not concurrent", idx, idx+1)
+					}
 				}
+				close(finished[idx])
+				return tools.Envelope{
+					Outcome: tools.OutcomeOK,
+					Summary: fmt.Sprintf("result-%d", idx),
+					Data:    json.RawMessage(fmt.Sprintf(`{"idx":%d}`, idx)),
+				}, nil
 			},
 		})
 	}
@@ -735,8 +794,9 @@ func TestLoop_ParallelToolBatch_PreservesOrder(t *testing.T) {
 			summaries = append(summaries, rec.Attrs["summary"].(string))
 		}
 	}
-	require.Len(t, summaries, 3)
-	require.Equal(t, []string{"result-0", "result-1", "result-2"}, summaries)
+	require.Len(t, summaries, toolCount)
+	require.Equal(t, []string{"result-0", "result-1", "result-2"}, summaries,
+		"results must be recorded in call order even though completion order was reversed")
 }
 
 // TestLoop_ParallelToolBatch_ContextErrorAborts verifies a context error from

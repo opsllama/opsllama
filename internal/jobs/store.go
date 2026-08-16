@@ -54,7 +54,7 @@ type entry struct {
 	cancel       context.CancelFunc
 }
 
-func (e *entry) snapshot() tools.AsyncJobSnapshot {
+func (e *entry) snapshot(now time.Time) tools.AsyncJobSnapshot {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	snap := tools.AsyncJobSnapshot{
@@ -82,7 +82,7 @@ func (e *entry) snapshot() tools.AsyncJobSnapshot {
 		snap.Result = &cp
 	}
 	if e.state == "running" {
-		snap.NextPollAfter = time.Now().Add(e.pollInterval)
+		snap.NextPollAfter = now.Add(e.pollInterval)
 	}
 	return snap
 }
@@ -93,6 +93,10 @@ type Options struct {
 	Dir string
 	// TTL is how long completed jobs are kept before eviction. Default: 1 hour.
 	TTL time.Duration
+	// Clock supplies the current time for TTL expiry and poll scheduling.
+	// Defaults to tools.RealClocker{}. Injecting a clock lets tests drive TTL
+	// behaviour deterministically instead of sleeping past real-clock margins.
+	Clock tools.Clocker
 }
 
 // Store is a thread-safe in-process async job store.
@@ -104,7 +108,17 @@ type Store struct {
 	entries map[string]*entry
 	dir     string
 	ttl     time.Duration
+	clock   tools.Clocker
 }
+
+// now returns the current time from the injected clock.
+func (s *Store) now() time.Time { return s.clock.Now() }
+
+// readFile reads a persisted job file. It is a package variable so tests can
+// force a read failure for any user: the natural way to make a file unreadable
+// is chmod 0o000, which uid 0 ignores, so a permission-based test silently
+// stops testing anything when the suite runs as root.
+var readFile = os.ReadFile
 
 var _ tools.AsyncJobStore = (*Store)(nil)
 
@@ -123,10 +137,16 @@ func NewStore(opts Options) (*Store, error) {
 		return nil, err
 	}
 
+	clock := opts.Clock
+	if clock == nil {
+		clock = tools.RealClocker{}
+	}
+
 	s := &Store{
 		entries: make(map[string]*entry),
 		dir:     opts.Dir,
 		ttl:     ttl,
+		clock:   clock,
 	}
 	s.loadFromDisk()
 	return s, nil
@@ -139,7 +159,7 @@ func (s *Store) loadFromDisk() {
 	if err != nil {
 		return
 	}
-	now := time.Now()
+	now := s.now()
 	for _, path := range matches {
 		if e := s.loadOneJob(path, now); e != nil {
 			s.entries[e.id] = e
@@ -152,7 +172,7 @@ func (s *Store) loadFromDisk() {
 // or invalid ID). Running entries from a crashed process are rewritten as failed
 // before the entry is returned.
 func (s *Store) loadOneJob(path string, now time.Time) *entry {
-	data, err := os.ReadFile(path) //nolint:gosec // path is from Glob under controlled dir
+	data, err := readFile(path) //nolint:gosec // path is from Glob under controlled dir
 	if err != nil {
 		return nil
 	}
@@ -201,7 +221,7 @@ func (s *Store) loadOneJob(path string, now time.Time) *entry {
 }
 
 // Submit starts fn in a background goroutine and returns immediately.
-// The returned id is an opaque UUID. nextPollAfter is time.Now()+interval.
+// The returned id is an opaque UUID. nextPollAfter is now+interval.
 // ExpiresAt is intentionally zero while the job is running; it is set to
 // now+TTL when the goroutine finishes so the TTL only applies to completed jobs.
 // The goroutine's context is derived from ctx so run-level cancellation
@@ -217,7 +237,7 @@ func (s *Store) Submit(
 		interval = time.Second
 	}
 	id = uuid.New().String()
-	now := time.Now()
+	now := s.now()
 
 	// Derive the goroutine context from the caller's context so run-level
 	// cancellation (timeout, SIGINT) propagates to background jobs. The
@@ -280,7 +300,7 @@ func (s *Store) Submit(
 			e.result = &result
 		}
 		// Set the TTL now that the job is complete.
-		e.expiresAt = time.Now().Add(s.ttl)
+		e.expiresAt = s.now().Add(s.ttl)
 		e.mu.Unlock()
 
 		_ = s.persist(e) // best-effort: job already ran in memory; log-loss is acceptable
@@ -301,7 +321,7 @@ func (s *Store) Poll(id string) (tools.AsyncJobSnapshot, bool) {
 	e.mu.Lock()
 	// Running jobs have a zero ExpiresAt and are never evicted by TTL here;
 	// completed jobs are evicted once their TTL elapses.
-	expired := !e.expiresAt.IsZero() && time.Now().After(e.expiresAt)
+	expired := !e.expiresAt.IsZero() && s.now().After(e.expiresAt)
 	e.mu.Unlock()
 	if expired {
 		s.mu.Lock()
@@ -315,7 +335,7 @@ func (s *Store) Poll(id string) (tools.AsyncJobSnapshot, bool) {
 		}
 		return tools.AsyncJobSnapshot{}, false
 	}
-	return e.snapshot(), true
+	return e.snapshot(s.now()), true
 }
 
 // Close cancels all running jobs and waits for their goroutines to exit.

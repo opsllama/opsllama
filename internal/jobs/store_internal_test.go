@@ -17,6 +17,7 @@ package jobs
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -27,6 +28,65 @@ import (
 
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
+
+func TestStore_LoadFromDisk_UnreadableFile(t *testing.T) {
+	// NewStore must silently skip a *.json entry whose read fails.
+	//
+	// The read error is injected through the readFile seam rather than by
+	// chmod 0o000. Two reasons: root ignores permission bits, so a chmod-based
+	// version passes vacuously under uid 0 (it reads the file and loads it, then
+	// asserts it was skipped — which is how this test used to fail in a root
+	// container and "pass" in CI); and making the entry a directory would be
+	// skipped by the JSON-decode guard instead, so it would still pass with the
+	// read-error branch deleted. Forcing the error pins this branch exactly.
+	dir := t.TempDir()
+	id := "aaaaaaaa-bbbb-cccc-dddd-aaaaaaaaaaaa"
+	path := filepath.Join(dir, id+".json")
+
+	// A completely valid, loadable job file — the only reason to skip it is the
+	// injected read failure.
+	result := tools.Envelope{Outcome: tools.OutcomeOK, Summary: "unreadable"}
+	jf := JobFile{
+		ID:             id,
+		State:          "done",
+		StartedAt:      time.Now().Add(-time.Minute),
+		ExpiresAt:      time.Now().Add(time.Hour),
+		PollIntervalNs: int64(5 * time.Second),
+		Result:         &result,
+	}
+	data, err := json.Marshal(jf)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, data, 0o600))
+
+	orig := readFile
+	t.Cleanup(func() { readFile = orig })
+	// The fake returns the fully valid bytes *alongside* the error. Returning nil
+	// data would let the JSON-decode guard skip the entry instead, so the test
+	// would still pass with the read-error branch deleted — it has to be the read
+	// error, and only the read error, that causes the skip.
+	readFile = func(p string) ([]byte, error) {
+		if p == path {
+			return data, errors.New("simulated read failure")
+		}
+		return orig(p)
+	}
+
+	sFailing, err := NewStore(Options{Dir: dir, TTL: time.Hour})
+	require.NoError(t, err)
+	t.Cleanup(func() { sFailing.Close() })
+	_, loaded := sFailing.Poll(id)
+	require.False(t, loaded, "an entry whose read fails must be skipped on load")
+
+	// Control: the very same file loads when the read succeeds, proving the skip
+	// above was caused by the read error rather than by anything else about the
+	// fixture.
+	readFile = orig
+	sReadable, err := NewStore(Options{Dir: dir, TTL: time.Hour})
+	require.NoError(t, err)
+	t.Cleanup(func() { sReadable.Close() })
+	_, loaded = sReadable.Poll(id)
+	require.True(t, loaded, "control: the same file loads once the read succeeds")
+}
 
 func TestFirstErr(t *testing.T) {
 	a := errors.New("error a")

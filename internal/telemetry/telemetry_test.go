@@ -17,6 +17,7 @@ package telemetry_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -46,29 +47,87 @@ func TestSetup_NoopWhenNoEndpoint(t *testing.T) {
 	p.Shutdown(context.Background())
 }
 
-func TestSetup_WithServiceName(t *testing.T) {
-	p := telemetry.Setup(context.Background(), telemetry.Config{ServiceName: "my-svc"})
-	require.NotNil(t, p.Logger)
+// TestSetup_LogFormat asserts the shape of the records Setup's logger actually
+// emits. The previous TestSetup_TextLogFormat / TestSetup_JSONLogFormat pair
+// asserted only NotNil(p.Logger) — Setup never returns a nil Logger, so they
+// could not fail even if the format were ignored entirely.
+func TestSetup_LogFormat(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		format string
+		assert func(t *testing.T, line string)
+	}{
+		{
+			name:   "json",
+			format: "json",
+			assert: func(t *testing.T, line string) {
+				t.Helper()
+				var rec map[string]any
+				require.NoErrorf(t, json.Unmarshal([]byte(line), &rec),
+					"json format must emit a parsable JSON object, got %q", line)
+				require.Equal(t, "hello", rec["msg"])
+				require.Equal(t, "world", rec["key"])
+				require.Equal(t, "INFO", rec["level"])
+			},
+		},
+		{
+			name:   "text",
+			format: "text",
+			assert: func(t *testing.T, line string) {
+				t.Helper()
+				var rec map[string]any
+				require.Errorf(t, json.Unmarshal([]byte(line), &rec),
+					"text format must not emit JSON, got %q", line)
+				require.Contains(t, line, "msg=hello")
+				require.Contains(t, line, "key=world")
+				require.Contains(t, line, "level=INFO")
+			},
+		},
+		{
+			// No LogFormat set: the default must still produce a usable record.
+			name:   "default",
+			format: "",
+			assert: func(t *testing.T, line string) {
+				t.Helper()
+				require.Contains(t, line, "hello")
+				require.Contains(t, line, "world")
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			p := telemetry.Setup(context.Background(), telemetry.Config{
+				LogFormat: tc.format,
+				Writer:    &buf,
+			})
+			t.Cleanup(func() { p.Shutdown(context.Background()) })
+
+			p.Logger.Info("hello", "key", "world")
+
+			line := strings.TrimSpace(buf.String())
+			require.NotEmpty(t, line, "Setup's logger must write to the configured Writer")
+			tc.assert(t, line)
+		})
+	}
 }
 
-func TestSetup_WithServiceVersion(t *testing.T) {
-	p := telemetry.Setup(context.Background(), telemetry.Config{ServiceVersion: "v0.1.0"})
-	require.NotNil(t, p.Logger)
-}
+// TestSetup_ServiceIdentity covers the ServiceName/ServiceVersion config path.
+// With no OTLP endpoint configured these attributes are not observable on the
+// local sink — they reach a collector only via the exporter — so this asserts
+// the documented no-endpoint contract instead of re-asserting NotNil. Export of
+// the identity itself is covered by the OTelEndpoint tests below.
+func TestSetup_ServiceIdentity(t *testing.T) {
+	var buf bytes.Buffer
+	p := telemetry.Setup(context.Background(), telemetry.Config{
+		ServiceName:    "my-svc",
+		ServiceVersion: "v0.1.0",
+		Writer:         &buf,
+	})
+	t.Cleanup(func() { p.Shutdown(context.Background()) })
 
-func TestSetup_TextLogFormat(t *testing.T) {
-	p := telemetry.Setup(context.Background(), telemetry.Config{LogFormat: "text"})
-	require.NotNil(t, p.Logger)
-}
-
-func TestSetup_JSONLogFormat(t *testing.T) {
-	p := telemetry.Setup(context.Background(), telemetry.Config{LogFormat: "json"})
-	require.NotNil(t, p.Logger)
-}
-
-func TestSetup_DefaultsApplied(t *testing.T) {
-	p := telemetry.Setup(context.Background(), telemetry.Config{})
-	require.NotNil(t, p.Logger)
+	p.Logger.Info("started")
+	require.Contains(t, buf.String(), "started",
+		"the local sink must keep working when service identity is set")
 }
 
 func TestSetup_LogLevelDebug(t *testing.T) {

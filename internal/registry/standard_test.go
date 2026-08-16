@@ -1,6 +1,7 @@
 package registry_test
 
 import (
+	"sort"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -401,8 +402,101 @@ func TestRegisterStandard_ECSToolsEnabled(t *testing.T) {
 }
 
 func TestRegisterStandard_AllGatesEnabled(t *testing.T) {
-	reg := tools.NewRegistry()
-	registry.RegisterStandard(reg, registry.StandardOptions{
+	// This previously asserted Greater(reg.Len(), 14) while ~100 tools are
+	// registered — it would have passed with 85% of registrations broken.
+	// Instead: pin the ungated baseline, pin the all-gates total, and assert the
+	// exact set of tools the gates add, so a dropped registration fails here by
+	// name.
+	wantGated := []string{
+		"argo_get_app",
+		"argo_list_apps",
+		"cloudwatch_describe_alarms",
+		"cloudwatch_get_metric",
+		"cloudwatch_logs_query",
+		"datadog_list_monitors",
+		"datadog_query_metrics",
+		"dynamodb_describe_table",
+		"dynamodb_get_capacity_metrics",
+		"dynamodb_get_latency_metrics",
+		"dynamodb_get_throttle_metrics",
+		"ec2_describe_instance",
+		"ec2_describe_spot_interruptions",
+		"ec2_get_console_output",
+		"ec2_get_instance_status",
+		"ec2_get_metrics",
+		"ecs_describe_service",
+		"ecs_describe_task",
+		"ecs_describe_task_definition",
+		"ecs_get_service_metrics",
+		"ecs_list_stopped_tasks",
+		"elasticache_describe_cluster",
+		"elasticache_describe_events",
+		"elasticache_get_capacity_metrics",
+		"elasticache_get_evictions_metric",
+		"elasticache_get_replication_lag_metric",
+		"elbv2_describe_target_group_health",
+		"elbv2_get_5xx_metric",
+		"elbv2_get_connection_metrics",
+		"elbv2_get_latency_metric",
+		"flux_list_helmreleases",
+		"flux_list_kustomizations",
+		"helm_rollback",
+		"k8s_poll_operation",
+		"k8s_rollout_restart",
+		"k8s_rollout_undo",
+		"k8s_watch_rollout_status",
+		"karpenter_get_nodepool",
+		"karpenter_list_nodeclaims",
+		"karpenter_list_nodepools",
+		"keda_get_scaledobject",
+		"keda_list_scaledjobs",
+		"keda_list_scaledobjects",
+		"lambda_describe_event_source_mappings",
+		"lambda_get_function",
+		"lambda_get_invocation_metrics",
+		"lambda_query_error_logs",
+		"msk_describe_cluster",
+		"msk_get_broker_metrics",
+		"msk_get_partition_lag_metric",
+		"newrelic_nrql_query",
+		"opensearch_describe_domain",
+		"opensearch_get_capacity_metrics",
+		"opensearch_get_cluster_health",
+		"prometheus_get_label_names",
+		"prometheus_get_label_values",
+		"prometheus_list_alerts",
+		"prometheus_list_metrics",
+		"prometheus_list_rules",
+		"prometheus_query",
+		"prometheus_query_range",
+		"rds_describe_cluster",
+		"rds_describe_events",
+		"rds_describe_instance",
+		"rds_describe_pending_maintenance",
+		"rds_enhanced_os_metrics",
+		"rds_get_capacity_metrics",
+		"rds_get_connections_metric",
+		"rds_get_io_metrics",
+		"rds_pi_db_load",
+		"rds_pi_sql_text",
+		"rds_pi_top_sql",
+		"rds_query_slow_log",
+		"sqs_describe_dlq",
+		"sqs_get_age_of_oldest_message",
+		"sqs_get_queue_depth",
+		"sqs_get_throughput_metrics",
+	}
+
+	baseline := tools.NewRegistry()
+	registry.RegisterStandard(baseline, registry.StandardOptions{})
+	baseNames := make(map[string]bool, baseline.Len())
+	for _, tl := range baseline.All() {
+		baseNames[tl.Name()] = true
+	}
+	require.Len(t, baseline.All(), 26, "ungated baseline tool count changed")
+
+	all := tools.NewRegistry()
+	registry.RegisterStandard(all, registry.StandardOptions{
 		EnableRolloutRestart: true,
 		EnableRolloutUndo:    true,
 		EnableHelmRollback:   true,
@@ -423,7 +517,25 @@ func TestRegisterStandard_AllGatesEnabled(t *testing.T) {
 		EnableMSK:            true,
 		EnableLambda:         true,
 	})
-	require.Greater(t, reg.Len(), 14)
+
+	var gotGated []string
+	for _, tl := range all.All() {
+		if !baseNames[tl.Name()] {
+			gotGated = append(gotGated, tl.Name())
+		}
+	}
+	sort.Strings(gotGated)
+
+	require.Equal(t, wantGated, gotGated,
+		"the set of tools added by the gates changed; update this list deliberately")
+	require.Len(t, all.All(), len(baseNames)+len(wantGated),
+		"all-gates registry must be exactly baseline plus the gated set")
+
+	// Every ungated tool must survive with the gates on.
+	for name := range baseNames {
+		_, ok := all.Lookup(name)
+		require.Truef(t, ok, "ungated tool %s disappeared when gates were enabled", name)
+	}
 }
 
 func TestRegisterStandard_OpenSearchToolsGated(t *testing.T) {

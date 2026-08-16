@@ -122,11 +122,26 @@ func TestBudget_ReserveToolBytes(t *testing.T) {
 }
 
 func TestBudget_WallClock(t *testing.T) {
-	b := guard.NewBudget(guard.BudgetConfig{MaxWallClock: 1 * time.Millisecond})
-	time.Sleep(5 * time.Millisecond)
-	err := b.CheckWallClock()
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "max wall-clock")
+	// StartTime is injectable, so backdate it rather than sleeping past a 1ms
+	// budget: a sleep-based version depends on the scheduler waking the test
+	// within a few milliseconds, which is not guaranteed on a loaded runner.
+	t.Run("exceeded", func(t *testing.T) {
+		b := guard.NewBudget(guard.BudgetConfig{
+			MaxWallClock: time.Minute,
+			StartTime:    time.Now().Add(-2 * time.Minute),
+		})
+		err := b.CheckWallClock()
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "max wall-clock")
+	})
+
+	t.Run("within budget", func(t *testing.T) {
+		b := guard.NewBudget(guard.BudgetConfig{
+			MaxWallClock: time.Hour,
+			StartTime:    time.Now(),
+		})
+		require.NoError(t, b.CheckWallClock())
+	})
 }
 
 func TestBudget_RepeatedKey_Opens(t *testing.T) {

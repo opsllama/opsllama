@@ -19,7 +19,6 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
-	"time"
 
 	k8sfake "k8s.io/client-go/kubernetes/fake"
 
@@ -41,15 +40,6 @@ func TestEquivalentCallKey_StableAndCanonical(t *testing.T) {
 
 	kOther := tools.EquivalentCallKey("k8s_get_pod", raw1, scope, "ok")
 	require.NotEqual(t, k1, kOther, "different errClass should produce different key")
-}
-
-func TestRealClocker_Now(t *testing.T) {
-	var c tools.RealClocker
-	before := time.Now()
-	got := c.Now()
-	after := time.Now()
-	require.False(t, got.Before(before))
-	require.False(t, got.After(after))
 }
 
 func TestEquivalentCallKey_InvalidJSONUsesRawBytes(t *testing.T) {

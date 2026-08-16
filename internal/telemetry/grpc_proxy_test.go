@@ -33,6 +33,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -155,6 +156,20 @@ func TestGRPCContextDialer_CONNECTRespectsContextCancel(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = ln.Close() })
+
+	// stop releases the per-connection goroutines at cleanup. The previous
+	// version slept 30s after reading the CONNECT: closing the listener stops
+	// Accept, but the in-flight goroutine kept sleeping long past the end of the
+	// test, overlapping everything that ran after it.
+	stop := make(chan struct{})
+	t.Cleanup(func() { close(stop) })
+
+	// connectRead fires once the server has read the client's CONNECT request,
+	// which means the dial is genuinely in flight and cancelling now exercises
+	// the path under test. This replaces a 100ms sleep that only guessed at it.
+	connectRead := make(chan struct{})
+	var readOnce sync.Once
+
 	go func() {
 		for {
 			conn, err := ln.Accept()
@@ -165,7 +180,10 @@ func TestGRPCContextDialer_CONNECTRespectsContextCancel(t *testing.T) {
 				defer func() { _ = c.Close() }()
 				buf := make([]byte, 4096)
 				_, _ = c.Read(buf)
-				time.Sleep(30 * time.Second)
+				readOnce.Do(func() { close(connectRead) })
+				// Hold the connection open without replying, so the dialer stays
+				// blocked until the context is cancelled — but exit at cleanup.
+				<-stop
 			}(conn)
 		}
 	}()
@@ -173,8 +191,12 @@ func TestGRPCContextDialer_CONNECTRespectsContextCancel(t *testing.T) {
 	dialer, err := grpcContextDialer("http://" + ln.Addr().String())
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
 	go func() {
-		time.Sleep(100 * time.Millisecond)
+		select {
+		case <-connectRead:
+		case <-stop:
+		}
 		cancel()
 	}()
 	_, err = dialer(ctx, "127.0.0.1:9")
