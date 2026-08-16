@@ -248,14 +248,14 @@ func TestListNodes_Execute_Paginated(t *testing.T) {
 		calls++
 		if calls == 1 {
 			assert.Empty(t, la.ListOptions.Continue)
-			assert.Equal(t, int64(500), la.ListOptions.Limit)
+			assert.Equal(t, int64(100), la.ListOptions.Limit)
 			return true, &corev1.NodeList{
 				ListMeta: metav1.ListMeta{Continue: "token-page-2"},
 				Items:    []corev1.Node{*makeReadyNode("node-1"), *makeReadyNode("node-2")},
 			}, nil
 		}
 		assert.Equal(t, "token-page-2", la.ListOptions.Continue)
-		assert.Equal(t, int64(500), la.ListOptions.Limit)
+		assert.Equal(t, int64(100), la.ListOptions.Limit)
 		return true, &corev1.NodeList{
 			Items: []corev1.Node{*makeReadyNode("node-3")},
 		}, nil
