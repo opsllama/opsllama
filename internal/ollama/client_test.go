@@ -528,11 +528,15 @@ func TestChatWithOptions_IncrementalToolDispatch(t *testing.T) {
 		tools.NewRegistry(),
 		false,
 		ollama.ChatOptions{
+			// assert, not require: OnToolCall is invoked from the async
+			// dispatch worker goroutine (see newAsyncToolDispatch), where
+			// require's FailNow would runtime.Goexit off the test goroutine
+			// and mask the failure.
 			OnToolCall: func(_ context.Context, tc ollamaapi.ToolCall) error {
-				require.Equal(t, "slow_tool", tc.Function.Name)
+				assert.Equal(t, "slow_tool", tc.Function.Name)
 				v, ok := tc.Function.Arguments.Get("namespace")
-				require.True(t, ok)
-				require.Equal(t, "default", v)
+				assert.True(t, ok)
+				assert.Equal(t, "default", v)
 				dispatched <- struct{}{}
 				return nil
 			},

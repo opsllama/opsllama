@@ -351,8 +351,12 @@ func TestChatNonStream_DispatchesTools(t *testing.T) {
 		tools.NewRegistry(),
 		false,
 		ChatOptions{
+			// assert, not require: OnToolCall is invoked from the async
+			// dispatch worker goroutine (see newAsyncToolDispatch), where
+			// require's FailNow would runtime.Goexit off the test goroutine
+			// and mask the failure.
 			OnToolCall: func(_ context.Context, tc ollamaapi.ToolCall) error {
-				require.Equal(t, "echo", tc.Function.Name)
+				assert.Equal(t, "echo", tc.Function.Name)
 				dispatched.Add(1)
 				return nil
 			},
