@@ -110,8 +110,8 @@ github.com/aws/aws-sdk-go-v2/service/kafka v1.52.6 h1:1Cn7pNj5Knye9dx2KFY0UmSdXM
 github.com/aws/aws-sdk-go-v2/service/kafka v1.52.6/go.mod h1:5SCWP3gW59x0gRYHuwzXoj/ZuxEoa+j9/OeynrJd/sk=
 github.com/aws/aws-sdk-go-v2/service/lambda v1.92.3 h1:vsC2dL5+XY3sPECnWIfOXQzAXFoclFYi4Txv4M+A/gw=
 github.com/aws/aws-sdk-go-v2/service/lambda v1.92.3/go.mod h1:3bF6WydfupDwCv8Q3g/Flt89341w/+NObn+KdQmLA60=
-github.com/aws/aws-sdk-go-v2/service/opensearch v1.70.8 h1:66o2sSE1gikkOVp3zuf+AcYUdWn4bag2emWogj5bEXs=
-github.com/aws/aws-sdk-go-v2/service/opensearch v1.70.8/go.mod h1:pZl7CQeOUcOJUFJRx9HxyGL+dsrOuPc72jHQNSw6AiQ=
+github.com/aws/aws-sdk-go-v2/service/opensearch v1.72.1 h1:aQ+RrYSHFrLeU0je/BQZ9qaQ5MnktLwvFgKdff+0MAc=
+github.com/aws/aws-sdk-go-v2/service/opensearch v1.72.1/go.mod h1:pZl7CQeOUcOJUFJRx9HxyGL+dsrOuPc72jHQNSw6AiQ=
 github.com/aws/aws-sdk-go-v2/service/pi v1.37.3 h1:crm5mEqVD0Ll1gmxDfy6jbMopVb0vugh+zLqccyXLW4=
 github.com/aws/aws-sdk-go-v2/service/pi v1.37.3/go.mod h1:37FnXXgKlSYIPutnyeZ8HpQSbt7JKD2ijGGHaK0h7Ww=
 github.com/aws/aws-sdk-go-v2/service/rds v1.119.4 h1:on9PiAL5ucRg9t17cecI/NagAUVH6zVv2sItyZyq/I0=
