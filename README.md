@@ -600,8 +600,9 @@ cosign verify \
 
 A version is skipped only when it is already published **and** carries a valid
 signature. If signing fails after the push succeeded, the next run republishes
-and re-signs that version rather than treating it as done; a manual
-`workflow_dispatch` with `force: true` re-signs even an already-signed version.
+and re-signs that version rather than treating it as done. `force` is a boolean
+`workflow_dispatch` input defaulting to `false`; dispatching with `force: true`
+re-signs even a version that already verifies.
 
 
 ## Audit & Compliance

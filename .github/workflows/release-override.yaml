@@ -172,8 +172,29 @@ jobs:
             if [ -z "$feats$fixes" ]; then echo "_Manual release (${{ inputs.bump }} bump)._"; echo ""; fi
           } > .changelog-new.md
 
+          # Insert the new section after the document preamble -- immediately
+          # before the first existing release heading. Prepending to the whole
+          # file would push the release section above the "# Changelog" title
+          # and bury the title mid-document. Anchoring on the first "## " rather
+          # than a fixed line count keeps this correct regardless of how many
+          # lines the preamble runs to.
           if [ -f CHANGELOG.md ]; then
-            cat .changelog-new.md CHANGELOG.md > .changelog-merged.md
+            first_release="$(grep -n '^## ' CHANGELOG.md | head -n1 | cut -d: -f1 || true)"
+            # $(...) strips trailing newlines, so printf re-adds exactly one
+            # blank line: the heading must not abut the preamble or Markdown
+            # stops treating it as a heading.
+            if [ -n "$first_release" ]; then
+              preamble="$(head -n "$((first_release - 1))" CHANGELOG.md)"
+              {
+                printf '%s\n\n' "$preamble"
+                cat .changelog-new.md
+                tail -n "+${first_release}" CHANGELOG.md
+              } > .changelog-merged.md
+            else
+              # No release sections yet: preamble first, then this release.
+              preamble="$(cat CHANGELOG.md)"
+              { printf '%s\n\n' "$preamble"; cat .changelog-new.md; } > .changelog-merged.md
+            fi
           else
             { echo "# Changelog"; echo ""; cat .changelog-new.md; } > .changelog-merged.md
           fi
