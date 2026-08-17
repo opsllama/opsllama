@@ -46,41 +46,94 @@ jobs:
           set -euo pipefail
           git fetch --tags --force --quiet
 
-          # Latest stable tag (vX.Y.Z), default v0.0.0 when none exist.
-          latest="$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' \
-            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
-            | sort -V | tail -n1 || true)"
-          latest="${latest:-v0.0.0}"
-          echo "Latest stable tag: $latest"
+          # Baseline comes from .release-please-manifest.json, not from a tag scan.
+          #
+          # The previous implementation took the highest *stable* tag, which made
+          # the -rc.N tags this very workflow creates invisible: with v0.1.0 and
+          # v0.2.0-rc.1 tagged and the tree already at 0.2.0-rc.1, `bump=patch`
+          # computed 0.1.1 and the Apply step rewrote Chart.yaml, version.go and
+          # the manifest *down*, after which chart-release published the lower
+          # version. Scanning all tags instead does not fix it either: `sort -V`
+          # orders v0.2.0 before v0.2.0-rc.1, the opposite of semver, so "highest
+          # tag" is not well defined across a mixed stable/rc set.
+          #
+          # The manifest is the pipeline's own source of truth -- release-please
+          # maintains it and this workflow rewrites it -- so it always reflects
+          # the current version, rc lines included.
+          # Parsed with sed rather than jq: runs-on honours vars.RUNNER, so a
+          # self-hosted runner is not guaranteed to have jq. The manifest is a
+          # fixed, single-entry document, matching how chart-release.yaml reads
+          # the chart version.
+          baseline="$(sed -n 's/.*"\."[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
+            .release-please-manifest.json | head -n1)"
+          if [ -z "$baseline" ] || [ "$baseline" = "null" ]; then
+            echo "::error::could not read the version baseline from .release-please-manifest.json"; exit 1
+          fi
+          echo "Baseline (manifest): $baseline"
 
-          core="${latest#v}"
+          core="${baseline%%-*}"                       # 0.2.0-rc.1 -> 0.2.0
+          rc_num=""
+          case "$baseline" in
+            *-rc.*) rc_num="${baseline##*-rc.}" ;;
+          esac
           IFS='.' read -r major minor patch <<<"$core"
 
-          case "$BUMP" in
-            major) major=$((major + 1)); minor=0; patch=0 ;;
-            minor) minor=$((minor + 1)); patch=0 ;;
-            patch) patch=$((patch + 1)) ;;
-            *) echo "::error::unknown bump '$BUMP'"; exit 1 ;;
-          esac
+          if [ -n "$rc_num" ]; then
+            # Already on a release-candidate line: continue it or finalise it.
+            # BUMP is not applied here -- the base was fixed when the rc line
+            # started, and re-bumping it would skip the version being stabilised.
+            if [ "$PRERELEASE" = "true" ]; then
+              version="${core}-rc.$((rc_num + 1))"
+            else
+              version="$core"
+            fi
+            echo "::notice::baseline $baseline is a release candidate; bump=$BUMP ignored, producing $version"
+          else
+            case "$BUMP" in
+              major) major=$((major + 1)); minor=0; patch=0 ;;
+              minor) minor=$((minor + 1)); patch=0 ;;
+              patch) patch=$((patch + 1)) ;;
+              *) echo "::error::unknown bump '$BUMP'"; exit 1 ;;
+            esac
+            base="${major}.${minor}.${patch}"
+            version="$base"
+            if [ "$PRERELEASE" = "true" ]; then
+              # Next unused rc number for this base.
+              n=1
+              existing="$(git tag -l "v${base}-rc.*" \
+                | sed -E "s/^v${base}-rc\.([0-9]+)$/\1/" \
+                | sort -n | tail -n1 || true)"
+              if [ -n "$existing" ]; then n=$((existing + 1)); fi
+              version="${base}-rc.${n}"
+            fi
+          fi
 
-          base="${major}.${minor}.${patch}"
-          version="$base"
-
-          if [ "$PRERELEASE" = "true" ]; then
-            # Next rc number for this base version.
-            n=1
-            existing="$(git tag -l "v${base}-rc.*" \
-              | sed -E "s/^v${base}-rc\.([0-9]+)$/\1/" \
-              | sort -n | tail -n1 || true)"
-            if [ -n "$existing" ]; then n=$((existing + 1)); fi
-            version="${base}-rc.${n}"
+          # Monotonicity guard. Everything downstream rewrites version constants
+          # and publishes from them, so a computed version at or below the
+          # baseline must abort rather than renumber the tree downwards.
+          # Compared semver-aware: equal cores mean the stable release outranks
+          # its candidates, which `sort -V` gets backwards.
+          higher_of() { # echoes the greater of two semver strings
+            local a="$1" b="$2" ac bc an bn
+            ac="${a%%-*}"; bc="${b%%-*}"
+            if [ "$ac" != "$bc" ]; then
+              [ "$(printf '%s\n%s\n' "$ac" "$bc" | sort -V | tail -n1)" = "$ac" ] && echo "$a" || echo "$b"
+              return
+            fi
+            case "$a" in *-rc.*) an="${a##*-rc.}" ;; *) echo "$a"; return ;; esac
+            case "$b" in *-rc.*) bn="${b##*-rc.}" ;; *) echo "$b"; return ;; esac
+            [ "$an" -ge "$bn" ] && echo "$a" || echo "$b"
+          }
+          if [ "$version" = "$baseline" ] || [ "$(higher_of "$version" "$baseline")" = "$baseline" ]; then
+            echo "::error::computed version $version is not greater than the baseline $baseline; refusing to renumber downwards"
+            exit 1
           fi
 
           echo "Next version: $version"
           {
             echo "version=$version"
             echo "tag=v$version"
-            echo "prev=$latest"
+            echo "prev=v$baseline"
           } >> "$GITHUB_OUTPUT"
 
       - name: Apply version to files
