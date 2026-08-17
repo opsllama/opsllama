@@ -18,4 +18,4 @@ package build
 // Version is set at build time via -ldflags "-X github.com/.../build.Version=v1.2.3".
 // When built without ldflags (e.g. `go install ...@latest`), it falls back to the
 // constant below, which release-please keeps in sync with the latest release.
-var Version = "0.0.0" // x-release-please-version
+var Version = "0.1.0" // x-release-please-version
