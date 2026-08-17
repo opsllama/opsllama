@@ -64,8 +64,24 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -euo pipefail
+
+          # Two logins, because helm and cosign read different credential stores.
+          # `helm registry login` writes Helm's own OCI config
+          # ($HELM_REGISTRY_CONFIG, ~/.config/helm/registry/config.json), while
+          # cosign authenticates through the Docker keychain
+          # ($DOCKER_CONFIG, ~/.docker/config.json). With only the helm login,
+          # `helm push` succeeds and `cosign sign` then fails to authenticate to
+          # the registry — and because the guard republishes any version that is
+          # published but unsigned, every subsequent run would retry the same
+          # failing path and the chart would stay permanently unsigned.
+          #
+          # id-token: write covers Fulcio/OIDC for the signing certificate; it
+          # does not authenticate the signature *push* to the registry.
           echo "$GH_TOKEN" \
             | helm registry login "$REGISTRY" -u "${{ github.actor }}" --password-stdin
+          echo "$GH_TOKEN" \
+            | docker login "$REGISTRY" -u "${{ github.actor }}" --password-stdin
 
       - name: Skip if version is already published and signed
         id: guard
