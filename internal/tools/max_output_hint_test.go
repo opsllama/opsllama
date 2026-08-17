@@ -22,7 +22,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/devops-thiago/opsllama/internal/sanitize"
 	"github.com/devops-thiago/opsllama/internal/tools"
 )
 
@@ -54,8 +53,10 @@ func logHint(maxLogBytes int) int {
 	if b <= 0 {
 		b = 256 * 1024
 	}
-	scrubbed := sanitize.MaxExpandedLen(b)
-	return sanitize.MaxJSONStringMarshaledLen(scrubbed) + 4096
+	// Admission bound: the raw cap the log tool enforces, plus envelope
+	// overhead. Deliberately not the compounded scrub/JSON worst case — see
+	// logOutputHintBytes and #461.
+	return b + 4096
 }
 
 func TestMaxOutputHint(t *testing.T) {
@@ -85,10 +86,16 @@ func TestEffectiveMaxOutputHint(t *testing.T) {
 		require.Equal(t, logHint(400*1024), got)
 	})
 
-	t.Run("log hint exceeds read bound for scrub expansion", func(t *testing.T) {
+	t.Run("log hint stays admissible against the default tool budget", func(t *testing.T) {
+		// Regression guard for #461. The hint is reserved up front by
+		// Budget.TryReserveToolBytes, so pre-paying for the compounded
+		// scrub-expansion and JSON-escaping worst cases (~13.7x the raw cap)
+		// pushed it past the entire 512 KiB budget and the tool could never run.
+		// Scrub/escape overflow is caught after execution by Budget.AddToolBytes.
 		deps := tools.Deps{Limits: tools.Limits{MaxLogBytes: 256 * 1024}}
 		got := tools.EffectiveMaxOutputHint(hintTool{hint: tools.OutputHintCategoryLog}, deps)
-		require.Greater(t, got, 256*1024+4096)
+		require.Equal(t, 256*1024+4096, got)
+		require.LessOrEqual(t, got, 512*1024, "must fit guard.DefaultBudget().MaxToolBytes")
 	})
 
 	t.Run("log hint ignores MaxToolBytes", func(t *testing.T) {

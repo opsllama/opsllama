@@ -40,7 +40,6 @@ import (
 	"github.com/devops-thiago/opsllama/internal/audit"
 	"github.com/devops-thiago/opsllama/internal/clients"
 	"github.com/devops-thiago/opsllama/internal/guard"
-	"github.com/devops-thiago/opsllama/internal/sanitize"
 )
 
 // MaxOutputHinter is optionally implemented by tools that declare an output hint.
@@ -73,11 +72,27 @@ func effectiveMaxLogBytes(maxLogBytes int) int {
 	return maxLogBytes
 }
 
+// logOutputHintBytes returns the admission-control bound for log-fetching tools:
+// the raw byte cap the tool itself enforces, plus envelope overhead.
+//
+// It deliberately does NOT compound the theoretical worst-case expansions of
+// scrubbing (sanitize.MaxExpandedLen, ~2.29x when every 7 bytes is a redactable
+// secret) and JSON string escaping (sanitize.MaxJSONStringMarshaledLen, 6x when
+// every byte is a control character). Each is a valid bound in isolation, they
+// cannot co-occur on the same byte, and their product is ~13.7x the raw cap.
+// Because the default MaxLogBytes (256 KiB) is already half of the default
+// MaxToolBytes (512 KiB), a worst-case-derived hint exceeds the entire budget,
+// TryReserveToolBytes can never satisfy it, and the tool becomes permanently
+// unreachable — see #461, where container logs were skipped on every call of a
+// CrashLoopBackOff diagnosis while the actual logs were 73 bytes.
+//
+// An unsatisfiable hint buys no safety: this value gates admission only, and the
+// real cap is enforced after execution by Budget.AddToolBytes, which forces a
+// StatusBudgetExhausted report if the marshaled envelope overruns. Sizing the
+// hint to what the tool actually caps keeps admission meaningful while leaving
+// that backstop in charge of genuine overflow.
 func logOutputHintBytes(maxLogBytes int) int {
-	b := effectiveMaxLogBytes(maxLogBytes)
-	scrubbed := sanitize.MaxExpandedLen(b)
-	// Data stores json.Marshal(scrubbedText); outer envelope embeds Data verbatim.
-	return safeAdd(sanitize.MaxJSONStringMarshaledLen(scrubbed), envelopeOverheadBytes)
+	return safeAdd(effectiveMaxLogBytes(maxLogBytes), envelopeOverheadBytes)
 }
 
 func safeAdd(a, b int) int {
