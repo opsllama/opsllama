@@ -1069,6 +1069,51 @@ func TestLoop_Prewarm(t *testing.T) {
 	var realCalls int32
 	var prewarmCancelled int32
 
+	// The pre-warm request races the real request: agent.Run only gives the
+	// pre-warm goroutine a short head start before proceeding, and cancels it
+	// once the run finishes. On a loaded machine the pre-warm request can be
+	// cancelled before it ever reaches this server, which used to make the
+	// "pre-warm was triggered" assertions flaky. The gate below removes the
+	// race: when a sub-case expects a pre-warm, the real request handler waits
+	// for the pre-warm request to arrive before responding, so the run cannot
+	// complete (and therefore cannot cancel the pre-warm) beforehand.
+	var gateMu sync.Mutex
+	var prewarmSeen chan struct{} // non-nil only while a pre-warm is expected
+
+	armPrewarmGate := func(expected bool) {
+		gateMu.Lock()
+		defer gateMu.Unlock()
+		if expected {
+			prewarmSeen = make(chan struct{})
+		} else {
+			prewarmSeen = nil
+		}
+	}
+	signalPrewarmSeen := func() {
+		gateMu.Lock()
+		defer gateMu.Unlock()
+		select {
+		case <-prewarmSeen: // already closed
+		default:
+			if prewarmSeen != nil {
+				close(prewarmSeen)
+			}
+		}
+	}
+	awaitPrewarmSeen := func() {
+		gateMu.Lock()
+		ch := prewarmSeen
+		gateMu.Unlock()
+		if ch == nil {
+			return
+		}
+		select {
+		case <-ch:
+		case <-time.After(10 * time.Second):
+			// Give up rather than hang; the sub-case assertions report the failure.
+		}
+	}
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/version", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -1108,6 +1153,7 @@ func TestLoop_Prewarm(t *testing.T) {
 		w.Header().Set("Content-Type", "application/x-ndjson")
 		if isPrewarm {
 			atomic.AddInt32(&prewarmCalls, 1)
+			signalPrewarmSeen()
 			if systemPrompt == "fail" {
 				http.Error(w, "simulated prewarm error", http.StatusInternalServerError)
 				return
@@ -1130,6 +1176,7 @@ func TestLoop_Prewarm(t *testing.T) {
 			return
 		}
 
+		awaitPrewarmSeen()
 		atomic.AddInt32(&realCalls, 1)
 		// Return final report
 		finalTurn := map[string]any{
@@ -1174,6 +1221,7 @@ func TestLoop_Prewarm(t *testing.T) {
 		atomic.StoreInt32(&prewarmCalls, 0)
 		atomic.StoreInt32(&realCalls, 0)
 		atomic.StoreInt32(&prewarmCancelled, 0)
+		armPrewarmGate(true)
 
 		cfg := agent.RunConfig{
 			Task:         "test task",
@@ -1186,9 +1234,13 @@ func TestLoop_Prewarm(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, agent.StatusNoFindings, report.Status)
 
-		// Prewarm must have been triggered and cancelled
+		// Prewarm must have been triggered and cancelled. The handler observes
+		// the cancellation on its own goroutine, so poll instead of reading the
+		// counter once immediately after Run returns.
 		require.GreaterOrEqual(t, atomic.LoadInt32(&prewarmCalls), int32(1))
-		require.GreaterOrEqual(t, atomic.LoadInt32(&prewarmCancelled), int32(1))
+		require.Eventually(t, func() bool {
+			return atomic.LoadInt32(&prewarmCancelled) >= int32(1)
+		}, 10*time.Second, 5*time.Millisecond, "pre-warm request was not cancelled")
 		// Real call must have been made
 		require.Equal(t, int32(1), atomic.LoadInt32(&realCalls))
 	}
@@ -1198,6 +1250,7 @@ func TestLoop_Prewarm(t *testing.T) {
 		atomic.StoreInt32(&prewarmCalls, 0)
 		atomic.StoreInt32(&realCalls, 0)
 		atomic.StoreInt32(&prewarmCancelled, 0)
+		armPrewarmGate(true)
 
 		cfg := agent.RunConfig{
 			Task:         "test task",
@@ -1222,6 +1275,7 @@ func TestLoop_Prewarm(t *testing.T) {
 		atomic.StoreInt32(&prewarmCalls, 0)
 		atomic.StoreInt32(&realCalls, 0)
 		atomic.StoreInt32(&prewarmCancelled, 0)
+		armPrewarmGate(true)
 
 		cfg := agent.RunConfig{
 			Task:         "test task",
@@ -1246,6 +1300,7 @@ func TestLoop_Prewarm(t *testing.T) {
 		atomic.StoreInt32(&prewarmCalls, 0)
 		atomic.StoreInt32(&realCalls, 0)
 		atomic.StoreInt32(&prewarmCancelled, 0)
+		armPrewarmGate(false)
 
 		cfg := agent.RunConfig{
 			Task:         "test task",
