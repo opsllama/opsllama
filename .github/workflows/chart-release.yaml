@@ -91,6 +91,15 @@ jobs:
         run: |
           set -euo pipefail
 
+          # helm pull does NOT create --destination; it fails with
+          # "no such file or directory" and exits 1. The guard below reads a
+          # non-zero exit as "not published yet", so without this mkdir the
+          # check would report not-published on every run, always set
+          # publish=true, and the signature-aware skip would never engage.
+          # helm package does create its --destination, but both are made
+          # explicit so neither depends on that asymmetry.
+          mkdir -p /tmp/existing /tmp/chart
+
           if [ "$FORCE" = "true" ]; then
             echo "force=true — republishing and re-signing ${VERSION}."
             echo "publish=true" >> "$GITHUB_OUTPUT"
