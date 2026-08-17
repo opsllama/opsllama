@@ -214,8 +214,10 @@ jobs:
             Merging this PR creates the `${{ steps.ver.outputs.tag }}` tag: release-please
             runs on the resulting push to `main`, identifies this as a release PR by its
             labels, and cuts the tag and GitHub release from the manifest updated here.
-          # Both labels are required, and must match the `labels` array in
-          # release-please-config.json. release-please identifies merged release
+          # Both labels are required, and must match the `label` value in
+          # release-please-config.json (a single comma-separated string;
+          # release-please reads config["label"], never a `labels` array).
+          # internal/build/release_labels_test.go asserts they stay in sync. release-please identifies merged release
           # PRs *by these labels* (schema: "labels to add to newly opened pull
           # request. These are used to identify release pull requests"). Dropping
           # `autorelease: pending` makes this PR invisible to release-please's

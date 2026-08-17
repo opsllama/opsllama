@@ -548,18 +548,29 @@ gh workflow run release-override.yaml -f bump=patch -f prerelease=true
 
 | Input | Values | Default | Effect |
 | --- | --- | --- | --- |
-| `bump` | `patch` \| `minor` \| `major` | `patch` | Semver component to bump from the latest stable tag |
+| `bump` | `patch` \| `minor` \| `major` | `patch` | Semver component to bump from the baseline in `.release-please-manifest.json` |
 | `prerelease` | `true` \| `false` | `false` | Produce `vX.Y.Z-rc.N` instead of a stable release, picking the next free `rc` number |
 
-It computes the next version from the latest `vX.Y.Z` tag, rewrites the same
-annotated lines release-please owns (`internal/build.Version`, the chart
-`version`/`appVersion`, and `.release-please-manifest.json`), prepends a
-CHANGELOG section built from the conventional commits since that tag, and opens a
-PR carrying **both** `release` and `autorelease: pending`.
+It computes the next version from the baseline recorded in
+`.release-please-manifest.json` — the pipeline's own source of truth, which
+release-please maintains and this workflow rewrites. Tags are consulted only to
+pick the next free `rc` number. A baseline that is already a release candidate
+continues its line (`prerelease: true`) or is finalised to its stable core
+(`prerelease: false`); in that state `bump` does not apply, and the run says so.
+A computed version that is not strictly greater than the baseline aborts the
+workflow rather than renumbering the tree downwards.
 
-Those two labels must stay in sync with the `labels` array in
-`release-please-config.json`: release-please identifies merged release PRs *by
-their labels*. Merging the override PR pushes to `main`, release-please runs,
+It then rewrites the same annotated lines release-please owns
+(`internal/build.Version`, the chart `version`/`appVersion`, and
+`.release-please-manifest.json`), prepends a CHANGELOG section built from the
+conventional commits since the previous release, and opens a PR carrying
+**both** `release` and `autorelease: pending`.
+
+Those two labels must stay in sync with the `label` value in
+`release-please-config.json` (a single comma-separated string — release-please
+reads `config["label"]`, not a `labels` array): release-please identifies merged
+release PRs *by their labels*. `internal/build/release_labels_test.go` asserts
+the two stay in sync. Merging the override PR pushes to `main`, release-please runs,
 recognises the PR, and cuts the tag and GitHub release from the manifest the
 override updated. Drop `autorelease: pending` and the PR merges silently
 without ever producing a tag, leaving the manifest ahead of the real tags.
