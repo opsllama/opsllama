@@ -1,6 +1,5 @@
 {
   "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
-  "_comment": "The version in .release-please-manifest.json is the baseline release-please computes the next version from. It must not sit below any version already declared in the tree (charts/opsllama/Chart.yaml version + appVersion, internal/build.Version) — release-please rewrites those annotated lines to whatever it computes, so a lower baseline makes the first release renumber the chart downwards and chart-release then publishes the lower version. Keep all four in sync when changing any of them.",
   "release-type": "go",
   "include-component-in-tag": false,
   "include-v-in-tag": true,
@@ -8,7 +7,7 @@
   "bump-patch-for-minor-pre-major": false,
   "draft": false,
   "prerelease": false,
-  "labels": ["release", "autorelease: pending"],
+  "label": "release,autorelease: pending",
   "pull-request-title-pattern": "chore: release ${version}",
   "changelog-sections": [
     { "type": "feat", "section": "Features" },

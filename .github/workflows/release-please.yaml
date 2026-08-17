@@ -32,6 +32,17 @@ jobs:
         run: |
           echo "::warning::RELEASE_PLEASE_TOKEN is not set — falling back to GITHUB_TOKEN. Release PRs still work, but tags created by this run will NOT trigger the tag-driven publish workflows."
 
+      # Version-baseline invariant (was a `_comment` key in
+      # release-please-config.json until it turned out the schema sets
+      # additionalProperties: false at the top level):
+      #
+      # The version in .release-please-manifest.json is the baseline
+      # release-please computes the next version from. It must not sit below any
+      # version already declared in the tree (charts/opsllama/Chart.yaml version
+      # + appVersion, internal/build.Version) — release-please rewrites those
+      # annotated lines to whatever it computes, so a lower baseline makes the
+      # first release renumber the chart downwards and chart-release then
+      # publishes the lower version. Keep all four in sync when changing any.
       - name: Run release-please
         id: release
         uses: googleapis/release-please-action@5c625bfb5d1ff62eadeeb3772007f7f66fdcf071 # v4.4.1
