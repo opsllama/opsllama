@@ -43,8 +43,20 @@ jobs:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
+      # setup-helm defaults its `version` input to "latest", so without this pin
+      # each run installs whatever helm currently resolves to. That matters here:
+      # the push step parses helm's "Digest:" output to pick the manifest digest
+      # cosign signs, and the guard depends on `helm pull` exit codes. Pinned to
+      # the same version ci.yml installs (HELM_VERSION, checksum-verified) so the
+      # helm that packages a chart is the helm that linted it.
+      #
+      # Note this is deliberately not go.mod's helm.sh/helm/v3: that is the Go
+      # library the rollback tooling links against, not the CLI that packages
+      # charts.
       - name: Set up Helm
         uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.16.3
 
       - name: Install cosign
         uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
