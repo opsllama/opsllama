@@ -162,14 +162,41 @@ jobs:
             range="${PREV_TAG}..HEAD"
           fi
 
+          # Section list mirrors the non-hidden entries of changelog-sections in
+          # release-please-config.json, in the same order and with the same
+          # titles, so a manual release reads identically to an automated one.
+          # Generating only feat/fix dropped perf, revert, docs and build
+          # entirely: a release whose range held only those types produced a
+          # bare "_Manual release_" note with the commits silently missing.
+          # internal/build/changelog_sections_test.go asserts the two lists stay
+          # in sync, since nothing else couples this script to that config.
+          wrote_section=""
           {
             echo "## [${VERSION}](https://github.com/${GITHUB_REPOSITORY}/releases/tag/v${VERSION}) ($(date -u +%Y-%m-%d))"
             echo ""
-            feats="$(git log "$range" --no-merges --pretty='* %s' | grep -E '^\* feat(\(|!|:)' || true)"
-            fixes="$(git log "$range" --no-merges --pretty='* %s' | grep -E '^\* fix(\(|!|:)' || true)"
-            if [ -n "$feats" ]; then echo "### Features"; echo ""; echo "$feats"; echo ""; fi
-            if [ -n "$fixes" ]; then echo "### Bug Fixes"; echo ""; echo "$fixes"; echo ""; fi
-            if [ -z "$feats$fixes" ]; then echo "_Manual release (${{ inputs.bump }} bump)._"; echo ""; fi
+            while IFS='|' read -r ctype ctitle; do
+              [ -z "$ctype" ] && continue
+              entries="$(git log "$range" --no-merges --pretty='* %s' \
+                | grep -E "^\* ${ctype}(\(|!|:)" || true)"
+              if [ -n "$entries" ]; then
+                echo "### ${ctitle}"
+                echo ""
+                echo "$entries"
+                echo ""
+                wrote_section=1
+              fi
+            done <<'SECTIONS'
+          feat|Features
+          fix|Bug Fixes
+          perf|Performance Improvements
+          revert|Reverts
+          docs|Documentation
+          build|Build System
+          SECTIONS
+            if [ -z "$wrote_section" ]; then
+              echo "_Manual release (${{ inputs.bump }} bump)._"
+              echo ""
+            fi
           } > .changelog-new.md
 
           # Insert the new section after the document preamble -- immediately
