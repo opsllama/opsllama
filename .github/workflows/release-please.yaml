@@ -30,7 +30,7 @@ jobs:
       - name: Warn when no release token is configured
         if: env.HAS_RELEASE_TOKEN != 'true'
         run: |
-          echo "::warning::RELEASE_PLEASE_TOKEN is not set — falling back to GITHUB_TOKEN. Release PRs still work, but tags created by this run will NOT trigger the tag-driven publish workflows."
+          echo "::warning::RELEASE_PLEASE_TOKEN is not set — falling back to GITHUB_TOKEN. Two consequences: (1) release-please cannot open the release PR at all unless Settings > Actions > General > 'Allow GitHub Actions to create and approve pull requests' is enabled; (2) even then, tags created by this run will NOT trigger the tag-driven publish workflows, because GitHub suppresses workflow runs for events created with GITHUB_TOKEN. Configure RELEASE_PLEASE_TOKEN (a PAT or App token with contents:write and pull-requests:write) to resolve both."
 
       # Version-baseline invariant (was a `_comment` key in
       # release-please-config.json until it turned out the schema sets
@@ -53,12 +53,28 @@ jobs:
 
       # release-please does not assign PRs natively; assign the open release PR
       # to the maintainer so it shows up in their review queue.
+      # The PR number is extracted in the shell, not with fromJSON() in the env
+      # block. `pr` is a JSON string of release-please's PullRequest object, but
+      # it is unset when no release PR is produced -- including when the step
+      # above fails -- and fromJSON("") is a template error, not an empty
+      # string: the first run on main died with "The template is not valid ...
+      # Error reading JToken from JsonReader" even though this step was gated
+      # on `if`. Template expressions in env are evaluated before that gate
+      # helps, so the raw string is passed through and parsed defensively here.
       - name: Assign release PR to maintainer
         if: ${{ steps.release.outputs.pr }}
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_NUMBER: ${{ fromJSON(steps.release.outputs.pr).number }}
+          GH_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          PR_JSON: ${{ steps.release.outputs.pr }}
         run: |
-          gh pr edit "$PR_NUMBER" --add-assignee devops-thiago \
+          set -euo pipefail
+          pr_number="$(printf '%s' "$PR_JSON" \
+            | sed -n 's/.*"number"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' \
+            | head -n1)"
+          if [ -z "$pr_number" ]; then
+            echo "::warning::no release PR number in release-please output; skipping assignment"
+            exit 0
+          fi
+          gh pr edit "$pr_number" --add-assignee devops-thiago \
             --repo "${{ github.repository }}" || \
-            echo "::warning::could not assign PR #$PR_NUMBER"
+            echo "::warning::could not assign PR #$pr_number"
