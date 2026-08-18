@@ -228,10 +228,12 @@ jobs:
           mv .changelog-merged.md CHANGELOG.md
           rm -f .changelog-new.md
 
-      # Uses the gh CLI rather than a create-pull-request action: repo policy
-      # allows only GitHub-official or vendor-verified actions, all SHA-pinned,
-      # and peter-evans/create-pull-request is neither. gh is preinstalled on
-      # GitHub-hosted runners and is what the assign step already relies on.
+      # Uses the gh CLI rather than a create-pull-request action. Repository
+      # policy permits only actions owned by devops-thiago, created by GitHub,
+      # or verified in the GitHub Marketplace, all SHA-pinned;
+      # peter-evans/create-pull-request is none of those. gh is preinstalled on
+      # runners and is already used by release-please.yaml.
+      # internal/build/actions_policy_test.go is the authoritative list.
       #
       # Both labels are required and must match the `label` value in
       # release-please-config.json (a single comma-separated string;
@@ -241,7 +243,13 @@ jobs:
       # phase: it merges, no tag is created, and the manifest silently drifts
       # ahead of the real tags. internal/build/release_labels_test.go asserts
       # the two stay in sync.
-      - name: Create release PR
+      #
+      # Re-runnable by design. The action this replaced updated an existing PR
+      # for the same head branch; the equivalent here is to reset the branch and
+      # reuse the open PR rather than fail. Note the repository does not
+      # auto-delete merged branches (delete_branch_on_merge is false), so a
+      # release branch outlives its PR and a retry must be able to reclaim it.
+      - name: Create or update release PR
         env:
           GH_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.ver.outputs.version }}
@@ -252,10 +260,15 @@ jobs:
           set -euo pipefail
 
           branch="release-please--manual--${VERSION}"
+
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          git checkout -b "$branch"
+          # Fetch first so --force-with-lease has a remote-tracking ref to check
+          # against; without one it cannot reconcile a divergent remote branch.
+          git fetch origin "$branch" || true
+          git checkout -B "$branch"
+
           git add -A
           if git diff --cached --quiet; then
             echo "::error::no version changes to commit; refusing to open an empty release PR"
@@ -264,15 +277,23 @@ jobs:
           git commit -m "chore: release ${VERSION}"
           git push --force-with-lease -u origin "$branch"
 
-          gh pr create \
-            --base main \
-            --head "$branch" \
-            --title "chore: release ${VERSION}" \
-            --label "release" \
-            --label "autorelease: pending" \
-            --assignee devops-thiago \
-            --body "Manual release triggered via \`release-override\` (\`bump=${BUMP}\`, \`prerelease=${PRERELEASE}\`).
+          body="Manual release triggered via \`release-override\` (\`bump=${BUMP}\`, \`prerelease=${PRERELEASE}\`).
 
           Merging this PR creates the \`${TAG}\` tag: release-please runs on the
           resulting push to \`main\`, identifies this as a release PR by its labels,
           and cuts the tag and GitHub release from the manifest updated here."
+
+          if existing="$(gh pr list --head "$branch" --state open --json number --jq '.[0].number // empty')" \
+             && [ -n "$existing" ]; then
+            echo "::notice::release PR #${existing} already open for ${branch}; updating it"
+            gh pr edit "$existing" --title "chore: release ${VERSION}" --body "$body"
+          else
+            gh pr create \
+              --base main \
+              --head "$branch" \
+              --title "chore: release ${VERSION}" \
+              --label "release" \
+              --label "autorelease: pending" \
+              --assignee devops-thiago \
+              --body "$body"
+          fi

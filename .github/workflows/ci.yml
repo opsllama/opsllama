@@ -114,12 +114,15 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-gomod-
 
-      # Installed directly rather than via golangci/golangci-lint-action: repo
-      # policy allows only actions owned by devops-thiago, created by GitHub, or
-      # verified in the Marketplace, and golangci is none of those — the action
-      # is rejected before the run starts. `go install` at a pinned version is
+      # Installed directly rather than via golangci/golangci-lint-action.
+      # Repository policy permits only actions owned by devops-thiago, created
+      # by GitHub, or verified in the GitHub Marketplace, all SHA-pinned.
+      # golangci publishes the canonical action for its own tool but is not a
+      # Marketplace-verified creator, so GitHub rejects it before the run starts
+      # (startup_failure, no logs, no jobs). `go install` at a pinned version is
       # verified through the Go checksum database, which is a stronger integrity
       # guarantee than an action SHA.
+      # internal/build/actions_policy_test.go is the authoritative list.
       - name: Install golangci-lint
         run: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.12.1
 
@@ -210,8 +213,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Installed directly rather than via golang/govulncheck-action, for the
-      # same policy reason as golangci-lint above. setup-go is actions/, which
-      # is GitHub-owned and therefore permitted, and replaces the go-version-file
+      # same policy reason as golangci-lint above: the golang org is not a
+      # Marketplace-verified creator. setup-go is actions/, which is
+      # GitHub-owned and therefore permitted, and replaces the go-version-file
       # handling the action used to do.
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v6.0.0
         with:
