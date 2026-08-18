@@ -24,21 +24,29 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// allowedActionOwners are the owners this repository permits in workflows:
-// GitHub itself, plus vendors publishing the canonical action for their own
-// tool. Anything else is a third-party action and is not allowed.
+// allowedActionOwners mirrors the allow-list GitHub enforces on this repository
+// (Settings > Actions: allowed_actions=selected, github_owned_allowed=true,
+// verified_allowed=true, patterns_allowed=[]). An action outside it is rejected
+// before the run starts, surfacing as a startup_failure with no logs and no
+// jobs — a confusing failure this test turns into a normal test failure.
+//
+// Owners are limited to devops-thiago, GitHub itself, and Marketplace-verified
+// creators. Notably absent: golang and golangci. Both publish the canonical
+// action for their own tool, but neither is a verified creator, so
+// golangci/golangci-lint-action and golang/govulncheck-action are blocked.
+// Both tools are installed with `go install` at a pinned version instead, which
+// the Go checksum database verifies.
 var allowedActionOwners = map[string]string{
-	"actions":     "GitHub official",
-	"github":      "GitHub official",
-	"azure":       "vendor (Microsoft)",
-	"sigstore":    "vendor (Sigstore)",
-	"googleapis":  "vendor (Google)",
-	"golang":      "vendor (Go team)",
-	"golangci":    "vendor (golangci-lint)",
-	"codecov":     "vendor (Codecov)",
-	"SonarSource": "vendor (Sonar)",
-	"docker":      "vendor (Docker)",
-	"aws-actions": "vendor (AWS)",
+	"devops-thiago": "repository owner",
+	"actions":       "GitHub official",
+	"github":        "GitHub official",
+	"azure":         "verified (Microsoft)",
+	"sigstore":      "verified (Sigstore)",
+	"googleapis":    "verified (Google)",
+	"codecov":       "verified (Codecov)",
+	"SonarSource":   "verified (Sonar)",
+	"docker":        "verified (Docker)",
+	"aws-actions":   "verified (AWS)",
 }
 
 var (
@@ -90,9 +98,11 @@ func TestWorkflowActions_PinnedAndAllowed(t *testing.T) {
 			owner := strings.SplitN(strings.SplitN(ref, "@", 2)[0], "/", 2)[0]
 			_, ok := allowedActionOwners[owner]
 			require.Truef(t, ok,
-				"%s: action %q is from owner %q, which is not GitHub-official or a verified "+
-					"vendor. Use an allowed action, invoke the tool directly (e.g. the gh CLI), "+
-					"or add the owner to allowedActionOwners with a justification.",
+				"%s: action %q is from owner %q, which is not the repository owner, GitHub, "+
+					"or a Marketplace-verified creator. GitHub rejects it before the run starts "+
+					"(startup_failure, no logs, no jobs). Install the tool directly instead "+
+					"(e.g. `go install ...@version`, or the gh CLI), or widen both this list and "+
+					"the repository's patterns_allowed together.",
 				e.Name(), ref, owner)
 		}
 	}
