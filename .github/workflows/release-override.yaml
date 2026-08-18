@@ -283,7 +283,12 @@ jobs:
           resulting push to \`main\`, identifies this as a release PR by its labels,
           and cuts the tag and GitHub release from the manifest updated here."
 
-          if existing="$(gh pr list --head "$branch" --state open --json number --jq '.[0].number // empty')" \
+          # --base is applied for the same reason the create path passes it: an
+          # open PR is unique per head+base, so constraining both makes --limit 1
+          # exact rather than relying on gh's default page size, and cannot
+          # select a PR from this head that targets some other base.
+          if existing="$(gh pr list --head "$branch" --base main --state open \
+                --limit 1 --json number --jq '.[0].number // empty')" \
              && [ -n "$existing" ]; then
             echo "::notice::release PR #${existing} already open for ${branch}; updating it"
             # --add-label is re-asserted on the update path, not just at
