@@ -99,20 +99,30 @@ func collectUnhealthyPods(ctx context.Context, kube kubernetes.Interface, ns str
 		if err != nil {
 			return nil, err
 		}
-		for i := range page.Items {
-			if s := podHealthSummary(&page.Items[i]); s != nil {
-				unhealthy = append(unhealthy, *s)
-				if len(unhealthy) >= limit {
-					return unhealthy, nil
-				}
-			}
-		}
-		if page.Continue == "" || len(unhealthy) >= limit {
+		var done bool
+		unhealthy, done = appendUnhealthyPods(unhealthy, page.Items, limit)
+		if done || page.Continue == "" || len(unhealthy) >= limit {
 			break
 		}
 		opts.Continue = page.Continue
 	}
 	return unhealthy, nil
+}
+
+// appendUnhealthyPods appends unhealthy summaries from items to dst, stopping
+// once limit is reached. The returned bool reports whether the limit was hit.
+func appendUnhealthyPods(dst []podSummary, items []corev1.Pod, limit int) ([]podSummary, bool) {
+	for i := range items {
+		s := podHealthSummary(&items[i])
+		if s == nil {
+			continue
+		}
+		dst = append(dst, *s)
+		if len(dst) >= limit {
+			return dst, true
+		}
+	}
+	return dst, false
 }
 
 // ListRestartedPodsArgs holds the arguments for the k8s_list_restarted_pods tool.

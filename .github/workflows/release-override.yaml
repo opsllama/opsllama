@@ -1,0 +1,258 @@
+name: release-override
+
+# Manual release entrypoint for emergency major bumps, hotfixes, or pre-release
+# lines. It opens a release PR with the same content release-please produces
+# (version bump + CHANGELOG + version constants), without waiting for the next
+# push to main.
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "Semver component to bump"
+        type: choice
+        required: true
+        default: patch
+        options:
+          - patch
+          - minor
+          - major
+      prerelease:
+        description: "Produce a pre-release (vX.Y.Z-rc.N)"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  override:
+    name: Open release PR
+    runs-on: ${{ (vars.RUNNER && startsWith(vars.RUNNER, '[') && fromJSON(vars.RUNNER)) || vars.RUNNER || 'ubuntu-latest' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+
+      - name: Compute next version
+        id: ver
+        env:
+          BUMP: ${{ inputs.bump }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
+          git fetch --tags --force --quiet
+
+          # Baseline comes from .release-please-manifest.json, not from a tag scan.
+          #
+          # The previous implementation took the highest *stable* tag, which made
+          # the -rc.N tags this very workflow creates invisible: with v0.1.0 and
+          # v0.2.0-rc.1 tagged and the tree already at 0.2.0-rc.1, `bump=patch`
+          # computed 0.1.1 and the Apply step rewrote Chart.yaml, version.go and
+          # the manifest *down*, after which chart-release published the lower
+          # version. Scanning all tags instead does not fix it either: `sort -V`
+          # orders v0.2.0 before v0.2.0-rc.1, the opposite of semver, so "highest
+          # tag" is not well defined across a mixed stable/rc set.
+          #
+          # The manifest is the pipeline's own source of truth -- release-please
+          # maintains it and this workflow rewrites it -- so it always reflects
+          # the current version, rc lines included.
+          # Parsed with sed rather than jq: runs-on honours vars.RUNNER, so a
+          # self-hosted runner is not guaranteed to have jq. The manifest is a
+          # fixed, single-entry document, matching how chart-release.yaml reads
+          # the chart version.
+          baseline="$(sed -n 's/.*"\."[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
+            .release-please-manifest.json | head -n1)"
+          if [ -z "$baseline" ] || [ "$baseline" = "null" ]; then
+            echo "::error::could not read the version baseline from .release-please-manifest.json"; exit 1
+          fi
+          echo "Baseline (manifest): $baseline"
+
+          core="${baseline%%-*}"                       # 0.2.0-rc.1 -> 0.2.0
+          rc_num=""
+          case "$baseline" in
+            *-rc.*) rc_num="${baseline##*-rc.}" ;;
+          esac
+          IFS='.' read -r major minor patch <<<"$core"
+
+          if [ -n "$rc_num" ]; then
+            # Already on a release-candidate line: continue it or finalise it.
+            # BUMP is not applied here -- the base was fixed when the rc line
+            # started, and re-bumping it would skip the version being stabilised.
+            if [ "$PRERELEASE" = "true" ]; then
+              version="${core}-rc.$((rc_num + 1))"
+            else
+              version="$core"
+            fi
+            echo "::notice::baseline $baseline is a release candidate; bump=$BUMP ignored, producing $version"
+          else
+            case "$BUMP" in
+              major) major=$((major + 1)); minor=0; patch=0 ;;
+              minor) minor=$((minor + 1)); patch=0 ;;
+              patch) patch=$((patch + 1)) ;;
+              *) echo "::error::unknown bump '$BUMP'"; exit 1 ;;
+            esac
+            base="${major}.${minor}.${patch}"
+            version="$base"
+            if [ "$PRERELEASE" = "true" ]; then
+              # Next unused rc number for this base.
+              n=1
+              existing="$(git tag -l "v${base}-rc.*" \
+                | sed -E "s/^v${base}-rc\.([0-9]+)$/\1/" \
+                | sort -n | tail -n1 || true)"
+              if [ -n "$existing" ]; then n=$((existing + 1)); fi
+              version="${base}-rc.${n}"
+            fi
+          fi
+
+          # Monotonicity guard. Everything downstream rewrites version constants
+          # and publishes from them, so a computed version at or below the
+          # baseline must abort rather than renumber the tree downwards.
+          # Compared semver-aware: equal cores mean the stable release outranks
+          # its candidates, which `sort -V` gets backwards.
+          higher_of() { # echoes the greater of two semver strings
+            local a="$1" b="$2" ac bc an bn
+            ac="${a%%-*}"; bc="${b%%-*}"
+            if [ "$ac" != "$bc" ]; then
+              [ "$(printf '%s\n%s\n' "$ac" "$bc" | sort -V | tail -n1)" = "$ac" ] && echo "$a" || echo "$b"
+              return
+            fi
+            case "$a" in *-rc.*) an="${a##*-rc.}" ;; *) echo "$a"; return ;; esac
+            case "$b" in *-rc.*) bn="${b##*-rc.}" ;; *) echo "$b"; return ;; esac
+            [ "$an" -ge "$bn" ] && echo "$a" || echo "$b"
+          }
+          if [ "$version" = "$baseline" ] || [ "$(higher_of "$version" "$baseline")" = "$baseline" ]; then
+            echo "::error::computed version $version is not greater than the baseline $baseline; refusing to renumber downwards"
+            exit 1
+          fi
+
+          echo "Next version: $version"
+          {
+            echo "version=$version"
+            echo "tag=v$version"
+            echo "prev=v$baseline"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Apply version to files
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+          PREV_TAG: ${{ steps.ver.outputs.prev }}
+        run: |
+          set -euo pipefail
+
+          # internal/build/version.go (annotated line).
+          sed -i -E "s/(var Version = \")[^\"]*(\".*x-release-please-version)/\1${VERSION}\2/" \
+            internal/build/version.go
+
+          # Helm chart: version + appVersion (annotated lines).
+          sed -i -E "s/^(version: )[^ ]*( # x-release-please-version)/\1${VERSION}\2/" \
+            charts/opsllama/Chart.yaml
+          sed -i -E "s/^(appVersion: )\"[^\"]*\"( # x-release-please-version)/\1\"${VERSION}\"\2/" \
+            charts/opsllama/Chart.yaml
+
+          # release-please manifest, so the next automated run stays in sync.
+          printf '{\n  ".": "%s"\n}\n' "$VERSION" > .release-please-manifest.json
+
+          # Prepend a CHANGELOG section from conventional commits since last tag.
+          range="HEAD"
+          if git rev-parse -q --verify "refs/tags/${PREV_TAG}" >/dev/null 2>&1; then
+            range="${PREV_TAG}..HEAD"
+          fi
+
+          # Section list mirrors the non-hidden entries of changelog-sections in
+          # release-please-config.json, in the same order and with the same
+          # titles, so a manual release reads identically to an automated one.
+          # Generating only feat/fix dropped perf, revert, docs and build
+          # entirely: a release whose range held only those types produced a
+          # bare "_Manual release_" note with the commits silently missing.
+          # internal/build/changelog_sections_test.go asserts the two lists stay
+          # in sync, since nothing else couples this script to that config.
+          wrote_section=""
+          {
+            echo "## [${VERSION}](https://github.com/${GITHUB_REPOSITORY}/releases/tag/v${VERSION}) ($(date -u +%Y-%m-%d))"
+            echo ""
+            while IFS='|' read -r ctype ctitle; do
+              [ -z "$ctype" ] && continue
+              entries="$(git log "$range" --no-merges --pretty='* %s' \
+                | grep -E "^\* ${ctype}(\(|!|:)" || true)"
+              if [ -n "$entries" ]; then
+                echo "### ${ctitle}"
+                echo ""
+                echo "$entries"
+                echo ""
+                wrote_section=1
+              fi
+            done <<'SECTIONS'
+          feat|Features
+          fix|Bug Fixes
+          perf|Performance Improvements
+          revert|Reverts
+          docs|Documentation
+          build|Build System
+          SECTIONS
+            if [ -z "$wrote_section" ]; then
+              echo "_Manual release (${{ inputs.bump }} bump)._"
+              echo ""
+            fi
+          } > .changelog-new.md
+
+          # Insert the new section after the document preamble -- immediately
+          # before the first existing release heading. Prepending to the whole
+          # file would push the release section above the "# Changelog" title
+          # and bury the title mid-document. Anchoring on the first "## " rather
+          # than a fixed line count keeps this correct regardless of how many
+          # lines the preamble runs to.
+          if [ -f CHANGELOG.md ]; then
+            first_release="$(grep -n '^## ' CHANGELOG.md | head -n1 | cut -d: -f1 || true)"
+            # $(...) strips trailing newlines, so printf re-adds exactly one
+            # blank line: the heading must not abut the preamble or Markdown
+            # stops treating it as a heading.
+            if [ -n "$first_release" ]; then
+              preamble="$(head -n "$((first_release - 1))" CHANGELOG.md)"
+              {
+                printf '%s\n\n' "$preamble"
+                cat .changelog-new.md
+                tail -n "+${first_release}" CHANGELOG.md
+              } > .changelog-merged.md
+            else
+              # No release sections yet: preamble first, then this release.
+              preamble="$(cat CHANGELOG.md)"
+              { printf '%s\n\n' "$preamble"; cat .changelog-new.md; } > .changelog-merged.md
+            fi
+          else
+            { echo "# Changelog"; echo ""; cat .changelog-new.md; } > .changelog-merged.md
+          fi
+          mv .changelog-merged.md CHANGELOG.md
+          rm -f .changelog-new.md
+
+      - name: Create release PR
+        uses: peter-evans/create-pull-request@22a9089034f40e5a961c8808d113e2c98fb63676 # v7.0.11
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          branch: release-please--manual--${{ steps.ver.outputs.version }}
+          base: main
+          title: "chore: release ${{ steps.ver.outputs.version }}"
+          body: |
+            Manual release triggered via `release-override` (`bump=${{ inputs.bump }}`, `prerelease=${{ inputs.prerelease }}`).
+
+            Merging this PR creates the `${{ steps.ver.outputs.tag }}` tag: release-please
+            runs on the resulting push to `main`, identifies this as a release PR by its
+            labels, and cuts the tag and GitHub release from the manifest updated here.
+          # Both labels are required, and must match the `label` value in
+          # release-please-config.json (a single comma-separated string;
+          # release-please reads config["label"], never a `labels` array).
+          # internal/build/release_labels_test.go asserts they stay in sync. release-please identifies merged release
+          # PRs *by these labels* (schema: "labels to add to newly opened pull
+          # request. These are used to identify release pull requests"). Dropping
+          # `autorelease: pending` makes this PR invisible to release-please's
+          # release phase: it merges, no tag is ever created, and the manifest
+          # silently drifts ahead of the real tags.
+          labels: |
+            release
+            autorelease: pending
+          assignees: devops-thiago
+          commit-message: "chore: release ${{ steps.ver.outputs.version }}"
+          delete-branch: true

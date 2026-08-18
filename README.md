@@ -514,6 +514,108 @@ All gates are **off by default**. The AWS service gates (`--enable-cloudwatch` t
 
 ---
 
+## Releases
+
+Releases are automated and use [Conventional Commits](https://www.conventionalcommits.org/).
+
+### Version PRs
+
+[release-please](https://github.com/googleapis/release-please) runs on every push to `main`
+(`.github/workflows/release-please.yaml`) and maintains a single **release PR**:
+
+- The next semantic version is computed from commits since the last tag
+  (`fix:` → patch, `feat:` → minor, `feat!:`/`BREAKING CHANGE:` → major).
+- `CHANGELOG.md`, `internal/build.Version`, and the Helm chart `version`/`appVersion`
+  are updated in the PR.
+- The PR is labelled `release` and assigned to the maintainer.
+- Merging it creates the `vX.Y.Z` tag, which drives the binary and image publish jobs.
+
+```text
+feat: add karpenter drift detection   →  release PR titled "chore: release 0.4.0"
+fix: handle empty event list          →  release PR titled "chore: release 0.3.1"
+```
+
+### Manual override
+
+For an emergency major bump, a hotfix, or a pre-release line, the
+**release-override** workflow (`.github/workflows/release-override.yaml`) opens the
+same kind of release PR on demand, without waiting for the next push to `main`:
+
+```bash
+gh workflow run release-override.yaml -f bump=major
+gh workflow run release-override.yaml -f bump=patch -f prerelease=true
+```
+
+| Input | Values | Default | Effect |
+| --- | --- | --- | --- |
+| `bump` | `patch` \| `minor` \| `major` | `patch` | Semver component to bump from the baseline in `.release-please-manifest.json` |
+| `prerelease` | `true` \| `false` | `false` | Produce `vX.Y.Z-rc.N` instead of a stable release, picking the next free `rc` number |
+
+It computes the next version from the baseline recorded in
+`.release-please-manifest.json` — the pipeline's own source of truth, which
+release-please maintains and this workflow rewrites. Tags are consulted only to
+pick the next free `rc` number. A baseline that is already a release candidate
+continues its line (`prerelease: true`) or is finalised to its stable core
+(`prerelease: false`); in that state `bump` does not apply, and the run says so.
+A computed version that is not strictly greater than the baseline aborts the
+workflow rather than renumbering the tree downwards.
+
+It then rewrites the same annotated lines release-please owns
+(`internal/build.Version`, the chart `version`/`appVersion`, and
+`.release-please-manifest.json`), prepends a CHANGELOG section built from the
+conventional commits since the previous release, and opens a PR carrying
+**both** `release` and `autorelease: pending`.
+
+Those two labels must stay in sync with the `label` value in
+`release-please-config.json` (a single comma-separated string — release-please
+reads `config["label"]`, not a `labels` array): release-please identifies merged
+release PRs *by their labels*. `internal/build/release_labels_test.go` asserts
+the two stay in sync. Merging the override PR pushes to `main`, release-please runs,
+recognises the PR, and cuts the tag and GitHub release from the manifest the
+override updated. Drop `autorelease: pending` and the PR merges silently
+without ever producing a tag, leaving the manifest ahead of the real tags.
+
+### Release token
+
+`release-please.yaml` uses `secrets.RELEASE_PLEASE_TOKEN` (a PAT or GitHub App
+token) and falls back to `GITHUB_TOKEN` with a warning.
+
+The fallback is degraded on purpose: GitHub does not start new workflow runs for
+events created with `GITHUB_TOKEN`, so a tag release-please cuts with it exists
+but never triggers `goreleaser.yaml` or `release.yml`. A release would then
+publish no binaries and no container image. Configure `RELEASE_PLEASE_TOKEN`
+with `contents: write` and `pull-requests: write` for tag-driven publishing to
+work.
+
+### What a tag publishes
+
+| Workflow | Produces |
+| --- | --- |
+| `.github/workflows/goreleaser.yaml` | Cross-platform binaries, `.deb`/`.rpm`, Homebrew tap |
+| `.github/workflows/release.yml` | Multi-arch container image, SBOM, cosign signatures, SLSA provenance |
+
+### Helm chart publishing
+
+When `charts/opsllama/Chart.yaml`'s `version` changes on `main`, the **chart-release**
+workflow (`.github/workflows/chart-release.yaml`) packages the chart, pushes it to
+`oci://ghcr.io/devops-thiago/charts`, and signs it with [cosign](https://docs.sigstore.dev/):
+
+```bash
+helm pull oci://ghcr.io/devops-thiago/charts/opsllama --version X.Y.Z
+
+cosign verify \
+  --certificate-identity-regexp '^https://github.com/devops-thiago/opsllama/\.github/workflows/chart-release\.yaml@' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  ghcr.io/devops-thiago/charts/opsllama:X.Y.Z
+```
+
+A version is skipped only when it is already published **and** carries a valid
+signature. If signing fails after the push succeeded, the next run republishes
+and re-signs that version rather than treating it as done. `force` is a boolean
+`workflow_dispatch` input defaulting to `false`; dispatching with `force: true`
+re-signs even a version that already verifies.
+
+
 ## Audit & Compliance
 Every action is captured in audit logs. Audit events are logged as JSON Lines (JSONL) to `stderr` and optionally to a file (`--audit-file`). To prevent compliance leaks, **log payloads and raw tool bodies are never stored in the audit file**; the audit logs record only operational metadata (identity, action/tool called, target resource details, correlation IDs, and outcome status).
 

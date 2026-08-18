@@ -6,8 +6,12 @@ description: |
   recovery Role, a ServiceAccount with configurable workload identity
   (IRSA, EKS Pod Identity, static Secret, or none), and an optional bundled Ollama.
 type: application
-version: 0.1.0
-appVersion: "0.1.0"
+# Both version lines carry the release-please marker: release-please's generic
+# updater only rewrites annotated lines, and this file is listed under
+# `extra-files` in release-please-config.json. Without the markers the entry is
+# a no-op and the chart silently stops tracking the release version.
+version: 0.1.0 # x-release-please-version
+appVersion: "0.1.0" # x-release-please-version
 home: https://github.com/devops-thiago/opsllama
 sources:
   - https://github.com/devops-thiago/opsllama
