@@ -29,6 +29,52 @@ opsllama "Why are pods in the 'payments' namespace failing?" --cluster prod-east
 
 ---
 
+## Installation
+
+### Homebrew (macOS)
+
+```bash
+brew install --cask devops-thiago/tap/opsllama
+```
+
+> **Linux users:** Homebrew Casks require macOS. Use the `.deb`/`.rpm` packages
+> or prebuilt tar.gz archives below, or install via `go install`.
+
+### Linux packages (deb / rpm)
+
+Download the `.deb` or `.rpm` for your architecture from the
+[latest release](https://github.com/devops-thiago/opsllama/releases/latest).
+
+```bash
+# Debian / Ubuntu
+sudo dpkg -i opsllama_*_linux_amd64.deb
+
+# RHEL / Fedora
+sudo rpm -i opsllama_*_linux_amd64.rpm
+```
+
+### Prebuilt binaries
+
+Download a binary for your platform from the
+[latest release](https://github.com/devops-thiago/opsllama/releases/latest).
+Archives are published for linux and macOS (amd64/arm64) and Windows (amd64),
+along with `.deb`/`.rpm` packages for Linux and a `checksums.txt` for verification.
+
+```bash
+# Verify the version of an installed binary
+opsllama --version
+```
+
+### From source
+
+```bash
+go install github.com/devops-thiago/opsllama/cmd/opsllama@latest
+# or build from source:
+git clone https://github.com/devops-thiago/opsllama && cd opsllama && go build -o opsllama ./cmd/opsllama
+```
+
+---
+
 ## In-cluster deployment (Helm)
 
 To run opsllama inside a cluster so it can self-assess with minimal operator
