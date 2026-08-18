@@ -18,17 +18,16 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"gopkg.in/yaml.v3"
 )
 
 const (
-	releasePleaseConfig  = "release-please-config.json"
-	releaseOverrideFlow  = ".github/workflows/release-override.yaml"
-	createPullRequestUse = "peter-evans/create-pull-request"
+	releasePleaseConfig = "release-please-config.json"
+	releaseOverrideFlow = ".github/workflows/release-override.yaml"
 )
 
 func repoFile(t *testing.T, rel string) []byte {
@@ -54,37 +53,42 @@ func configuredReleaseLabels(t *testing.T) []string {
 }
 
 // overridePRLabels returns the labels the manual override workflow applies to
-// the release PR it opens.
+// the release PR it opens. The workflow calls `gh pr create --label ...`
+// directly rather than using a create-pull-request action, so the labels are
+// read from that invocation.
 func overridePRLabels(t *testing.T) []string {
 	t.Helper()
-	var wf struct {
-		Jobs map[string]struct {
-			Steps []struct {
-				Uses string `yaml:"uses"`
-				With struct {
-					Labels string `yaml:"labels"`
-				} `yaml:"with"`
-			} `yaml:"steps"`
-		} `yaml:"jobs"`
-	}
-	require.NoError(t, yaml.Unmarshal(repoFile(t, releaseOverrideFlow), &wf))
+	body := string(repoFile(t, releaseOverrideFlow))
 
-	for _, job := range wf.Jobs {
-		for _, step := range job.Steps {
-			if !strings.HasPrefix(step.Uses, createPullRequestUse) {
-				continue
-			}
-			var out []string
-			for _, l := range strings.Split(step.With.Labels, "\n") {
-				if l != "" {
-					out = append(out, l)
-				}
-			}
-			return out
+	// The workflow labels the PR on two paths: `gh pr create --label` when
+	// opening it, and `gh pr edit --add-label` when updating an existing one on
+	// a re-run. Both must carry the full set -- release-please matches merged
+	// release PRs by label, so an update that drops them merges without ever
+	// cutting a tag. Collected separately and compared, so a fix applied to only
+	// one path fails here.
+	createRE := regexp.MustCompile(`(?:^|[^-])--label\s+"([^"]+)"`)
+	updateRE := regexp.MustCompile(`--add-label\s+"([^"]+)"`)
+
+	collect := func(re *regexp.Regexp) []string {
+		var out []string
+		for _, m := range re.FindAllStringSubmatch(body, -1) {
+			out = append(out, m[1])
 		}
+		return out
 	}
-	t.Fatalf("no %s step found in %s", createPullRequestUse, releaseOverrideFlow)
-	return nil
+	created, updated := collect(createRE), collect(updateRE)
+
+	require.NotEmpty(t, created,
+		"no `--label \"...\"` arguments found in %s; if the PR is no longer created "+
+			"with the gh CLI, update this helper to read wherever the labels now live",
+		releaseOverrideFlow)
+	require.ElementsMatch(t, created, updated,
+		"the labels applied when creating the release PR must also be re-asserted when "+
+			"updating an existing one (`gh pr edit --add-label`) in %s; otherwise a re-run "+
+			"leaves an unlabelled PR that release-please will not recognise on merge",
+		releaseOverrideFlow)
+
+	return created
 }
 
 // TestReleaseLabels_OverrideMatchesReleasePleaseConfig pins the invariant the PR

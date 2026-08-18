@@ -228,31 +228,86 @@ jobs:
           mv .changelog-merged.md CHANGELOG.md
           rm -f .changelog-new.md
 
-      - name: Create release PR
-        uses: peter-evans/create-pull-request@22a9089034f40e5a961c8808d113e2c98fb63676 # v7.0.11
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          branch: release-please--manual--${{ steps.ver.outputs.version }}
-          base: main
-          title: "chore: release ${{ steps.ver.outputs.version }}"
-          body: |
-            Manual release triggered via `release-override` (`bump=${{ inputs.bump }}`, `prerelease=${{ inputs.prerelease }}`).
+      # Uses the gh CLI rather than a create-pull-request action. Repository
+      # policy permits only actions owned by devops-thiago, created by GitHub,
+      # or verified in the GitHub Marketplace, all SHA-pinned;
+      # peter-evans/create-pull-request is none of those. gh is preinstalled on
+      # runners and is already used by release-please.yaml.
+      # internal/build/actions_policy_test.go is the authoritative list.
+      #
+      # Both labels are required and must match the `label` value in
+      # release-please-config.json (a single comma-separated string;
+      # release-please reads config["label"], never a `labels` array).
+      # release-please identifies merged release PRs *by these labels*, so
+      # dropping `autorelease: pending` makes this PR invisible to its release
+      # phase: it merges, no tag is created, and the manifest silently drifts
+      # ahead of the real tags. internal/build/release_labels_test.go asserts
+      # the two stay in sync.
+      #
+      # Re-runnable by design. The action this replaced updated an existing PR
+      # for the same head branch; the equivalent here is to reset the branch and
+      # reuse the open PR rather than fail. Note the repository does not
+      # auto-delete merged branches (delete_branch_on_merge is false), so a
+      # release branch outlives its PR and a retry must be able to reclaim it.
+      - name: Create or update release PR
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.ver.outputs.version }}
+          TAG: ${{ steps.ver.outputs.tag }}
+          BUMP: ${{ inputs.bump }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
 
-            Merging this PR creates the `${{ steps.ver.outputs.tag }}` tag: release-please
-            runs on the resulting push to `main`, identifies this as a release PR by its
-            labels, and cuts the tag and GitHub release from the manifest updated here.
-          # Both labels are required, and must match the `label` value in
-          # release-please-config.json (a single comma-separated string;
-          # release-please reads config["label"], never a `labels` array).
-          # internal/build/release_labels_test.go asserts they stay in sync. release-please identifies merged release
-          # PRs *by these labels* (schema: "labels to add to newly opened pull
-          # request. These are used to identify release pull requests"). Dropping
-          # `autorelease: pending` makes this PR invisible to release-please's
-          # release phase: it merges, no tag is ever created, and the manifest
-          # silently drifts ahead of the real tags.
-          labels: |
-            release
-            autorelease: pending
-          assignees: devops-thiago
-          commit-message: "chore: release ${{ steps.ver.outputs.version }}"
-          delete-branch: true
+          branch="release-please--manual--${VERSION}"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          # Fetch first so --force-with-lease has a remote-tracking ref to check
+          # against; without one it cannot reconcile a divergent remote branch.
+          git fetch origin "$branch" || true
+          git checkout -B "$branch"
+
+          git add -A
+          if git diff --cached --quiet; then
+            echo "::error::no version changes to commit; refusing to open an empty release PR"
+            exit 1
+          fi
+          git commit -m "chore: release ${VERSION}"
+          git push --force-with-lease -u origin "$branch"
+
+          body="Manual release triggered via \`release-override\` (\`bump=${BUMP}\`, \`prerelease=${PRERELEASE}\`).
+
+          Merging this PR creates the \`${TAG}\` tag: release-please runs on the
+          resulting push to \`main\`, identifies this as a release PR by its labels,
+          and cuts the tag and GitHub release from the manifest updated here."
+
+          # --base is applied for the same reason the create path passes it: an
+          # open PR is unique per head+base, so constraining both makes --limit 1
+          # exact rather than relying on gh's default page size, and cannot
+          # select a PR from this head that targets some other base.
+          if existing="$(gh pr list --head "$branch" --base main --state open \
+                --limit 1 --json number --jq '.[0].number // empty')" \
+             && [ -n "$existing" ]; then
+            echo "::notice::release PR #${existing} already open for ${branch}; updating it"
+            # --add-label is re-asserted on the update path, not just at
+            # creation: release-please matches merged release PRs by label, so a
+            # PR whose labels were removed would otherwise stay unlabelled
+            # through a re-run and merge without ever cutting a tag. The action
+            # this replaced re-applied its labels: input when updating.
+            gh pr edit "$existing" \
+              --title "chore: release ${VERSION}" \
+              --body "$body" \
+              --add-label "release" \
+              --add-label "autorelease: pending"
+          else
+            gh pr create \
+              --base main \
+              --head "$branch" \
+              --title "chore: release ${VERSION}" \
+              --label "release" \
+              --label "autorelease: pending" \
+              --assignee devops-thiago \
+              --body "$body"
+          fi
