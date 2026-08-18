@@ -93,13 +93,23 @@ The image is a distroless build that runs as a non-root user (uid `65532`).
 
 ### Verifying supply-chain provenance
 
-Every published image is keyless-signed with [cosign](https://github.com/sigstore/cosign)
+Every **released** image — the `:vX.Y.Z`, `:vX.Y`, `:latest` and `:edge` tags —
+is keyless-signed with [cosign](https://github.com/sigstore/cosign)
 (GitHub OIDC, no stored keys) and ships an SPDX SBOM attestation per platform —
 one for `linux/amd64` and one for `linux/arm64`, since a single document
 generated from the multi-arch index would only describe the runner's own
 architecture. On `ghcr.io`, signing and attestation both complete against the
 build digest before any public tag is promoted, so a `ghcr.io` release tag never
-points at an unsigned image. Docker Hub cannot work that way — an image must
+points at an unsigned image.
+
+> The pipeline also pushes an intermediate `:sha-<commit>` tag before the
+> vulnerability gate runs. Those staging tags are **not** signed or attested, and
+> one is left behind when a build fails the gate. They are never promoted to a
+> release tag and nothing references them, but they remain pullable, so treat
+> only the tags listed above as released artifacts. `cosign verify` fails on a
+> staging tag by design.
+
+Docker Hub cannot work that way — an image must
 exist in the registry before it can be signed there — so the immutable
 `vX.Y.Z` tag is copied first and signed immediately after; the floating tags
 (`latest`, `vX.Y`) are created only once the signature and attestations are in
