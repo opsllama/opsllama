@@ -1,5 +1,14 @@
 # Security notes
 
+## Go toolchain
+
+The `go` directive in `go.mod` is kept at a patch release that carries the
+current standard-library security fixes, and CI builds with it via
+`go-version-file: go.mod`. Standard-library advisories are therefore closed by
+bumping that directive rather than being tracked below. At the time of writing
+that is `go 1.26.6`, which closed GO-2026-5026, GO-2026-5942, GO-2026-5972,
+GO-2026-6088, GO-2026-6089, GO-2026-6090, GO-2026-6091 and GO-2026-6218.
+
 ## Known govulncheck findings
 
 ### GO-2025-4251, GO-2025-3824, GO-2025-3695, GO-2025-3689, GO-2025-3582, GO-2025-3559, GO-2025-3558, GO-2025-3557, GO-2025-3548
