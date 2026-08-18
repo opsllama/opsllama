@@ -280,11 +280,28 @@ jobs:
             "docker://${IMAGE_GHCR}@${DIGEST}" \
             "docker://${DH_PRIMARY}"
 
-          cosign sign --yes "${IMAGE_DOCKERHUB}@${DIGEST}"
+          # Sign the digest Docker Hub actually reports, not the ghcr one. A
+          # cross-registry copy only preserves the digest if the index is
+          # transferred byte-for-byte; a format conversion (OCI to v2s2)
+          # re-encodes it, and signing "${IMAGE_DOCKERHUB}@<ghcr digest>" would
+          # then fail with manifest-not-found and take the whole Docker Hub
+          # publish with it. Reading the digest back removes the assumption and
+          # is correct whether or not the copy preserved it.
+          DH_DIGEST=$(skopeo inspect --format '{{.Digest}}' \
+            --authfile "${HOME}/.docker/config.json" \
+            "docker://${DH_PRIMARY}")
+          if [ -z "${DH_DIGEST}" ]; then
+            echo "::error::could not read the Docker Hub digest for ${DH_PRIMARY}"; exit 1
+          fi
+          if [ "${DH_DIGEST}" != "${DIGEST}" ]; then
+            echo "::notice::Docker Hub re-encoded the index (${DIGEST} -> ${DH_DIGEST}); signing the destination digest"
+          fi
+
+          cosign sign --yes "${IMAGE_DOCKERHUB}@${DH_DIGEST}"
           for sbom in opsllama.spdx.linux-*.json; do
             cosign attest --yes --type spdxjson \
               --predicate "${sbom}" \
-              "${IMAGE_DOCKERHUB}@${DIGEST}"
+              "${IMAGE_DOCKERHUB}@${DH_DIGEST}"
           done
 
           echo "${DH_EXTRA}" | while IFS= read -r tag; do
@@ -320,13 +337,27 @@ jobs:
 
       # gh instead of softprops/action-gh-release: that action is neither
       # GitHub-owned nor Marketplace-verified, so repository policy rejects it.
-      # gh is preinstalled on runners and the release already exists at this
-      # point, having been created by the tag push.
+      #
+      # The release is created here if it is missing. Pushing a tag does NOT
+      # create a GitHub release -- `gh release upload` against a tag with no
+      # release fails with "release not found", verified directly. goreleaser
+      # does create one, but it runs from a separate workflow triggered by the
+      # same tag push, so the two race and this job cannot assume it won.
+      # goreleaser's release mode is `append`, so a release pre-created here is
+      # filled in rather than conflicted with. The create is tolerant of losing
+      # the race to a concurrent creator.
       - name: Upload SBOMs as release assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          if ! gh release view "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release create "${GITHUB_REF_NAME}" \
+              --repo "${GITHUB_REPOSITORY}" \
+              --title "${GITHUB_REF_NAME}" \
+              --notes "" \
+              --verify-tag || echo "::notice::release already created concurrently; continuing"
+          fi
           gh release upload "${GITHUB_REF_NAME}" opsllama.spdx.linux-*.json \
             --clobber --repo "${GITHUB_REPOSITORY}"
 
