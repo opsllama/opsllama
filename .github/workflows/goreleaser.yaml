@@ -78,9 +78,18 @@ jobs:
           # API which PR that commit belongs to instead of guessing from the
           # title — release-please titles vary (they embed the version) and a
           # title search would usually miss the PR.
-          pr_number=$(gh api \
+          # --paginate, because a commit can be associated with more than one
+          # PR and this endpoint pages at 30: without it a release-please PR
+          # beyond the first page is silently missed and the summary comment is
+          # dropped with a zero exit. In --paginate mode gh applies --jq per
+          # page, so the filter emits one number per match rather than indexing
+          # into a single array, and the first line is taken afterwards. The
+          # result is captured before slicing so gh is not SIGPIPEd by `head`
+          # under `set -o pipefail`.
+          matches=$(gh api --paginate \
             "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/pulls" \
-            --jq '[.[] | select(.head.ref | startswith("release-please--branches--"))][0].number // empty')
+            --jq '.[] | select(.head.ref | startswith("release-please--branches--")) | .number')
+          pr_number=$(printf '%s\n' "$matches" | head -n1)
           if [ -z "${pr_number}" ]; then
             echo "No matching release-please PR found for ${GITHUB_SHA}; skipping comment."
             exit 0
