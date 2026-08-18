@@ -131,7 +131,6 @@ cosign verify-attestation ghcr.io/devops-thiago/opsllama:vX.Y.Z \
 
 ---
 
-<<<<<<< HEAD
 ## In-cluster deployment (Helm)
 
 To run opsllama inside a cluster so it can self-assess with minimal operator
@@ -149,9 +148,6 @@ See the [chart README](charts/opsllama/README.md) for every value and real
 examples.
 
 ---
-
-=======
->>>>>>> d9b65fb7 (ci(release): multi-arch image with SBOM, cosign signing, SLSA provenance)
 ## Air-gapped deployment
 
 opsllama talks to a **local Ollama server** by default (`http://localhost:11434`). The Ollama client needs no internet at runtime, but models must be present on disk before you run. Use a build machine with outbound access to run `ollama pull` (contacts `registry.ollama.ai`). On the air-gapped target, install the Ollama binary separately (internal package repo, copied installer, or USB) and import the transferred models.
