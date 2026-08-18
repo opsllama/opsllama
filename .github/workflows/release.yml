@@ -117,15 +117,52 @@ jobs:
       # so the accepted findings documented there do not block a release.
       # Anything that does need accepting later belongs in .trivyignore with a
       # justification, not in a relaxed exit-code.
+      #
+      # trivy is installed from its release archive rather than via
+      # aquasecurity/trivy-action: repository policy permits only actions owned
+      # by devops-thiago, created by GitHub, or verified in the GitHub
+      # Marketplace, and GitHub rejects anything else before the run starts.
+      # internal/build/actions_policy_test.go is authoritative.
+      #
+      # Running the CLI also fixes a gap the action had: --platform. Handed a
+      # multi-arch index, trivy resolves a single platform (the runner's amd64),
+      # so an arm64-only HIGH/CRITICAL would not have failed the gate this
+      # pipeline calls a hard gate. Each platform is scanned explicitly, the same
+      # way the SBOM step already loops.
+      - name: Install trivy
+        env:
+          TRIVY_VERSION: v0.74.0
+          TRIVY_SHA256_AMD64: 2ae6fe3ee734b7fdf11335663e18c75ea12dccc76062f09f164a3b0f8be4371a
+          TRIVY_SHA256_ARM64: b94ce1976bbf3c15b514b605ee88be7c6d94a29be2302847ff01cb794d47aad5
+        run: |
+          set -euo pipefail
+          ARCH=$(uname -m); [ "$ARCH" = "aarch64" ] && SUF=Linux-ARM64 || SUF=Linux-64bit
+          SHA_VAR="TRIVY_SHA256_$([ "$SUF" = "Linux-ARM64" ] && echo ARM64 || echo AMD64)"
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl --proto '=https' --tlsv1.2 -fsSLo "$RUNNER_TEMP/trivy.tgz" \
+            "https://github.com/aquasecurity/trivy/releases/download/${TRIVY_VERSION}/trivy_${TRIVY_VERSION#v}_${SUF}.tar.gz"
+          echo "${!SHA_VAR}  $RUNNER_TEMP/trivy.tgz" | sha256sum -c -
+          tar xz -C "$RUNNER_TEMP/bin" -f "$RUNNER_TEMP/trivy.tgz" trivy
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/bin/trivy" --version
+
       - name: Scan image for vulnerabilities
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          image-ref: ${{ env.IMAGE_GHCR }}@${{ steps.build.outputs.digest }}
-          format: table
-          exit-code: '1'
-          severity: 'HIGH,CRITICAL'
-          ignore-unfixed: true
-          trivyignores: .trivyignore
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          for platform in linux/amd64 linux/arm64; do
+            echo "::group::trivy ${platform}"
+            trivy image \
+              --platform "${platform}" \
+              --format table \
+              --exit-code 1 \
+              --severity HIGH,CRITICAL \
+              --ignore-unfixed \
+              --ignorefile .trivyignore \
+              "${IMAGE_GHCR}@${DIGEST}"
+            echo "::endgroup::"
+          done
 
       # ─── Supply-chain metadata, before any public tag exists ──────────────
       # Signing and attestation run against the immutable staging digest, so a
@@ -141,8 +178,24 @@ jobs:
         run: |
           cosign sign --yes "${IMAGE_GHCR}@${DIGEST}"
 
+      # Installed from the release archive rather than via
+      # anchore/sbom-action/download-syft, for the same policy reason as trivy.
       - name: Install syft
-        uses: anchore/sbom-action/download-syft@8e94d75ddd33f69f691467e42275782e4bfefe84 # v0.20.9
+        env:
+          SYFT_VERSION: v1.51.0
+          SYFT_SHA256_AMD64: 2a2e837a2c8d59ec9af5472ee22d3b04ee463c4e44476ecf993fd1e5ab6ebc7f
+          SYFT_SHA256_ARM64: 6c0466811541ea03add5213a60a1562f0851e4c0b0ecfdee1a694a9455285900
+        run: |
+          set -euo pipefail
+          ARCH=$(uname -m); [ "$ARCH" = "aarch64" ] && ARCH=arm64 || ARCH=amd64
+          SHA_VAR="SYFT_SHA256_$(echo "$ARCH" | tr '[:lower:]' '[:upper:]')"
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl --proto '=https' --tlsv1.2 -fsSLo "$RUNNER_TEMP/syft.tgz" \
+            "https://github.com/anchore/syft/releases/download/${SYFT_VERSION}/syft_${SYFT_VERSION#v}_linux_${ARCH}.tar.gz"
+          echo "${!SHA_VAR}  $RUNNER_TEMP/syft.tgz" | sha256sum -c -
+          tar xz -C "$RUNNER_TEMP/bin" -f "$RUNNER_TEMP/syft.tgz" syft
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/bin/syft" --version
 
       - name: Generate per-platform SBOMs (SPDX JSON)
         env:
@@ -252,10 +305,17 @@ jobs:
         with:
           name: sboms
 
+      # gh instead of softprops/action-gh-release: that action is neither
+      # GitHub-owned nor Marketplace-verified, so repository policy rejects it.
+      # gh is preinstalled on runners and the release already exists at this
+      # point, having been created by the tag push.
       - name: Upload SBOMs as release assets
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
-        with:
-          files: opsllama.spdx.linux-*.json
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release upload "${GITHUB_REF_NAME}" opsllama.spdx.linux-*.json \
+            --clobber --repo "${GITHUB_REPOSITORY}"
 
   # ─── SLSA3 provenance ───────────────────────────────────────────────────────
   # Generates and pushes SLSA Build L3 provenance for the published ghcr image.

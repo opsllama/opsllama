@@ -3,10 +3,11 @@
 # ─── Builder ──────────────────────────────────────────────────────────────────
 # Pinned by digest like the runtime stage below: the toolchain compiles the
 # binary this pipeline signs and attests, so a moved tag would change the
-# artifact the signature vouches for. The tag matches go.mod's `go 1.26.4`, so
+# artifact the signature vouches for. The tag matches go.mod's `go 1.26.6`, so
 # GOTOOLCHAIN has nothing to download at build time and the image genuinely
-# determines the compiler used. Bump both together.
-FROM --platform=$BUILDPLATFORM golang:1.26.4@sha256:f96cc555eb8db430159a3aa6797cd5bae561945b7b0fe7d0e284c63a3b291609 AS builder
+# determines the compiler used. Bump both together -- go.mod moved to 1.26.6
+# to close eight stdlib advisories, so this follows it.
+FROM --platform=$BUILDPLATFORM golang:1.26.6@sha256:0d1d3a794be25f809dd2cb3160d8c73276c4056a9f8242a138e908ddeee7b6b6 AS builder
 
 # TARGETOS/TARGETARCH are provided by buildx for cross-compilation.
 ARG TARGETOS
