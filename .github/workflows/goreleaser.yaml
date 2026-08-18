@@ -27,12 +27,40 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      # goreleaser is installed from its published release archive rather than
+      # via goreleaser/goreleaser-action. Repository policy permits only actions
+      # owned by devops-thiago, created by GitHub, or verified in the GitHub
+      # Marketplace; goreleaser publishes the canonical action for its own tool
+      # without being a verified creator, so GitHub would reject the workflow
+      # before it starts. internal/build/actions_policy_test.go is authoritative.
+      #
+      # This also pins harder than the action did: its `version: "~> v2"` was a
+      # floating constraint, so a tag build could pick up any v2.x. The archive
+      # is pinned to an exact version and verified by SHA256, matching how ci.yml
+      # installs helm and kubeconform. It is deliberately not a go.mod `tool`
+      # directive: goreleaser's dependency graph adds ~250 lines to go.mod and
+      # ~620 to go.sum, merging kind, blake3 and pkcs12 into the production
+      # module graph.
+      - name: Install goreleaser
+        env:
+          GORELEASER_VERSION: v2.13.0
+          GORELEASER_SHA256_AMD64: 55fa78dcfd079b82abef068fe55a8d5610248923ea313af1b1bef768aa13feb3
+          GORELEASER_SHA256_ARM64: 0bfdd03273757c8808502a967ceb59384301a6fc40c139609f7fe52d79e7881a
+        run: |
+          set -euo pipefail
+          ARCH=$(uname -m); [ "$ARCH" = "aarch64" ] && ARCH=arm64 || ARCH=x86_64
+          SHA_VAR="GORELEASER_SHA256_$([ "$ARCH" = "arm64" ] && echo ARM64 || echo AMD64)"
+          SHA="${!SHA_VAR}"
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl --proto '=https' --tlsv1.2 -fsSLo "$RUNNER_TEMP/goreleaser.tgz" \
+            "https://github.com/goreleaser/goreleaser/releases/download/${GORELEASER_VERSION}/goreleaser_Linux_${ARCH}.tar.gz"
+          echo "${SHA}  $RUNNER_TEMP/goreleaser.tgz" | sha256sum -c -
+          tar xz -C "$RUNNER_TEMP/bin" -f "$RUNNER_TEMP/goreleaser.tgz" goreleaser
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/bin/goreleaser" --version
+
       - name: Run GoReleaser
-        uses: goreleaser/goreleaser-action@9c156ee8a17a598857849441385a2041ef570552 # v6.3.0
-        with:
-          distribution: goreleaser
-          version: "~> v2"
-          args: release --clean
+        run: goreleaser release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Personal access token with `contents: write` on the Homebrew tap
