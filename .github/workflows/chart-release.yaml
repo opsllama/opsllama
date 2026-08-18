@@ -88,12 +88,18 @@ jobs:
           # published but unsigned, every subsequent run would retry the same
           # failing path and the chart would stay permanently unsigned.
           #
+          # The second login uses `cosign login`, not `docker login`: runs-on
+          # honours vars.RUNNER and the self-hosted runner has no docker CLI, so
+          # the first run on main died with "docker: command not found". cosign
+          # is installed by cosign-installer above and writes the very keychain
+          # it later reads, which removes the dependency entirely.
+          #
           # id-token: write covers Fulcio/OIDC for the signing certificate; it
           # does not authenticate the signature *push* to the registry.
           echo "$GH_TOKEN" \
             | helm registry login "$REGISTRY" -u "${{ github.actor }}" --password-stdin
           echo "$GH_TOKEN" \
-            | docker login "$REGISTRY" -u "${{ github.actor }}" --password-stdin
+            | cosign login "$REGISTRY" -u "${{ github.actor }}" --password-stdin
 
       - name: Skip if version is already published and signed
         id: guard
