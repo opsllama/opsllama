@@ -1,0 +1,17 @@
+# Accepted vulnerability findings for the release image scan
+# (.github/workflows/release.yml, "Scan image for vulnerabilities").
+#
+# The scan is a hard gate: a HIGH/CRITICAL finding with a released fix fails
+# the job before any public tag is promoted. Findings with no released fix are
+# excluded by `ignore-unfixed: true` and do not need an entry here.
+#
+# Add an entry only for a finding that is genuinely not applicable to opsllama,
+# one ID per line, with a comment stating why and — where the exposure is real
+# but accepted — an expiry date (`ID exp:YYYY-MM-DD`). Relaxing `exit-code` or
+# `severity` in the workflow is not an acceptable substitute.
+#
+# The Ollama server advisories described in SECURITY.md are deliberately absent:
+# opsllama only imports the client package, and those advisories carry no fixed
+# version, so `ignore-unfixed` already excludes them.
+#
+# No accepted findings at present.

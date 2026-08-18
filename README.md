@@ -71,6 +71,72 @@ opsllama --version
 go install github.com/devops-thiago/opsllama/cmd/opsllama@latest
 # or build from source:
 git clone https://github.com/devops-thiago/opsllama && cd opsllama && go build -o opsllama ./cmd/opsllama
+
+---
+
+## Container image
+
+Multi-arch (`linux/amd64`, `linux/arm64`) images are published to GitHub
+Container Registry on every release tag. Docker Hub is additionally published
+when `DOCKERHUB_USERNAME`/`DOCKERHUB_TOKEN` repository secrets are configured.
+The `:edge` tag (ghcr.io only) tracks the latest `main` commit.
+
+```bash
+# GitHub Container Registry
+docker pull ghcr.io/devops-thiago/opsllama:latest
+
+# Docker Hub
+docker pull docker.io/devopsthiago/opsllama:latest
+```
+
+The image is a distroless build that runs as a non-root user (uid `65532`).
+
+### Verifying supply-chain provenance
+
+Every **released** image — the `:vX.Y.Z`, `:vX.Y`, `:latest` and `:edge` tags —
+is keyless-signed with [cosign](https://github.com/sigstore/cosign)
+(GitHub OIDC, no stored keys) and ships an SPDX SBOM attestation per platform —
+one for `linux/amd64` and one for `linux/arm64`, since a single document
+generated from the multi-arch index would only describe the runner's own
+architecture. On `ghcr.io`, signing and attestation both complete against the
+build digest before any public tag is promoted, so a `ghcr.io` release tag never
+points at an unsigned image.
+
+> The pipeline also pushes an intermediate `:sha-<commit>` tag before the
+> vulnerability gate runs. Those staging tags are **not** signed or attested, and
+> one is left behind when a build fails the gate. They are never promoted to a
+> release tag and nothing references them, but they remain pullable, so treat
+> only the tags listed above as released artifacts. `cosign verify` fails on a
+> staging tag by design.
+
+Docker Hub cannot work that way — an image must
+exist in the registry before it can be signed there — so the immutable
+`vX.Y.Z` tag is copied first and signed immediately after; the floating tags
+(`latest`, `vX.Y`) are created only once the signature and attestations are in
+place. A run that fails between the copy and the signature therefore leaves
+`docker.io/devopsthiago/opsllama:vX.Y.Z` published but unsigned until the job is
+re-run. Tagged releases
+on `ghcr.io/devops-thiago/opsllama` additionally carry [SLSA Build L3](https://slsa.dev/)
+provenance — the `:edge` tag and the Docker Hub mirror do not, so
+`verify-attestation --type slsaprovenance` only applies to `ghcr.io` release tags.
+
+```sh
+# Verify the cosign signature
+cosign verify ghcr.io/devops-thiago/opsllama:vX.Y.Z \
+  --certificate-identity-regexp 'https://github.com/devops-thiago/opsllama/.*' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+
+# Verify the SBOM attestation
+cosign verify-attestation ghcr.io/devops-thiago/opsllama:vX.Y.Z \
+  --type spdxjson \
+  --certificate-identity-regexp 'https://github.com/devops-thiago/opsllama/.*' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+
+# Verify the SLSA provenance (ghcr.io release tags only)
+cosign verify-attestation ghcr.io/devops-thiago/opsllama:vX.Y.Z \
+  --type slsaprovenance \
+  --certificate-identity-regexp 'https://github.com/slsa-framework/slsa-github-generator/.*' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
 ---
@@ -92,7 +158,6 @@ See the [chart README](charts/opsllama/README.md) for every value and real
 examples.
 
 ---
-
 ## Air-gapped deployment
 
 opsllama talks to a **local Ollama server** by default (`http://localhost:11434`). The Ollama client needs no internet at runtime, but models must be present on disk before you run. Use a build machine with outbound access to run `ollama pull` (contacts `registry.ollama.ai`). On the air-gapped target, install the Ollama binary separately (internal package repo, copied installer, or USB) and import the transferred models.

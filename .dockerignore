@@ -1,0 +1,41 @@
+# Git / CI
+.git
+.github
+.gitignore
+
+# Docs and non-build assets
+*.md
+LICENSE
+SECURITY.md
+deploy
+scripts
+sonar-project.properties
+.golangci.yml
+
+# Local build artifacts
+/opsllama
+/opsllama.exe
+/sre-agent
+/sre-agent.exe
+/bin/
+
+# Test / coverage artifacts
+*.test
+*.out
+coverage.txt
+
+# Go workspace
+go.work
+go.work.sum
+
+# Editor / OS
+.idea
+.vscode
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# Audit / plan files
+*.audit.jsonl
+*.plan.md
