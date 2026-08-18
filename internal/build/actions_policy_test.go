@@ -49,6 +49,9 @@ var allowedActionOwners = map[string]string{
 	"aws-actions":   "verified (AWS)",
 }
 
+// repoOwner is the only owner permitted to publish reusable workflows used here.
+const repoOwner = "devops-thiago"
+
 var (
 	usesRE = regexp.MustCompile(`(?m)^\s*(?:-\s+)?uses:\s*(\S+)`)
 	shaRE  = regexp.MustCompile(`@[0-9a-f]{40}$`)
@@ -62,8 +65,8 @@ var (
 // arbitrary-code-execution hole in CI. The owner allow-list keeps that trust
 // anchored to parties who already ship the tool being run.
 //
-// Local actions (./...) and reusable workflows pinned by tag for policy reasons
-// (SLSA generators require a tag) are exempt and listed explicitly.
+// Local actions (./...) are exempt. Reusable workflows are checked against the
+// stricter owner-only rule rather than the action allow-list.
 func TestWorkflowActions_PinnedAndAllowed(t *testing.T) {
 	t.Parallel()
 
@@ -84,11 +87,24 @@ func TestWorkflowActions_PinnedAndAllowed(t *testing.T) {
 			if strings.HasPrefix(ref, "./") {
 				continue // local composite action
 			}
-			// SLSA's reusable workflow must be tag-pinned; it verifies itself.
-			if strings.HasPrefix(ref, "slsa-framework/") {
+			checked++
+
+			// Reusable workflows (owner/repo/.github/workflows/x.yml@ref) are held
+			// to a stricter rule than actions: they must come from a repository
+			// owned by devops-thiago, with no allowance for GitHub-owned or
+			// Marketplace-verified publishers. This test previously exempted
+			// slsa-framework on the assumption its generator self-verifies, and
+			// that exemption is exactly why a blocked reusable workflow reached
+			// main and broke the Release pipeline at startup.
+			if strings.Contains(ref, "/.github/workflows/") {
+				require.Truef(t, strings.HasPrefix(ref, repoOwner+"/"),
+					"%s: reusable workflow %q is not owned by %s. GitHub allows reusable "+
+						"workflows only from the repository owner -- being GitHub-owned or "+
+						"Marketplace-verified does not qualify -- and rejects the run at "+
+						"startup. Inline the job or use an allowed action instead.",
+					e.Name(), ref, repoOwner)
 				continue
 			}
-			checked++
 
 			require.Regexpf(t, shaRE, ref,
 				"%s: action %q is not pinned to a full 40-character commit SHA. A tag or "+
