@@ -118,6 +118,19 @@ jobs:
       # Anything that does need accepting later belongs in .trivyignore with a
       # justification, not in a relaxed exit-code.
       #
+      # Known residual exposure: the staging image is pushed to ghcr.io before
+      # this gate runs, so a build that fails the gate leaves its immutable
+      # :sha-<sha> tag in the registry, unsigned and ungated. It is never
+      # promoted to a release tag and nothing references it, but on a public
+      # package it stays pullable by digest or sha tag.
+      #
+      # Not cleaned up automatically because it cannot be: the GitHub Packages
+      # REST API requires a PAT with read:packages and delete:packages to remove
+      # a package version, and this job authenticates with GITHUB_TOKEN, whose
+      # packages: write scope can push but not delete. Scanning before the push
+      # is not a drop-in alternative either -- buildx cannot --load a multi-arch
+      # index, so it would mean building each platform twice.
+      #
       # trivy is installed from its release archive rather than via
       # aquasecurity/trivy-action: repository policy permits only actions owned
       # by devops-thiago, created by GitHub, or verified in the GitHub
