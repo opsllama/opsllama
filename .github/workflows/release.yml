@@ -361,22 +361,42 @@ jobs:
           gh release upload "${GITHUB_REF_NAME}" opsllama.spdx.linux-*.json \
             --clobber --repo "${GITHUB_REPOSITORY}"
 
-  # ─── SLSA3 provenance ───────────────────────────────────────────────────────
-  # Generates and pushes SLSA Build L3 provenance for the published ghcr image.
-  # Pinned to commit SHA (SHA of v2.1.0) for immutability.
+  # ─── Build provenance ───────────────────────────────────────────────────────
+  # Attests SLSA build provenance for the published ghcr image and pushes the
+  # attestation to the registry alongside it.
+  #
+  # This replaces slsa-framework/slsa-github-generator's reusable workflow, which
+  # this repository cannot call: reusable workflows are held to a stricter rule
+  # than actions -- they must come from a repository owned by devops-thiago, with
+  # no allowance for GitHub-owned or Marketplace-verified publishers. The SLSA
+  # generator therefore fails at startup, which is how it broke main.
+  #
+  # actions/attest-build-provenance is GitHub-owned, so it satisfies that rule,
+  # and emits a SLSA v1.0 provenance predicate in in-toto format. Note this is
+  # not the same assurance the L3 generator provided: it runs inside this
+  # workflow rather than in an isolated, non-forgeable builder, so the README no
+  # longer claims Build L3.
   provenance:
-    name: SLSA provenance
+    name: Build provenance
     needs: [build]
     if: github.ref_type == 'tag'
+    runs-on: ${{ (vars.RUNNER && startsWith(vars.RUNNER, '[') && fromJSON(vars.RUNNER)) || vars.RUNNER || 'ubuntu-latest' }}
     permissions:
-      actions: read     # read the workflow run for provenance
-      contents: write    # attach provenance to the release
-      id-token: write    # keyless signing of the provenance
-      packages: write    # push the provenance attestation to ghcr.io
-    uses: slsa-framework/slsa-github-generator/.github/workflows/generator_container_slsa3.yml@f7dd8c54c2067bafc12ca7a55595d5ee9b75204a # v2.1.0
-    with:
-      image: ghcr.io/devops-thiago/opsllama
-      digest: ${{ needs.build.outputs.digest }}
-      registry-username: ${{ github.actor }}
-    secrets:
-      registry-password: ${{ secrets.GITHUB_TOKEN }}
+      id-token: write       # keyless signing of the attestation
+      attestations: write   # record the attestation against the repository
+      packages: write       # push the attestation to ghcr.io
+      contents: read
+    steps:
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@5e57cd118135c172c3672efd75eb46360885c0ef # v3.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3.0.0
+        with:
+          subject-name: ghcr.io/devops-thiago/opsllama
+          subject-digest: ${{ needs.build.outputs.digest }}
+          push-to-registry: true
