@@ -114,20 +114,22 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-gomod-
 
-      # Installed directly rather than via golangci/golangci-lint-action.
-      # Repository policy permits only actions owned by devops-thiago, created
-      # by GitHub, or verified in the GitHub Marketplace, all SHA-pinned.
-      # golangci publishes the canonical action for its own tool but is not a
-      # Marketplace-verified creator, so GitHub rejects it before the run starts
-      # (startup_failure, no logs, no jobs). `go install` at a pinned version is
-      # verified through the Go checksum database, which is a stronger integrity
-      # guarantee than an action SHA.
+      # Run through `go tool`, not golangci/golangci-lint-action and not
+      # `go install ...@version`.
+      #
+      # The action is rejected outright: repository policy permits only actions
+      # owned by devops-thiago, created by GitHub, or verified in the GitHub
+      # Marketplace, and golangci publishes the canonical action for its own
+      # tool without being a verified creator, so GitHub refuses the run before
+      # it starts (startup_failure, no logs, no jobs).
       # internal/build/actions_policy_test.go is the authoritative list.
-      - name: Install golangci-lint
-        run: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.12.1
-
+      #
+      # `go install ...@version` would restate a version that go.mod already
+      # locks via its `tool` directive, leaving two sources of truth free to
+      # drift. `go tool` builds from the module graph, so the version and its
+      # whole dependency tree come from go.mod/go.sum and are checksum-verified.
       - name: golangci-lint
-        run: golangci-lint run --timeout=5m
+        run: go tool golangci-lint run --timeout=5m
 
       - name: Forbidden exec usage
         run: |
@@ -214,9 +216,11 @@ jobs:
 
       # Installed directly rather than via golang/govulncheck-action, for the
       # same policy reason as golangci-lint above: the golang org is not a
-      # Marketplace-verified creator. setup-go is actions/, which is
-      # GitHub-owned and therefore permitted, and replaces the go-version-file
-      # handling the action used to do.
+      # Marketplace-verified creator. Also via `go tool`, so the scanner version
+      # comes from go.mod's `tool` directive rather than being restated here --
+      # the previous `go install ...@v1.7.0` had already drifted from the
+      # locked v1.1.4. setup-go is actions/, which is GitHub-owned and therefore
+      # permitted, and replaces the go-version-file handling the action did.
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v6.0.0
         with:
           go-version-file: go.mod
@@ -225,9 +229,7 @@ jobs:
       - name: govulncheck
         id: govulncheck
         continue-on-error: true
-        run: |
-          go install golang.org/x/vuln/cmd/govulncheck@v1.7.0
-          govulncheck ./...
+        run: go tool govulncheck ./...
 
       - name: Vulnerability warning
         if: steps.govulncheck.outcome == 'failure'
