@@ -28,7 +28,7 @@
       "changelog-path": "CHANGELOG.md",
       "extra-files": [
         "internal/build/version.go",
-        "charts/opsllama/Chart.yaml"
+        { "type": "generic", "path": "charts/opsllama/Chart.yaml" }
       ]
     }
   }

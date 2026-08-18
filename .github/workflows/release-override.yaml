@@ -228,31 +228,51 @@ jobs:
           mv .changelog-merged.md CHANGELOG.md
           rm -f .changelog-new.md
 
+      # Uses the gh CLI rather than a create-pull-request action: repo policy
+      # allows only GitHub-official or vendor-verified actions, all SHA-pinned,
+      # and peter-evans/create-pull-request is neither. gh is preinstalled on
+      # GitHub-hosted runners and is what the assign step already relies on.
+      #
+      # Both labels are required and must match the `label` value in
+      # release-please-config.json (a single comma-separated string;
+      # release-please reads config["label"], never a `labels` array).
+      # release-please identifies merged release PRs *by these labels*, so
+      # dropping `autorelease: pending` makes this PR invisible to its release
+      # phase: it merges, no tag is created, and the manifest silently drifts
+      # ahead of the real tags. internal/build/release_labels_test.go asserts
+      # the two stay in sync.
       - name: Create release PR
-        uses: peter-evans/create-pull-request@22a9089034f40e5a961c8808d113e2c98fb63676 # v7.0.11
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          branch: release-please--manual--${{ steps.ver.outputs.version }}
-          base: main
-          title: "chore: release ${{ steps.ver.outputs.version }}"
-          body: |
-            Manual release triggered via `release-override` (`bump=${{ inputs.bump }}`, `prerelease=${{ inputs.prerelease }}`).
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.ver.outputs.version }}
+          TAG: ${{ steps.ver.outputs.tag }}
+          BUMP: ${{ inputs.bump }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
 
-            Merging this PR creates the `${{ steps.ver.outputs.tag }}` tag: release-please
-            runs on the resulting push to `main`, identifies this as a release PR by its
-            labels, and cuts the tag and GitHub release from the manifest updated here.
-          # Both labels are required, and must match the `label` value in
-          # release-please-config.json (a single comma-separated string;
-          # release-please reads config["label"], never a `labels` array).
-          # internal/build/release_labels_test.go asserts they stay in sync. release-please identifies merged release
-          # PRs *by these labels* (schema: "labels to add to newly opened pull
-          # request. These are used to identify release pull requests"). Dropping
-          # `autorelease: pending` makes this PR invisible to release-please's
-          # release phase: it merges, no tag is ever created, and the manifest
-          # silently drifts ahead of the real tags.
-          labels: |
-            release
-            autorelease: pending
-          assignees: devops-thiago
-          commit-message: "chore: release ${{ steps.ver.outputs.version }}"
-          delete-branch: true
+          branch="release-please--manual--${VERSION}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git checkout -b "$branch"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "::error::no version changes to commit; refusing to open an empty release PR"
+            exit 1
+          fi
+          git commit -m "chore: release ${VERSION}"
+          git push --force-with-lease -u origin "$branch"
+
+          gh pr create \
+            --base main \
+            --head "$branch" \
+            --title "chore: release ${VERSION}" \
+            --label "release" \
+            --label "autorelease: pending" \
+            --assignee devops-thiago \
+            --body "Manual release triggered via \`release-override\` (\`bump=${BUMP}\`, \`prerelease=${PRERELEASE}\`).
+
+          Merging this PR creates the \`${TAG}\` tag: release-please runs on the
+          resulting push to \`main\`, identifies this as a release PR by its labels,
+          and cuts the tag and GitHub release from the manifest updated here."
