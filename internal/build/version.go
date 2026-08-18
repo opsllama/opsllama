@@ -24,7 +24,7 @@ package build
 // and the workflow's sed matches the literal `var Version = "`. Inside a var
 // block that pattern no longer matches and a manual release would silently stop
 // bumping the version.
-var Version = "0.1.0" // x-release-please-version
+var Version = "0.2.0" // x-release-please-version
 
 var (
 	// Commit is the git commit the binary was built from, set at build time via
