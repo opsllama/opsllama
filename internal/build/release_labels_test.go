@@ -60,18 +60,35 @@ func overridePRLabels(t *testing.T) []string {
 	t.Helper()
 	body := string(repoFile(t, releaseOverrideFlow))
 
-	labelRE := regexp.MustCompile(`--label\s+"([^"]+)"`)
-	matches := labelRE.FindAllStringSubmatch(body, -1)
-	require.NotEmpty(t, matches,
+	// The workflow labels the PR on two paths: `gh pr create --label` when
+	// opening it, and `gh pr edit --add-label` when updating an existing one on
+	// a re-run. Both must carry the full set -- release-please matches merged
+	// release PRs by label, so an update that drops them merges without ever
+	// cutting a tag. Collected separately and compared, so a fix applied to only
+	// one path fails here.
+	createRE := regexp.MustCompile(`(?:^|[^-])--label\s+"([^"]+)"`)
+	updateRE := regexp.MustCompile(`--add-label\s+"([^"]+)"`)
+
+	collect := func(re *regexp.Regexp) []string {
+		var out []string
+		for _, m := range re.FindAllStringSubmatch(body, -1) {
+			out = append(out, m[1])
+		}
+		return out
+	}
+	created, updated := collect(createRE), collect(updateRE)
+
+	require.NotEmpty(t, created,
 		"no `--label \"...\"` arguments found in %s; if the PR is no longer created "+
 			"with the gh CLI, update this helper to read wherever the labels now live",
 		releaseOverrideFlow)
+	require.ElementsMatch(t, created, updated,
+		"the labels applied when creating the release PR must also be re-asserted when "+
+			"updating an existing one (`gh pr edit --add-label`) in %s; otherwise a re-run "+
+			"leaves an unlabelled PR that release-please will not recognise on merge",
+		releaseOverrideFlow)
 
-	var out []string
-	for _, m := range matches {
-		out = append(out, m[1])
-	}
-	return out
+	return created
 }
 
 // TestReleaseLabels_OverrideMatchesReleasePleaseConfig pins the invariant the PR

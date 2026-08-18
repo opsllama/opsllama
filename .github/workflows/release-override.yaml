@@ -286,7 +286,16 @@ jobs:
           if existing="$(gh pr list --head "$branch" --state open --json number --jq '.[0].number // empty')" \
              && [ -n "$existing" ]; then
             echo "::notice::release PR #${existing} already open for ${branch}; updating it"
-            gh pr edit "$existing" --title "chore: release ${VERSION}" --body "$body"
+            # --add-label is re-asserted on the update path, not just at
+            # creation: release-please matches merged release PRs by label, so a
+            # PR whose labels were removed would otherwise stay unlabelled
+            # through a re-run and merge without ever cutting a tag. The action
+            # this replaced re-applied its labels: input when updating.
+            gh pr edit "$existing" \
+              --title "chore: release ${VERSION}" \
+              --body "$body" \
+              --add-label "release" \
+              --add-label "autorelease: pending"
           else
             gh pr create \
               --base main \
