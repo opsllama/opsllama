@@ -18,17 +18,16 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"gopkg.in/yaml.v3"
 )
 
 const (
-	releasePleaseConfig  = "release-please-config.json"
-	releaseOverrideFlow  = ".github/workflows/release-override.yaml"
-	createPullRequestUse = "peter-evans/create-pull-request"
+	releasePleaseConfig = "release-please-config.json"
+	releaseOverrideFlow = ".github/workflows/release-override.yaml"
 )
 
 func repoFile(t *testing.T, rel string) []byte {
@@ -54,37 +53,25 @@ func configuredReleaseLabels(t *testing.T) []string {
 }
 
 // overridePRLabels returns the labels the manual override workflow applies to
-// the release PR it opens.
+// the release PR it opens. The workflow calls `gh pr create --label ...`
+// directly rather than using a create-pull-request action, so the labels are
+// read from that invocation.
 func overridePRLabels(t *testing.T) []string {
 	t.Helper()
-	var wf struct {
-		Jobs map[string]struct {
-			Steps []struct {
-				Uses string `yaml:"uses"`
-				With struct {
-					Labels string `yaml:"labels"`
-				} `yaml:"with"`
-			} `yaml:"steps"`
-		} `yaml:"jobs"`
-	}
-	require.NoError(t, yaml.Unmarshal(repoFile(t, releaseOverrideFlow), &wf))
+	body := string(repoFile(t, releaseOverrideFlow))
 
-	for _, job := range wf.Jobs {
-		for _, step := range job.Steps {
-			if !strings.HasPrefix(step.Uses, createPullRequestUse) {
-				continue
-			}
-			var out []string
-			for _, l := range strings.Split(step.With.Labels, "\n") {
-				if l != "" {
-					out = append(out, l)
-				}
-			}
-			return out
-		}
+	labelRE := regexp.MustCompile(`--label\s+"([^"]+)"`)
+	matches := labelRE.FindAllStringSubmatch(body, -1)
+	require.NotEmpty(t, matches,
+		"no `--label \"...\"` arguments found in %s; if the PR is no longer created "+
+			"with the gh CLI, update this helper to read wherever the labels now live",
+		releaseOverrideFlow)
+
+	var out []string
+	for _, m := range matches {
+		out = append(out, m[1])
 	}
-	t.Fatalf("no %s step found in %s", createPullRequestUse, releaseOverrideFlow)
-	return nil
+	return out
 }
 
 // TestReleaseLabels_OverrideMatchesReleasePleaseConfig pins the invariant the PR
