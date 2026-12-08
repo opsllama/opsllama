@@ -986,7 +986,58 @@ func (s *runState) finalizeToolCall(
 		logAttrs = append(logAttrs, "cache_hit", true)
 	}
 	s.logger.InfoContext(ctx, "tool executed", logAttrs...)
+	s.emitToolCallAudit(trace.ContextWithSpan(ctx, out.span), tc.Function.Name, out.rawArgs, env, out.fromCache)
 	return env, nil, nil
+}
+
+// auditErrorMaxLen bounds the error text kept in a tool-call audit event.
+const auditErrorMaxLen = 256
+
+// auditTarget holds the target fields a tool call's arguments may name.
+type auditTarget struct {
+	Cluster   string `json:"cluster"`
+	Namespace string `json:"namespace"`
+	Kind      string `json:"kind"`
+	Name      string `json:"name"`
+}
+
+// emitToolCallAudit records one audit event per tool call: the tool, the
+// target named in its arguments, and the outcome. Arguments and output are
+// not recorded, only these fields and a short, scrubbed error.
+func (s *runState) emitToolCallAudit(ctx context.Context, toolName string, rawArgs json.RawMessage, env tools.Envelope, cached bool) {
+	if s.deps.Audit == nil {
+		return
+	}
+	var target auditTarget
+	if len(rawArgs) > 0 {
+		_ = json.Unmarshal(rawArgs, &target) // best effort: tools without these fields leave them empty
+	}
+	if target.Cluster == "" {
+		target.Cluster = s.deps.Target.Cluster
+	}
+	_, runHash, traceID, spanID := s.deps.ParseAuditParams(ctx, nil)
+	errStr := ""
+	if env.Outcome != tools.OutcomeOK && env.Error != "" {
+		errStr = tools.ScrubRedact(env.Error)
+		if len(errStr) > auditErrorMaxLen {
+			errStr = strings.ToValidUTF8(errStr[:auditErrorMaxLen], "") + "…"
+		}
+	}
+	s.deps.Audit.Emit(&audit.Event{
+		Action:     "tool_call",
+		Tool:       toolName,
+		Cluster:    target.Cluster,
+		Namespace:  target.Namespace,
+		Kind:       target.Kind,
+		Name:       target.Name,
+		Outcome:    string(env.Outcome),
+		Error:      errStr,
+		PromptHash: runHash,
+		RunID:      s.deps.RunID,
+		TraceID:    traceID,
+		SpanID:     spanID,
+		Cached:     cached,
+	})
 }
 
 func endToolSpan(span trace.Span) {

@@ -29,6 +29,7 @@ import (
 type Event struct {
 	Timestamp  time.Time `json:"timestamp"`
 	Action     string    `json:"action"`
+	Tool       string    `json:"tool,omitempty"`
 	Cluster    string    `json:"cluster,omitempty"`
 	Namespace  string    `json:"namespace,omitempty"`
 	Kind       string    `json:"kind,omitempty"`
@@ -39,6 +40,7 @@ type Event struct {
 	RunID      string    `json:"run_id,omitempty"`
 	TraceID    string    `json:"trace_id,omitempty"`
 	SpanID     string    `json:"span_id,omitempty"`
+	Cached     bool      `json:"cached,omitempty"`
 }
 
 // WorkloadKey identifies the target workload for audit events.
