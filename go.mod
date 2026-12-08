@@ -21,7 +21,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/rds v1.119.4
 	github.com/aws/aws-sdk-go-v2/service/sqs v1.52.1
 	github.com/aws/aws-sdk-go-v2/service/sts v1.45.6
-	github.com/aws/smithy-go v1.28.2
+	github.com/aws/smithy-go v1.28.13
 	github.com/google/uuid v1.6.0
 	// Client-only import (github.com/ollama/ollama/api); opsllama never runs
 	// an Ollama server. Eight server-side advisories (GO-2025-4251,
