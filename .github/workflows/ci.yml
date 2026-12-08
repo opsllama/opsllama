@@ -64,17 +64,24 @@ jobs:
             echo "::error::Found no commits between origin/${BASE_REF} and ${HEAD_SHA}; cannot check sign-offs."
             exit 1
           fi
+          # Bot commits are exempt only in a pull request opened by a bot.
+          # The release pull request may have been opened by github-actions
+          # (GITHUB_TOKEN) and later updated by the opsllama-release app, so
+          # those two stand in for each other. A bot-named commit in a pull
+          # request opened by a person is still checked.
+          case "$PR_AUTHOR" in
+            'dependabot[bot]') exempt_authors='|dependabot[bot]|' ;;
+            'github-actions[bot]'|'opsllama-release[bot]') exempt_authors='|github-actions[bot]|opsllama-release[bot]|' ;;
+            *) exempt_authors='' ;;
+          esac
           fail=0
           checked=0
           while IFS=$'\x1f' read -r -d $'\x1e' sha author_name author_email signoffs; do
             sha="${sha#$'\n'}"
             checked=$((checked + 1))
-            if [ "$author_name" = "$PR_AUTHOR" ]; then
-              case "$PR_AUTHOR" in
-                'dependabot[bot]'|'github-actions[bot]'|'opsllama-release[bot]')
-                  echo "Exempt: ${sha:0:12} authored by $PR_AUTHOR in its own pull request"
-                  continue ;;
-              esac
+            if [ -n "$exempt_authors" ] && [[ "$exempt_authors" == *"|${author_name}|"* ]]; then
+              echo "Exempt: ${sha:0:12} authored by ${author_name} in a pull request opened by ${PR_AUTHOR}"
+              continue
             fi
             if ! printf '%s' "$signoffs" | grep -qiF "<${author_email}>"; then
               echo "::error::Commit ${sha:0:12} by ${author_name} <${author_email}> has no Signed-off-by matching its author. Sign off with git commit -s; see CONTRIBUTING.md#developer-certificate-of-origin."
