@@ -17,23 +17,35 @@ jobs:
     name: Release Please
     runs-on: ubuntu-latest
     env:
-      # The secrets context is not available in a step-level `if`, so resolve it
-      # once here at job level.
-      HAS_RELEASE_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN != '' }}
+      # Resolved at job level because a step-level `if` cannot read secrets.
+      HAS_RELEASE_APP: ${{ vars.RELEASE_APP_CLIENT_ID != '' && secrets.RELEASE_APP_PRIVATE_KEY != '' }}
     steps:
-      # RELEASE_PLEASE_TOKEN must be a PAT or GitHub App token, not GITHUB_TOKEN.
-      # release-please creates the vX.Y.Z tag and GitHub release from inside this
+      # release-please needs a GitHub App token, not GITHUB_TOKEN. It creates the vX.Y.Z tag and GitHub release from inside this
       # run, and GitHub does not start new workflow runs for events created with
       # GITHUB_TOKEN. With GITHUB_TOKEN the tag appears but the tag-driven
       # publishers (goreleaser.yaml, release.yml) never fire, so a release
       # produces no binaries and no container image.
       #
-      # The fallback keeps the release PR flow working on forks and before the
-      # secret is configured; the warning below says what is degraded.
-      - name: Warn when no release token is configured
-        if: env.HAS_RELEASE_TOKEN != 'true'
+      # The token comes from the opsllama release GitHub App (variable
+      # RELEASE_APP_CLIENT_ID, secret RELEASE_APP_PRIVATE_KEY). It is minted per
+      # run, expires within an hour, and is limited to this repository's
+      # contents and pull requests. The GITHUB_TOKEN fallback keeps the release
+      # PR flow working before the app is configured; the warning below says
+      # what is degraded.
+      - name: Warn when the release app is not configured
+        if: env.HAS_RELEASE_APP != 'true'
         run: |
-          echo "::warning::RELEASE_PLEASE_TOKEN is not set — falling back to GITHUB_TOKEN. Two consequences: (1) release-please cannot open the release PR at all unless Settings > Actions > General > 'Allow GitHub Actions to create and approve pull requests' is enabled; (2) even then, tags created by this run will NOT trigger the tag-driven publish workflows, because GitHub suppresses workflow runs for events created with GITHUB_TOKEN. Configure RELEASE_PLEASE_TOKEN (a PAT or App token with contents:write and pull-requests:write) to resolve both."
+          echo "::warning::The release GitHub App is not configured (RELEASE_APP_CLIENT_ID / RELEASE_APP_PRIVATE_KEY) — falling back to GITHUB_TOKEN. Two consequences: (1) release-please cannot open the release PR at all unless Settings > Actions > General > 'Allow GitHub Actions to create and approve pull requests' is enabled; (2) even then, tags created by this run will NOT trigger the tag-driven publish workflows, because GitHub suppresses workflow runs for events created with GITHUB_TOKEN."
+
+      - name: Mint release token
+        id: app-token
+        if: env.HAS_RELEASE_APP == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
 
       # Version-baseline invariant (was a `_comment` key in
       # release-please-config.json until it turned out the schema sets
@@ -50,7 +62,7 @@ jobs:
         id: release
         uses: googleapis/release-please-action@5c625bfb5d1ff62eadeeb3772007f7f66fdcf071 # v4.4.1
         with:
-          token: ${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          token: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
 
@@ -67,7 +79,7 @@ jobs:
       - name: Assign release PR to maintainer
         if: ${{ steps.release.outputs.pr }}
         env:
-          GH_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
           PR_JSON: ${{ steps.release.outputs.pr }}
         run: |
           set -euo pipefail

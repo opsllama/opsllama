@@ -34,7 +34,22 @@ jobs:
       pull-requests: write
     name: Open release PR
     runs-on: ubuntu-latest
+    env:
+      # Resolved at job level because a step-level `if` cannot read secrets.
+      HAS_RELEASE_APP: ${{ vars.RELEASE_APP_CLIENT_ID != '' && secrets.RELEASE_APP_PRIVATE_KEY != '' }}
     steps:
+      # A pull request opened with the release GitHub App's token triggers CI,
+      # so the required checks report; one opened with GITHUB_TOKEN does not.
+      - name: Mint release token
+        id: app-token
+        if: env.HAS_RELEASE_APP == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -248,12 +263,12 @@ jobs:
       #
       # Re-runnable by design. The action this replaced updated an existing PR
       # for the same head branch; the equivalent here is to reset the branch and
-      # reuse the open PR rather than fail. Note the repository does not
-      # auto-delete merged branches (delete_branch_on_merge is false), so a
-      # release branch outlives its PR and a retry must be able to reclaim it.
+      # reuse the open PR rather than fail. Merged branches are deleted
+      # automatically, but a retry while the PR is still open must be able to
+      # reclaim the existing branch.
       - name: Create or update release PR
         env:
-          GH_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.ver.outputs.version }}
           TAG: ${{ steps.ver.outputs.tag }}
           BUMP: ${{ inputs.bump }}

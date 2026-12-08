@@ -727,17 +727,29 @@ recognises the PR, and cuts the tag and GitHub release from the manifest the
 override updated. Drop `autorelease: pending` and the PR merges silently
 without ever producing a tag, leaving the manifest ahead of the real tags.
 
-### Release token
+### Release GitHub App
 
-`release-please.yaml` uses `secrets.RELEASE_PLEASE_TOKEN` (a PAT or GitHub App
-token) and falls back to `GITHUB_TOKEN` with a warning.
+Release workflows authenticate as a GitHub App owned by the `opsllama`
+organization instead of a personal access token. Each job mints a token that
+expires within an hour and is limited to what it needs:
 
-The fallback is degraded on purpose: GitHub does not start new workflow runs for
-events created with `GITHUB_TOKEN`, so a tag release-please cuts with it exists
-but never triggers `goreleaser.yaml` or `release.yml`. A release would then
-publish no binaries and no container image. Configure `RELEASE_PLEASE_TOKEN`
-with `contents: write` and `pull-requests: write` for tag-driven publishing to
-work.
+| Workflow | Token scope |
+|----------|-------------|
+| `release-please.yaml`, `release-override.yaml` | `opsllama/opsllama`: contents and pull requests (write) |
+| `goreleaser.yaml` | `opsllama/homebrew-tap`: contents (write), to publish the cask |
+
+The app needs **Contents** and **Pull requests** (read and write) repository
+permissions and must be installed on `opsllama` and `homebrew-tap`. Configure
+it in this repository with:
+
+- the `RELEASE_APP_CLIENT_ID` Actions **variable** (the app's client ID), and
+- the `RELEASE_APP_PRIVATE_KEY` Actions **secret** (a private key generated for the app).
+
+Without the app, release-please falls back to `GITHUB_TOKEN` with a warning.
+That fallback is degraded on purpose: GitHub does not start new workflow runs
+for events created with `GITHUB_TOKEN`, so a tag cut with it never triggers
+`goreleaser.yaml` or `release.yml` (no binaries, no container image), and
+release pull requests opened with it do not run CI.
 
 ### What a tag publishes
 
