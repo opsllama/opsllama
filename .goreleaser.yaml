@@ -40,6 +40,26 @@ builds:
       - goos: windows
         goarch: arm64
 
+# Sign the macOS binaries with the Developer ID Application certificate and
+# notarize them with Apple, so Gatekeeper lets them run when installed from
+# the Homebrew cask or a downloaded archive. Runs on Linux (GoReleaser uses
+# quill). Skipped, with unsigned macOS binaries, when the certificate secret is
+# not configured. See docs/RELEASING.md for the secrets.
+notarize:
+  macos:
+    - enabled: '{{ if index .Env "MACOS_SIGN_P12" }}true{{ else }}false{{ end }}'
+      ids:
+        - opsllama
+      sign:
+        certificate: "{{ .Env.MACOS_SIGN_P12 }}"
+        password: "{{ .Env.MACOS_SIGN_PASSWORD }}"
+      notarize:
+        issuer_id: "{{ .Env.MACOS_NOTARY_ISSUER_ID }}"
+        key_id: "{{ .Env.MACOS_NOTARY_KEY_ID }}"
+        key: "{{ .Env.MACOS_NOTARY_KEY }}"
+        wait: true
+        timeout: 20m
+
 archives:
   - id: opsllama
     ids:

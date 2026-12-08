@@ -40,6 +40,7 @@ manager's checklist and describes how releases are signed and verified.
 | Artifact | Signature | Provenance |
 |----------|-----------|------------|
 | Archives and packages | `checksums.txt.sigstore.json`, a keyless cosign signature over `checksums.txt` | `opsllama_X.Y.Z.intoto.jsonl` (SLSA v1), also recorded as a GitHub attestation |
+| macOS binaries | Apple Developer ID code signature, notarized by Apple, when the macOS signing secrets are configured | Covered by the archive provenance above |
 | Container image | keyless cosign signature in the registry | SLSA build provenance attestation; SPDX SBOM attestations |
 | Helm chart | keyless cosign signature in the registry | — |
 
@@ -51,6 +52,61 @@ hand over.
 Version tags are created by the release GitHub App through the GitHub API and
 are not themselves cryptographically signed. Verify a release through its
 artifacts' signatures and provenance instead.
+
+## macOS signing and notarization
+
+macOS Gatekeeper blocks command-line binaries that are not signed with an
+Apple Developer ID and notarized by Apple, and offers to move them to the
+Trash. GoReleaser signs and notarizes the `darwin` binaries from the Linux
+release runner (`notarize.macos` in `.goreleaser.yaml`). It does so only when
+the `MACOS_SIGN_P12` secret is set; without it, releases still publish, with
+unsigned macOS binaries.
+
+Setting it up needs an [Apple Developer Program](https://developer.apple.com/programs/)
+membership, ideally enrolled as an organization so the certificate names the
+project rather than a person.
+
+1. **Developer ID Application certificate.** Create a private key and a
+   certificate signing request:
+
+   ```sh
+   openssl genrsa -out developer-id.key 2048
+   openssl req -new -key developer-id.key -out developer-id.csr -subj "/CN=opsllama"
+   ```
+
+   In [Certificates, Identifiers & Profiles](https://developer.apple.com/account/resources/certificates/list),
+   create a **Developer ID Application** certificate (G2 Sub-CA) from the CSR
+   and download it. Then bundle the key and certificate into a `.p12`:
+
+   ```sh
+   openssl x509 -inform DER -in developerID_application.cer -out developer-id.pem
+   openssl pkcs12 -export -legacy -inkey developer-id.key -in developer-id.pem -out developer-id.p12
+   ```
+
+2. **App Store Connect API key** for notarization. In App Store Connect, go to
+   Users and Access → Integrations → App Store Connect API → Team Keys,
+   generate a key with the **Developer** role, download the `.p8` file (it can
+   be downloaded only once) and note its Key ID and the Issuer ID.
+
+3. **Repository secrets.** Store them without printing them:
+
+   ```sh
+   base64 -w0 developer-id.p12 | gh secret set MACOS_SIGN_P12 -R opsllama/opsllama
+   gh secret set MACOS_SIGN_PASSWORD -R opsllama/opsllama        # the .p12 export password
+   gh secret set MACOS_NOTARY_ISSUER_ID -R opsllama/opsllama
+   gh secret set MACOS_NOTARY_KEY_ID -R opsllama/opsllama
+   base64 -w0 AuthKey_XXXXXXXXXX.p8 | gh secret set MACOS_NOTARY_KEY -R opsllama/opsllama
+   ```
+
+   Then delete the local key, `.p12` and `.p8` files, or keep them only in a
+   password manager. The certificate is valid for five years.
+
+To check a released binary on a Mac:
+
+```sh
+codesign --verify --strict --verbose=2 opsllama
+spctl --assess --type execute --verbose opsllama   # "source=Notarized Developer ID"
+```
 
 ## Verifying a release
 
@@ -81,4 +137,6 @@ cosign verify ghcr.io/opsllama/charts/opsllama:X.Y.Z \
 
 Release binaries are built with `-trimpath`, without cgo, and with the build
 date and file timestamps taken from the commit, so building the same tag with
-the same Go version produces the same binaries.
+the same Go version produces the same binaries. The exception is the signed macOS
+binaries: the Apple code signature includes a timestamp, so compare their
+unsigned build instead.
