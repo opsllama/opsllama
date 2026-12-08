@@ -18,7 +18,10 @@ run() { echo "==> $*"; "$@" || FAIL=1; return 0; }
 cd "$ROOT"
 
 if ! command -v nproc >/dev/null 2>&1; then
-  nproc() { sysctl -n hw.ncpu; }
+  nproc() {
+    sysctl -n hw.ncpu
+    return $?
+  }
 fi
 
 # Verify go.mod/go.sum are tidy
