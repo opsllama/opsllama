@@ -21,7 +21,9 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/require"
 
@@ -104,4 +106,56 @@ func TestLoop_AuditFileRecordsEveryToolCall(t *testing.T) {
 	require.Equal(t, "blocked", nodes.Outcome)
 	require.Equal(t, "prod", nodes.Cluster)
 	require.Equal(t, "nodes is forbidden", nodes.Error)
+}
+
+// A long error is capped in the audit event without splitting a multi-byte
+// character at the cut.
+func TestLoop_AuditToolCallCapsLongErrors(t *testing.T) {
+	capture := &testfakes.CaptureAudit{}
+	longErr := strings.Repeat("a", 255) + "é" + strings.Repeat("b", 500)
+
+	reg := tools.NewRegistry()
+	reg.Register(stubTool{
+		name: "failing_tool",
+		execute: func(context.Context, any, tools.Deps) (tools.Envelope, error) {
+			return tools.Envelope{Outcome: tools.OutcomeError, Summary: "failed", Error: longErr}, nil
+		},
+	})
+	reg.Register(agent.FinalReportTool{})
+
+	deps := buildDeps()
+	deps.Audit = capture
+	_, err := runLoop(t, []testfakes.OllamaTurn{
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "failing_tool", Arguments: map[string]any{}}}},
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
+	}, reg, deps, minBudget())
+	require.NoError(t, err)
+
+	var got *audit.Event
+	for _, ev := range capture.Events {
+		if ev.Tool == "failing_tool" {
+			got = &ev
+		}
+	}
+	require.NotNil(t, got, "failing_tool must be audited")
+	require.True(t, utf8.ValidString(got.Error), "capped error must stay valid UTF-8")
+	require.True(t, strings.HasSuffix(got.Error, "…"))
+	require.LessOrEqual(t, len(got.Error), 256+len("…"))
+	require.NotContains(t, got.Error, "b", "text past the cap is dropped")
+}
+
+// With no audit emitter configured, tool calls still run normally.
+func TestLoop_NoAuditEmitterStillRunsTools(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(newEchoTool("echo"))
+	reg.Register(agent.FinalReportTool{})
+
+	deps := buildDeps()
+	deps.Audit = nil
+	report, err := runLoop(t, []testfakes.OllamaTurn{
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "echo", Arguments: map[string]any{"x": 1}}}},
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
+	}, reg, deps, minBudget())
+	require.NoError(t, err)
+	require.Equal(t, agent.StatusNoFindings, report.Status)
 }
