@@ -20,3 +20,9 @@ updates:
       actions:
         patterns:
           - "*"
+
+  # Base images in the Dockerfile are pinned by digest; keep them current.
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"

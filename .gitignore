@@ -37,3 +37,14 @@ Thumbs.db
 # Local editor/agent session artifacts (never commit)
 .claude/scheduled_tasks.lock
 .claude/worktrees/
+
+# Environment & secrets
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.jks
+*.keystore
+*.credentials
+.secrets.baseline
