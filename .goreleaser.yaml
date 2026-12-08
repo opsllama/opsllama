@@ -94,6 +94,9 @@ homebrew_casks:
       - opsllama
     binaries:
       - opsllama
+    # Skip publishing the cask (but not the rest of the release) when the
+    # workflow could not mint a tap token.
+    skip_upload: '{{ if .Env.HOMEBREW_TAP_TOKEN }}false{{ else }}true{{ end }}'
     repository:
       owner: opsllama
       name: homebrew-tap

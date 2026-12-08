@@ -20,6 +20,9 @@ jobs:
       id-token: write
     name: GoReleaser
     runs-on: ubuntu-latest
+    env:
+      # Resolved at job level because a step-level `if` cannot read secrets.
+      HAS_RELEASE_APP: ${{ vars.RELEASE_APP_CLIENT_ID != '' && secrets.RELEASE_APP_PRIVATE_KEY != '' }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -64,8 +67,13 @@ jobs:
 
       # Short-lived token from the opsllama release GitHub App, limited to
       # pushing the cask to opsllama/homebrew-tap.
+      - name: Warn when the release app is not configured
+        if: env.HAS_RELEASE_APP != 'true'
+        run: echo "::warning::The release GitHub App is not configured (RELEASE_APP_CLIENT_ID / RELEASE_APP_PRIVATE_KEY). Binaries, packages and checksums are still published, but the Homebrew cask is skipped."
+
       - name: Mint Homebrew tap token
         id: tap-token
+        if: env.HAS_RELEASE_APP == 'true'
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
