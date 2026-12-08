@@ -195,12 +195,11 @@ func buildDescriptor(srv ServerConfig, t *mcpsdk.Tool, seen map[string]struct{})
 		}
 	}
 
-	mutating := false
-	if t.Annotations != nil && !t.Annotations.ReadOnlyHint {
-		if t.Annotations.DestructiveHint == nil || *t.Annotations.DestructiveHint {
-			mutating = true
-		}
-	}
+	// Only a tool that explicitly declares readOnlyHint=true counts as read-only.
+	// MCP's defaults for an unannotated tool are readOnlyHint=false and
+	// destructiveHint=true, and a non-destructive write (destructiveHint=false)
+	// still changes state, so both need --mcp-allow-mutating or allowMutating.
+	mutating := t.Annotations == nil || !t.Annotations.ReadOnlyHint
 
 	return ToolDescriptor{
 		Server:         srv.Name,

@@ -61,6 +61,24 @@ func newTestMCPServer() *mcpsdk.Server {
 		return nil, echoOut{Reply: "deleted:" + in.Message}, nil
 	})
 
+	// No annotations: MCP defaults treat it as possibly writing and destructive.
+	mcpsdk.AddTool(srv, &mcpsdk.Tool{
+		Name:        "create_note",
+		Description: "Unannotated test tool",
+	}, func(_ context.Context, _ *mcpsdk.CallToolRequest, in echoIn) (*mcpsdk.CallToolResult, echoOut, error) {
+		return nil, echoOut{Reply: "created:" + in.Message}, nil
+	})
+
+	// Additive write: not read-only, explicitly not destructive.
+	notDestructive := false
+	mcpsdk.AddTool(srv, &mcpsdk.Tool{
+		Name:        "append_log",
+		Description: "Non-destructive write test tool",
+		Annotations: &mcpsdk.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: &notDestructive},
+	}, func(_ context.Context, _ *mcpsdk.CallToolRequest, in echoIn) (*mcpsdk.CallToolResult, echoOut, error) {
+		return nil, echoOut{Reply: "appended:" + in.Message}, nil
+	})
+
 	return srv
 }
 
@@ -174,19 +192,20 @@ func TestConnectAndCall_StreamableHTTP(t *testing.T) {
 	defer func() { require.NoError(t, mgr.Close()) }()
 
 	descs := mgr.Tools()
-	require.Len(t, descs, 2)
+	require.Len(t, descs, 4)
 
-	var foundReadOnly, foundMutating bool
+	// Only the explicitly read-only tool is non-mutating; unannotated and
+	// non-destructive write tools must still require opt-in.
+	mutating := map[string]bool{}
 	for _, d := range descs {
-		if d.RegisteredName == "mcp_demo_ping_echo" {
-			foundReadOnly = !d.Mutating
-		}
-		if d.RegisteredName == "mcp_demo_delete_widget" {
-			foundMutating = d.Mutating
-		}
+		mutating[d.RegisteredName] = d.Mutating
 	}
-	require.True(t, foundReadOnly)
-	require.True(t, foundMutating)
+	require.Equal(t, map[string]bool{
+		"mcp_demo_ping_echo":     false,
+		"mcp_demo_delete_widget": true,
+		"mcp_demo_create_note":   true,
+		"mcp_demo_append_log":    true,
+	}, mutating)
 
 	out, isErr, err := mgr.CallTool(context.Background(), "demo", "ping_echo", map[string]any{"message": "hello"})
 	require.NoError(t, err)
