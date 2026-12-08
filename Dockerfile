@@ -43,7 +43,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
       ./cmd/opsllama
 
 # ─── Runtime ──────────────────────────────────────────────────────────────────
-FROM gcr.io/distroless/static-debian12@sha256:d093aa3e30dbadd3efe1310db061a14da60299baff8450a17fe0ccc514a16639
+FROM gcr.io/distroless/static-debian12@sha256:d75cdd72874d4790092fcb1b058493ecf6bb5bf2b2b897045b00ff01d91843f2
 
 # OCI image metadata. Concrete values (source, revision, version, created) are
 # overridden at build time by docker/metadata-action labels.
