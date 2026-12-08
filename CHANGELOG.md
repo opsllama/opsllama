@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.1](https://github.com/opsllama/opsllama/compare/v1.0.0...v1.0.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* **release:** attach release assets before publishing the release ([#505](https://github.com/opsllama/opsllama/issues/505)) ([b80534d](https://github.com/opsllama/opsllama/commit/b80534da6cdb74227366b1ec6108f055fb2e2ec1))
+
 ## [1.0.0](https://github.com/opsllama/opsllama/compare/v0.1.0...v1.0.0) (2026-12-08)
 
 
