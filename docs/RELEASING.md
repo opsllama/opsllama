@@ -59,7 +59,7 @@ gh attestation verify opsllama_X.Y.Z_linux_amd64.tar.gz --repo opsllama/opsllama
 
 # Container image
 cosign verify ghcr.io/opsllama/opsllama:vX.Y.Z \
-  --certificate-identity-regexp 'https://github.com/opsllama/opsllama/.*' \
+  --certificate-identity-regexp '^https://github.com/opsllama/opsllama/\.github/workflows/release\.yml@refs/tags/v' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 gh attestation verify oci://ghcr.io/opsllama/opsllama:vX.Y.Z --repo opsllama/opsllama
 

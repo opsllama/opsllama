@@ -28,6 +28,6 @@ Container images are distroless, run as non-root (uid 65532) and are signed with
 
 ```bash
 cosign verify ghcr.io/opsllama/opsllama:vX.Y.Z \
-  --certificate-identity-regexp 'https://github.com/opsllama/opsllama/.*' \
+  --certificate-identity-regexp '^https://github.com/opsllama/opsllama/\.github/workflows/release\.yml@refs/tags/v' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```

@@ -130,13 +130,13 @@ does not by itself prove the build environment was non-forgeable.
 ```sh
 # Verify the cosign signature
 cosign verify ghcr.io/opsllama/opsllama:vX.Y.Z \
-  --certificate-identity-regexp 'https://github.com/opsllama/opsllama/.*' \
+  --certificate-identity-regexp '^https://github.com/opsllama/opsllama/\.github/workflows/release\.yml@refs/tags/v' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 
 # Verify the SBOM attestation
 cosign verify-attestation ghcr.io/opsllama/opsllama:vX.Y.Z \
   --type spdxjson \
-  --certificate-identity-regexp 'https://github.com/opsllama/opsllama/.*' \
+  --certificate-identity-regexp '^https://github.com/opsllama/opsllama/\.github/workflows/release\.yml@refs/tags/v' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 
 # Verify the build provenance (ghcr.io release tags only)
