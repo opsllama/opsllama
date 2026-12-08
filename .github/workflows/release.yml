@@ -249,25 +249,30 @@ jobs:
       # gh instead of softprops/action-gh-release: that action is neither
       # GitHub-owned nor Marketplace-verified, so repository policy rejects it.
       #
-      # The release is created here if it is missing. Pushing a tag does NOT
-      # create a GitHub release -- `gh release upload` against a tag with no
-      # release fails with "release not found", verified directly. goreleaser
-      # does create one, but it runs from a separate workflow triggered by the
-      # same tag push, so the two race and this job cannot assume it won.
-      # goreleaser's release mode is `append`, so a release pre-created here is
-      # filled in rather than conflicted with. The create is tolerant of losing
-      # the race to a concurrent creator.
+      # release-please creates the release as a draft together with the tag.
+      # Releases are immutable once published, so assets can only be added
+      # while it is a draft; the Publish release workflow publishes it after
+      # this workflow and Release (binaries) succeed. This job must never
+      # create the release itself: a release created here would be published,
+      # and nothing could be attached to it afterwards.
       - name: Upload SBOMs as release assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          if ! gh release view "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
-            gh release create "${GITHUB_REF_NAME}" \
-              --repo "${GITHUB_REPOSITORY}" \
-              --title "${GITHUB_REF_NAME}" \
-              --notes "" \
-              --verify-tag || echo "::notice::release already created concurrently; continuing"
+          for attempt in 1 2 3 4 5 6; do
+            if gh release view "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --json isDraft >/dev/null 2>&1; then
+              break
+            fi
+            if [ "$attempt" = 6 ]; then
+              echo "::error::No release for ${GITHUB_REF_NAME}; release-please creates it as a draft before pushing the tag."
+              exit 1
+            fi
+            sleep 10
+          done
+          if [ "$(gh release view "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --json isDraft --jq .isDraft)" != "true" ]; then
+            echo "::error::Release ${GITHUB_REF_NAME} is already published; immutable releases cannot take new assets."
+            exit 1
           fi
           gh release upload "${GITHUB_REF_NAME}" opsllama.spdx.linux-*.json \
             --clobber --repo "${GITHUB_REPOSITORY}"

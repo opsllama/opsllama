@@ -1,0 +1,74 @@
+name: Publish release
+
+# Releases in this repository are immutable: once published, no asset can be
+# added, changed or removed, and the tag is locked. release-please therefore
+# creates each release as a draft (with its tag), the tag-triggered workflows
+# attach their assets to the draft, and this workflow publishes it only after
+# both of them have succeeded for the tagged commit.
+#
+# It runs when either workflow completes. The first to finish finds the other
+# still running and exits; the second publishes. If either failed, the draft
+# stays unpublished: fix the cause and re-run the failed workflow, and this
+# runs again.
+on:
+  workflow_run:
+    workflows:
+      - "Release"
+      - "Release (binaries)"
+    types:
+      - completed
+
+permissions: {}
+
+concurrency:
+  group: publish-release-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish draft release
+    # Only tag pushes: Release also runs for pushes to main (the :edge image).
+    if: >-
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      startsWith(github.event.workflow_run.head_branch, 'v')
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read     # look up the other release workflow's run
+      contents: write   # publish the draft release
+    steps:
+      - name: Publish once every release workflow succeeded
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Unexpected tag name: $TAG"
+            exit 1
+          fi
+          ready=1
+          for wf in release.yml goreleaser.yaml; do
+            conclusion="$(gh api "repos/${REPO}/actions/workflows/${wf}/runs?event=push&branch=${TAG}&head_sha=${HEAD_SHA}&per_page=1" \
+              --jq '.workflow_runs[0] | if . == null then "missing" elif .status != "completed" then "running" else .conclusion end')"
+            echo "${wf}: ${conclusion}"
+            [ "$conclusion" = "success" ] || ready=0
+          done
+          if [ "$ready" != 1 ]; then
+            echo "Not every release workflow has succeeded for ${TAG}; leaving the draft unpublished."
+            exit 0
+          fi
+          is_draft="$(gh release view "$TAG" --repo "$REPO" --json isDraft --jq .isDraft)"
+          if [ "$is_draft" != "true" ]; then
+            echo "Release ${TAG} is already published."
+            exit 0
+          fi
+          gh release view "$TAG" --repo "$REPO" --json assets --jq '.assets[].name'
+          if [[ "$TAG" == *-* ]]; then
+            gh release edit "$TAG" --repo "$REPO" --draft=false --prerelease
+          else
+            gh release edit "$TAG" --repo "$REPO" --draft=false --latest
+          fi
+          echo "Published ${TAG}."

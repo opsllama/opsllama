@@ -131,7 +131,11 @@ release:
   github:
     owner: opsllama
     name: opsllama
-  # The release is created by release-please / the tag push; GoReleaser only
-  # uploads the built artifacts to it.
+  # release-please creates the release as a draft (with the tag), because
+  # releases are immutable once published and assets cannot be added after.
+  # GoReleaser uploads into that draft and leaves it a draft; the Publish
+  # release workflow publishes it once every release workflow has succeeded.
   mode: append
+  use_existing_draft: true
+  draft: true
   prerelease: auto

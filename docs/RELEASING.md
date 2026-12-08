@@ -14,7 +14,10 @@ manager's checklist and describes how releases are signed and verified.
    `CHANGELOG.md`, `internal/build.Version` and the Helm chart `version` and
    `appVersion`. Its CI must pass like any other pull request.
 3. Merge it. release-please, running as the `opsllama-release` GitHub App,
-   creates the `vX.Y.Z` tag and the GitHub release.
+   creates the `vX.Y.Z` tag and the GitHub release **as a draft**. Releases in
+   this repository are immutable: once published, assets cannot be added or
+   replaced and the tag is locked, so everything is attached while the release
+   is still a draft.
 4. Watch the tag-driven workflows finish:
    - **Release (binaries)** (`goreleaser.yaml`): archives, `.deb` and `.rpm`
      packages, `checksums.txt` and its signature, SLSA provenance, and the
@@ -23,9 +26,14 @@ manager's checklist and describes how releases are signed and verified.
      signature, SBOM attestations and build provenance, and the SBOMs attached
      to the release.
    - **Chart release** (`chart-release.yaml`): the signed OCI Helm chart.
-5. Verify the published release as described below. If a workflow fails, fix
-   the cause on `main` and re-run the failed workflow for the same tag; do not
-   move or recreate a published tag.
+5. **Publish release** (`release-publish.yaml`) publishes the draft once both
+   Release workflows have succeeded for the tag. If one fails, the draft stays
+   unpublished: fix the cause on `main` and re-run the failed workflow for the
+   same tag, and the release is published when it passes. Never publish the
+   draft by hand before its assets are attached, and do not move or recreate a
+   published tag; a broken published release is superseded by a new patch
+   version.
+6. Verify the published release as described below.
 
 ## What is signed
 
