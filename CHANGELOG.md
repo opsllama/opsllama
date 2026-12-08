@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.0.2](https://github.com/opsllama/opsllama/compare/v1.0.1...v1.0.2) (2026-12-08)
+
+
+### Documentation
+
+* clarify the project description in the CLI and packages ([#507](https://github.com/opsllama/opsllama/issues/507)) ([d098ec5](https://github.com/opsllama/opsllama/commit/d098ec55c19dece3de7c0f58b1b47bacbabc12eb))
+
+
+### Build System
+
+* sign and notarize macOS binaries with Apple ([#509](https://github.com/opsllama/opsllama/issues/509)) ([b0bffb7](https://github.com/opsllama/opsllama/commit/b0bffb7c1811296351c264adae1f264cb25f5dfa))
+
 ## [1.0.1](https://github.com/opsllama/opsllama/compare/v1.0.0...v1.0.1) (2026-12-08)
 
 
