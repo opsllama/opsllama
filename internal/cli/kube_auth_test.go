@@ -29,6 +29,7 @@ import (
 	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/opsllama/opsllama/internal/clients"
+	"github.com/opsllama/opsllama/internal/config"
 )
 
 func kubeWithNamespaceListError(err error) *clients.KubeClients {
@@ -85,4 +86,15 @@ func TestVerifyKubeAuth_SkipsNilClientsAndNamesCurrentContext(t *testing.T) {
 	}
 	err := verifyKubeAuth(context.Background(), all, logger)
 	require.ErrorContains(t, err, "current context")
+}
+
+func TestConnectKubernetes_StopsOnUnauthorized(t *testing.T) {
+	prev := newInClusterKubeClients
+	t.Cleanup(func() { newInClusterKubeClients = prev })
+	newInClusterKubeClients = func() (*clients.KubeClients, error) {
+		return kubeWithNamespaceListError(k8serrors.NewUnauthorized("Unauthorized")), nil
+	}
+
+	_, _, err := connectKubernetes(context.Background(), &config.Config{}, slog.New(slog.DiscardHandler))
+	require.ErrorContains(t, err, "HTTP 401")
 }

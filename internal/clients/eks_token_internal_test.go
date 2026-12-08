@@ -18,6 +18,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -28,6 +29,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
+	eksTypes "github.com/aws/aws-sdk-go-v2/service/eks/types"
 	"github.com/stretchr/testify/require"
 )
 
@@ -187,4 +189,131 @@ func TestEKSBearerTransport_TokenErrorFailsRequest(t *testing.T) {
 	require.NoError(t, err)
 	_, err = rt.RoundTrip(req) //nolint:bodyclose // no response on error
 	require.ErrorContains(t, err, "expired SSO session")
+}
+
+// rejectingServer returns 401 for every token in reject and 200 otherwise,
+// recording the Authorization header and body of each request.
+func rejectingServer(t *testing.T, reject map[string]bool) (*httptest.Server, *[]string) {
+	t.Helper()
+	var seen []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		auth := r.Header.Get("Authorization")
+		seen = append(seen, auth+"|"+string(body))
+		if reject[strings.TrimPrefix(auth, "Bearer ")] {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(srv.Close)
+	return srv, &seen
+}
+
+func sequenceSource(tokens ...string) *eksTokenSource {
+	i := 0
+	return &eksTokenSource{
+		now: time.Now,
+		generate: func(context.Context, aws.Config, string) (string, error) {
+			if i >= len(tokens) {
+				return "", errors.New("no more tokens")
+			}
+			tok := tokens[i]
+			i++
+			return tok, nil
+		},
+	}
+}
+
+func TestEKSBearerTransport_RetriesOnceWithFreshTokenOn401(t *testing.T) {
+	srv, seen := rejectingServer(t, map[string]bool{"stale": true})
+	rt := &eksBearerTransport{src: sequenceSource("stale", "fresh"), inner: http.DefaultTransport}
+
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, srv.URL, strings.NewReader("payload"))
+	require.NoError(t, err)
+	resp, err := rt.RoundTrip(req)
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.Equal(t, []string{"Bearer stale|payload", "Bearer fresh|payload"}, *seen, "body is replayed on retry")
+	require.Equal(t, "fresh", rt.src.cached)
+}
+
+func TestEKSBearerTransport_SecondRejectionIsReturned(t *testing.T) {
+	srv, seen := rejectingServer(t, map[string]bool{"a": true, "b": true})
+	rt := &eksBearerTransport{src: sequenceSource("a", "b"), inner: http.DefaultTransport}
+
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL, nil)
+	require.NoError(t, err)
+	resp, err := rt.RoundTrip(req)
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+
+	require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+	require.Len(t, *seen, 2, "retried exactly once")
+}
+
+func TestEKSBearerTransport_NoRetryWhenBodyCannotBeReplayed(t *testing.T) {
+	srv, seen := rejectingServer(t, map[string]bool{"stale": true})
+	rt := &eksBearerTransport{src: sequenceSource("stale", "fresh"), inner: http.DefaultTransport}
+
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, srv.URL, io.NopCloser(strings.NewReader("once")))
+	require.NoError(t, err)
+	req.GetBody = nil
+	resp, err := rt.RoundTrip(req)
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+
+	require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+	require.Len(t, *seen, 1)
+}
+
+func TestEKSBearerTransport_KeepsOriginal401WhenRegenerationFails(t *testing.T) {
+	srv, seen := rejectingServer(t, map[string]bool{"stale": true})
+	rt := &eksBearerTransport{src: sequenceSource("stale"), inner: http.DefaultTransport}
+
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL, nil)
+	require.NoError(t, err)
+	resp, err := rt.RoundTrip(req)
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+
+	require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+	require.Len(t, *seen, 1)
+}
+
+func TestEKSTokenSource_InvalidateKeepsRenewedToken(t *testing.T) {
+	src := &eksTokenSource{cached: "renewed"}
+	src.invalidate("old")
+	require.Equal(t, "renewed", src.cached)
+	src.invalidate("renewed")
+	require.Empty(t, src.cached)
+}
+
+func TestNewKubeClientsFromEKS_TokenFailureFailsConnect(t *testing.T) {
+	endpoint := "https://example.eks.amazonaws.com"
+	ca := base64.StdEncoding.EncodeToString([]byte("not-a-real-ca"))
+	name := "prod"
+	awsClients := &AWSClients{Config: aws.Config{
+		Region: "us-east-1",
+		Credentials: aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
+			return aws.Credentials{}, errors.New("SSO session expired")
+		}),
+	}}
+	_, err := NewKubeClientsFromEKS(context.Background(), &eksTypes.Cluster{
+		Name:                 &name,
+		Endpoint:             &endpoint,
+		CertificateAuthority: &eksTypes.Certificate{Data: &ca},
+	}, awsClients)
+	require.ErrorContains(t, err, "prod")
+}
+
+func TestEKSBearerTransport_GetBodyErrorFailsRequest(t *testing.T) {
+	rt := &eksBearerTransport{src: sequenceSource("tok"), inner: http.DefaultTransport}
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, "http://127.0.0.1:1", strings.NewReader("x"))
+	require.NoError(t, err)
+	req.GetBody = func() (io.ReadCloser, error) { return nil, errors.New("body gone") }
+	_, err = rt.RoundTrip(req) //nolint:bodyclose // no response on error
+	require.ErrorContains(t, err, "body gone")
 }
