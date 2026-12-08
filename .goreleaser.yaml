@@ -93,9 +93,10 @@ nfpms:
     homepage: https://github.com/opsllama/opsllama
     maintainer: Thiago Gonzaga <devops-thiago@users.noreply.github.com>
     description: |-
-      EKS/Kubernetes SRE diagnostic agent powered by Ollama.
-      opsllama is a fully autonomous SRE CLI that uses Ollama tool calling
-      to diagnose EKS/Kubernetes issues without running arbitrary shell commands.
+      SRE diagnostic agent for Kubernetes and cloud infrastructure.
+      opsllama investigates incidents with a tool-calling model you run
+      locally (served by Ollama), using typed read-only tools instead of
+      shell commands.
     license: Apache-2.0
     formats:
       - deb
@@ -122,7 +123,7 @@ homebrew_casks:
       branch: main
       token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
     homepage: https://github.com/opsllama/opsllama
-    description: EKS/Kubernetes SRE diagnostic agent powered by Ollama
+    description: SRE diagnostic agent for Kubernetes and cloud infrastructure, running on local models
     commit_author:
       name: goreleaser-bot
       email: goreleaser-bot@users.noreply.github.com

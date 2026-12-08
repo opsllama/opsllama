@@ -78,7 +78,7 @@ func NewRootCmd() *cobra.Command {
 
 	root := &cobra.Command{
 		Use:   "opsllama <task>",
-		Short: "EKS/Kubernetes SRE diagnostic agent powered by Ollama",
+		Short: "SRE diagnostic agent for Kubernetes and cloud infrastructure, running on local models",
 		Version: fmt.Sprintf("%s (commit %s, built %s)",
 			build.Version, build.Commit, build.Date),
 		Long: `opsllama is a fully autonomous SRE CLI that uses Ollama tool calling
