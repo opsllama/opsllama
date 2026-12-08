@@ -42,6 +42,36 @@ jobs:
             exit 1
           fi
 
+      # Developer Certificate of Origin: every commit in the pull request must
+      # carry a Signed-off-by line matching its author (git commit -s). Only the
+      # pull request's own commits are checked, not GitHub's merge commit.
+      # Commits a bot authored are exempt only in a pull request that same bot
+      # opened, so a commit cannot skip the check by claiming a bot's name.
+      - name: Check DCO sign-offs
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: |
+          set -euo pipefail
+          fail=0
+          while read -r sha; do
+            author_name="$(git log -1 --format='%an' "$sha")"
+            author_email="$(git log -1 --format='%ae' "$sha")"
+            if [ "$author_name" = "$PR_AUTHOR" ]; then
+              case "$PR_AUTHOR" in
+                'dependabot[bot]'|'github-actions[bot]'|'opsllama-release[bot]')
+                  echo "Exempt: ${sha:0:12} authored by $PR_AUTHOR in its own pull request"
+                  continue ;;
+              esac
+            fi
+            if ! git log -1 --format='%(trailers:key=Signed-off-by,valueonly)' "$sha" | grep -qiF "<${author_email}>"; then
+              echo "::error::Commit ${sha:0:12} by ${author_name} <${author_email}> has no Signed-off-by matching its author. Sign off with git commit -s; see CONTRIBUTING.md#developer-certificate-of-origin."
+              fail=1
+            fi
+          done < <(git rev-list --no-merges "origin/${BASE_REF}..${HEAD_SHA}")
+          exit "$fail"
+
   quick:
     name: Quick
     runs-on: ubuntu-latest
