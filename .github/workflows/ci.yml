@@ -255,7 +255,7 @@ jobs:
       # the previous `go install ...@v1.7.0` had already drifted from the
       # locked v1.1.4. setup-go is actions/, which is GitHub-owned and therefore
       # permitted, and replaces the go-version-file handling the action did.
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v6.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: false
