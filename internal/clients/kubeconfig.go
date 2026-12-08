@@ -21,7 +21,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	eksTypes "github.com/aws/aws-sdk-go-v2/service/eks/types"
@@ -48,6 +51,16 @@ import (
 const (
 	eksClusterIDHeader = "x-k8s-aws-id"
 	eksPresignScheme   = "k8s-aws-v1." // bearer scheme prefix for EKS presigned STS tokens
+
+	// eksPresignExpiresSeconds is sent as X-Amz-Expires. The EKS token
+	// verifier rejects a presigned URL without it (it must be 0-900); STS
+	// itself ignores it and expires the URL 15 minutes after X-Amz-Date.
+	eksPresignExpiresSeconds = 60
+	// eksTokenLifetime is how long a presigned token is accepted.
+	eksTokenLifetime = 15 * time.Minute
+	// eksTokenRefreshBefore renews the token this long before it expires,
+	// leaving margin for clock skew and in-flight requests.
+	eksTokenRefreshBefore = 2 * time.Minute
 )
 
 // KubeClients bundles the Kubernetes clientsets for a single cluster.
@@ -77,16 +90,20 @@ func NewKubeClientsFromEKS(ctx context.Context, cluster *eksTypes.Cluster, awsCl
 		return nil, fmt.Errorf("kube: decode CA for cluster %q: %w", safeStr(cluster.Name), err)
 	}
 
-	tok, err := getEKSToken(ctx, awsClients.Config, safeStr(cluster.Name))
-	if err != nil {
+	// Generate the first token now so presign failures surface at connect
+	// time; later requests renew it before the 15-minute lifetime ends.
+	src := newEKSTokenSource(awsClients.Config, safeStr(cluster.Name))
+	if _, err := src.token(ctx); err != nil {
 		return nil, err
 	}
 
 	restCfg := &rest.Config{
-		Host:        safeStr(cluster.Endpoint),
-		BearerToken: tok,
+		Host: safeStr(cluster.Endpoint),
 		TLSClientConfig: rest.TLSClientConfig{
 			CAData: caData,
+		},
+		WrapTransport: func(rt http.RoundTripper) http.RoundTripper {
+			return &eksBearerTransport{src: src, inner: rt}
 		},
 	}
 
@@ -110,6 +127,8 @@ func getEKSToken(ctx context.Context, cfg aws.Config, clusterName string) (strin
 				o.APIOptions = append(
 					o.APIOptions,
 					smithyhttp.SetHeaderValue(eksClusterIDHeader, clusterName),
+					// Hoisted into the query string by the presigner.
+					smithyhttp.SetHeaderValue("X-Amz-Expires", strconv.Itoa(eksPresignExpiresSeconds)),
 				)
 			})
 		},
@@ -119,6 +138,63 @@ func getEKSToken(ctx context.Context, cfg aws.Config, clusterName string) (strin
 	}
 	return eksPresignScheme + base64.RawURLEncoding.EncodeToString([]byte(req.URL)), nil
 }
+
+// eksTokenSource caches an EKS bearer token and generates a new one shortly
+// before the current one expires, so runs longer than 15 minutes keep
+// authenticating.
+type eksTokenSource struct {
+	cfg         aws.Config
+	clusterName string
+	now         func() time.Time
+	generate    func(ctx context.Context, cfg aws.Config, clusterName string) (string, error)
+
+	mu        sync.Mutex
+	cached    string
+	refreshAt time.Time
+}
+
+func newEKSTokenSource(cfg aws.Config, clusterName string) *eksTokenSource {
+	return &eksTokenSource{cfg: cfg, clusterName: clusterName, now: time.Now, generate: getEKSToken}
+}
+
+func (s *eksTokenSource) token(ctx context.Context) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.now()
+	if s.cached != "" && now.Before(s.refreshAt) {
+		return s.cached, nil
+	}
+	tok, err := s.generate(ctx, s.cfg, s.clusterName)
+	if err != nil {
+		return "", err
+	}
+	s.cached = tok
+	s.refreshAt = now.Add(eksTokenLifetime - eksTokenRefreshBefore)
+	return tok, nil
+}
+
+// eksBearerTransport sets the current EKS token as the bearer credential on
+// each request that does not already carry an Authorization header.
+type eksBearerTransport struct {
+	src   *eksTokenSource
+	inner http.RoundTripper
+}
+
+func (t *eksBearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Header.Get("Authorization") != "" {
+		return t.inner.RoundTrip(req)
+	}
+	tok, err := t.src.token(req.Context())
+	if err != nil {
+		return nil, err
+	}
+	r := req.Clone(req.Context())
+	r.Header.Set("Authorization", "Bearer "+tok)
+	return t.inner.RoundTrip(r)
+}
+
+// WrappedRoundTripper lets client-go reach the inner transport.
+func (t *eksBearerTransport) WrappedRoundTripper() http.RoundTripper { return t.inner }
 
 // NewKubeClientsInCluster builds Kubernetes clients from the pod's mounted
 // ServiceAccount token and cluster CA (in-cluster config). Returns

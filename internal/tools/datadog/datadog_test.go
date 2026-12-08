@@ -195,7 +195,7 @@ func TestQueryMetricsTool_Execute_AuthError(t *testing.T) {
 	resEnv, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
 	require.Equal(t, tools.OutcomeBlocked, resEnv.Outcome)
-	require.Contains(t, resEnv.Summary, "access denied")
+	require.Contains(t, resEnv.Summary, "permission denied")
 }
 
 func TestListMonitorsTool_Metadata(t *testing.T) {

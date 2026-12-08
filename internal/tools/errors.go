@@ -58,9 +58,21 @@ func TryMapKubeError(err error) (Envelope, error) {
 	return mapKubeErrorInner(err), nil
 }
 
+// Summaries for Kubernetes authentication and authorization failures. A 401
+// means the API server did not accept the identity at all, so RBAC changes
+// cannot fix it; a 403 means the identity is known but not allowed.
+const (
+	SummaryKubeUnauthorized = "authentication failed (HTTP 401): the Kubernetes API server did not accept the credentials. " +
+		"Check the token or kubeconfig credentials and that this identity is mapped to the cluster (EKS access entry or aws-auth); RBAC is not the cause"
+	SummaryKubeForbidden = "permission denied (HTTP 403): the identity is authenticated but RBAC (or the EKS access policy) does not allow this request"
+)
+
 func mapKubeErrorInner(err error) Envelope {
-	if k8serrors.IsForbidden(err) || k8serrors.IsUnauthorized(err) {
-		return Envelope{Outcome: OutcomeBlocked, Summary: "access denied", Error: ScrubRedact(err.Error()), Retryable: false}
+	if k8serrors.IsUnauthorized(err) {
+		return Envelope{Outcome: OutcomeBlocked, Summary: SummaryKubeUnauthorized, Error: ScrubRedact(err.Error()), Retryable: false}
+	}
+	if k8serrors.IsForbidden(err) {
+		return Envelope{Outcome: OutcomeBlocked, Summary: SummaryKubeForbidden, Error: ScrubRedact(err.Error()), Retryable: false}
 	}
 	if k8serrors.IsNotFound(err) {
 		return Envelope{Outcome: OutcomeNotFound, Summary: "resource not found", Error: ScrubRedact(err.Error()), Retryable: false}

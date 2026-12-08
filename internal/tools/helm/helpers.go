@@ -79,7 +79,10 @@ func mapHelmError(err error, namespace, release string) tools.Envelope {
 			Summary: fmt.Sprintf("release %s/%s: %s", namespace, release, err.Error()),
 		}
 	}
-	if k8serrors.IsForbidden(err) || k8serrors.IsUnauthorized(err) {
+	if k8serrors.IsUnauthorized(err) {
+		return tools.Envelope{Outcome: tools.OutcomeBlocked, Summary: tools.SummaryKubeUnauthorized, Error: err.Error()}
+	}
+	if k8serrors.IsForbidden(err) {
 		return tools.Envelope{Outcome: tools.OutcomeBlocked, Summary: err.Error(), Error: err.Error()}
 	}
 	return tools.Envelope{Outcome: tools.OutcomeError, Summary: err.Error(), Error: err.Error()}

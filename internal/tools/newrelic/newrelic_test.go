@@ -215,7 +215,7 @@ func TestNRQLQueryTool_Execute_AuthError(t *testing.T) {
 
 	resEnv := runNRQL(t, newNRQLDeps(ts.URL, "invalid"))
 	require.Equal(t, tools.OutcomeBlocked, resEnv.Outcome)
-	require.Contains(t, resEnv.Summary, "access denied")
+	require.Contains(t, resEnv.Summary, "permission denied")
 }
 
 func TestNRQLQueryTool_Execute_ContextCanceled(t *testing.T) {

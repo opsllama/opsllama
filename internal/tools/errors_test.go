@@ -73,12 +73,14 @@ func TestTryMapKubeError(t *testing.T) {
 			name:          "forbidden",
 			err:           k8serrors.NewForbidden(gr, "my-pod", errors.New("access denied")),
 			wantOutcome:   tools.OutcomeBlocked,
+			wantSummary:   tools.SummaryKubeForbidden,
 			wantRetryable: boolPtr(false),
 		},
 		{
 			name:        "unauthorized",
 			err:         k8serrors.NewUnauthorized("not authenticated"),
 			wantOutcome: tools.OutcomeBlocked,
+			wantSummary: tools.SummaryKubeUnauthorized,
 		},
 		{
 			name:          "server_timeout",

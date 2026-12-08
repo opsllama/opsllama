@@ -149,10 +149,19 @@ func MapAPIResponseError(apiName string, statusCode int, body []byte) (Envelope,
 		}, nil
 	}
 
-	if statusCode == http.StatusUnauthorized || statusCode == http.StatusForbidden {
+	if statusCode == http.StatusUnauthorized {
 		return Envelope{
 			Outcome:   OutcomeBlocked,
-			Summary:   fmt.Sprintf("access denied to %s API (verify headers)", apiName),
+			Summary:   fmt.Sprintf("authentication failed for %s API (HTTP 401): check the configured credentials or headers", apiName),
+			Error:     fmt.Sprintf(httpStatusErrFmt, statusCode, bodyStr),
+			Retryable: false,
+		}, nil
+	}
+
+	if statusCode == http.StatusForbidden {
+		return Envelope{
+			Outcome:   OutcomeBlocked,
+			Summary:   fmt.Sprintf("permission denied by %s API (HTTP 403): check the credentials and their permissions or scopes", apiName),
 			Error:     fmt.Sprintf(httpStatusErrFmt, statusCode, bodyStr),
 			Retryable: false,
 		}, nil

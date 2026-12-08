@@ -129,7 +129,8 @@ func TestMapAPIResponseError_Unauthorized(t *testing.T) {
 	env, err := tools.MapAPIResponseError("TestAPI", http.StatusUnauthorized, []byte("bad creds"))
 	require.NoError(t, err)
 	require.Equal(t, tools.OutcomeBlocked, env.Outcome)
-	require.Contains(t, env.Summary, "access denied")
+	require.Contains(t, env.Summary, "authentication failed")
+	require.Contains(t, env.Summary, "HTTP 401")
 	require.Contains(t, env.Summary, "TestAPI")
 	require.False(t, env.Retryable)
 }
@@ -138,6 +139,9 @@ func TestMapAPIResponseError_Forbidden(t *testing.T) {
 	env, err := tools.MapAPIResponseError("TestAPI", http.StatusForbidden, []byte("forbidden"))
 	require.NoError(t, err)
 	require.Equal(t, tools.OutcomeBlocked, env.Outcome)
+	require.Contains(t, env.Summary, "permission denied")
+	require.Contains(t, env.Summary, "HTTP 403")
+	require.NotContains(t, env.Summary, "authentication failed")
 }
 
 func TestMapAPIResponseError_ClientError4xx(t *testing.T) {
