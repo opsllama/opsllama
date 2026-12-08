@@ -18,3 +18,11 @@ The same content is published at [opsllama.ai/docs](https://opsllama.ai/docs/).
 - [Deploying in a cluster](deploying.md): Run opsllama inside Kubernetes on a schedule with the Helm chart, use a bundled or existing Ollama, and install in networks without internet access.
 - [Observability](observability.md): Export traces, metrics and logs from every run to your own collector, and see model latency, tool outcomes and budget use in Grafana.
 - [Air-gapped deployment](airgap.md): pre-pull models, transfer them, and run without internet access.
+
+## Project
+
+- [Architecture](ARCHITECTURE.md): the components, how a run moves through them, and how to add a tool.
+- [Security model](SECURITY_MODEL.md): the assurance case: threat model, trust boundaries, design principles and weaknesses countered.
+- [Releasing](RELEASING.md): cutting, signing and verifying a release.
+- [Roadmap](ROADMAP.md): what is planned for the next year, and what is not.
+- [Governance](../GOVERNANCE.md): how decisions are made, roles and continuity.
