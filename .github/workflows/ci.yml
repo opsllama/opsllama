@@ -54,10 +54,21 @@ jobs:
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
         run: |
           set -euo pipefail
+          # One git call for every commit's SHA, author and sign-offs (fields
+          # split by \x1f, records ended by \x1e). Assigned directly so a git
+          # failure fails the step instead of checking nothing.
+          log="$(git log --no-merges \
+            --format='%H%x1f%an%x1f%ae%x1f%(trailers:key=Signed-off-by,valueonly,separator=%x1d)%x1e' \
+            "origin/${BASE_REF}..${HEAD_SHA}")"
+          if [ -z "$log" ]; then
+            echo "::error::Found no commits between origin/${BASE_REF} and ${HEAD_SHA}; cannot check sign-offs."
+            exit 1
+          fi
           fail=0
-          while read -r sha; do
-            author_name="$(git log -1 --format='%an' "$sha")"
-            author_email="$(git log -1 --format='%ae' "$sha")"
+          checked=0
+          while IFS=$'\x1f' read -r -d $'\x1e' sha author_name author_email signoffs; do
+            sha="${sha#$'\n'}"
+            checked=$((checked + 1))
             if [ "$author_name" = "$PR_AUTHOR" ]; then
               case "$PR_AUTHOR" in
                 'dependabot[bot]'|'github-actions[bot]'|'opsllama-release[bot]')
@@ -65,11 +76,12 @@ jobs:
                   continue ;;
               esac
             fi
-            if ! git log -1 --format='%(trailers:key=Signed-off-by,valueonly)' "$sha" | grep -qiF "<${author_email}>"; then
+            if ! printf '%s' "$signoffs" | grep -qiF "<${author_email}>"; then
               echo "::error::Commit ${sha:0:12} by ${author_name} <${author_email}> has no Signed-off-by matching its author. Sign off with git commit -s; see CONTRIBUTING.md#developer-certificate-of-origin."
               fail=1
             fi
-          done < <(git rev-list --no-merges "origin/${BASE_REF}..${HEAD_SHA}")
+          done <<< "$log"
+          echo "Checked ${checked} commit(s)."
           exit "$fail"
 
   quick:
