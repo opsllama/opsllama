@@ -19,11 +19,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
+	"sync"
 
 	"golang.org/x/sync/errgroup"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/opsllama/opsllama/internal/tools"
@@ -77,6 +80,10 @@ type ClusterOverview struct {
 	Workloads WorkloadsOverview `json:"workloads"`
 	Pods      PodsOverview      `json:"pods"`
 	Events    EventsOverview    `json:"events"`
+	// Unavailable lists sections the identity may not read (HTTP 403), keyed
+	// by section name. Their counts are zero because they were not read, not
+	// because the cluster has none.
+	Unavailable map[string]string `json:"unavailable,omitempty"`
 }
 
 // NodesOverview holds summary information about Kubernetes node counts and health.
@@ -439,15 +446,46 @@ func (t ClusterOverviewTool) Execute(ctx context.Context, args any, deps tools.D
 		overview: &overview,
 	}
 
+	// A section the identity may not read (403) is recorded as unavailable
+	// instead of failing the whole overview, so a read-only identity without
+	// cluster-scoped node access still gets workloads, pods and events.
+	var (
+		mu           sync.Mutex
+		forbiddenErr error
+	)
+	sections := []struct {
+		name   string
+		gather func(context.Context) error
+	}{
+		{"nodes", g.gatherNodes},
+		{"deployments", g.gatherDeployments},
+		{"statefulsets", g.gatherStatefulSets},
+		{"daemonsets", g.gatherDaemonSets},
+		{"pods", g.gatherPods},
+		{"events", g.gatherEvents},
+	}
 	eg, egCtx := errgroup.WithContext(ctx)
-	eg.Go(func() error { return g.gatherNodes(egCtx) })
-	eg.Go(func() error { return g.gatherDeployments(egCtx) })
-	eg.Go(func() error { return g.gatherStatefulSets(egCtx) })
-	eg.Go(func() error { return g.gatherDaemonSets(egCtx) })
-	eg.Go(func() error { return g.gatherPods(egCtx) })
-	eg.Go(func() error { return g.gatherEvents(egCtx) })
+	for _, sec := range sections {
+		eg.Go(func() error {
+			err := sec.gather(egCtx)
+			if err == nil || !k8serrors.IsForbidden(err) {
+				return err
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if overview.Unavailable == nil {
+				overview.Unavailable = map[string]string{}
+			}
+			overview.Unavailable[sec.name] = "forbidden (HTTP 403)"
+			forbiddenErr = err
+			return nil
+		})
+	}
 	if err := eg.Wait(); err != nil {
 		return tools.TryMapKubeError(err)
+	}
+	if len(overview.Unavailable) == len(sections) {
+		return tools.TryMapKubeError(forbiddenErr)
 	}
 
 	isTruncated := overview.Nodes.Truncated ||
@@ -463,6 +501,16 @@ func (t ClusterOverviewTool) Execute(ctx context.Context, args any, deps tools.D
 		overview.Workloads.Deployments.TotalCount+overview.Workloads.StatefulSets.TotalCount+overview.Workloads.DaemonSets.TotalCount,
 		overview.Pods.TotalCount,
 		overview.Events.WarningCount)
+
+	if len(overview.Unavailable) > 0 {
+		missing := make([]string, 0, len(overview.Unavailable))
+		for name := range overview.Unavailable {
+			missing = append(missing, name)
+		}
+		sort.Strings(missing)
+		sum = fmt.Sprintf("PARTIAL: could not read %s (forbidden, HTTP 403), so their counts are unknown, not zero; do not draw conclusions about them. %s",
+			strings.Join(missing, ", "), sum)
+	}
 
 	env := okEnvelope(overview, sum, deps.Limits.MaxToolBytes)
 	if isTruncated {

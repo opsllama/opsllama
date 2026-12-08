@@ -15,9 +15,36 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"testing"
+	"time"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
+
+// TestUseUTC_KubernetesTimesRenderWithZ checks that a Kubernetes timestamp
+// decoded after useUTC is re-encoded in UTC with a Z suffix, whatever the
+// machine's time zone.
+func TestUseUTC_KubernetesTimesRenderWithZ(t *testing.T) {
+	prev := time.Local
+	t.Cleanup(func() { time.Local = prev })
+	time.Local = time.FixedZone("UTC-3", -3*60*60)
+
+	useUTC()
+
+	var ts metav1.Time
+	if err := json.Unmarshal([]byte(`"2026-12-07T16:57:30Z"`), &ts); err != nil {
+		t.Fatal(err)
+	}
+	out, err := json.Marshal(ts.Time)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := string(out), `"2026-12-07T16:57:30Z"`; got != want {
+		t.Fatalf("encoded time = %s, want %s", got, want)
+	}
+}
 
 // TestRun_HelpSucceeds runs the root command with --help, which Cobra handles
 // by printing usage and returning nil, so run() reports a zero exit code.
