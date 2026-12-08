@@ -144,6 +144,23 @@ gh attestation verify oci://ghcr.io/opsllama/opsllama:vX.Y.Z \
   --repo opsllama/opsllama
 ```
 
+Release archives and packages are covered too. Every GitHub release carries
+`checksums.txt`, a keyless cosign signature over it
+(`checksums.txt.sigstore.json`), and SLSA build provenance for every file in it
+(`opsllama_X.Y.Z.intoto.jsonl`, also recorded as a GitHub attestation):
+
+```sh
+# Verify the checksums signature, then the downloaded file against it
+cosign verify-blob checksums.txt \
+  --bundle checksums.txt.sigstore.json \
+  --certificate-identity-regexp '^https://github.com/opsllama/opsllama/\.github/workflows/goreleaser\.yaml@refs/tags/v' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+sha256sum --ignore-missing -c checksums.txt
+
+# Verify the build provenance of a downloaded file
+gh attestation verify opsllama_X.Y.Z_linux_amd64.tar.gz --repo opsllama/opsllama
+```
+
 ---
 
 ## In-cluster deployment (Helm)

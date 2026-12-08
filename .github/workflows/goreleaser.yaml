@@ -16,8 +16,11 @@ jobs:
       # pull-requests: write is needed by the release-summary step, which uses
       # GITHUB_TOKEN to comment on the originating release-please PR.
       pull-requests: write
-      # id-token: write is required for keyless cosign signing (see #66).
+      # id-token: write is required for keyless cosign signing (see #66) and
+      # for signing the build provenance attestation.
       id-token: write
+      # attestations: write records the provenance against this repository.
+      attestations: write
     name: GoReleaser
     runs-on: ubuntu-latest
     env:
@@ -65,6 +68,11 @@ jobs:
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/bin/goreleaser" --version
 
+      # GoReleaser's signs step runs cosign sign-blob (keyless, via the job's
+      # OIDC token) over checksums.txt and uploads checksums.txt.sigstore.json.
+      - name: Install cosign
+        uses: sigstore/cosign-installer@d7543c93d881b35a8faa02e8e3605f69b7a1ce62 # v3.10.0
+
       # Short-lived token from the opsllama release GitHub App, limited to
       # pushing the cask to opsllama/homebrew-tap.
       - name: Warn when the release app is not configured
@@ -87,6 +95,27 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HOMEBREW_TAP_TOKEN: ${{ steps.tap-token.outputs.token }}
+
+      # SLSA v1 build provenance for every archive and package listed in
+      # checksums.txt. The attestation is stored on GitHub (gh attestation
+      # verify) and its bundle is attached to the release as an .intoto.jsonl
+      # asset, the file the OpenSSF Scorecard Signed-Releases check looks for.
+      - name: Attest build provenance
+        id: attest
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3.0.0
+        with:
+          subject-checksums: ./dist/checksums.txt
+
+      - name: Attach provenance to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          asset="$RUNNER_TEMP/opsllama_${TAG#v}.intoto.jsonl"
+          cp "$BUNDLE" "$asset"
+          gh release upload "$TAG" "$asset" --clobber --repo "$GITHUB_REPOSITORY"
 
       - name: Post release summary to release-please PR
         if: ${{ !contains(github.ref_name, '-') }}
