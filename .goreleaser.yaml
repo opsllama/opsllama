@@ -20,11 +20,14 @@ builds:
       - CGO_ENABLED=0
     flags:
       - -trimpath
+    # Stamp binaries with the commit time, not the build time, so rebuilding a
+    # tag reproduces the same files.
+    mod_timestamp: "{{ .CommitTimestamp }}"
     ldflags:
       - -s -w
       - -X github.com/opsllama/opsllama/internal/build.Version={{ .Version }}
       - -X github.com/opsllama/opsllama/internal/build.Commit={{ .Commit }}
-      - -X github.com/opsllama/opsllama/internal/build.Date={{ .Date }}
+      - -X github.com/opsllama/opsllama/internal/build.Date={{ .CommitDate }}
     goos:
       - linux
       - darwin
