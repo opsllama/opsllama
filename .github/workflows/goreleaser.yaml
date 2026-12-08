@@ -71,7 +71,7 @@ jobs:
       # GoReleaser's signs step runs cosign sign-blob (keyless, via the job's
       # OIDC token) over checksums.txt and uploads checksums.txt.sigstore.json.
       - name: Install cosign
-        uses: sigstore/cosign-installer@d7543c93d881b35a8faa02e8e3605f69b7a1ce62 # v3.10.0
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       # Short-lived token from the opsllama release GitHub App, limited to
       # pushing the cask to opsllama/homebrew-tap.

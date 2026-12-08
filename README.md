@@ -144,6 +144,9 @@ gh attestation verify oci://ghcr.io/opsllama/opsllama:vX.Y.Z \
   --repo opsllama/opsllama
 ```
 
+Use Cosign 3 or newer for these commands: signatures use the Sigstore bundle
+format, and image signatures are stored as OCI 1.1 referrers.
+
 Release archives and packages are covered too. Every GitHub release carries
 `checksums.txt`, a keyless cosign signature over it
 (`checksums.txt.sigstore.json`), and SLSA build provenance for every file in it
