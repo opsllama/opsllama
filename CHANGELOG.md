@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.0.3](https://github.com/opsllama/opsllama/compare/v1.0.2...v1.0.3) (2026-12-09)
+
+
+### Bug Fixes
+
+* **agent:** separate observed findings from hypotheses and require evidence ([#513](https://github.com/opsllama/opsllama/issues/513)) ([#524](https://github.com/opsllama/opsllama/issues/524)) ([26bd47a](https://github.com/opsllama/opsllama/commit/26bd47af0a7179adee503ccb727cfa8a40bec273))
+* **audit:** record every tool call in the audit trail ([#511](https://github.com/opsllama/opsllama/issues/511)) ([607466c](https://github.com/opsllama/opsllama/commit/607466c9a5882dfbc0b64b63e1a6d881d0a82a4c))
+* **eks:** send X-Amz-Expires in EKS tokens and tell 401 from 403 ([#510](https://github.com/opsllama/opsllama/issues/510)) ([1cb54db](https://github.com/opsllama/opsllama/commit/1cb54db0ef67490796ec58cc620b5cfda4e7f462))
+* report timestamps in UTC and return partial cluster overviews ([#512](https://github.com/opsllama/opsllama/issues/512)) ([08f8ee6](https://github.com/opsllama/opsllama/commit/08f8ee6c6c2b48a01ded88abbb9d047dae8cba23))
+* **scripts:** add explicit return to nproc shim ([#520](https://github.com/opsllama/opsllama/issues/520)) ([d2b046c](https://github.com/opsllama/opsllama/commit/d2b046c18560395efbfbb279f92a6804ec76569f))
+
+
+### Documentation
+
+* clarify README quick start, Helm chart contents and report caveats ([#521](https://github.com/opsllama/opsllama/issues/521)) ([a58eb28](https://github.com/opsllama/opsllama/commit/a58eb28fa721fcdbbbe4d51388b632bd4c5f48e8))
+
 ## [1.0.2](https://github.com/opsllama/opsllama/compare/v1.0.1...v1.0.2) (2026-12-08)
 
 
