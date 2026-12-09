@@ -54,7 +54,7 @@ opsllama "Why are pods failing in payments?" --namespace payments --json
 
 ## Read the report
 
-Every run ends with a final report that opsllama validates against a schema before printing it. The status tells you what kind of answer you got, and each evidence item names the tool call that produced it, so you can check the finding yourself.
+Every run ends with a final report that opsllama validates against both its JSON schema and session tool history before printing it. Observed facts go under `evidence` (each item citing the executed tool call that produced it), while unconfirmed candidate explanations go separately under `hypotheses` (each with a concrete `confirm_by` check so you know what would verify it).
 
 - `findings_only`: problems found, nothing changed. The normal result of a read-only run.
 - `no_findings`: the resources it checked look healthy.

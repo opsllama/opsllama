@@ -23,6 +23,7 @@ import (
 	"log/slog"
 	"os"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -85,6 +86,8 @@ type runState struct {
 	finalSchemaRetried      bool
 	needsFinalTurn          bool
 	consecutiveBreakerTurns int
+	executedTools           map[string]bool
+	succeededTools          map[string]bool
 
 	pendingToolBatch              *incrementalToolBatch
 	incrementalToolResultsFlushed bool
@@ -175,6 +178,8 @@ func Run(
 		},
 		am:              am,
 		toolCache:       newToolResultCache(defaultToolCacheSize),
+		executedTools:   make(map[string]bool),
+		succeededTools:  make(map[string]bool),
 		lastLLMMsgCount: 2,
 		cancelPrewarmFn: cancelPrewarm,
 	}
@@ -559,6 +564,9 @@ func (s *runState) handleFinalReport(
 
 	rawArgs := rawArgsFor(turn.Message.ToolCalls[0])
 	report, vErr := validateFinalReport(rawArgs)
+	if vErr == nil {
+		vErr = s.validateReportGrounding(report)
+	}
 	if vErr != nil {
 		if r, force := s.retryFinalSchema(ctx, turn, vErr); force {
 			return r, true
@@ -569,6 +577,47 @@ func (s *runState) handleFinalReport(
 	s.mergeScopeIntoReport(&report)
 	s.logger.InfoContext(ctx, "final_report accepted", "status", report.Status)
 	return report, true
+}
+
+func (s *runState) validateReportGrounding(r FinalReport) error {
+	for i, e := range r.Evidence {
+		toolName := strings.TrimSpace(e.Tool)
+		if !s.executedTools[toolName] {
+			executed := make([]string, 0, len(s.executedTools))
+			for name := range s.executedTools {
+				executed = append(executed, name)
+			}
+			slices.Sort(executed)
+			executedList := "none"
+			if len(executed) > 0 {
+				executedList = strings.Join(executed, ", ")
+			}
+			return fmt.Errorf("final_report validation: evidence[%d].tool %q was not executed in this session (executed: %s); cite only tools you called or move unconfirmed claims to hypotheses with confirm_by", i, toolName, executedList)
+		}
+	}
+
+	if r.Status == StatusFindingsOnly || r.Status == StatusResolved {
+		hasUsableObservation := false
+		for _, e := range r.Evidence {
+			if s.succeededTools[strings.TrimSpace(e.Tool)] {
+				hasUsableObservation = true
+				break
+			}
+		}
+		if !hasUsableObservation {
+			return fmt.Errorf("final_report validation: status %q requires at least one evidence item from a tool that succeeded (ok or not_found); use status blocked or inconclusive when tools failed", r.Status)
+		}
+	}
+
+	if trafficBlackholeRe.MatchString(r.Summary) &&
+		!s.succeededTools["k8s_get_workload_status"] &&
+		!s.succeededTools["k8s_list_failing_workloads"] &&
+		!s.succeededTools["helm_get_release"] &&
+		!s.succeededTools["helm_list_releases"] {
+		return errors.New(`final_report validation: summary calls a Service a "traffic blackhole" without inspecting owning workloads (k8s_get_workload_status, k8s_list_failing_workloads) or Helm releases (helm_list_releases/helm_get_release); report zero endpoints as an observation in evidence and move the suspected fault to hypotheses with confirm_by`)
+	}
+
+	return nil
 }
 
 func (s *runState) retryFinalNotAlone(
@@ -612,6 +661,24 @@ func (s *runState) retryFinalSchema(
 	})
 	s.needsFinalTurn = true
 	return FinalReport{}, false
+}
+
+func (s *runState) recordExecutedTool(name string, preBreakerOutcome, finalOutcome tools.Outcome) {
+	if preBreakerOutcome == tools.OutcomeInvalidArgs ||
+		preBreakerOutcome == tools.OutcomeBreakerOpen ||
+		preBreakerOutcome == tools.OutcomeBudgetExhausted {
+		return
+	}
+	if s.executedTools == nil {
+		s.executedTools = make(map[string]bool)
+	}
+	s.executedTools[name] = true
+	if finalOutcome == tools.OutcomeOK || finalOutcome == tools.OutcomeNotFound {
+		if s.succeededTools == nil {
+			s.succeededTools = make(map[string]bool)
+		}
+		s.succeededTools[name] = true
+	}
 }
 
 func (s *runState) mergeScopeIntoReport(report *FinalReport) {
@@ -973,6 +1040,7 @@ func (s *runState) finalizeToolCall(
 	}
 
 	s.updateScopeFromTool(tc, env)
+	s.recordExecutedTool(tc.Function.Name, preBreakerOutcome, env.Outcome)
 
 	logAttrs := []any{
 		"tool_name", tc.Function.Name,

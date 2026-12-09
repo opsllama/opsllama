@@ -30,7 +30,7 @@ func (FinalReportTool) Name() string { return "final_report" }
 
 // Description returns a short summary for the model.
 func (FinalReportTool) Description() string {
-	return "Call this tool to end the diagnostic session and report your findings. You MUST call this as the last and only tool call. Include status, scope, summary, evidence, actions_taken, limitations, next_action, and confidence."
+	return "Call this tool to end the diagnostic session and report your findings. You MUST call this as the last and only tool call. Include status, scope, summary, evidence (direct observations from tools executed in this session), hypotheses (unconfirmed candidate causes with confirm_by), actions_taken, limitations, next_action, and confidence."
 }
 
 // Schema returns the JSON Schema for the tool's arguments.
@@ -61,17 +61,30 @@ func (FinalReportTool) Schema() json.RawMessage {
 					"logs_available":    {"type":"boolean"}
 				}
 			},
-			"summary":      {"type":"string","minLength":1,"description":"One paragraph describing what was found or not found"},
+			"summary":      {"type":"string","minLength":1,"description":"One paragraph summarizing only confirmed observations (explicitly mark any unconfirmed hypotheses as unconfirmed)"},
 			"evidence":     {
 				"type": ["array","null"],
-				"description": "List of tool-backed observations. Every item MUST be an object with ONLY the exact keys 'tool' (string) and 'finding' (string); no additional properties are allowed.",
+				"description": "List of direct tool-backed observations from tools actually executed in this session. Do NOT include guesses, unconfirmed root causes, or speculative phrasing; put those in 'hypotheses'. Wrap any verbatim log or event messages in double quotes or backticks. Every item MUST be an object with ONLY the exact keys 'tool' (string) and 'finding' (string).",
 				"items": {
 					"type": "object",
 					"additionalProperties": false,
 					"required": ["tool","finding"],
 					"properties": {
-						"tool":    {"type":"string"},
-						"finding": {"type":"string"}
+						"tool":    {"type":"string","minLength":1},
+						"finding": {"type":"string","minLength":1}
+					}
+				}
+			},
+			"hypotheses": {
+				"type": ["array","null"],
+				"description": "Unconfirmed candidate causes or explanations not directly proven by tool output. Never present these as confirmed facts in summary or evidence.",
+				"items": {
+					"type": "object",
+					"additionalProperties": false,
+					"required": ["claim","confirm_by"],
+					"properties": {
+						"claim":      {"type":"string","minLength":1,"description":"Candidate explanation or unconfirmed cause"},
+						"confirm_by": {"type":"string","minLength":1,"description":"Specific check, tool call, or inspection that would confirm or rule out the claim"}
 					}
 				}
 			},

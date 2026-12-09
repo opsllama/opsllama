@@ -80,9 +80,16 @@ func Render(w io.Writer, r FinalReport, jsonMode bool) error {
 	ew.printf("  Summary\n  %s\n  %s\n\n", strings.Repeat("·", 40), wrap(r.Summary, 56, "  "))
 
 	if len(r.Evidence) > 0 {
-		ew.printf("  Evidence\n  %s\n", strings.Repeat("·", 40))
+		ew.printf("  Observed findings\n  %s\n", strings.Repeat("·", 40))
 		for _, e := range r.Evidence {
 			ew.printf("  [%s]\n    %s\n\n", e.Tool, wrap(e.Finding, 54, "    "))
+		}
+	}
+
+	if len(r.Hypotheses) > 0 {
+		ew.printf("  Hypotheses (unconfirmed)\n  %s\n", strings.Repeat("·", 40))
+		for _, h := range r.Hypotheses {
+			ew.printf("  • %s\n    Confirm by: %s\n\n", wrap(h.Claim, 54, "    "), wrap(h.ConfirmBy, 44, "    "))
 		}
 	}
 

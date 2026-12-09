@@ -8,7 +8,10 @@ Follow this order when diagnosing 502/503/504 responses, dropped traffic, or bro
 
 1. **Verify Service endpoints & owning workload**
    - Call `k8s_check_endpoints` (scoped to `namespace`) to see whether target Services have ready backend addresses or empty `EndpointSlices` / `Endpoints`.
-   - Call `k8s_get_workload_status` for the backing Deployment/StatefulSet to check `readyReplicas` vs `desiredReplicas`.
+   - Before reporting an empty Service as a fault or "traffic blackhole", check whether a backing workload is expected:
+     - Call `k8s_get_workload_status` and `k8s_list_failing_workloads` for an owning Deployment, StatefulSet, or DaemonSet, and inspect selector labels (`k8s_check_endpoints` / pod labels).
+     - When Helm tools or release metadata are available, check `helm_list_releases` / `helm_get_release` to see if the Service belongs to an optional or disabled chart component.
+     - If no backing workload exists and Helm/chart values were not inspected, report the empty endpoints as an observed fact in `evidence` and move any suspected fault into `hypotheses` with a concrete `confirm_by` check.
 
 2. **Inspect backing pods for selector, port, or probe failures**
    - Call `k8s_list_unhealthy_pods`, `k8s_get_pod`, `k8s_get_pod_events`, and `k8s_get_pod_logs`:
