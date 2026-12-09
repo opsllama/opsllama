@@ -138,3 +138,43 @@ func TestRender_DedupeKeyNamespacesDoNotCollide(t *testing.T) {
 	require.Equal(t, 1, strings.Count(textBuf.String(), "api-0 restarted 3 times"))
 	require.Contains(t, textBuf.String(), `{"name":"api-0"}`)
 }
+
+func TestFinalReport_RealPathDedupWithoutArguments(t *testing.T) {
+	// The system prompt tells the model to emit only "tool" and "finding", so
+	// arguments are normally absent. Feed a prompt-compliant payload through
+	// the real validation and both renderers.
+	raw := json.RawMessage(`{
+		"status": "findings_only",
+		"summary": "checkout-api has no endpoints",
+		"next_action": "Inspect the endpoints",
+		"confidence": "high",
+		"evidence": [
+			{"tool": "k8s_check_endpoints", "finding": "checkout-api: 0 endpoints"},
+			{"tool": "k8s_check_endpoints", "finding": "checkout-api: 0 endpoints"},
+			{"tool": "k8s_check_endpoints", "finding": "checkout-api: 0 endpoints (cache_hit)"},
+			{"tool": "k8s_check_endpoints", "finding": "checkout-api: 0 endpoints", "arguments": "{\"namespace\":\"default\"}"}
+		]
+	}`)
+	report, err := validateFinalReport(raw)
+	require.NoError(t, err)
+	require.Len(t, report.Evidence, 4)
+
+	want := []EvidenceItem{
+		{Tool: "k8s_check_endpoints", Finding: "checkout-api: 0 endpoints"},
+		{Tool: "k8s_check_endpoints", Finding: "checkout-api: 0 endpoints (cache_hit)"},
+		{Tool: "k8s_check_endpoints", Finding: "checkout-api: 0 endpoints", Arguments: `{"namespace":"default"}`},
+	}
+
+	var jsonBuf bytes.Buffer
+	require.NoError(t, Render(&jsonBuf, report, true))
+	var gotJSON FinalReport
+	require.NoError(t, json.Unmarshal(jsonBuf.Bytes(), &gotJSON))
+	require.Equal(t, want, gotJSON.Evidence)
+
+	var textBuf bytes.Buffer
+	require.NoError(t, Render(&textBuf, report, false))
+	out := textBuf.String()
+	require.Equal(t, 2, strings.Count(out, "checkout-api: 0 endpoints\n"))
+	require.Less(t, strings.Index(out, "checkout-api: 0 endpoints\n"), strings.Index(out, "checkout-api: 0 endpoints (cache_hit)"))
+	require.Less(t, strings.Index(out, "checkout-api: 0 endpoints (cache_hit)"), strings.LastIndex(out, "checkout-api: 0 endpoints"))
+}
