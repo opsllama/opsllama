@@ -4,6 +4,8 @@
 
 # opsllama
 
+**opsllama** is a Go CLI for SREs and platform engineers that investigates Kubernetes and AWS incidents with a local model served by Ollama. The model works only through typed, read-only API tools, and each run ends with a schema-validated report that ties its evidence to the tool calls that produced it.
+
 <p align="center">
   <a href="https://github.com/opsllama/opsllama/actions/workflows/ci.yml"><img src="https://github.com/opsllama/opsllama/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="https://codecov.io/gh/opsllama/opsllama"><img src="https://codecov.io/gh/opsllama/opsllama/branch/main/graph/badge.svg" alt="Coverage" /></a>
@@ -14,7 +16,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/github/license/opsllama/opsllama" alt="License" /></a>
 </p>
 
-**opsllama** is an incident-triage CLI agent for Kubernetes and cloud infrastructure, built for local Ollama models. It inspects cluster resources, events, metrics, and logs through typed API clients and produces a structured diagnostic report. Shell commands (`os/exec`, `syscall`) are banned in agent and tool packages, and recovery actions such as rollout restarts or Helm rollbacks stay disabled unless explicitly enabled and scoped to target namespaces.
+It inspects cluster resources, events, metrics, and logs through typed API clients, and no cluster data is sent to a hosted LLM API. Shell commands (`os/exec`, `syscall`) are banned in agent and tool packages, and recovery actions such as rollout restarts or Helm rollbacks stay disabled unless explicitly enabled and scoped to target namespaces.
 
 What each run does:
 1. Checks cluster nodes, workloads, events, metrics, and logs across Kubernetes and optional AWS integrations.
@@ -35,9 +37,50 @@ go install github.com/opsllama/opsllama/cmd/opsllama@latest
 # 2. Install Ollama (https://ollama.com) and pull a supported model
 ollama pull qwen3.8:27b
 
-# 3. Run a diagnostic task
-opsllama "Why are pods in the 'payments' namespace failing?" --cluster prod-east --region us-east-1
+# 3. Run a read-only investigation against your current kubeconfig context
+#    (kind, minikube, or any cluster kubectl can reach; no AWS account needed)
+opsllama "Why are pods in the 'payments' namespace failing?" --namespace payments
 ```
+
+Pick a different cluster with `--kubeconfig` and `--context`. For EKS, opsllama
+can fetch the cluster endpoint and token through AWS instead of a kubeconfig:
+
+```bash
+opsllama "Why are pods in the 'payments' namespace failing?" \
+  --namespace payments --cluster prod-east --region us-east-1
+```
+
+AWS service tools (RDS, SQS, CloudWatch and others) stay off until you turn
+them on with their `--enable-*` flag; see [Capability gates](#capability-gates).
+
+### Example investigations
+
+Ask in plain language. The shipped [example skills](examples/skills) give the
+model a step-by-step runbook for common incidents:
+
+| Ask something like | Runbook used |
+|--------------------|--------------|
+| "Why is `checkout` in CrashLoopBackOff?" or "Why was this container OOMKilled?" | `crashloop-oom-triage` |
+| "Why are these pods stuck in Pending?" | `pending-pod-scheduling` |
+| "Why is this service returning 503s?" | `service-5xx-endpoints` |
+| "Why are pods being evicted from node X?" | `node-pressure-evictions` |
+| "Why can't my GPU pods schedule?" or "Why did training hit CUDA OOM?" | `gpu-triage` |
+| "Did the last rollout or Helm upgrade break `payments`?" | `rollout-gitops-regression` |
+| "Why is the orders RDS database slow?" (needs `--enable-rds`) | `rds-latency-saturation` |
+
+### How it differs from other AI diagnostic tools
+
+- **The model drives the investigation.** Analyzer-first tools (such as
+  [k8sgpt](https://github.com/k8sgpt-ai/k8sgpt)) scan the cluster with built-in
+  checks and ask a model to explain what they found. In opsllama the model
+  decides which typed tools to call next, within run budgets.
+- **Local models only.** There is no OpenAI, Anthropic or Gemini client to
+  misconfigure; inference runs on an Ollama server you control.
+- **No shell.** `os/exec` and `syscall.Exec` are banned in the agent and tool
+  packages, so the model cannot run commands, only schema-validated tools.
+- **Writes are opt-in and scoped.** Rollout restart, rollout undo and Helm
+  rollback are each off by default and limited to namespaces you name.
+- **Every tool call is audited** to a JSONL trail.
 
 ---
 
@@ -170,13 +213,23 @@ gh attestation verify opsllama_X.Y.Z_linux_amd64.tar.gz --repo opsllama/opsllama
 
 To run opsllama inside a cluster so it can self-assess with minimal operator
 intervention, use the Helm chart in [`charts/opsllama`](charts/opsllama).
-It installs the controller Deployment, the diagnostic ClusterRole, an optional
-namespace-scoped recovery Role, and a ServiceAccount with configurable workload
-identity (IRSA, EKS Pod Identity, static Secret, or none):
+It always installs a ServiceAccount with configurable workload identity (IRSA,
+EKS Pod Identity, static Secret, or none) and the read-only diagnostic
+ClusterRole. Everything else is opt-in:
+
+- `cronjob.enabled`: a CronJob that runs a diagnostic task on a schedule.
+- `ollama.mode=bundled`: an in-cluster Ollama instead of an external one.
+- `rbac.recovery.enabled`: namespace-scoped recovery Roles for the write tools.
+- `controller.enabled`: a long-running Deployment. It is off by default and
+  only useful with an explicit `controller.args`, because the controller's
+  watch loop has not shipped yet.
+
+For scheduled checks, enable the CronJob:
 
 ```bash
 helm install opsllama ./charts/opsllama \
-  --namespace opsllama --create-namespace
+  --namespace opsllama --create-namespace \
+  --set cronjob.enabled=true
 ```
 
 See the [chart README](charts/opsllama/README.md) for every value and real
@@ -230,7 +283,7 @@ All four models below were tested across five Kubernetes diagnostic scenarios (`
 |-------|------------------|------------------------------|-------------------------------------|----------------|-------|
 | `qwen4:35b-a3b-q4_K_M` | `131072` | `5/5` | `5/5` | `90.15s` | Fast MoE execution and consistent tool discipline (requires Ollama >= 0.40.21) |
 | `qwen3.8:27b` | `131072` | `5/5` | `5/5` | `233.12s` | Current `--model` default; thorough evidence gathering |
-| `gemma4:26b` | `131072` | `5/5` | `4/5` (hit 20-iter cap on `service-5xx-endpoints` when capped; passes with unlimited turns) | `45.53s` | Fastest responses; works best without an artificial turn limit |
+| `gemma4:26b` | `131072` | `5/5` | `4/5` with `--max-iterations 20` (stopped at the cap on `service-5xx-endpoints`); `5/5` with the default unlimited turns | `45.53s` | Fastest responses; works best without an artificial turn limit |
 | `gemma4:12b-it-q8_0` | `131072` | `5/5` | `5/5` | `303.58s` | Smaller 12B footprint; slower per turn on this host |
 
 Models are not limited to Qwen or Gemma: any Ollama model with tool calling support can be passed to `--model`.
@@ -240,7 +293,7 @@ Models are not limited to Qwen or Gemma: any Ollama model with tool calling supp
 - **VRAM / RAM sizing:** Plan roughly `16 GB`–`24 GB` VRAM (or unified RAM) for `12B`–`27B` 4-bit quantized models (`~24 GB`–`32 GB+` when allocating a `131072` context window cleanly in GPU/unified memory). If context exceeds VRAM and spills to system RAM, set `--num-ctx` lower (e.g. `32768` or `65536`, or `0` for Ollama's server default).
 - **Apple Silicon Macs:** MLX-quantized Ollama models often achieve higher token throughput in unified memory on M-series Macs.
 - **Unlimited turns with loop guards:** `--max-iterations` and `--max-tool-calls` default to `0` (unlimited) so local models can complete thorough checks, while `--enable-thinking` stays `false` on tool turns and `--max-repeated-calls` (`3`), `--max-duration` (`15m`), byte caps, and context summarization prevent runaway loops.
-- **Model accuracy caveat:** Local models can misread logs or jump to wrong conclusions, and smaller models (`<= 12B`) have weaker multi-step reasoning than larger models. Always review reported evidence before running mutating recovery flags.
+- **Model accuracy caveat:** Local models can misread logs or jump to wrong conclusions, and smaller models (`<= 12B`) have weaker multi-step reasoning than larger models. Always review reported evidence before running mutating recovery flags. The report ties evidence to tool calls, but the model can still state a cause that no tool result supports ([#513](https://github.com/opsllama/opsllama/issues/513)); check that each stated cause has evidence behind it.
 
 ### 2. Kubernetes access
 opsllama needs an in-cluster ServiceAccount, a kubeconfig file, or EKS credentials.

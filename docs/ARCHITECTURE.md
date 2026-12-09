@@ -93,6 +93,8 @@ The complete list, with the flag that enables each group, is in
 
 - **CLI** on a workstation or bastion, against a local Ollama.
 - **Container** (`ghcr.io/opsllama/opsllama`), distroless and non-root.
-- **Helm chart** in a cluster: a CronJob for scheduled checks, the read-only
-  ClusterRole, optional namespace-scoped recovery Roles, and an external or
-  bundled Ollama. See [deploying.md](deploying.md).
+- **Helm chart** in a cluster: a ServiceAccount and the read-only ClusterRole,
+  plus opt-in pieces: a CronJob for scheduled checks, namespace-scoped recovery
+  Roles, and a bundled Ollama (external by default). A long-running controller
+  Deployment exists in the chart but is off by default until the controller's
+  watch loop ships. See [deploying.md](deploying.md).
