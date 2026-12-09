@@ -97,6 +97,7 @@ func TestRender_DeduplicatesIdenticalArgumentsOnly(t *testing.T) {
 		Evidence: []EvidenceItem{
 			{Tool: "k8s_get_pod", Finding: "api-0 restarted 3 times"},
 			{Tool: "k8s_get_pod", Finding: "api-1 restarted 5 times"},
+			{Tool: "k8s_get_pod", Finding: "api-1 restarted 5 times"}, // cache_hit, no arguments recorded
 		},
 		NextAction: "Inspect both pods.",
 		Confidence: "high",
@@ -112,4 +113,28 @@ func TestRender_DeduplicatesIdenticalArgumentsOnly(t *testing.T) {
 	require.NoError(t, Render(&textBuf, report, false))
 	require.Equal(t, 1, strings.Count(textBuf.String(), "api-0 restarted 3 times"))
 	require.Equal(t, 1, strings.Count(textBuf.String(), "api-1 restarted 5 times"))
+}
+
+func TestRender_DedupeKeyNamespacesDoNotCollide(t *testing.T) {
+	report := FinalReport{
+		Status:  StatusFindingsOnly,
+		Summary: "two distinct observations",
+		Evidence: []EvidenceItem{
+			{Tool: "k8s_get_pod", Arguments: `{"name":"api-0"}`, Finding: "api-0 restarted 3 times"},
+			{Tool: "k8s_get_pod", Finding: `{"name":"api-0"}`},
+		},
+		NextAction: "Inspect api-0.",
+		Confidence: "high",
+	}
+
+	var jsonBuf bytes.Buffer
+	require.NoError(t, Render(&jsonBuf, report, true))
+	var gotJSON FinalReport
+	require.NoError(t, json.Unmarshal(jsonBuf.Bytes(), &gotJSON))
+	require.Len(t, gotJSON.Evidence, 2)
+
+	var textBuf bytes.Buffer
+	require.NoError(t, Render(&textBuf, report, false))
+	require.Equal(t, 1, strings.Count(textBuf.String(), "api-0 restarted 3 times"))
+	require.Contains(t, textBuf.String(), `{"name":"api-0"}`)
 }

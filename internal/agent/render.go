@@ -52,9 +52,9 @@ func dedupeEvidence(evidence []EvidenceItem) []EvidenceItem {
 	seen := make(map[string]struct{}, len(evidence))
 	out := make([]EvidenceItem, 0, len(evidence))
 	for _, e := range evidence {
-		key := e.Tool + "\x00" + e.Arguments
+		key := e.Tool + "\x00a\x00" + e.Arguments
 		if e.Arguments == "" {
-			key += e.Finding
+			key = e.Tool + "\x00f\x00" + e.Finding
 		}
 		if _, ok := seen[key]; ok {
 			continue
