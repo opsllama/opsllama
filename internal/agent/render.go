@@ -40,8 +40,34 @@ func (ew *errWriter) println(args ...any) {
 	}
 }
 
+// dedupeEvidence drops repeated observations while keeping the first entry of
+// each group. A cache hit replays the same tool call and result, so repeating
+// it in the report only makes the report longer. Entries are identified by tool
+// name and arguments; when arguments are not recorded, the finding stands in so
+// distinct observations from the same tool are kept.
+func dedupeEvidence(evidence []EvidenceItem) []EvidenceItem {
+	if len(evidence) < 2 {
+		return evidence
+	}
+	seen := make(map[string]struct{}, len(evidence))
+	out := make([]EvidenceItem, 0, len(evidence))
+	for _, e := range evidence {
+		key := e.Tool + "\x00" + e.Arguments
+		if e.Arguments == "" {
+			key += e.Finding
+		}
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, e)
+	}
+	return out
+}
+
 // Render writes the final report to w in human or JSON format.
 func Render(w io.Writer, r FinalReport, jsonMode bool) error {
+	r.Evidence = dedupeEvidence(r.Evidence)
 	if jsonMode {
 		enc := json.NewEncoder(w)
 		enc.SetIndent("", "  ")
