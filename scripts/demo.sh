@@ -55,18 +55,37 @@ OLLAMA_VERSION="$(printf '%s' "$OLLAMA_VER_JSON" | sed -n 's/.*"version"[[:space
 OLLAMA_VERSION="${OLLAMA_VERSION:-unknown}"
 
 TMP_DIR="$(mktemp -d -t opsllama-demo.XXXXXXXX)"
+# The demo writes its own kubeconfig inside TMP_DIR and never reads or deletes
+# the user's: every kubectl and opsllama call below uses DEMO_KUBECONFIG.
+DEMO_KUBECONFIG="$TMP_DIR/kubeconfig"
+CLUSTER_STARTED=""
 cleanup() {
   local rc=$?
-  echo "==> tearing down demo cluster '$CLUSTER'" >&2
-  OPSLLAMA_KIND_CLUSTER="$CLUSTER" OPSLLAMA_KUBECONFIG="${KUBECONFIG:-}" \
-    "$ROOT/scripts/integration-cluster.sh" down || true
+  if [[ -n "$CLUSTER_STARTED" ]]; then
+    echo "==> tearing down demo cluster '$CLUSTER'" >&2
+    OPSLLAMA_KIND_CLUSTER="$CLUSTER" OPSLLAMA_KUBECONFIG="$DEMO_KUBECONFIG" \
+      "$ROOT/scripts/integration-cluster.sh" down || true
+  fi
   rm -rf "$TMP_DIR"
   exit "$rc"
 }
 trap cleanup EXIT
 
 echo "==> creating kind cluster '$CLUSTER'" >&2
-eval "$(OPSLLAMA_KIND_CLUSTER="$CLUSTER" "$ROOT/scripts/integration-cluster.sh" up)"
+# Run `up` as a plain command, not inside eval "$(...)", so a failed cluster
+# creation stops the script under set -e instead of falling through to the
+# user's current kubeconfig context.
+CLUSTER_STARTED=1
+OPSLLAMA_KIND_CLUSTER="$CLUSTER" OPSLLAMA_KUBECONFIG="$DEMO_KUBECONFIG" \
+  "$ROOT/scripts/integration-cluster.sh" up >/dev/null
+export KUBECONFIG="$DEMO_KUBECONFIG"
+
+# Refuse to touch anything but the demo cluster.
+CURRENT_CONTEXT="$(kubectl config current-context 2>/dev/null || true)"
+if [[ "$CURRENT_CONTEXT" != "kind-$CLUSTER" ]]; then
+  echo "error: expected kubectl context 'kind-$CLUSTER' but got '${CURRENT_CONTEXT:-none}'; not applying the demo scenarios" >&2
+  exit 1
+fi
 
 echo "==> deploying sre-demo scenarios (oomkilled + crashloop)" >&2
 kubectl apply -f "$ROOT/deploy/scenarios/namespace.yaml" >&2
