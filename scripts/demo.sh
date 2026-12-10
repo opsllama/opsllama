@@ -136,7 +136,7 @@ if [[ -z "${OPSLLAMA_BIN:-}" ]]; then
 fi
 
 OPSLLAMA_VERSION="$("$BIN" --version | head -n1)"
-K8S_VERSION="$(kubectl version -o json 2>/dev/null | sed -n '/"serverVersion"/,/}/s/.*"gitVersion"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n1)"
+K8S_VERSION="$(kubectl version -o json 2>/dev/null | sed -n '/"serverVersion"/,/}/s/.*"gitVersion"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n1 || true)"
 K8S_VERSION="${K8S_VERSION:-kind}"
 
 TMP_REPORT="$TMP_DIR/report.json"
