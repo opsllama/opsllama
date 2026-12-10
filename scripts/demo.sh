@@ -151,13 +151,19 @@ echo "==> running read-only opsllama demo ($MODEL, --num-ctx $NUM_CTX)" >&2
   --ollama-host "$OLLAMA_URL" \
   --skills-dir "$ROOT/examples/skills" \
   --json \
-  >"$TMP_REPORT" 2>"$TMP_STDERR"
+  >"$TMP_REPORT" 2>"$TMP_STDERR" || RUN_RC=$?
+RUN_RC="${RUN_RC:-0}"
 
 if [[ -n "${OPSLLAMA_DEMO_CAPTURE_STDERR:-}" ]]; then
   mkdir -p "$(dirname "$OPSLLAMA_DEMO_CAPTURE_STDERR")"
   cp "$TMP_STDERR" "$OPSLLAMA_DEMO_CAPTURE_STDERR"
 fi
 
+if (( RUN_RC != 0 )); then
+  echo "error: opsllama exited with status $RUN_RC (is '$MODEL' pulled in Ollama?); stderr follows:" >&2
+  cat "$TMP_STDERR" >&2
+  exit "$RUN_RC"
+fi
 if ! grep -q '"status"' "$TMP_REPORT"; then
   echo "error: opsllama did not produce a valid JSON report; stderr follows:" >&2
   cat "$TMP_STDERR" >&2
@@ -202,7 +208,7 @@ if not rows:
 print("\n".join(rows))
 PY
 elif command -v jq >/dev/null 2>&1; then
-  jq -r 'select(.msg == "tool executed" and .tool_name != null) | if (.summary // "") != "" then "- `\(.tool_name)` (`\(.outcome // "")`) — \(.summary)" else "- `\(.tool_name)` (`\(.outcome // "")`)" end' "$TMP_STDERR" >"$TOOL_CALLS_MD"
+  jq -rR 'fromjson? | select(.msg == "tool executed" and .tool_name != null) | if (.summary // "") != "" then "- `\(.tool_name)` (`\(.outcome // "")`) — \(.summary)" else "- `\(.tool_name)` (`\(.outcome // "")`)" end' "$TMP_STDERR" >"$TOOL_CALLS_MD" || : >"$TOOL_CALLS_MD"
   [[ -s "$TOOL_CALLS_MD" ]] || printf -- '- No tool execution logs captured.\n' >"$TOOL_CALLS_MD"
 else
   printf -- '- Tool execution log extraction requires `python3` or `jq`.\n' >"$TOOL_CALLS_MD"
