@@ -140,3 +140,20 @@ date and file timestamps taken from the commit, so building the same tag with
 the same Go version produces the same binaries. The exception is the signed macOS
 binaries: the Apple code signature includes a timestamp, so compare their
 unsigned build instead.
+
+## Updating the demo sample
+
+Regenerate the captured demo artifacts in [`docs/examples/`](examples/oom-demo.md)
+before cutting a minor or major release, or whenever a change modifies:
+
+- the `final_report` JSON schema or human renderer (`internal/agent/report.go`, `internal/agent/render.go`),
+- core Kubernetes diagnostic tool output formats shown in the sample (`k8s_list_restarted_pods`, `k8s_get_pod`, `k8s_get_pod_restart_evidence`, `k8s_list_nodes`), or
+- the demo scenarios in [`deploy/scenarios/`](../deploy/scenarios/).
+
+Run the capture script against a running local Ollama instance with the default model pulled:
+
+```sh
+./scripts/demo.sh
+```
+
+Then update the trimmed JSON excerpt in [`README.md`](../README.md) to match `docs/examples/oom-demo-report.json`, and refresh `docs/assets/demo.gif` if the terminal layout or report sections changed.

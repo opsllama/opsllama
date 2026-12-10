@@ -1,0 +1,43 @@
+{
+  "status": "findings_only",
+  "scope": {
+    "cluster": "kind-opsllama-demo",
+    "region": "",
+    "namespace": "sre-demo",
+    "metrics_available": false,
+    "logs_available": true
+  },
+  "summary": "oom-app (pod sre-demo/oom-app-55f64b45f7-whk5j, container \"app\", image polinux/stress:latest) is restarting because the kernel OOM-killed it: last termination reason \"OOMKilled\" with exit code 137 at 2026-12-10T13:36:22Z, and the kubelet is now in CrashLoopBackOff (\"Back-off restarting failed container app\"). The root cause is a memory limit that is far below what the workload consumes: the container runs `stress` with \"1 vm\" hog (unbounded virtual-memory growth) but has both request and limit set to only 50Mi memory. Once working-set usage exceeds the 50Mi cgroup limit, the kernel OOM-kills the process — this is a workload misconfiguration, not node pressure: the sole node opsllama-demo-control-plane is Ready with MemoryPressure=False (\"kubelet has sufficient memory available\").",
+  "evidence": [
+    {
+      "tool": "k8s_list_restarted_pods",
+      "finding": "oom-app-55f64b45f7-whk5j container app: restart_count=1, last_reason=\"OOMKilled\", exit_code=137, last_finished 2026-12-10T13:36:22Z"
+    },
+    {
+      "tool": "k8s_get_pod",
+      "finding": "Pod phase=Running, container app state=waiting reason=\"CrashLoopBackOff\", image polinux/stress:latest, memory request and limit both 50Mi, cpu request/limit 100m"
+    },
+    {
+      "tool": "k8s_get_pod_restart_evidence",
+      "finding": "Warning event \"Back-off restarting failed container app in pod oom-app-55f64b45f7-whk5j_sre-demo\"; previous logs show 'stress: info: [1] dispatching hogs: 0 cpu, 0 io, 1 vm, 0 hdd'"
+    },
+    {
+      "tool": "k8s_get_pod_logs",
+      "finding": "Current container log: \"stress: info: [1] dispatching hogs: 0 cpu, 0 io, 1 vm, 0 hdd\" — a VM (memory) hog is running against the 50Mi limit"
+    },
+    {
+      "tool": "k8s_list_nodes",
+      "finding": "Node opsllama-demo-control-plane Ready=True, MemoryPressure=False (\"kubelet has sufficient memory available\"), DiskPressure=False, PIDPressure=False"
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "The exact memory amount needed is unknown because metrics-server/Prometheus are unavailable in this cluster",
+      "confirm_by": "Enable metrics or run a bounded stress VM hog (e.g., --vm-bytes) and observe container_memory_working_set_bytes to size the limit appropriately"
+    }
+  ],
+  "actions_taken": [],
+  "limitations": "metrics_available=false, so live/historical memory usage curves could not be queried; diagnosis relies on exit code 137/OOMKilled reason plus the 50Mi limit and stress VM-hog logs. Note: two other pods (crashloop-app-7b655cb657-dtqr4, -fn75b) are also in CrashLoopBackOff with exit code 1 (\"Error\") — a separate app-crash issue not covered by this oom-app diagnosis.",
+  "next_action": "Raise the oom-app container memory limit/request above its actual working-set usage (e.g., to 256Mi–1Gi) or reduce/remove the stress VM hog so usage stays under the limit; then verify the pod stops OOMKilling.",
+  "confidence": "high"
+}

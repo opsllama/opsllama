@@ -53,6 +53,49 @@ opsllama "Why are pods in the 'payments' namespace failing?" \
 AWS service tools (RDS, SQS, CloudWatch and others) stay off until you turn
 them on with their `--enable-*` flag; see [Capability gates](#capability-gates).
 
+### Sample run and report
+
+Below is a real read-only investigation captured with [`scripts/demo.sh`](scripts/demo.sh) on a disposable `kind` cluster (`oomkilled` + `crashloop` scenarios) using `qwen3.8:27b` (`--num-ctx 131072`):
+
+<p align="center">
+  <img src="docs/assets/demo.gif" alt="opsllama read-only investigation of an OOMKilled pod in sre-demo" width="840">
+</p>
+
+Trimmed `final_report` output (`--json`; see [`docs/examples/oom-demo.md`](docs/examples/oom-demo.md) for the run metadata, executed tool calls, and full JSON in [`docs/examples/oom-demo-report.json`](docs/examples/oom-demo-report.json)):
+
+```json
+{
+  "status": "findings_only",
+  "summary": "oom-app (pod sre-demo/oom-app-55f64b45f7-whk5j, container \"app\", image polinux/stress:latest) is restarting because the kernel OOM-killed it: last termination reason \"OOMKilled\" with exit code 137 at 2026-12-10T13:36:22Z, and the kubelet is now in CrashLoopBackOff (\"Back-off restarting failed container app\").",
+  "evidence": [
+    {
+      "tool": "k8s_list_restarted_pods",
+      "finding": "oom-app-55f64b45f7-whk5j container app: restart_count=1, last_reason=\"OOMKilled\", exit_code=137, last_finished 2026-12-10T13:36:22Z"
+    },
+    {
+      "tool": "k8s_get_pod",
+      "finding": "Pod phase=Running, container app state=waiting reason=\"CrashLoopBackOff\", image polinux/stress:latest, memory request and limit both 50Mi, cpu request/limit 100m"
+    },
+    {
+      "tool": "k8s_get_pod_restart_evidence",
+      "finding": "Warning event \"Back-off restarting failed container app in pod oom-app-55f64b45f7-whk5j_sre-demo\"; previous logs show 'stress: info: [1] dispatching hogs: 0 cpu, 0 io, 1 vm, 0 hdd'"
+    },
+    {
+      "tool": "k8s_list_nodes",
+      "finding": "Node opsllama-demo-control-plane Ready=True, MemoryPressure=False (\"kubelet has sufficient memory available\"), DiskPressure=False, PIDPressure=False"
+    }
+  ],
+  "hypotheses": [
+    {
+      "claim": "The exact memory amount needed is unknown because metrics-server/Prometheus are unavailable in this cluster",
+      "confirm_by": "Enable metrics or run a bounded stress VM hog (e.g., --vm-bytes) and observe container_memory_working_set_bytes to size the limit appropriately"
+    }
+  ],
+  "next_action": "Raise the oom-app container memory limit/request above its actual working-set usage (e.g., to 256Mi–1Gi) or reduce/remove the stress VM hog so usage stays under the limit; then verify the pod stops OOMKilling.",
+  "confidence": "high"
+}
+```
+
 ### Example investigations
 
 Ask in plain language. The shipped [example skills](examples/skills) give the
