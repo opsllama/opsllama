@@ -58,6 +58,13 @@ import (
 	"github.com/google/uuid"
 )
 
+const (
+	flagPrometheusHeaders = "prometheus-headers"
+	flagDatadogHeaders    = "datadog-headers"
+	flagNewRelicHeaders   = "newrelic-headers"
+	flagOTelHeaders       = "otel-headers"
+)
+
 // NewRootCmd builds the root command.
 func NewRootCmd() *cobra.Command {
 	v := viper.New()
@@ -142,11 +149,11 @@ func registerFlags(root *cobra.Command) {
 		{"selector", "", "Label selector"},
 		{"proxy", "", "HTTP/HTTPS/SOCKS5 proxy URL for outbound HTTP (tool APIs, AWS SDK, OTLP HTTP); does NOT apply to the Ollama client, the Kubernetes API, or OTLP gRPC; takes precedence over HTTPS_PROXY"},
 		{"prometheus-url", "", "Prometheus base URL, e.g. http://prometheus.monitoring.svc:9090 (required with --enable-prometheus)"},
-		{"prometheus-headers", "", "Comma-separated key=value headers for Prometheus API authentication (e.g. \"Authorization=Bearer xxx,X-Scope-OrgID=tenant\")"},
+		{flagPrometheusHeaders, "", "Comma-separated key=value headers for Prometheus API authentication (e.g. \"Authorization=Bearer xxx,X-Scope-OrgID=tenant\")"},
 		{"datadog-url", "https://api.datadoghq.com", "Datadog API base URL"},
-		{"datadog-headers", "", "Comma-separated key=value headers for Datadog API authentication (e.g. \"DD-API-KEY=xxx,DD-APPLICATION-KEY=yyy\")"},
+		{flagDatadogHeaders, "", "Comma-separated key=value headers for Datadog API authentication (e.g. \"DD-API-KEY=xxx,DD-APPLICATION-KEY=yyy\")"},
 		{"newrelic-url", "https://api.newrelic.com/graphql", "NewRelic GraphQL API URL"},
-		{"newrelic-headers", "", "Comma-separated key=value headers for NewRelic API authentication (e.g. \"API-Key=zzz\")"},
+		{flagNewRelicHeaders, "", "Comma-separated key=value headers for NewRelic API authentication (e.g. \"API-Key=zzz\")"},
 	} {
 		f.String(sf.name, sf.def, sf.usage)
 	}
@@ -192,7 +199,7 @@ func registerFlags(root *cobra.Command) {
 	f.String("otel-endpoint", "", "OTLP endpoint for traces and metrics (e.g. localhost:4317 for gRPC, localhost:4318 for HTTP)")
 	f.Bool("otel-insecure", false, "Disable TLS for the OTLP connection (for local/dev collectors)")
 	f.String("otel-protocol", "grpc", `OTLP export protocol: "grpc" (default) or "http/protobuf"`)
-	f.String("otel-headers", "", `Comma-separated key=value headers sent with every OTLP request (e.g. "x-api-key=abc,x-dataset=prod")`)
+	f.String(flagOTelHeaders, "", `Comma-separated key=value headers sent with every OTLP request (e.g. "x-api-key=abc,x-dataset=prod")`)
 	f.Float64("otel-sample-ratio", 1.0, "Fraction of traces to sample (0.0 = never, 1.0 = always; default 1.0)")
 	f.String("secrets-file", "", "Path to a 0600-restricted file containing KEY=VALUE secrets")
 
@@ -382,7 +389,7 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 		OTelEndpoint:      v.GetString("otel-endpoint"),
 		Insecure:          v.GetBool("otel-insecure"),
 		Protocol:          cfg.OTelProtocol,
-		Headers:           telemetry.ParseHeaders(v.GetString("otel-headers")),
+		Headers:           telemetry.ParseHeaders(v.GetString(flagOTelHeaders)),
 		ProxyURL:          cfg.ProxyURL,
 		SampleRatio:       &sampleRatio,
 	})
@@ -950,7 +957,7 @@ func (t *promHeaderTransport) RoundTrip(req *http.Request) (*http.Response, erro
 }
 
 func warnSensitiveFlags(cmd *cobra.Command, logger *slog.Logger) {
-	for _, flagName := range []string{"prometheus-headers", "datadog-headers", "newrelic-headers", "otel-headers"} {
+	for _, flagName := range []string{flagPrometheusHeaders, flagDatadogHeaders, flagNewRelicHeaders, flagOTelHeaders} {
 		if cmd.Flags().Changed(flagName) {
 			if val, err := cmd.Flags().GetString(flagName); err == nil && val != "" {
 				logger.Warn("sensitive flag passed directly on CLI (risk of process-table exposure); use --secrets-file instead", "flag", flagName)
