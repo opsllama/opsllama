@@ -40,11 +40,18 @@ func (ew *errWriter) println(args ...any) {
 	}
 }
 
+// normalizeFinding canonicalizes a finding for duplicate comparison: outside
+// whitespace is trimmed, runs of internal whitespace collapse to one space and
+// casing is ignored. The original text is never modified in the report.
+func normalizeFinding(s string) string {
+	return strings.ToLower(strings.Join(strings.Fields(s), " "))
+}
+
 // dedupeEvidence drops repeated observations while keeping the first entry of
 // each group. A cache hit replays the same tool call and result, so repeating
-// it in the report only makes the report longer. Entries are identified by tool
-// name and arguments; when arguments are not recorded, the finding stands in so
-// distinct observations from the same tool are kept.
+// it in the report only makes the report longer. Entries are identified by the
+// tool name and the normalized finding; different findings from the same tool
+// are separate observations and are all kept.
 func dedupeEvidence(evidence []EvidenceItem) []EvidenceItem {
 	if len(evidence) < 2 {
 		return evidence
@@ -52,10 +59,7 @@ func dedupeEvidence(evidence []EvidenceItem) []EvidenceItem {
 	seen := make(map[string]struct{}, len(evidence))
 	out := make([]EvidenceItem, 0, len(evidence))
 	for _, e := range evidence {
-		key := e.Tool + "\x00a\x00" + e.Arguments
-		if e.Arguments == "" {
-			key = e.Tool + "\x00f\x00" + e.Finding
-		}
+		key := e.Tool + "\x00" + normalizeFinding(e.Finding)
 		if _, ok := seen[key]; ok {
 			continue
 		}

@@ -64,15 +64,14 @@ func (FinalReportTool) Schema() json.RawMessage {
 			"summary":      {"type":"string","minLength":1,"description":"One paragraph summarizing only confirmed observations (explicitly mark any unconfirmed hypotheses as unconfirmed)"},
 			"evidence":     {
 				"type": ["array","null"],
-                                "description": "List of direct tool-backed observations from tools actually executed in this session. Do NOT include guesses, unconfirmed root causes, or speculative phrasing; put those in 'hypotheses'. Wrap any verbatim log or event messages in double quotes or backticks. Every item MUST be an object with ONLY the exact keys 'tool' (string), 'finding' (string) and the optional 'arguments' (string, canonical JSON of the tool call arguments); no other properties are allowed.",
+				"description": "List of direct tool-backed observations from tools actually executed in this session. Do NOT include guesses, unconfirmed root causes, or speculative phrasing; put those in 'hypotheses'. Wrap any verbatim log or event messages in double quotes or backticks. Every item MUST be an object with ONLY the exact keys 'tool' (string) and 'finding' (string).",
 				"items": {
 					"type": "object",
 					"additionalProperties": false,
 					"required": ["tool","finding"],
 					"properties": {
 						"tool":    {"type":"string","minLength":1},
-						"finding": {"type":"string","minLength":1},
-						"arguments": {"type":"string"}
+						"finding": {"type":"string","minLength":1}
 					}
 				}
 			},

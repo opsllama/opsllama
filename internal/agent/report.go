@@ -72,9 +72,8 @@ type FinalReport struct {
 
 // EvidenceItem is a single tool-backed observation.
 type EvidenceItem struct {
-	Tool      string `json:"tool"`
-	Finding   string `json:"finding"`
-	Arguments string `json:"arguments,omitempty"`
+	Tool    string `json:"tool"`
+	Finding string `json:"finding"`
 }
 
 // HypothesisItem is an unconfirmed candidate cause or explanation that has not
@@ -124,8 +123,7 @@ const finalReportSchema = `{
         "required": ["tool","finding"],
         "properties": {
           "tool": {"type": "string", "minLength": 1},
-          "finding": {"type": "string", "minLength": 1},
-          "arguments": {"type": "string"}
+          "finding": {"type": "string", "minLength": 1}
         }
       }
     },
