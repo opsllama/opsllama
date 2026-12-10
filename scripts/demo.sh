@@ -14,7 +14,7 @@
 #   OPSLLAMA_BIN                  use an existing opsllama binary instead of building
 #   OPSLLAMA_MODEL                Ollama model tag (default: qwen3.8:27b)
 #   OPSLLAMA_NUM_CTX              Ollama context window (default: 131072)
-#   OPSLLAMA_OLLAMA_HOST          Ollama URL (default: http://localhost:11434)
+#   OPSLLAMA_OLLAMA_HOST          Ollama URL (default: $OLLAMA_HOST if set, else http://localhost:11434)
 #   OPSLLAMA_DEMO_PROMPT          prompt to run (default: "Why is oom-app restarting?")
 #   OPSLLAMA_DEMO_OUT_DIR         output directory (default: docs/examples)
 #   OPSLLAMA_DEMO_CAPTURE_STDERR  optional file path to save raw stderr logs
@@ -61,6 +61,10 @@ DEMO_KUBECONFIG="$TMP_DIR/kubeconfig"
 CLUSTER_STARTED=""
 cleanup() {
   local rc=$?
+  if [[ -n "$CLUSTER_STARTED" && -n "${OPSLLAMA_KEEP_CLUSTER:-}" ]]; then
+    echo "==> keeping demo cluster '$CLUSTER' (kubeconfig: $DEMO_KUBECONFIG)" >&2
+    exit "$rc"
+  fi
   if [[ -n "$CLUSTER_STARTED" ]]; then
     echo "==> tearing down demo cluster '$CLUSTER'" >&2
     OPSLLAMA_KIND_CLUSTER="$CLUSTER" OPSLLAMA_KUBECONFIG="$DEMO_KUBECONFIG" \
@@ -126,7 +130,7 @@ if [[ -z "${OPSLLAMA_BIN:-}" ]]; then
   echo "==> building opsllama from current working tree" >&2
   COMMIT="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo none)"
   BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  MOD_PATH="$(sed -n 's/^module[[:space:]]\+//p' "$ROOT/go.mod" | head -n1)"
+  MOD_PATH="$(awk '$1 == "module" { print $2; exit }' "$ROOT/go.mod")"
   (
     cd "$ROOT"
     go build -trimpath -ldflags \
