@@ -409,3 +409,31 @@ func TestLogsQuery_Execute_ContextCancelled(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 	require.True(t, cwl.stopCalled)
 }
+
+func TestLogsQuery_Execute_ScrubsSecrets(t *testing.T) {
+	defer cwtools.SetPollTimingForTest(time.Millisecond, 5*time.Second)()
+	cwl := &fakeCWL{
+		startOut: &cloudwatchlogs.StartQueryOutput{QueryId: aws.String("q-scrub")},
+		resultsSeq: []*cloudwatchlogs.GetQueryResultsOutput{{
+			Status: cwltypes.QueryStatusComplete,
+			Results: [][]cwltypes.ResultField{{
+				{Field: aws.String("field password=hunter2"), Value: aws.String("key=AKIAIOSFODNN7EXAMPLE password=hunter2")},
+			}},
+		}},
+	}
+	tool := cwtools.LogsQueryTool{}
+	args, failEnv := tool.Validate(json.RawMessage(`{"log_group_names":["/aws/lambda/fn"],"query_string":"fields @message"}`))
+	require.Nil(t, failEnv)
+
+	env, err := tool.Execute(context.Background(), args, depsWithCW(nil, cwl))
+	require.NoError(t, err)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.NotContains(t, string(env.Data), "hunter2")
+	require.NotContains(t, string(env.Data), "AKIAIOSFODNN7EXAMPLE")
+	require.Contains(t, string(env.Data), "[REDACTED]")
+
+	var rows []map[string]string
+	require.NoError(t, json.Unmarshal(env.Data, &rows))
+	require.Len(t, rows, 1)
+	require.Equal(t, "key=[REDACTED] password=[REDACTED]", rows[0]["field password=[REDACTED]"])
+}
