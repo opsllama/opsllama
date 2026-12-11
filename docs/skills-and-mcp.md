@@ -1,5 +1,3 @@
-<!-- Generated from the opsllama.ai docs content. Edit the website data and regenerate. -->
-
 # Skills and MCP
 
 Teach the agent your runbooks with `SKILL.md` files, and give it extra tools by connecting MCP servers such as Grafana.

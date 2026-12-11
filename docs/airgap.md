@@ -239,7 +239,7 @@ Run these steps on the air-gapped target before relying on opsllama in productio
 
 3. **Kubernetes access**
    - [ ] `kubectl --kubeconfig <path> get nodes` succeeds
-   - [ ] RBAC: identity is in the `opsllama-readonly` group (see [README](../README.md#5-kubernetes-rbac))
+   - [ ] RBAC: identity is in the `opsllama-readonly` group (see [Permissions](permissions.md))
 
 4. **AWS access** (if using `--cluster` or AWS tools)
    - [ ] `aws sts get-caller-identity` succeeds
@@ -265,5 +265,5 @@ Run these steps on the air-gapped target before relying on opsllama in productio
 ## Related
 
 - [README — Quick start](../README.md#quick-start)
-- [README — Capability gates](../README.md#capability-gates)
+- [CLI parameters — Capabilities](parameters.md#capabilities)
 - [scripts/bootstrap-airgap.sh](../scripts/bootstrap-airgap.sh) — automate model pull and packaging

@@ -1,5 +1,3 @@
-<!-- Generated from the opsllama.ai docs content. Edit the website data and regenerate. -->
-
 # CLI parameters reference
 
 Every CLI flag with its environment variable, type and default, grouped by area.

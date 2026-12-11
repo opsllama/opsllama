@@ -1,5 +1,3 @@
-<!-- Generated from the opsllama.ai docs content. Edit the website data and regenerate. -->
-
 # Models and hardware
 
 Which Ollama models work, how much memory they need at a given context size, and what to expect from smaller models.
@@ -16,6 +14,18 @@ The smallest setup that worked well in our benchmark is an 8 GB GPU running `qwe
 - **Recommended:** 24 GB or more for `qwen3.8:27b` (the default) or `gemma4:26b` at the full 131072-token context. Both found the cause in all 15 core runs.
 - We haven't benchmarked CPU-only machines or Apple Silicon yet. On CPU, expect each turn to be much slower.
 
+## Model flags
+
+| Flag | Environment variable | Default |
+| --- | --- | --- |
+| `--model` | `OPSLLAMA_MODEL` | `qwen3.8:27b` |
+| `--ollama-host` | `OPSLLAMA_OLLAMA_HOST` | `http://localhost:11434` |
+| `--num-ctx` | `OPSLLAMA_NUM_CTX` | `131072` (`0` uses the Ollama server default) |
+| `--num-predict` | `OPSLLAMA_NUM_PREDICT` | `8192` tokens per turn (`0` uses the server default) |
+| `--enable-thinking` | `OPSLLAMA_ENABLE_THINKING` | `false`: thinking is off on tool turns and on for the final report |
+
+opsllama talks only to Ollama. Hosted LLM APIs are not supported. If `--ollama-host` points at another machine, cluster metadata and redacted logs travel to it over the network; see [Security model](security.md#where-data-goes).
+
 ## Memory sizing
 
 The context window costs memory on top of the model weights. Keep both in GPU memory (or unified memory on Apple Silicon); once Ollama spills to system RAM, each turn slows down sharply.
@@ -26,7 +36,9 @@ The context window costs memory on top of the model weights. Keep both in GPU me
 
 ## Accuracy
 
-Local models can misread an error, miss an upstream cause or connect unrelated warnings. Models around 12B parameters and below are noticeably weaker at multi-step reasoning. Check the cited evidence before acting, especially before enabling a recovery action.
+Local models can misread an error, miss an upstream cause or connect unrelated warnings. Models around 12B parameters and below are noticeably weaker at multi-step reasoning. The final report keeps direct tool observations (`evidence`, checked against the tools that actually ran) apart from unconfirmed `hypotheses`, each with a `confirm_by` check. Read the cited evidence and confirm open hypotheses before acting, especially before enabling a recovery action.
+
+Turn and tool-call limits (`--max-iterations`, `--max-tool-calls`) default to `0`, unlimited, so a local model can finish a thorough check. Runs are still bounded by `--max-repeated-calls` (3), `--max-duration` (15m), byte caps and context summarization.
 
 ## Tested models
 
@@ -35,10 +47,10 @@ Three trials per scenario (`N=3`) across five core Kubernetes scenarios (CrashLo
 | Model | Cause accuracy (5 scenarios × 3) | Skills loaded | Unsupported claims (all 24 runs) | Zero-endpoint (open / missing) | 5-case runtime (median [min–max]) | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
 | `qwen4:35b-a3b-q4_K_M` | `15 / 15` | `14 / 15` | `0` | `6/6` open · `3/3` missing | `110.67s [103.31–148.59s]` | Passed all core and paired sufficiency checks; requires Ollama >= 0.40.21 |
-| `qwen3.8:27b` | `15 / 15` | `14 / 15` | `1` | `5/6` open · `3/3` missing | `194.93s [168.77–196.40s]` | Default `--model` suggestion; inspects Helm values on sufficient zero-endpoint checks |
+| `qwen3.8:27b` | `15 / 15` | `14 / 15` | `1` | `5/6` open · `3/3` missing | `194.93s [168.77–196.40s]` | Default `--model`; inspects Helm values on sufficient zero-endpoint checks |
 | `gemma4:26b` | `15 / 15` | `15 / 15` | `0` | `6/6` open · `0/3` missing | `59.34s [55.94–98.62s]` | Fastest on core scenarios; on the sufficient missing-workload case it stayed `inconclusive` in 2 of 3 runs and named a different cause in the third, without inspecting Helm releases |
 | `gemma4:12b-it-q8_0` | `10 / 15` | `15 / 15` | `0` | `6/6` open · `0/3` missing | `373.03s [306.04–382.53s]` | Smaller 12B footprint; slower per turn and missed 5 core runs via schema validation |
-| `o11y-1-flash:q8_0` | `12 / 15` | `14 / 15` | `0` | `5/6` open · `3/3` missing | `1060.43s [946.92–1135.51s]` | Grafana's SRE fine-tune of Qwen3.8-27B (official Q8_0 GGUF). Three of its 24 trials (two core) were 5-minute timeouts from running Q8 with a 131072 context beyond 32 GB VRAM; the third core miss finished and ended `inconclusive`. 20/21 finished trials passed, finding the cause where the evidence allowed it and keeping it open where it did not |
+| `o11y-1-flash:q8_0` | `12 / 15` | `14 / 15` | `0` | `5/6` open · `3/3` missing | `1060.43s [946.92–1135.51s]` | Grafana's SRE fine-tune of Qwen3.8-27B ([official Q8_0 GGUF](https://huggingface.co/grafanalabs/o11y-1-flash-gguf), imported with the `qwen3.8` renderer). Three of its 24 trials (two core) were 5-minute timeouts from running Q8 with a 131072 context beyond 32 GB VRAM; the third core miss finished and ended `inconclusive`. 20/21 finished trials passed, finding the cause where the evidence allowed it and keeping it open where it did not |
 
 ## Smaller models for 8 GB GPUs
 
