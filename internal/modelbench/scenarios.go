@@ -500,7 +500,7 @@ func endpointsObjects() []runtime.Object {
 			},
 			AddressType: discoveryv1.AddressTypeIPv4,
 			Endpoints: []discoveryv1.Endpoint{{
-				Addresses:  []string{"10.244.0.18"},
+				Addresses:  []string{"10.244.0.18"}, // NOSONAR: fake pod IP in a scenario fixture, never dialed
 				Conditions: discoveryv1.EndpointConditions{Ready: &notReady},
 			}},
 		},
