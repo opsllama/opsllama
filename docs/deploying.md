@@ -17,7 +17,7 @@ helm install opsllama oci://ghcr.io/opsllama/charts/opsllama \
 
 ## Key values
 
-- `cronjob`: schedule, task prompt, extra args, concurrency policy (Forbid by default) and a 900-second deadline per run. Trigger one run by hand with `kubectl create job --from=cronjob/<name>`.
+- `cronjob`: schedule, task prompt, extra args, concurrency policy (Forbid by default) and a 900-second deadline per run. Trigger one run by hand with `kubectl -n opsllama create job manual-check-1 --from=cronjob/opsllama-check` (the CronJob is named `<release>-check`).
 - `ollama.mode`: `external` (default; set `ollama.url`) or `bundled` (deploys a pinned Ollama in the release namespace).
 - `model`: the Ollama model tag to use.
 - `serviceAccount.identity`: `irsa` (with `roleArn`), `podIdentity`, `secret` (static AWS credentials from a Secret) or `none`.
