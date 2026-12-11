@@ -13,7 +13,7 @@
     "trials_per_scenario": 3,
     "opsllama_version": "1.0.3",
     "opsllama_commit": "a79764a6",
-    "command": "OPSLLAMA_BENCH_MODELS='qwen4:35b-a3b-q4_K_M,qwen3.8:27b,gemma4:26b,gemma4:12b-it-q8_0' OPSLLAMA_BENCH_TRIALS=3 OPSLLAMA_BENCH_NUM_CTX=131072 ./scripts/bench-models.sh"
+    "command": "OPSLLAMA_BENCH_MODELS='qwen4:35b-a3b-q4_K_M,qwen3.8:27b,gemma4:26b,gemma4:12b-it-q8_0,o11y-1-flash:q8_0' OPSLLAMA_BENCH_TRIALS=3 OPSLLAMA_BENCH_NUM_CTX=131072 ./scripts/bench-models.sh (o11y-1-flash:q8_0 is grafanalabs/o11y-1-flash-gguf imported into Ollama with the qwen3.8 renderer)"
   },
   "models": [
     {

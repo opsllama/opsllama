@@ -149,10 +149,12 @@ func TestWaitForOllama_HonorsContextCancel(t *testing.T) {
 }
 
 func TestUnloadModel_SendsZeroKeepAlive(t *testing.T) {
-	var body map[string]any
+	bodyCh := make(chan map[string]any, 1)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/generate" {
+			var body map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&body)
+			bodyCh <- body
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"model":"m","done":true}`))
@@ -161,6 +163,7 @@ func TestUnloadModel_SendsZeroKeepAlive(t *testing.T) {
 	t.Setenv("OLLAMA_HOST", srv.URL)
 
 	unloadModel(context.Background(), "m")
+	body := <-bodyCh
 	require.Equal(t, "m", body["model"])
 	require.Equal(t, "0s", body["keep_alive"])
 }
