@@ -71,6 +71,11 @@ func TestLiveOllama_Benchmark(t *testing.T) {
 	}
 
 	writeReport := func(rep modelbench.BenchmarkReport) {
+		// A setup failure before the first trial still checkpoints an empty
+		// report. Do not let it replace an earlier report for the same date.
+		if len(rep.Trials) == 0 {
+			return
+		}
 		require.NoError(t, os.MkdirAll(outDir, 0o750))
 		jsonBytes, jsonErr := modelbench.RenderJSON(rep)
 		require.NoError(t, jsonErr)

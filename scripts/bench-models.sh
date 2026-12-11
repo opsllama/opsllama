@@ -126,7 +126,7 @@ MEM_INFO="$(printf '%s\n' "$GPU_MEM" | sed -n '2p')"
 OPS_VERSION="$(awk -F\" '/^var Version = "/ { print $2; exit }' "$ROOT/internal/build/version.go")"
 OPS_COMMIT="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo none)"
 
-REPRO_CMD="OPSLLAMA_BENCH_MODELS='$MODELS' OPSLLAMA_BENCH_TRIALS=$TRIALS OPSLLAMA_BENCH_NUM_CTX=$NUM_CTX ./scripts/bench-models.sh"
+REPRO_CMD="OPSLLAMA_BENCH_MODELS='$MODELS' OPSLLAMA_BENCH_TRIALS=$TRIALS OPSLLAMA_BENCH_NUM_CTX=$NUM_CTX OPSLLAMA_BENCH_NUM_PREDICT=$NUM_PREDICT ./scripts/bench-models.sh"
 
 echo "==> running model benchmark ($TRIALS trials x [$MODELS], --num-ctx $NUM_CTX)" >&2
 echo "==> hardware: OS=$OS_INFO | CPU=$CPU_INFO | GPU=$GPU_INFO | MEM=$MEM_INFO" >&2
