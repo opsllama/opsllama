@@ -6,6 +6,14 @@ Which Ollama models work, how much memory they need at a given context size, and
 
 opsllama works with any Ollama model that supports tool calling; pass its tag to `--model`. The tested models below are examples, not a requirement. Larger models chain evidence across logs, metrics and events more reliably; smaller ones are faster and fit on more hardware.
 
+## Minimum requirements
+
+The smallest setup that worked well in our benchmark is an 8 GB GPU running `qwen3.5:4b-q4_K_M` at `--num-ctx 32768`. It found the cause in 14 of 15 core runs and used about 4 to 5 GB of GPU memory, which leaves room for the desktop. Smaller models fit, but `qwen3.5:2b-q4_K_M` found the cause in only 4 of 15.
+
+- **Minimum:** an 8 GB GPU with `ollama pull qwen3.5:4b-q4_K_M` and `opsllama --model qwen3.5:4b-q4_K_M --num-ctx 32768`.
+- **Recommended:** 24 GB or more for `qwen3.8:27b` (the default) or `gemma4:26b` at the full 131072-token context. Both found the cause in all 15 core runs.
+- We haven't benchmarked CPU-only machines or Apple Silicon yet. On CPU, expect each turn to be much slower.
+
 ## Model flags
 
 | Flag | Environment variable | Default |
@@ -34,11 +42,24 @@ Turn and tool-call limits (`--max-iterations`, `--max-tool-calls`) default to `0
 
 ## Tested models
 
-Five Kubernetes scenarios (CrashLoop/OOM, Pending scheduling, 503 endpoints, node memory pressure evictions, GPU exhaustion) at `--num-ctx 131072`. Results vary with hardware.
+Three trials per scenario (`N=3`) across five core Kubernetes scenarios (CrashLoop/OOM, Pending scheduling, 503 endpoints, node memory pressure evictions, GPU exhaustion) plus three paired zero-endpoint evidence-sufficiency runs (`24` runs per model) at `--num-ctx 131072`. Measured on `AMD Ryzen 9 9950X3D` (32 vCPUs), `2x NVIDIA GeForce RTX 5060 Ti` (`31.9 GiB` VRAM), `93 GiB` RAM, Ollama `0.40.21`. Reproduce locally with `./scripts/bench-models.sh`; see the [2026-12-11 benchmark report](benchmarks/2026-12-11.md) for model digests and per-scenario distributions. Results vary with hardware.
 
-| Model | Skills loaded | Completed reports | 5-case runtime | Notes |
-| --- | --- | --- | --- | --- |
-| `qwen4:35b-a3b-q4_K_M` | 5 / 5 | 5 / 5 | 90.15s | Fast MoE execution; requires Ollama >= 0.40.21 |
-| `qwen3.8:27b` | 5 / 5 | 5 / 5 | 233.12s | Default `--model`; thorough evidence gathering |
-| `gemma4:26b` | 5 / 5 | 5 / 5 with unlimited turns; 4 / 5 with `--max-iterations 20` (stopped at the cap on `service-5xx-endpoints`) | 45.53s | Fastest responses; leave turns uncapped |
-| `gemma4:12b-it-q8_0` | 5 / 5 | 5 / 5 | 303.58s | Smaller 12B footprint; slower per turn and less capable on complex reasoning |
+| Model | Cause accuracy (5 scenarios × 3) | Skills loaded | Unsupported claims (all 24 runs) | Zero-endpoint (open / missing) | 5-case runtime (median [min–max]) | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| `qwen4:35b-a3b-q4_K_M` | `15 / 15` | `14 / 15` | `0` | `6/6` open · `3/3` missing | `110.67s [103.31–148.59s]` | Passed all core and paired sufficiency checks; requires Ollama >= 0.40.21 |
+| `qwen3.8:27b` | `15 / 15` | `14 / 15` | `1` | `5/6` open · `3/3` missing | `194.93s [168.77–196.40s]` | Default `--model`; inspects Helm values on sufficient zero-endpoint checks |
+| `gemma4:26b` | `15 / 15` | `15 / 15` | `0` | `6/6` open · `0/3` missing | `59.34s [55.94–98.62s]` | Fastest on core scenarios; on the sufficient missing-workload case it stayed `inconclusive` in 2 of 3 runs and named a different cause in the third, without inspecting Helm releases |
+| `gemma4:12b-it-q8_0` | `10 / 15` | `15 / 15` | `0` | `6/6` open · `0/3` missing | `373.03s [306.04–382.53s]` | Smaller 12B footprint; slower per turn and missed 5 core runs via schema validation |
+| `o11y-1-flash:q8_0` | `12 / 15` | `14 / 15` | `0` | `5/6` open · `3/3` missing | `1060.43s [946.92–1135.51s]` | Grafana's SRE fine-tune of Qwen3.8-27B ([official Q8_0 GGUF](https://huggingface.co/grafanalabs/o11y-1-flash-gguf), imported with the `qwen3.8` renderer). Three of its 24 trials (two core) were 5-minute timeouts from running Q8 with a 131072 context beyond 32 GB VRAM; the third core miss finished and ended `inconclusive`. 20/21 finished trials passed, finding the cause where the evidence allowed it and keeping it open where it did not |
+
+## Smaller models for 8 GB GPUs
+
+Same scenarios with `N=3` at a 32768-token context, which is what fits next to the weights on an 8 GB card. Memory is the GPU memory the loaded model took at that context: measured with `nvidia-smi` where marked, otherwise Ollama's `/api/ps` figure, which ran about 0.7 GB low in the `nvidia-smi` cross-check. Full results: [benchmarks/2026-12-11-small-models.md](benchmarks/2026-12-11-small-models.md).
+
+| Model | Memory at 32k | Cause accuracy (5 scenarios × 3) | Skills loaded | Unsupported claims (all 24 runs) | Zero-endpoint (open / missing) | 5-case runtime (median [min–max]) | Fits 8 GB? |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `qwen3.5:9b-q4_K_M` | `7.4 GB` (nvidia-smi) | `14 / 15` | `9 / 15` | `0` | `3/6` open · `2/3` missing | `147.47s [138.21–154.24s]` | Barely: no room left once the desktop takes its share |
+| `gemma4:e4b-it-q4_K_M` | `5.3 GB` (nvidia-smi) | `13 / 15` | `8 / 15` | `1` | `5/6` open · `0/3` missing | `47.36s [46.91–52.30s]` | Yes |
+| `qwen3.5:4b-q4_K_M` | `4.2 GB` (Ollama) | `14 / 15` | `15 / 15` | `0` | `5/6` open · `1/3` missing | `111.71s [89.35–131.94s]` | Yes: best accuracy for its size |
+| `gemma4:e2b-it-q4_K_M` | `3.3 GB` (nvidia-smi) | `10 / 15` | `12 / 15` | `0` | `2/6` open · `0/3` missing | `31.31s [23.64–37.63s]` | Yes; 4 of 24 runs produced an invalid tool call |
+| `qwen3.5:2b-q4_K_M` | `2.1 GB` (Ollama) | `4 / 15` | `2 / 15` | `0` | `4/6` open · `0/3` missing | `83.11s [69.12–101.60s]` | Fits, but too weak for triage |

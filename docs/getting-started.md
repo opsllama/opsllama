@@ -97,7 +97,7 @@ Images, archives and the Helm chart are signed. [Releasing](RELEASING.md#verifyi
 
 ## Pull a model
 
-Any Ollama model with tool calling works. The default is `qwen3.8:27b` with a 131072-token context (`--num-ctx`). Lower `--num-ctx` if the model spills out of GPU memory, or pass `--num-ctx 0` to use the Ollama server default. [Models and hardware](models-and-hardware.md) lists the tested models.
+Any Ollama model with tool calling works. The default is `qwen3.8:27b` with a 131072-token context (`--num-ctx`). Lower `--num-ctx` if the model spills out of GPU memory, or pass `--num-ctx 0` to use the Ollama server default. [Models and hardware](models-and-hardware.md) lists the tested models. On an 8 GB GPU, pull `qwen3.5:4b-q4_K_M` and run with `--model qwen3.5:4b-q4_K_M --num-ctx 32768`.
 
 ```bash
 ollama pull qwen3.8:27b

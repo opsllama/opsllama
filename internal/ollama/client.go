@@ -91,6 +91,9 @@ func New(model string, opts Options) (*Client, error) {
 // Model returns the model name this client is configured to use.
 func (c *Client) Model() string { return c.model }
 
+// NumCtx returns the context window this client requests from Ollama.
+func (c *Client) NumCtx() int { return c.opts.NumCtx }
+
 // Ping confirms the Ollama server is reachable.
 func (c *Client) Ping(ctx context.Context) error {
 	// /api/version or /api/tags — use List as a lightweight probe

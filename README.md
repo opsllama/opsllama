@@ -45,7 +45,7 @@ opsllama is a single binary. Run it from any directory on any machine that can r
 | --- | --- |
 | A cluster opsllama can log in to | With no flags it reads `~/.kube/config` and uses the current context. Unlike `kubectl`, it ignores the `KUBECONFIG` variable; pass `--kubeconfig` if your file is elsewhere. This works for kind, minikube, k3s and any kubeconfig that holds a client certificate or token. |
 | Read-only access in that cluster | `get`, `list` and `watch` on pods, logs, events, nodes and workloads. The [ClusterRole is in the permissions doc](docs/permissions.md). Admin access on a test cluster already covers it. |
-| [Ollama](https://ollama.com) with a tool-calling model | On the same machine or a GPU host you control. For the default model, `qwen3.8:27b`, plan for 24 to 32 GB of GPU or unified memory at the default 131072-token context, or 16 to 24 GB with a lower `--num-ctx`. [Models and hardware](docs/models-and-hardware.md) has the tested models and how to fit smaller cards. |
+| [Ollama](https://ollama.com) with a tool-calling model | On the same machine or a GPU host you control. The minimum we tested is an 8 GB GPU running `qwen3.5:4b-q4_K_M` at `--num-ctx 32768`, which found the cause in 14 of 15 core runs of the [small-model benchmark](docs/benchmarks/2026-12-11-small-models.md). For the default model, `qwen3.8:27b`, plan for 24 to 32 GB of GPU or unified memory at the default 131072-token context. [Models and hardware](docs/models-and-hardware.md) has every tested model. |
 
 Cloud clusters need one more step, because opsllama refuses to run the login plugins their kubeconfigs rely on:
 
@@ -90,6 +90,8 @@ Linux packages, prebuilt binaries and the container image are in [Getting starte
 ```bash
 ollama pull qwen3.8:27b
 ```
+
+On an 8 GB GPU, pull `qwen3.5:4b-q4_K_M` instead and add `--model qwen3.5:4b-q4_K_M --num-ctx 32768` to the command in step 4.
 
 **4. Ask a question**
 
@@ -151,7 +153,8 @@ The same pages are published at [opsllama.ai/docs](https://opsllama.ai/docs/).
 | --- | --- |
 | [Getting started](docs/getting-started.md) | Requirements, every install method, first run, how to read the report |
 | [How a run works](docs/how-it-works.md) | The agent loop, the guards that bound a run, the audit trail |
-| [Models and hardware](docs/models-and-hardware.md) | Tested models, memory sizing, model flags |
+| [Models and hardware](docs/models-and-hardware.md) | Minimum requirements, tested models, memory sizing, model flags |
+| Benchmarks: [2026-12-11](docs/benchmarks/2026-12-11.md) · [small models](docs/benchmarks/2026-12-11-small-models.md) | Per-scenario results, methodology and how to reproduce them |
 | [Permissions](docs/permissions.md) | Kubernetes RBAC, AWS IAM per flag, EKS access entries, GKE and AKS |
 
 | Use it | |

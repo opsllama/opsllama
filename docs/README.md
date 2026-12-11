@@ -21,6 +21,8 @@ These files are the source for the documentation. The same content is published 
 
 - [Architecture](ARCHITECTURE.md): the components, how a run moves through them, and how to add a tool.
 - [Sample demo investigation](examples/oom-demo.md): real captured `final_report` output and tool trace from [`scripts/demo.sh`](../scripts/demo.sh).
+- [Model benchmark (2026-12-11)](benchmarks/2026-12-11.md): reproducible multi-trial Ollama benchmark methodology and report-accuracy scoring from [`scripts/bench-models.sh`](../scripts/bench-models.sh).
+- [Small-model benchmark (2026-12-11)](benchmarks/2026-12-11-small-models.md): the same scenarios at a 32768-token context for models that fit an 8 GB GPU, with measured memory.
 - [Security model](SECURITY_MODEL.md): the assurance case: threat model, trust boundaries, design principles and weaknesses countered.
 - [Releasing](RELEASING.md): cutting, signing and verifying a release.
 - [Roadmap](ROADMAP.md): what is planned for the next year, and what is not.
