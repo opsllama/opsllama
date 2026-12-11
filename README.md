@@ -39,7 +39,7 @@ No cluster data goes to a hosted LLM API. The model cannot run shell commands: `
 
 ## Before you start
 
-opsllama is a single binary. Run it from any directory on any machine that can reach your Kubernetes API server and an Ollama server: a laptop, a bastion host, a CI runner, or a pod in the cluster. It does not need to sit in a project folder, and it does not need an AWS account unless your cluster is EKS.
+opsllama is a single binary. Run it from any directory on any machine that can reach your Kubernetes API server and an Ollama server: a laptop, a bastion host, a CI runner, or a pod in the cluster. It does not need to sit in a project folder, and it needs AWS credentials only to reach an EKS cluster or to use the AWS service tools (`--enable-cloudwatch`, `--enable-rds` and the rest).
 
 | You need | Details |
 | --- | --- |

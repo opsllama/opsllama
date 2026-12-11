@@ -155,7 +155,7 @@ Each service flag needs read-only access to that service. AWS managed read-only 
 | `--enable-opensearch` | `AmazonOpenSearchServiceReadOnlyAccess`, `CloudWatchReadOnlyAccess` | `es:ESHttpGet`, used by `opensearch_get_cluster_health` |
 | `--enable-msk` | `AmazonMSKReadOnlyAccess`, `CloudWatchReadOnlyAccess` | |
 
-`CloudWatchReadOnlyAccess` is on every row because each service's metric tools read CloudWatch (`cloudwatch:GetMetricData`), and the log tools run Logs Insights queries.
+Every service flag also needs CloudWatch read access, because each service's metric tools read CloudWatch (`cloudwatch:GetMetricData`) and the log tools run Logs Insights queries. `CloudWatchReadOnlyAccess` supplies it on every row except `--enable-ecs`, where the policy below includes it.
 
 For a narrower grant, these are the actions the tools call.
 
