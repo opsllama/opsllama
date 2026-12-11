@@ -126,23 +126,20 @@ func RunBenchmark(ctx context.Context, cfg BenchmarkConfig) (BenchmarkReport, er
 			NumPredict: cfg.NumPredict,
 		})
 		if err != nil {
-			return BenchmarkReport{}, fmt.Errorf("create ollama client for %s: %w", modelMeta.Name, err)
+			return checkpoint(cfg, allTrials), fmt.Errorf("create ollama client for %s: %w", modelMeta.Name, err)
 		}
 		if err := client.Ping(ctx); err != nil {
-			return BenchmarkReport{}, fmt.Errorf("ping ollama for %s: %w", modelMeta.Name, err)
+			return checkpoint(cfg, allTrials), fmt.Errorf("ping ollama for %s: %w", modelMeta.Name, err)
 		}
 		if err := client.CheckToolCapability(ctx); err != nil {
-			return BenchmarkReport{}, fmt.Errorf("check tool capability for %s: %w", modelMeta.Name, err)
+			return checkpoint(cfg, allTrials), fmt.Errorf("check tool capability for %s: %w", modelMeta.Name, err)
 		}
 
 		for trial := 1; trial <= trialsPerScenario; trial++ {
 			for _, sc := range cfg.Scenarios {
 				tr, runErr := runTrialWithRecovery(ctx, client, cfg.Catalog, sc, trial, modelMeta, maxWall)
 				if runErr != nil {
-					if cfg.OnModelDone != nil {
-						cfg.OnModelDone(Summarize(cfg.Environment, cfg.Models, allTrials, cfg.Scenarios))
-					}
-					return Summarize(cfg.Environment, cfg.Models, allTrials, cfg.Scenarios),
+					return checkpoint(cfg, allTrials),
 						fmt.Errorf("model %s trial %d scenario %s: %w", modelMeta.Name, trial, sc.Name, runErr)
 				}
 				allTrials = append(allTrials, tr)
@@ -446,4 +443,15 @@ func (h *turnCounterHandler) counts() (int, int) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.iterations, h.toolCalls
+}
+
+// checkpoint summarizes the trials completed so far and hands them to
+// OnModelDone, so a failure before or during a model's trials keeps the
+// results of every model that already finished.
+func checkpoint(cfg BenchmarkConfig, trials []TrialResult) BenchmarkReport {
+	rep := Summarize(cfg.Environment, cfg.Models, trials, cfg.Scenarios)
+	if cfg.OnModelDone != nil {
+		cfg.OnModelDone(rep)
+	}
+	return rep
 }

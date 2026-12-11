@@ -17,6 +17,7 @@ package modelbench_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -27,6 +28,7 @@ import (
 
 	"github.com/opsllama/opsllama/internal/agent"
 	"github.com/opsllama/opsllama/internal/modelbench"
+	"github.com/opsllama/opsllama/internal/ollama"
 	"github.com/opsllama/opsllama/internal/skills"
 	"github.com/opsllama/opsllama/internal/testfakes"
 	"github.com/opsllama/opsllama/internal/tools"
@@ -506,6 +508,23 @@ func TestQueryOllamaMeta_AndRunBenchmarkWithFakeServer(t *testing.T) {
 	require.True(t, rep.Trials[0].SkillLoaded)
 	require.True(t, rep.Trials[0].FoundExpectedCause)
 	require.Equal(t, 0, rep.Trials[0].UnsupportedClaims)
+
+	// A setup failure still reports through OnModelDone instead of dropping the run.
+	checkpoints := 0
+	_, err = modelbench.RunBenchmark(context.Background(), modelbench.BenchmarkConfig{
+		Environment: modelbench.Environment{Date: "2026-12-10", TrialsPerScenario: 1, NumCtx: 8192},
+		Models:      []modelbench.ModelMeta{{Name: "broken-model"}},
+		Scenarios:   modelbench.DiagnosticScenarios()[:1],
+		Catalog:     cat,
+		Trials:      1,
+		NumCtx:      8192,
+		ClientFactory: func(string, ollama.Options) (*ollama.Client, error) {
+			return nil, errors.New("connection refused")
+		},
+		OnModelDone: func(modelbench.BenchmarkReport) { checkpoints++ },
+	})
+	require.ErrorContains(t, err, "broken-model")
+	require.Equal(t, 1, checkpoints)
 
 	// Nil BuildKube returns an error TrialResult cleanly.
 	_, errRes, runErr := modelbench.RunSingleTrial(context.Background(), nil, nil, modelbench.Scenario{Name: "bad"}, 1, modelbench.ModelMeta{Name: "m"}, time.Second)

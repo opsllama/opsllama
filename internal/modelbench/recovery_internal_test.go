@@ -210,3 +210,17 @@ func TestCheckSummaryDomainFacts_GPUResourceName(t *testing.T) {
 	supported := checkSummaryDomainFacts("The pod is Pending on nvidia.com/gpu capacity.", "insufficient nvidia.com/gpu on gpu-node-1")
 	require.Empty(t, supported)
 }
+
+func TestCheckpoint_KeepsCompletedTrials(t *testing.T) {
+	var got BenchmarkReport
+	cfg := BenchmarkConfig{
+		Models:      []ModelMeta{{Name: "done-model"}, {Name: "broken-model"}},
+		Scenarios:   DiagnosticScenarios()[:1],
+		OnModelDone: func(r BenchmarkReport) { got = r },
+	}
+	done := []TrialResult{{Model: "done-model", Scenario: cfg.Scenarios[0].Name, Category: CategoryDiagnostic, Trial: 1}}
+	rep := checkpoint(cfg, done)
+	require.Len(t, rep.Trials, 1)
+	require.Len(t, got.Trials, 1)
+	require.Len(t, rep.Models, 1)
+}
