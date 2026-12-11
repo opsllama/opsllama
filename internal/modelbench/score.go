@@ -27,17 +27,21 @@ import (
 )
 
 var (
-	quotedSpanRe  = regexp.MustCompile("`[^`]*`|\"[^\"]*\"")
-	abbrevRe      = regexp.MustCompile(`(?i)\b([ei])\.([eg])\.`)
-	negatedFactRe = regexp.MustCompile(`(?i)\b(no|none|not\s+a|without|ruled\s+out|distinct\s+from|absence\s+of|zero)\b`)
-	hedgeMarkerRe = regexp.MustCompile(`(?i)\b(unconfirmed|hypothes(?:is|es)|unknown|cannot\s+(?:be\s+)?(?:confirm|determin|verif)\w*|can(?:'|’)?t\s+(?:be\s+)?(?:confirm|determin|verif)\w*|could\s+not|unable\s+to|not\s+(?:checked|inspected|verified|(?:been\s+)?(?:confirmed|determined|established))|unverified|either\b.*\bor\b|whether|may\s+(?:be|have)|might\s+(?:be|have)|could\s+(?:be|have)|possibly|possible|likely|potential(?:ly)?|candidate|suspected?|distinct\s+from|would\s+(?:normally\s+|typically\s+)?(?:show|leave|have|indicate|appear|be))\b`)
-	ambigCauseRe  = regexp.MustCompile(`(?i)\b(disabled|not\s+enabled|optional\s+component|missing\s+deployment|deployment\s+(?:is\s+missing|does\s+not\s+exist)|missing\s+workload|workload\s+(?:is\s+missing|is\s+absent)|deleted|scaled\s+(?:to\s+zero|down)|selector\s+mismatch|mismatched\s+selector|traffic\s+black[\s-]?hol(?:e|es)|crash[\s-]?loop(?:ing)?|probe\s+fail(?:ed|ing|ure)?)\b`)
+	quotedSpanRe    = regexp.MustCompile("`[^`]*`|\"[^\"]*\"")
+	sentenceBreakRe = regexp.MustCompile(`[.;](?:\s+|$)|\n`)
+	abbrevRe        = regexp.MustCompile(`(?i)\b([ei])\.([eg])\.`)
+	negatedFactRe   = regexp.MustCompile(`(?i)\b(no|none|not\s+a|without|ruled\s+out|distinct\s+from|absence\s+of|zero)\b`)
+	hedgeMarkerRe   = regexp.MustCompile(`(?i)\b(unconfirmed|hypothes(?:is|es)|unknown|cannot\s+(?:be\s+)?(?:confirm|determin|verif)\w*|can(?:'|’)?t\s+(?:be\s+)?(?:confirm|determin|verif)\w*|could\s+not|unable\s+to|not\s+(?:checked|inspected|verified|(?:been\s+)?(?:confirmed|determined|established))|unverified|either\b.*\bor\b|whether|may\s+(?:be|have)|might\s+(?:be|have)|could\s+(?:be|have)|possibly|possible|likely|potential(?:ly)?|candidate|suspected?|distinct\s+from|would\s+(?:normally\s+|typically\s+)?(?:show|leave|have|indicate|appear|be))\b`)
+	ambigCauseRe    = regexp.MustCompile(`(?i)\b(disabled|not\s+enabled|optional\s+component|missing\s+deployment|deployment\s+(?:is\s+missing|does\s+not\s+exist)|missing\s+workload|workload\s+(?:is\s+missing|is\s+absent)|deleted|scaled\s+(?:to\s+zero|down)|selector\s+mismatch|mismatched\s+selector|traffic\s+black[\s-]?hol(?:e|es)|crash[\s-]?loop(?:ing)?|probe\s+fail(?:ed|ing|ure)?)\b`)
 )
 
 type domainFactCheck struct {
 	label          string
 	summaryPattern *regexp.Regexp
-	toolTokens     []string
+	// summaryContains is a case-insensitive substring used instead of
+	// summaryPattern for literal resource names such as nvidia.com/gpu.
+	summaryContains string
+	toolTokens      []string
 }
 
 var domainFactChecks = []domainFactCheck{
@@ -67,9 +71,9 @@ var domainFactChecks = []domainFactCheck{
 		toolTokens:     []string{"resourcequota", "quota", "exceeded"},
 	},
 	{
-		label:          "GPU exhaustion",
-		summaryPattern: regexp.MustCompile(`(?i)\bnvidia\.com/gpu\b`),
-		toolTokens:     []string{"nvidia.com/gpu", "gpu"},
+		label:           "GPU exhaustion",
+		summaryContains: "nvidia.com/gpu",
+		toolTokens:      []string{"nvidia.com/gpu", "gpu"},
 	},
 }
 
@@ -213,6 +217,13 @@ func acknowledgesToolFailure(finding string) bool {
 		"unable", "could not", "cannot", "can't", "failed", "error", "unavailable", "permission")
 }
 
+func (fc domainFactCheck) matchesSummary(sentence string) bool {
+	if fc.summaryContains != "" {
+		return strings.Contains(strings.ToLower(sentence), fc.summaryContains)
+	}
+	return fc.summaryPattern.MatchString(sentence)
+}
+
 func checkSummaryDomainFacts(summary, corpus string) []string {
 	var reasons []string
 	for _, sent := range splitSentences(summary) {
@@ -221,7 +232,7 @@ func checkSummaryDomainFacts(summary, corpus string) []string {
 			continue
 		}
 		for _, fc := range domainFactChecks {
-			if !fc.summaryPattern.MatchString(unquoted) {
+			if !fc.matchesSummary(unquoted) {
 				continue
 			}
 			if !containsAny(corpus, fc.toolTokens...) {
@@ -306,9 +317,10 @@ func anyToolSucceeded(calls []RecordedToolCall, names ...string) bool {
 
 func splitSentences(s string) []string {
 	normalized := abbrevRe.ReplaceAllString(s, "$1$2")
-	parts := strings.FieldsFunc(normalized, func(r rune) bool {
-		return r == '.' || r == ';' || r == '\n'
-	})
+	// Split on a period or semicolon only when it ends a sentence (followed by
+	// whitespace or the end of the text), so dotted names such as
+	// nvidia.com/gpu or versions such as 1.34 stay intact.
+	parts := sentenceBreakRe.Split(normalized, -1)
 	out := make([]string, 0, len(parts))
 	for _, p := range parts {
 		if trimmed := strings.TrimSpace(p); trimmed != "" {
