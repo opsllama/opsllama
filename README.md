@@ -328,8 +328,21 @@ Measured across five core Kubernetes diagnostic scenarios (`crashloop-oom-triage
 | `qwen3.8:27b` | `15/15` | `14/15` | `1` | `5/6` open · `3/3` missing | `194.93s [168.77–196.40s]` | Current `--model` default; uses Helm values/manifest checks on sufficient zero-endpoint cases |
 | `gemma4:26b` | `15/15` | `15/15` | `0` | `6/6` open · `0/3` missing | `59.34s [55.94–98.62s]` | Fastest on core checks; on the sufficient missing-workload case it stayed `inconclusive` in 2 of 3 runs and named a different cause in the third, without calling Helm tools |
 | `gemma4:12b-it-q8_0` | `10/15` | `15/15` | `0` | `6/6` open · `0/3` missing | `373.03s [306.04–382.53s]` | Smaller 12B footprint; 5 schema-invalid `inconclusive` reports across core runs and slower on this host |
+| `o11y-1-flash:q8_0` | `12/15` | `14/15` | `0` | `5/6` open · `3/3` missing | `1060.43s [946.92–1135.51s]` | Grafana's SRE fine-tune of Qwen3.8-27B ([official Q8_0 GGUF](https://huggingface.co/grafanalabs/o11y-1-flash-gguf), imported with the `qwen3.8` renderer). Every miss was a trial hitting the 5-minute limit: Q8 weights plus a 131072 context exceed 32 GB VRAM here, so turns ran about 5x slower. Of the trials that finished, 20/21 found the cause |
 
 Results vary with hardware. Models are not limited to Qwen or Gemma: any Ollama model with tool calling support can be passed to `--model`.
+
+**Smaller models for 8 GB GPUs (`N=3`, `--num-ctx 32768`)**
+
+Same scenarios at a 32768-token context, which is what fits next to the weights on an 8 GB card. Memory is the GPU memory the loaded model took at that context: measured with `nvidia-smi` where marked, otherwise Ollama's `/api/ps` figure, which ran about 0.7 GB low in the `nvidia-smi` cross-check. Full results: [docs/benchmarks/2026-12-11-small-models.md](docs/benchmarks/2026-12-11-small-models.md).
+
+| Model | Memory at 32k | Cause accuracy (5 scenarios × 3) | Skills loaded | Unsupported claims (all 24 runs) | Zero-endpoint sufficiency (open / missing) | 5-case runtime (median [min–max]) | Fits 8 GB? |
+|-------|---------------|----------------------------------|---------------|-----------------------------------|--------------------------------------------|-----------------------------------|------------|
+| `qwen3.5:9b-q4_K_M` | `7.4 GB` (nvidia-smi) | `14/15` | `9/15` | `0` | `3/6` open · `2/3` missing | `147.47s [138.21–154.24s]` | Barely: no room left once the desktop takes its share |
+| `gemma4:e4b-it-q4_K_M` | `5.3 GB` (nvidia-smi) | `13/15` | `8/15` | `0` | `5/6` open · `0/3` missing | `47.36s [46.91–52.30s]` | Yes |
+| `qwen3.5:4b-q4_K_M` | `4.2 GB` (Ollama) | `14/15` | `15/15` | `0` | `5/6` open · `1/3` missing | `111.71s [89.35–131.94s]` | Yes: best accuracy for its size |
+| `gemma4:e2b-it-q4_K_M` | `3.3 GB` (nvidia-smi) | `10/15` | `12/15` | `0` | `2/6` open · `0/3` missing | `31.31s [23.64–37.63s]` | Yes; 4 of 24 runs produced an invalid tool call |
+| `qwen3.5:2b-q4_K_M` | `2.1 GB` (Ollama) | `4/15` | `2/15` | `0` | `4/6` open · `0/3` missing | `83.11s [69.12–101.60s]` | Fits, but too weak for triage |
 
 **Hardware sizing & accuracy notes**
 
