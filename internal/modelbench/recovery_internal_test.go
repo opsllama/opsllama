@@ -231,3 +231,10 @@ func TestCtxWindow(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 32768, ctxWindow(c))
 }
+
+func TestAcknowledgesToolFailure_TimeoutsAndRefusals(t *testing.T) {
+	for _, f := range []string{"timed out waiting on the API server", "request timeout", "connection refused", "can’t reach the API"} {
+		require.True(t, acknowledgesToolFailure(f), f)
+	}
+	require.False(t, acknowledgesToolFailure("pod checkout-api is Running"))
+}

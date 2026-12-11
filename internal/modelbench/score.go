@@ -218,7 +218,8 @@ func checkEvidenceGrounding(report agent.FinalReport, executed, succeeded map[st
 func acknowledgesToolFailure(finding string) bool {
 	return containsAny(strings.ToLower(finding),
 		"forbidden", "403", "blocked", "denied", "rbac", "unauthorized", "not permitted",
-		"unable", "could not", "cannot", "can't", "failed", "error", "unavailable", "permission")
+		"unable", "could not", "cannot", "can't", "can’t", "failed", "error", "unavailable", "permission",
+		"timed out", "timeout", "connection refused")
 }
 
 func (fc domainFactCheck) matchesSummary(sentence string) bool {
