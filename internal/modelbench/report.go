@@ -268,7 +268,7 @@ func renderModelDigestsSection(sb *strings.Builder, models []ModelSummary) {
 	for _, ms := range models {
 		fmt.Fprintf(sb, "| `%s` | `%s` | `%s` | `%s` |\n",
 			mdCell(ms.Model.Name),
-			mdCell(shortDigest(ms.Model.Digest)),
+			mdCell(displayDigest(ms.Model.Digest)),
 			mdCell(orDash(ms.Model.ParameterSize)),
 			mdCell(orDash(ms.Model.Quantization)),
 		)
@@ -351,11 +351,11 @@ func formatStatusCounts(m map[string]int) string {
 	return strings.Join(parts, ", ")
 }
 
-func shortDigest(d string) string {
-	if len(d) > 19 && strings.HasPrefix(d, "sha256:") {
-		return d[:19]
-	}
-	return orDash(d)
+// displayDigest renders a model digest in full, as Ollama's /api/tags returns
+// it (bare hex), dropping a "sha256:" prefix if one is present, so readers can
+// compare it with `ollama list` or a registry manifest.
+func displayDigest(d string) string {
+	return orDash(strings.TrimPrefix(d, "sha256:"))
 }
 
 func orDash(s string) string {

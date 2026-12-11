@@ -379,7 +379,7 @@ func TestSummarizeAndRender_DistributionsAndMarkdown(t *testing.T) {
 	}
 	models := []modelbench.ModelMeta{{
 		Name:          "qwen3.8:27b",
-		Digest:        "sha256:22130167c4c20e20c7b71454612966ca8e8171e9b3cc8ab6ce8aa6cbfec79643",
+		Digest:        "22130167c4c20e20c7b71454612966ca8e8171e9b3cc8ab6ce8aa6cbfec79643",
 		ParameterSize: "27.3B",
 		Quantization:  "Q4_K_M",
 	}}
@@ -424,7 +424,7 @@ func TestSummarizeAndRender_DistributionsAndMarkdown(t *testing.T) {
 	md := modelbench.RenderMarkdown(rep)
 	require.Contains(t, md, "# Model benchmark (2026-12-10)")
 	require.Contains(t, md, "Evidence-sufficiency scoring")
-	require.Contains(t, md, "`sha256:22130167c4c2`")
+	require.Contains(t, md, "`22130167c4c20e20c7b71454612966ca8e8171e9b3cc8ab6ce8aa6cbfec79643`")
 	require.Contains(t, md, "./scripts/bench-models.sh")
 }
 
@@ -440,7 +440,7 @@ func TestQueryOllamaMeta_AndRunBenchmarkWithFakeServer(t *testing.T) {
 					{
 						"name":   "gemma4:26b",
 						"model":  "gemma4:26b",
-						"digest": "sha256:001e5daf",
+						"digest": "001e5dafc3c77684c230",
 						"details": map[string]any{
 							"parameter_size":     "25.2B",
 							"quantization_level": "Q4_K_M",
@@ -449,7 +449,7 @@ func TestQueryOllamaMeta_AndRunBenchmarkWithFakeServer(t *testing.T) {
 					{
 						"name":   "plainmodel:latest",
 						"model":  "plainmodel:latest",
-						"digest": "sha256:9999aaaa",
+						"digest": "9999aaaa",
 					},
 				},
 			})
@@ -464,9 +464,9 @@ func TestQueryOllamaMeta_AndRunBenchmarkWithFakeServer(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "0.40.21", ver)
 	require.Len(t, metas, 3)
-	require.Equal(t, "sha256:001e5daf", metas[0].Digest)
+	require.Equal(t, "001e5dafc3c77684c230", metas[0].Digest)
 	require.Equal(t, "25.2B", metas[0].ParameterSize)
-	require.Equal(t, "sha256:9999aaaa", metas[1].Digest)
+	require.Equal(t, "9999aaaa", metas[1].Digest)
 	require.Equal(t, "unknown", metas[2].Digest)
 
 	// End-to-end RunBenchmark smoke using FakeOllamaServer and the OOM scenario.

@@ -238,3 +238,9 @@ func TestAcknowledgesToolFailure_TimeoutsAndRefusals(t *testing.T) {
 	}
 	require.False(t, acknowledgesToolFailure("pod checkout-api is Running"))
 }
+
+func TestDisplayDigest(t *testing.T) {
+	require.Equal(t, "22130167c4c2", displayDigest("sha256:22130167c4c2"))
+	require.Equal(t, "22130167c4c2", displayDigest("22130167c4c2"))
+	require.Equal(t, "—", displayDigest(""))
+}
