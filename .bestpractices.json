@@ -36,7 +36,7 @@
   "version_unique_status": "Met",
   "version_unique_justification": "Each release has a unique semantic version computed by release-please and recorded in CHANGELOG.md.",
   "version_semver_status": "Met",
-  "version_semver_justification": "Versions follow Semantic Versioning, derived from Conventional Commits. https://github.com/opsllama/opsllama/blob/main/README.md#releases",
+  "version_semver_justification": "Versions follow Semantic Versioning, derived from Conventional Commits. https://github.com/opsllama/opsllama/blob/main/docs/RELEASING.md#version-pull-requests",
   "version_tags_status": "Met",
   "version_tags_justification": "Each release is tagged vX.Y.Z by release-please.",
   "release_notes_status": "Met",

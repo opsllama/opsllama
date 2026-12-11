@@ -1,5 +1,3 @@
-<!-- Generated from the opsllama.ai docs content. Edit the website data and regenerate. -->
-
 # Recovery actions
 
 The only tools that change anything: rollout restart, rollout undo and Helm rollback. Each is off by default and can only touch namespaces you name.

@@ -1,5 +1,3 @@
-<!-- Generated from the opsllama.ai docs content. Edit the website data and regenerate. -->
-
 # How a run works
 
 What happens between your question and the report: preflight, runbook loading, tool calls, the guards that keep a run bounded, and the final report.

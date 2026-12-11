@@ -1,5 +1,3 @@
-<!-- Generated from the opsllama.ai docs content. Edit the website data and regenerate. -->
-
 # Models and hardware
 
 Which Ollama models work, how much memory they need at a given context size, and what to expect from smaller models.
@@ -7,6 +5,18 @@ Which Ollama models work, how much memory they need at a given context size, and
 ## Any tool-calling model
 
 opsllama works with any Ollama model that supports tool calling; pass its tag to `--model`. The tested models below are examples, not a requirement. Larger models chain evidence across logs, metrics and events more reliably; smaller ones are faster and fit on more hardware.
+
+## Model flags
+
+| Flag | Environment variable | Default |
+| --- | --- | --- |
+| `--model` | `OPSLLAMA_MODEL` | `qwen3.8:27b` |
+| `--ollama-host` | `OPSLLAMA_OLLAMA_HOST` | `http://localhost:11434` |
+| `--num-ctx` | `OPSLLAMA_NUM_CTX` | `131072` (`0` uses the Ollama server default) |
+| `--num-predict` | `OPSLLAMA_NUM_PREDICT` | `8192` tokens per turn (`0` uses the server default) |
+| `--enable-thinking` | `OPSLLAMA_ENABLE_THINKING` | `false`: thinking is off on tool turns and on for the final report |
+
+opsllama talks only to Ollama. Hosted LLM APIs are not supported. If `--ollama-host` points at another machine, cluster metadata and redacted logs travel to it over the network; see [Security model](security.md#where-data-goes).
 
 ## Memory sizing
 
@@ -18,7 +28,9 @@ The context window costs memory on top of the model weights. Keep both in GPU me
 
 ## Accuracy
 
-Local models can misread an error, miss an upstream cause or connect unrelated warnings. Models around 12B parameters and below are noticeably weaker at multi-step reasoning. Check the cited evidence before acting, especially before enabling a recovery action.
+Local models can misread an error, miss an upstream cause or connect unrelated warnings. Models around 12B parameters and below are noticeably weaker at multi-step reasoning. The final report keeps direct tool observations (`evidence`, checked against the tools that actually ran) apart from unconfirmed `hypotheses`, each with a `confirm_by` check. Read the cited evidence and confirm open hypotheses before acting, especially before enabling a recovery action.
+
+Turn and tool-call limits (`--max-iterations`, `--max-tool-calls`) default to `0`, unlimited, so a local model can finish a thorough check. Runs are still bounded by `--max-repeated-calls` (3), `--max-duration` (15m), byte caps and context summarization.
 
 ## Tested models
 
@@ -27,6 +39,6 @@ Five Kubernetes scenarios (CrashLoop/OOM, Pending scheduling, 503 endpoints, nod
 | Model | Skills loaded | Completed reports | 5-case runtime | Notes |
 | --- | --- | --- | --- | --- |
 | `qwen4:35b-a3b-q4_K_M` | 5 / 5 | 5 / 5 | 90.15s | Fast MoE execution; requires Ollama >= 0.40.21 |
-| `qwen3.8:27b` | 5 / 5 | 5 / 5 | 233.12s | Default `--model` suggestion; thorough evidence gathering |
-| `gemma4:26b` | 5 / 5 | 5 / 5 (unlimited turns) | ~45s | Fastest responses; finishes complex endpoint checks cleanly when turns are uncapped |
+| `qwen3.8:27b` | 5 / 5 | 5 / 5 | 233.12s | Default `--model`; thorough evidence gathering |
+| `gemma4:26b` | 5 / 5 | 5 / 5 with unlimited turns; 4 / 5 with `--max-iterations 20` (stopped at the cap on `service-5xx-endpoints`) | 45.53s | Fastest responses; leave turns uncapped |
 | `gemma4:12b-it-q8_0` | 5 / 5 | 5 / 5 | 303.58s | Smaller 12B footprint; slower per turn and less capable on complex reasoning |

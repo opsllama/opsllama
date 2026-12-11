@@ -1,5 +1,3 @@
-<!-- Generated from the opsllama.ai docs content. Edit the website data and regenerate. -->
-
 # Tools reference
 
 Every tool the agent can call, what it returns, and how to turn it on.

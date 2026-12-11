@@ -1,5 +1,3 @@
-<!-- Generated from the opsllama.ai docs content. Edit the website data and regenerate. -->
-
 # Configuration
 
 Where settings come from: flags, environment variables, config files, per-project instruction files and the secrets file, and which one wins.

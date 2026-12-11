@@ -1,41 +1,103 @@
-<!-- Generated from the opsllama.ai docs content. Edit the website data and regenerate. -->
-
 # Getting started
 
 Install the binary, point it at a cluster and an Ollama model, and run a first read-only investigation.
 
 ## What you need
 
-opsllama is a single Go binary. To run it you need three things:
+opsllama is one binary. Run it from any directory, on any machine that can reach both your Kubernetes API server and an Ollama server: a laptop, a bastion host, a CI runner, or a pod in the cluster. It is not tied to a project folder. The working directory only matters for the optional per-project files described in [Configuration](configuration.md).
 
-- Kubernetes access: a kubeconfig, an in-cluster ServiceAccount, or EKS credentials with `--cluster`. Any distribution works (EKS, GKE, AKS, bare metal).
-- Ollama with a model that supports tool calling. It can run on the same machine or on a GPU host you control.
-- Read-only RBAC for the identity opsllama runs as. See Permissions for the exact ClusterRole.
+| You need | Details |
+| --- | --- |
+| A cluster it can log in to | See the table below. If `kubectl get pods` works with a certificate or token kubeconfig, opsllama uses the same file and context, as long as that file is `~/.kube/config` or you pass it with `--kubeconfig`. |
+| Read-only RBAC | The identity needs `get`, `list` and `watch` on pods, logs, events, nodes and workloads. [Permissions](permissions.md) has the ClusterRole. A cluster-admin kubeconfig on a test cluster already covers it. |
+| Ollama and a model | Ollama on the same machine or on a GPU host you control, with a model that supports tool calling. [Models and hardware](models-and-hardware.md) lists tested models and memory needs. |
+| AWS credentials (optional) | Only for EKS (`--cluster`) and the AWS service tools (`--enable-cloudwatch`, `--enable-rds` and the rest). [Permissions](permissions.md#aws-iam) lists the IAM actions. |
+
+### How opsllama connects to the cluster
+
+| Your cluster | What to pass |
+| --- | --- |
+| kind, minikube, k3s, kubeadm, or any kubeconfig with a client certificate or token | Nothing. opsllama reads `~/.kube/config` and uses the current context. Choose another file or context with `--kubeconfig` and `--context`. |
+| Amazon EKS | `--cluster <name> --region <region>`, with AWS credentials from the usual chain (`--profile`, environment, SSO). opsllama looks up the endpoint and signs its own token. |
+| GKE, AKS, or a kubeconfig written by `aws eks update-kubeconfig` | These kubeconfigs get credentials from an `exec` plugin, which opsllama refuses to run. Use a token kubeconfig or run in the cluster. See [exec-based kubeconfigs](permissions.md#gke-aks-and-exec-based-kubeconfigs). |
+| Running in a pod | Nothing. With no `--cluster`, `--kubeconfig` or `--context`, the pod's ServiceAccount is used. The [Helm chart](deploying.md) sets this up. |
+
+Two things differ from `kubectl`:
+
+- The `KUBECONFIG` environment variable is not read. Use `--kubeconfig` or `OPSLLAMA_KUBECONFIG`.
+- The whole kubeconfig file is rejected if any user entry in it uses an `exec` plugin, including entries for contexts you are not using. If your `~/.kube/config` mixes a kind cluster with a GKE or EKS entry, write the one context to its own file:
+
+```bash
+kubectl config view --minify --flatten --context kind-dev > ~/.kube/kind-dev.yaml
+opsllama "Why are pods failing in payments?" --namespace payments --kubeconfig ~/.kube/kind-dev.yaml
+```
+
+## Check access first
+
+Two commands catch the most common failures. Use the namespace you plan to investigate.
+
+```bash
+kubectl get pods -n payments   # the cluster answers and you can read pods
+ollama list                    # Ollama is installed and running
+```
+
+If `kubectl` works only through a cloud login plugin (`gcloud`, `az`, `aws eks get-token`), see the connection table above.
 
 ## Install
 
-Release builds are published for Linux and macOS (amd64 and arm64) and Windows (amd64), with `.deb` and `.rpm` packages, a `checksums.txt`, and signed multi-arch container images. The Homebrew cask is macOS only; on Linux use the packages, an archive, `go install`, or the container.
+Release builds are published for Linux and macOS (amd64 and arm64) and Windows (amd64), with `.deb` and `.rpm` packages and a `checksums.txt`. The Homebrew cask is macOS only; on Linux use a package, an archive, `go install`, or the container.
+
+Pick one method.
+
+macOS:
 
 ```bash
-# macOS
 brew install --cask opsllama/tap/opsllama
+```
 
-# Debian / Ubuntu, RHEL / Fedora (download from the latest release)
+Debian or Ubuntu, after downloading the `.deb` from the [latest release](https://github.com/opsllama/opsllama/releases/latest) (replace `amd64` with `arm64` on ARM):
+
+```bash
 sudo dpkg -i opsllama_*_linux_amd64.deb
+```
+
+RHEL or Fedora, after downloading the `.rpm` from the same page:
+
+```bash
 sudo rpm -i opsllama_*_linux_amd64.rpm
+```
 
-# Go toolchain
+Any platform with the Go toolchain:
+
+```bash
 go install github.com/opsllama/opsllama/cmd/opsllama@latest
+```
 
-# Container (distroless, runs as uid 65532)
-docker pull ghcr.io/opsllama/opsllama:latest
+From source:
 
+```bash
+git clone https://github.com/opsllama/opsllama && cd opsllama && go build -o opsllama ./cmd/opsllama
+```
+
+Prebuilt archives for each platform are on the release page too. Confirm the install with:
+
+```bash
 opsllama --version
 ```
 
+### Container image
+
+Multi-arch images (`linux/amd64`, `linux/arm64`) are pushed to GitHub Container Registry for every release tag. `:latest` is the newest release and `:edge` follows `main`. The image is distroless and runs as uid `65532`.
+
+```bash
+docker pull ghcr.io/opsllama/opsllama:latest
+```
+
+Images, archives and the Helm chart are signed. [Releasing](RELEASING.md#verifying-a-release) has the `cosign` and `gh attestation` commands to check them.
+
 ## Pull a model
 
-Any Ollama model with tool calling works. The default is qwen3.8:27b with a 131072-token context (`--num-ctx`). Lower `--num-ctx` if the model spills out of GPU memory, or pass `--num-ctx 0` to use the Ollama server default. Models and hardware lists the models tested for 1.0.
+Any Ollama model with tool calling works. The default is `qwen3.8:27b` with a 131072-token context (`--num-ctx`). Lower `--num-ctx` if the model spills out of GPU memory, or pass `--num-ctx 0` to use the Ollama server default. [Models and hardware](models-and-hardware.md) lists the tested models.
 
 ```bash
 ollama pull qwen3.8:27b
@@ -43,14 +105,20 @@ ollama pull qwen3.8:27b
 
 ## Run a first investigation
 
-Ask a question in plain language. Scope it with `--namespace` so the agent spends its time on the right workloads. Everything in this run is read-only: no write tool is registered unless you enable one.
+Ask a question in plain language. The run goes against the cluster from the connection table above, so with no flags that is your current kubeconfig context. Scope it with `--namespace` so the agent spends its time on the right workloads. Everything in this run is read-only: no write tool is registered unless you enable one.
 
 ```bash
 opsllama "Why are pods failing in payments?" --namespace payments
 
 # Same run, machine-readable report on stdout
 opsllama "Why are pods failing in payments?" --namespace payments --json
+
+# Amazon EKS: no kubeconfig needed
+opsllama "Why are pods failing in payments?" --namespace payments \
+  --cluster prod-east --region us-east-1
 ```
+
+[The sample investigation](examples/oom-demo.md) shows a full run and its report.
 
 ## Read the report
 
@@ -64,8 +132,22 @@ Every run ends with a final report that opsllama validates against both its JSON
 - `action_not_supported`: you asked for a change whose write tool is not enabled.
 - `budget_exhausted`: a time, call or byte budget ran out before it finished.
 
+## What to ask
+
+The [example skills](../examples/skills) give the model a step-by-step runbook for common incidents. They live in the repository, not in the binary, so clone it first. Then pass them with `--skills-dir ./examples/skills` or copy them to `~/.config/opsllama/skills`.
+
+| Ask something like | Runbook used |
+| --- | --- |
+| "Why is `checkout` in CrashLoopBackOff?" or "Why was this container OOMKilled?" | `crashloop-oom-triage` |
+| "Why are these pods stuck in Pending?" | `pending-pod-scheduling` |
+| "Why is this service returning 503s?" | `service-5xx-endpoints` |
+| "Why are pods being evicted from node X?" | `node-pressure-evictions` |
+| "Why can't my GPU pods schedule?" or "Why did training hit CUDA OOM?" | `gpu-triage` |
+| "Did the last rollout or Helm upgrade break `payments`?" | `rollout-gitops-regression` |
+| "Why is the orders RDS database slow?" (needs `--enable-rds`) | `rds-latency-saturation` |
+
 ## Next steps
 
-- Turn on the data sources you use (Prometheus, Datadog, New Relic, AWS) in Connecting data sources.
-- Add your team runbooks as `SKILL.md` files, or connect Grafana over MCP, in Skills and MCP.
-- Run it on a schedule inside the cluster with the Helm chart in Deploying in a cluster.
+- Turn on the data sources you use (Prometheus, Datadog, New Relic, AWS) in [Connecting data sources](data-sources.md).
+- Add your team runbooks as `SKILL.md` files, or connect Grafana over MCP, in [Skills and MCP](skills-and-mcp.md).
+- Run it on a schedule inside the cluster with the Helm chart in [Deploying in a cluster](deploying.md).
