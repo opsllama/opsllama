@@ -10,11 +10,11 @@ opsllama works with any Ollama model that supports tool calling; pass its tag to
 
 ## Minimum requirements
 
-The smallest setup that still triaged reliably in the benchmark is an 8 GB GPU running `qwen3.5:4b-q4_K_M` at `--num-ctx 32768`. It found the cause in 14 of 15 core runs and uses about 4 to 5 GB of GPU memory, leaving room for the desktop. Smaller models fit but are not reliable enough: `qwen3.5:2b-q4_K_M` found the cause in 4 of 15.
+The smallest setup that worked well in our benchmark is an 8 GB GPU running `qwen3.5:4b-q4_K_M` at `--num-ctx 32768`. It found the cause in 14 of 15 core runs and used about 4 to 5 GB of GPU memory, which leaves room for the desktop. Smaller models fit, but `qwen3.5:2b-q4_K_M` found the cause in only 4 of 15.
 
 - **Minimum:** an 8 GB GPU with `ollama pull qwen3.5:4b-q4_K_M` and `opsllama --model qwen3.5:4b-q4_K_M --num-ctx 32768`.
-- **Recommended:** 24 GB or more for `qwen3.8:27b` (the default) or `gemma4:26b` at the full 131072-token context, which handle multi-step cases more reliably.
-- CPU-only machines and Apple Silicon have not been benchmarked yet. Expect much slower turns on CPU.
+- **Recommended:** 24 GB or more for `qwen3.8:27b` (the default) or `gemma4:26b` at the full 131072-token context. Both found the cause in all 15 core runs.
+- We haven't benchmarked CPU-only machines or Apple Silicon yet. On CPU, expect each turn to be much slower.
 
 ## Memory sizing
 

@@ -30,7 +30,7 @@ Full documentation is in [`docs/`](docs/README.md) and at [opsllama.ai/docs](htt
 
 ## Quick start
 
-**Minimum requirements:** an 8 GB GPU running `qwen3.5:4b-q4_K_M` at `--num-ctx 32768`, the smallest setup that triaged reliably in the [small-model benchmark](docs/benchmarks/2026-12-11-small-models.md) (14 of 15 causes found, about 4 to 5 GB of GPU memory). With 24 GB or more, use the default `qwen3.8:27b` at the full context for more reliable multi-step diagnosis. CPU-only machines and Apple Silicon have not been benchmarked yet.
+**Minimum requirements:** an 8 GB GPU running `qwen3.5:4b-q4_K_M` at `--num-ctx 32768`. In the [small-model benchmark](docs/benchmarks/2026-12-11-small-models.md) it found the cause in 14 of 15 core runs and used about 4 to 5 GB of GPU memory. With 24 GB or more, use the default `qwen3.8:27b` at the full context, which found the cause in all 15. We haven't benchmarked CPU-only machines or Apple Silicon yet.
 
 ```bash
 # 1. Install the CLI binary
