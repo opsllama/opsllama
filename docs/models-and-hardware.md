@@ -38,7 +38,7 @@ Three trials per scenario (`N=3`) across five core Kubernetes scenarios (CrashLo
 | `qwen3.8:27b` | `15 / 15` | `14 / 15` | `1` | `5/6` open · `3/3` missing | `194.93s [168.77–196.40s]` | Default `--model` suggestion; inspects Helm values on sufficient zero-endpoint checks |
 | `gemma4:26b` | `15 / 15` | `15 / 15` | `0` | `6/6` open · `0/3` missing | `59.34s [55.94–98.62s]` | Fastest on core scenarios; on the sufficient missing-workload case it stayed `inconclusive` in 2 of 3 runs and named a different cause in the third, without inspecting Helm releases |
 | `gemma4:12b-it-q8_0` | `10 / 15` | `15 / 15` | `0` | `6/6` open · `0/3` missing | `373.03s [306.04–382.53s]` | Smaller 12B footprint; slower per turn and missed 5 core runs via schema validation |
-| `o11y-1-flash:q8_0` | `12 / 15` | `14 / 15` | `0` | `5/6` open · `3/3` missing | `1060.43s [946.92–1135.51s]` | Grafana's SRE fine-tune of Qwen3.8-27B (official Q8_0 GGUF). Three of its 24 trials (two core) were 5-minute timeouts from running Q8 with a 131072 context beyond 32 GB VRAM; the third core miss finished and ended `inconclusive`. 20/21 finished trials found the cause |
+| `o11y-1-flash:q8_0` | `12 / 15` | `14 / 15` | `0` | `5/6` open · `3/3` missing | `1060.43s [946.92–1135.51s]` | Grafana's SRE fine-tune of Qwen3.8-27B (official Q8_0 GGUF). Three of its 24 trials (two core) were 5-minute timeouts from running Q8 with a 131072 context beyond 32 GB VRAM; the third core miss finished and ended `inconclusive`. 20/21 finished trials passed, finding the cause where the evidence allowed it and keeping it open where it did not |
 
 ## Smaller models for 8 GB GPUs
 
