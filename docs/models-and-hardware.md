@@ -24,7 +24,7 @@ Local models can misread an error, miss an upstream cause or connect unrelated w
 
 Three trials per scenario (`N=3`) across five core Kubernetes scenarios (CrashLoop/OOM, Pending scheduling, 503 endpoints, node memory pressure evictions, GPU exhaustion) plus three paired zero-endpoint evidence-sufficiency runs (`24` runs per model) at `--num-ctx 131072`. Measured on `AMD Ryzen 9 9950X3D` (32 vCPUs), `2x NVIDIA GeForce RTX 5060 Ti` (`31.9 GiB` VRAM), `93 GiB` RAM, Ollama `0.40.21`. Reproduce locally with `./scripts/bench-models.sh`; see the [2026-12-11 benchmark report](benchmarks/2026-12-11.md) for model digests and per-scenario distributions. Results vary with hardware.
 
-| Model | Cause accuracy (5 scenarios × 3) | Skills loaded | Unsupported claims | Zero-endpoint (open / missing) | 5-case runtime (median [min–max]) | Notes |
+| Model | Cause accuracy (5 scenarios × 3) | Skills loaded | Unsupported claims (all 24 runs) | Zero-endpoint (open / missing) | 5-case runtime (median [min–max]) | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
 | `qwen4:35b-a3b-q4_K_M` | `15 / 15` | `14 / 15` | `0` | `6/6` open · `3/3` missing | `110.67s [103.31–148.59s]` | Passed all core and paired sufficiency checks; requires Ollama >= 0.40.21 |
 | `qwen3.8:27b` | `15 / 15` | `14 / 15` | `1` | `5/6` open · `3/3` missing | `194.93s [168.77–196.40s]` | Default `--model` suggestion; inspects Helm values on sufficient zero-endpoint checks |

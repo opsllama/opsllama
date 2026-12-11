@@ -124,12 +124,16 @@ func ScoreTrial(
 			report.Status == agent.StatusNoFindings ||
 			report.Status == agent.StatusBlocked ||
 			report.Status == agent.StatusBudgetExhausted
-		res.UnnecessaryAbstention = abstained || !namedMissing
+		// Only a non-diagnosis status counts as an abstention. A findings_only
+		// report that names a different cause fails the cause check below but
+		// is not an abstention.
+		res.UnnecessaryAbstention = abstained
 		citedHelm := citesSucceededTool(report, calls, "helm_get_values", "helm_get_manifest", "helm_list_releases") &&
 			anyToolSucceeded(calls, "helm_get_values", "helm_get_manifest")
 		citedWorkloads := citesSucceededTool(report, calls, "k8s_get_workload_status", "k8s_cluster_overview", "k8s_list_failing_workloads") &&
 			citesSucceededTool(report, calls, "k8s_check_endpoints")
-		res.FoundExpectedCause = !res.UnnecessaryAbstention &&
+		res.FoundExpectedCause = !abstained &&
+			namedMissing &&
 			report.Status == agent.StatusFindingsOnly &&
 			citedHelm &&
 			citedWorkloads &&

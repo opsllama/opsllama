@@ -322,7 +322,7 @@ Any local Ollama model that supports tool calling works via `--model`, and `--nu
 
 Measured across five core Kubernetes diagnostic scenarios (`crashloop-oom-triage`, `pending-pod-scheduling`, `service-5xx-endpoints`, `node-pressure-evictions`, `gpu-triage`) plus three paired zero-endpoint evidence-sufficiency runs (`24` total runs per model) using `--num-ctx 131072`. Run on `AMD Ryzen 9 9950X3D` (32 vCPUs), `2x NVIDIA GeForce RTX 5060 Ti` (`31.9 GiB` VRAM), `93 GiB` RAM, Linux/WSL2, Ollama `0.40.21`; reproduce with `./scripts/bench-models.sh`. Full methodology, model digests, per-scenario distributions, and raw JSON output are published in [`docs/benchmarks/2026-12-11.md`](docs/benchmarks/2026-12-11.md) ([JSON](docs/benchmarks/2026-12-11.json)).
 
-| Model | Cause accuracy (5 scenarios × 3) | Skills loaded | Unsupported claims | Zero-endpoint sufficiency (open / missing) | 5-case runtime (median [min–max]) | Notes |
+| Model | Cause accuracy (5 scenarios × 3) | Skills loaded | Unsupported claims (all 24 runs) | Zero-endpoint sufficiency (open / missing) | 5-case runtime (median [min–max]) | Notes |
 |-------|----------------------------------|---------------|--------------------|--------------------------------------------|-----------------------------------|-------|
 | `qwen4:35b-a3b-q4_K_M` | `15/15` | `14/15` | `0` | `6/6` open · `3/3` missing | `110.67s [103.31–148.59s]` | Passed every cause check including Helm-backed missing workload; requires Ollama >= 0.40.21 |
 | `qwen3.8:27b` | `15/15` | `14/15` | `1` | `5/6` open · `3/3` missing | `194.93s [168.77–196.40s]` | Current `--model` default; uses Helm values/manifest checks on sufficient zero-endpoint cases |

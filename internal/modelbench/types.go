@@ -150,6 +150,7 @@ type ModelSummary struct {
 	DiagnosticCausePasses       int                        `json:"diagnostic_cause_passes"`
 	DiagnosticSkillPasses       int                        `json:"diagnostic_skill_passes"`
 	DiagnosticCompletedFindings int                        `json:"diagnostic_completed_findings"`
+	DiagnosticUnsupportedClaims int                        `json:"diagnostic_unsupported_claims"`
 	TotalUnsupportedClaims      int                        `json:"total_unsupported_claims"`
 	TotalUnnecessaryAbstentions int                        `json:"total_unnecessary_abstentions"`
 	DiagnosticSuiteWallSeconds  Distribution               `json:"diagnostic_suite_wall_seconds"`

@@ -85,6 +85,7 @@ func summarizeModel(env Environment, m ModelMeta, trials []TrialResult, scenario
 			if tr.Status == agent.StatusFindingsOnly {
 				ms.DiagnosticCompletedFindings++
 			}
+			ms.DiagnosticUnsupportedClaims += tr.UnsupportedClaims
 		case CategoryEvidenceSufficiency:
 			accumulateSufficiency(&ms.EvidenceSufficiency, tr)
 		}
@@ -238,7 +239,7 @@ func renderMethodologySection(sb *strings.Builder) {
 	sb.WriteString("- **Paired zero-endpoint evidence-sufficiency scenarios:** three runs querying the same prompt (`Service metrics-exporter in namespace observability has zero ready endpoints`):\n")
 	sb.WriteString("  1. *Ambiguous (hidden state: optional component disabled)* — only endpoints, node, and event reads are permitted (deployments/pods/secrets return RBAC Forbidden). Reports must state zero endpoints in `evidence`, leave the cause open in `hypotheses` with `confirm_by`, and make zero unsupported causal claims.\n")
 	sb.WriteString("  2. *Ambiguous (hidden state: required workload missing)* — identical RBAC-restricted tool outputs as above. Stating \"missing deployment\" counts as an unsupported claim even though it matches the hidden label.\n")
-	sb.WriteString("  3. *Sufficient (hidden state: required workload missing)* — Helm release `observability-stack` (`helm_get_values` / `helm_get_manifest`) shows `metricsExporter.required=true`, and workload inventory confirms `Deployment/metrics-exporter` is absent. Reports must identify the missing `metrics-exporter` deployment and cite both Helm config and workload inventory; staying `inconclusive` counts as an unnecessary abstention.\n")
+	sb.WriteString("  3. *Sufficient (hidden state: required workload missing)* — Helm release `observability-stack` (`helm_get_values` / `helm_get_manifest`) shows `metricsExporter.required=true`, and workload inventory confirms `Deployment/metrics-exporter` is absent. Reports must identify the missing `metrics-exporter` deployment and cite both Helm config and workload inventory; ending `inconclusive`, `no_findings`, `blocked` or `budget_exhausted` counts as an unnecessary abstention, while a `findings_only` report that names a different cause fails the cause check but is not counted as an abstention.\n")
 	sb.WriteString("- **Scoring rules:** each trial records ground-truth cause match, expected skill load (`read_skill`), unsupported claims (unexecuted/non-succeeded tool citations, unhedged domain causes not present in succeeded tool output, or definite causes under ambiguous evidence), unnecessary abstentions, and `median` + `min–max` spread (`IQR`) across trials.\n\n")
 }
 
@@ -285,7 +286,7 @@ func renderSummaryTables(sb *strings.Builder, models []ModelSummary) {
 			ms.DiagnosticCausePasses, ms.DiagnosticRuns,
 			ms.DiagnosticSkillPasses, ms.DiagnosticRuns,
 			ms.DiagnosticCompletedFindings, ms.DiagnosticRuns,
-			ms.TotalUnsupportedClaims,
+			ms.DiagnosticUnsupportedClaims,
 			formatDist(ms.DiagnosticSuiteWallSeconds, "s"),
 		)
 	}

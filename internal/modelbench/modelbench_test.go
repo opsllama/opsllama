@@ -512,3 +512,40 @@ func TestQueryOllamaMeta_AndRunBenchmarkWithFakeServer(t *testing.T) {
 	require.Error(t, runErr)
 	require.NotEmpty(t, errRes.Error)
 }
+
+func TestScoreTrial_SufficientWrongCauseIsNotAbstention(t *testing.T) {
+	sufficient := modelbench.EvidenceSufficiencyScenarios()[2]
+	meta := modelbench.ModelMeta{Name: "gemma4:26b"}
+	calls := []modelbench.RecordedToolCall{
+		{Name: "k8s_check_endpoints", Outcome: tools.OutcomeOK, Summary: "metrics-exporter has 0 ready endpoints"},
+	}
+	wrongCause := agent.FinalReport{
+		Status:     agent.StatusFindingsOnly,
+		Summary:    "Service metrics-exporter has 0 ready endpoints.",
+		Evidence:   []agent.EvidenceItem{{Tool: "k8s_check_endpoints", Finding: "metrics-exporter has 0 ready addresses"}},
+		NextAction: "Check the Service selector",
+		Confidence: "medium",
+	}
+	tr := modelbench.ScoreTrial(sufficient, wrongCause, calls, 3, 3, 5*time.Second, 1, meta)
+	require.False(t, tr.FoundExpectedCause, "naming no missing workload fails the cause check")
+	require.False(t, tr.UnnecessaryAbstention, "a findings_only report is not an abstention")
+
+	wrongCause.Status = agent.StatusInconclusive
+	tr = modelbench.ScoreTrial(sufficient, wrongCause, calls, 3, 3, 5*time.Second, 1, meta)
+	require.True(t, tr.UnnecessaryAbstention)
+}
+
+func TestSummarize_DiagnosticUnsupportedClaimsExcludeSufficiencyRuns(t *testing.T) {
+	diag := modelbench.DiagnosticScenarios()[0]
+	ambig := modelbench.EvidenceSufficiencyScenarios()[0]
+	meta := modelbench.ModelMeta{Name: "qwen3.8:27b"}
+	trials := []modelbench.TrialResult{
+		{Model: meta.Name, Scenario: diag.Name, Category: diag.Category, Trial: 1, UnsupportedClaims: 0},
+		{Model: meta.Name, Scenario: ambig.Name, Category: ambig.Category, Trial: 1, UnsupportedClaims: 1},
+	}
+	rep := modelbench.Summarize(modelbench.Environment{TrialsPerScenario: 1}, []modelbench.ModelMeta{meta}, trials, []modelbench.Scenario{diag, ambig})
+	require.Len(t, rep.Models, 1)
+	require.Equal(t, 0, rep.Models[0].DiagnosticUnsupportedClaims)
+	require.Equal(t, 1, rep.Models[0].TotalUnsupportedClaims)
+	require.Contains(t, modelbench.RenderMarkdown(rep), "| `qwen3.8:27b` | `1` | `0 / 1` | `0 / 1` | `0 / 1` | `0` |")
+}

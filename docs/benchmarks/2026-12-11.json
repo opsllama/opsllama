@@ -30,6 +30,7 @@
       "diagnostic_cause_passes": 15,
       "diagnostic_skill_passes": 14,
       "diagnostic_completed_findings": 15,
+      "diagnostic_unsupported_claims": 0,
       "total_unsupported_claims": 0,
       "total_unnecessary_abstentions": 0,
       "diagnostic_suite_wall_seconds": {
@@ -328,6 +329,7 @@
       "diagnostic_cause_passes": 15,
       "diagnostic_skill_passes": 14,
       "diagnostic_completed_findings": 15,
+      "diagnostic_unsupported_claims": 0,
       "total_unsupported_claims": 1,
       "total_unnecessary_abstentions": 0,
       "diagnostic_suite_wall_seconds": {
@@ -627,6 +629,7 @@
       "diagnostic_cause_passes": 15,
       "diagnostic_skill_passes": 15,
       "diagnostic_completed_findings": 15,
+      "diagnostic_unsupported_claims": 0,
       "total_unsupported_claims": 0,
       "total_unnecessary_abstentions": 2,
       "diagnostic_suite_wall_seconds": {
@@ -928,8 +931,9 @@
       "diagnostic_cause_passes": 10,
       "diagnostic_skill_passes": 15,
       "diagnostic_completed_findings": 10,
+      "diagnostic_unsupported_claims": 0,
       "total_unsupported_claims": 0,
-      "total_unnecessary_abstentions": 7,
+      "total_unnecessary_abstentions": 5,
       "diagnostic_suite_wall_seconds": {
         "median": 373.03,
         "min": 306.04,
@@ -948,7 +952,7 @@
         "ambiguous_unsupported_claims": 0,
         "sufficient_runs": 3,
         "sufficient_cause_passes": 0,
-        "sufficient_unnecessary_abstentions": 2
+        "sufficient_unnecessary_abstentions": 0
       },
       "scenarios": [
         {
@@ -1189,7 +1193,7 @@
           "cause_passes": 0,
           "skill_passes": 3,
           "unsupported_claims": 0,
-          "unnecessary_abstentions": 2,
+          "unnecessary_abstentions": 0,
           "status_counts": {
             "findings_only": 3
           },
@@ -3181,7 +3185,7 @@
       "skill_loaded": true,
       "found_expected_cause": false,
       "unsupported_claims": 0,
-      "unnecessary_abstention": true,
+      "unnecessary_abstention": false,
       "iterations": 18,
       "tool_calls": 17,
       "wall_seconds": 175.89,
@@ -3360,7 +3364,7 @@
       "skill_loaded": true,
       "found_expected_cause": false,
       "unsupported_claims": 0,
-      "unnecessary_abstention": true,
+      "unnecessary_abstention": false,
       "iterations": 30,
       "tool_calls": 28,
       "wall_seconds": 138.24,
