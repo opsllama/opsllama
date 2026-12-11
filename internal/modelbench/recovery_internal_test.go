@@ -244,3 +244,15 @@ func TestDisplayDigest(t *testing.T) {
 	require.Equal(t, "22130167c4c2", displayDigest("22130167c4c2"))
 	require.Equal(t, "—", displayDigest(""))
 }
+
+func TestIsInfraFailure_ModelOutputErrorsAreNotOutages(t *testing.T) {
+	bad := agent.FinalReport{
+		Status:  agent.StatusBlocked,
+		Summary: "Ollama returned an error: ollama: chat: 500 Internal Server Error: invalid arguments in call to tool \"final_report\": repair failed to produce valid JSON arguments",
+	}
+	require.False(t, isInfraFailure(bad, nil))
+	require.True(t, isModelOutputError(bad.Summary))
+
+	outage := agent.FinalReport{Status: agent.StatusBlocked, Summary: "Ollama returned an error: connection reset by peer"}
+	require.True(t, isInfraFailure(outage, nil))
+}

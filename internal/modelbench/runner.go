@@ -177,7 +177,20 @@ func isInfraFailure(report agent.FinalReport, err error) bool {
 		return true
 	}
 	return report.Status == agent.StatusBlocked &&
-		strings.HasPrefix(report.Summary, "Ollama returned an error")
+		strings.HasPrefix(report.Summary, "Ollama returned an error") &&
+		!isModelOutputError(report.Summary)
+}
+
+// isModelOutputError reports whether an Ollama error was caused by what the
+// model generated, such as a tool call whose arguments are not valid JSON.
+// Those are model failures and are scored as such, not retried as outages.
+func isModelOutputError(msg string) bool {
+	lower := strings.ToLower(msg)
+	return containsAny(lower,
+		"invalid arguments in call to tool",
+		"failed to produce valid json",
+		"failed to parse tool call",
+		"invalid tool call")
 }
 
 // runTrialWithRecovery runs one trial. When Ollama fails mid-trial it waits for
@@ -198,6 +211,9 @@ func runTrialWithRecovery(
 		if !isInfraFailure(report, runErr) {
 			if runErr != nil && tr.Error == "" {
 				tr.Error = runErr.Error()
+			}
+			if tr.Error == "" && isModelOutputError(report.Summary) {
+				tr.Error = "model produced an invalid tool call: " + report.Summary
 			}
 			tr.InfraRetries = retries
 			return tr, nil
