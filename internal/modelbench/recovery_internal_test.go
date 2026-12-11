@@ -224,3 +224,10 @@ func TestCheckpoint_KeepsCompletedTrials(t *testing.T) {
 	require.Len(t, got.Trials, 1)
 	require.Len(t, rep.Models, 1)
 }
+
+func TestCtxWindow(t *testing.T) {
+	require.Equal(t, 0, ctxWindow(nil))
+	c, err := ollama.New("m", ollama.Options{NumCtx: 32768})
+	require.NoError(t, err)
+	require.Equal(t, 32768, ctxWindow(c))
+}

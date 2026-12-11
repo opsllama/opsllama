@@ -298,6 +298,11 @@ func RunSingleTrial(
 	if maxWall > 0 {
 		budget.MaxWallClock = maxWall
 	}
+	// Match the CLI: never let the agent's context budget exceed the window
+	// Ollama was asked for, or a smaller --num-ctx silently truncates turns.
+	if n := ctxWindow(client); n >= 1024 && budget.MaxContextTokens > n {
+		budget.MaxContextTokens = n
+	}
 	cfg := agent.RunConfig{
 		Task:         sc.Prompt,
 		SystemPrompt: sysPrompt,
@@ -454,4 +459,11 @@ func checkpoint(cfg BenchmarkConfig, trials []TrialResult) BenchmarkReport {
 		cfg.OnModelDone(rep)
 	}
 	return rep
+}
+
+func ctxWindow(c *ollama.Client) int {
+	if c == nil {
+		return 0
+	}
+	return c.NumCtx()
 }
