@@ -326,7 +326,7 @@ Measured across five core Kubernetes diagnostic scenarios (`crashloop-oom-triage
 |-------|----------------------------------|---------------|--------------------|--------------------------------------------|-----------------------------------|-------|
 | `qwen4:35b-a3b-q4_K_M` | `15/15` | `14/15` | `0` | `6/6` open · `3/3` missing | `110.67s [103.31–148.59s]` | Passed every cause check including Helm-backed missing workload; requires Ollama >= 0.40.21 |
 | `qwen3.8:27b` | `15/15` | `14/15` | `1` | `5/6` open · `3/3` missing | `194.93s [168.77–196.40s]` | Current `--model` default; uses Helm values/manifest checks on sufficient zero-endpoint cases |
-| `gemma4:26b` | `15/15` | `15/15` | `0` | `6/6` open · `0/3` missing | `59.34s [55.94–98.62s]` | Fastest on core checks; left missing-workload zero-endpoint cases open without calling Helm tools |
+| `gemma4:26b` | `15/15` | `15/15` | `0` | `6/6` open · `0/3` missing | `59.34s [55.94–98.62s]` | Fastest on core checks; on the sufficient missing-workload case it stayed `inconclusive` in 2 of 3 runs and named a different cause in the third, without calling Helm tools |
 | `gemma4:12b-it-q8_0` | `10/15` | `15/15` | `0` | `6/6` open · `0/3` missing | `373.03s [306.04–382.53s]` | Smaller 12B footprint; 5 schema-invalid `inconclusive` reports across core runs and slower on this host |
 
 Results vary with hardware. Models are not limited to Qwen or Gemma: any Ollama model with tool calling support can be passed to `--model`.

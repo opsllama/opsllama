@@ -262,6 +262,7 @@ func renderEnvironmentSection(sb *strings.Builder, env Environment) {
 
 func renderModelDigestsSection(sb *strings.Builder, models []ModelSummary) {
 	sb.WriteString("## Model digests\n\n")
+	sb.WriteString("`Params` is the total parameter count Ollama reads from the model file (`general.parameter_count`). It can differ from the size in the model tag: mixture-of-experts tags often name active or rounded figures, while the file counts every expert and embedding.\n\n")
 	sb.WriteString("| Model | Digest | Params | Quantization |\n")
 	sb.WriteString("| --- | --- | --- | --- |\n")
 	for _, ms := range models {
