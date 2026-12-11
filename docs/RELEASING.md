@@ -157,3 +157,13 @@ Run the capture script against a running local Ollama instance with the default 
 ```
 
 Then update the trimmed JSON excerpt in [`README.md`](../README.md) to match `docs/examples/oom-demo-report.json`, and refresh `docs/assets/demo.gif` if the terminal layout or report sections changed.
+
+## Refreshing the model benchmark
+
+Re-run [`scripts/bench-models.sh`](../scripts/bench-models.sh) when cutting a minor or major release, or after changing `internal/prompt/prompt.go`, `internal/agent/`, or core `examples/skills/` runbooks:
+
+```sh
+./scripts/bench-models.sh
+```
+
+This writes `docs/benchmarks/<YYYY-MM-DD>.md` and `docs/benchmarks/<YYYY-MM-DD>.json`. Update the tested-models tables and benchmark links in [`README.md`](../README.md), [`docs/models-and-hardware.md`](models-and-hardware.md), and [`docs/README.md`](README.md) to point to the latest file.

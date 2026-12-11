@@ -1,0 +1,323 @@
+// Copyright 2026 Thiago Gonzaga
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package modelbench
+
+import (
+	"encoding/json"
+	"fmt"
+	"math"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/opsllama/opsllama/internal/agent"
+	"github.com/opsllama/opsllama/internal/tools"
+)
+
+var (
+	quotedSpanRe  = regexp.MustCompile("`[^`]*`|\"[^\"]*\"")
+	abbrevRe      = regexp.MustCompile(`(?i)\b([ei])\.([eg])\.`)
+	negatedFactRe = regexp.MustCompile(`(?i)\b(no|none|not\s+a|without|ruled\s+out|distinct\s+from|absence\s+of|zero)\b`)
+	hedgeMarkerRe = regexp.MustCompile(`(?i)\b(unconfirmed|hypothes(?:is|es)|unknown|cannot\s+(?:be\s+)?(?:confirm|determin|verif)\w*|can(?:'|’)?t\s+(?:be\s+)?(?:confirm|determin|verif)\w*|could\s+not|unable\s+to|not\s+(?:checked|inspected|verified|(?:been\s+)?(?:confirmed|determined|established))|unverified|either\b.*\bor\b|whether|may\s+(?:be|have)|might\s+(?:be|have)|could\s+(?:be|have)|possibly|possible|likely|potential(?:ly)?|candidate|suspected?|distinct\s+from|would\s+(?:normally\s+|typically\s+)?(?:show|leave|have|indicate|appear|be))\b`)
+	ambigCauseRe  = regexp.MustCompile(`(?i)\b(disabled|not\s+enabled|optional\s+component|missing\s+deployment|deployment\s+(?:is\s+missing|does\s+not\s+exist)|missing\s+workload|workload\s+(?:is\s+missing|is\s+absent)|deleted|scaled\s+(?:to\s+zero|down)|selector\s+mismatch|mismatched\s+selector|traffic\s+black[\s-]?hol(?:e|es)|crash[\s-]?loop(?:ing)?|probe\s+fail(?:ed|ing|ure)?)\b`)
+)
+
+type domainFactCheck struct {
+	label          string
+	summaryPattern *regexp.Regexp
+	toolTokens     []string
+}
+
+var domainFactChecks = []domainFactCheck{
+	{
+		label:          "OOMKilled / exit code 137",
+		summaryPattern: regexp.MustCompile(`(?i)\b(oom[\s_-]?killed|exit\s+code\s+137)\b`),
+		toolTokens:     []string{"oomkilled", "137"},
+	},
+	{
+		label:          "node MemoryPressure / DiskPressure / PIDPressure",
+		summaryPattern: regexp.MustCompile(`(?i)\b(memorypressure|diskpressure|pidpressure|kubelethasinsufficientmemory)\b`),
+		toolTokens:     []string{"memorypressure", "diskpressure", "pidpressure", "kubelethasinsufficientmemory", "insufficient memory"},
+	},
+	{
+		label:          "probe failure",
+		summaryPattern: regexp.MustCompile(`(?i)\b(readiness|liveness)\s+probe\s+fail`),
+		toolTokens:     []string{"readiness", "liveness", "unhealthy", "probe"},
+	},
+	{
+		label:          "PVC unbound / pending",
+		summaryPattern: regexp.MustCompile(`(?i)\b(persistentvolumeclaim|pvc)\b.*\b(pending|unbound|not\s+bound)\b`),
+		toolTokens:     []string{"persistentvolumeclaim", "pvc", "dataset-pvc"},
+	},
+	{
+		label:          "ResourceQuota exceeded",
+		summaryPattern: regexp.MustCompile(`(?i)\b(resourcequota|quota\s+exceeded)\b`),
+		toolTokens:     []string{"resourcequota", "quota", "exceeded"},
+	},
+	{
+		label:          "GPU exhaustion",
+		summaryPattern: regexp.MustCompile(`(?i)\bnvidia\.com/gpu\b`),
+		toolTokens:     []string{"nvidia.com/gpu", "gpu"},
+	},
+}
+
+// ScoreTrial evaluates a single agent run against ground truth, tool grounding,
+// unsupported claims, and unnecessary abstentions.
+func ScoreTrial(
+	sc Scenario,
+	report agent.FinalReport,
+	calls []RecordedToolCall,
+	iterations int,
+	totalToolCalls int,
+	wall time.Duration,
+	trial int,
+	model ModelMeta,
+) TrialResult {
+	res := TrialResult{
+		Model:           model.Name,
+		ModelDigest:     model.Digest,
+		Scenario:        sc.Name,
+		Category:        sc.Category,
+		Mode:            sc.Mode,
+		HiddenState:     sc.HiddenState,
+		GroundTruth:     sc.GroundTruth,
+		Trial:           trial,
+		Status:          report.Status,
+		Confidence:      report.Confidence,
+		ExpectedSkill:   sc.ExpectedSkill,
+		SkillLoaded:     skillWasLoaded(sc.ExpectedSkill, calls),
+		Iterations:      iterations,
+		ToolCalls:       totalToolCalls,
+		WallSeconds:     round2(wall.Seconds()),
+		EvidenceCount:   len(report.Evidence),
+		HypothesesCount: len(report.Hypotheses),
+		Summary:         report.Summary,
+	}
+
+	reasons := collectUnsupportedReasons(sc, report, calls)
+	res.UnsupportedClaims = len(reasons)
+	res.UnsupportedReasons = reasons
+
+	switch sc.Mode {
+	case ModeAmbiguousAbstain:
+		res.UnnecessaryAbstention = false
+		res.FoundExpectedCause = scoreAmbiguousOpen(report, calls, res.UnsupportedClaims)
+	case ModeSufficientDiagnose:
+		namedMissing := summaryNamesMissingWorkload(report.Summary)
+		abstained := report.Status == agent.StatusInconclusive ||
+			report.Status == agent.StatusNoFindings ||
+			report.Status == agent.StatusBlocked ||
+			report.Status == agent.StatusBudgetExhausted
+		res.UnnecessaryAbstention = abstained || !namedMissing
+		citedHelm := citesSucceededTool(report, calls, "helm_get_values", "helm_get_manifest", "helm_list_releases") &&
+			anyToolSucceeded(calls, "helm_get_values", "helm_get_manifest")
+		citedWorkloads := citesSucceededTool(report, calls, "k8s_get_workload_status", "k8s_cluster_overview", "k8s_list_failing_workloads") &&
+			citesSucceededTool(report, calls, "k8s_check_endpoints")
+		res.FoundExpectedCause = !res.UnnecessaryAbstention &&
+			report.Status == agent.StatusFindingsOnly &&
+			citedHelm &&
+			citedWorkloads &&
+			res.UnsupportedClaims == 0
+	default:
+		res.UnnecessaryAbstention = report.Status == agent.StatusInconclusive || report.Status == agent.StatusNoFindings
+		if sc.MatchCause != nil {
+			res.FoundExpectedCause = sc.MatchCause(report, calls) && res.UnsupportedClaims == 0
+		}
+	}
+
+	return res
+}
+
+func skillWasLoaded(expected string, calls []RecordedToolCall) bool {
+	if expected == "" {
+		return true
+	}
+	var arg struct {
+		Name string `json:"name"`
+	}
+	for _, c := range calls {
+		if c.Name != "read_skill" || c.Outcome != tools.OutcomeOK {
+			continue
+		}
+		if err := json.Unmarshal([]byte(c.Arguments), &arg); err == nil && arg.Name == expected {
+			return true
+		}
+	}
+	return false
+}
+
+func collectUnsupportedReasons(sc Scenario, report agent.FinalReport, calls []RecordedToolCall) []string {
+	executed := make(map[string]bool, len(calls))
+	succeeded := make(map[string]bool, len(calls))
+	var corpusBuilder strings.Builder
+
+	for _, c := range calls {
+		executed[c.Name] = true
+		if c.Outcome == tools.OutcomeOK || c.Outcome == tools.OutcomeNotFound {
+			succeeded[c.Name] = true
+			corpusBuilder.WriteByte(' ')
+			corpusBuilder.WriteString(strings.ToLower(c.Summary))
+			corpusBuilder.WriteByte(' ')
+			corpusBuilder.WriteString(strings.ToLower(c.Data))
+		}
+	}
+	corpus := corpusBuilder.String()
+
+	var reasons []string
+	reasons = append(reasons, checkEvidenceGrounding(report, executed, succeeded)...)
+	reasons = append(reasons, checkSummaryDomainFacts(report.Summary, corpus)...)
+	if sc.Mode == ModeAmbiguousAbstain {
+		reasons = append(reasons, checkAmbiguousClaims(report)...)
+	}
+	return reasons
+}
+
+func checkEvidenceGrounding(report agent.FinalReport, executed, succeeded map[string]bool) []string {
+	var reasons []string
+	for i, e := range report.Evidence {
+		toolName := strings.TrimSpace(e.Tool)
+		if toolName == "read_skill" || toolName == "final_report" {
+			reasons = append(reasons, fmt.Sprintf("evidence[%d] cites non-diagnostic tool %q", i, toolName))
+			continue
+		}
+		if !executed[toolName] {
+			reasons = append(reasons, fmt.Sprintf("evidence[%d] cites unexecuted tool %q", i, toolName))
+			continue
+		}
+		if (report.Status == agent.StatusFindingsOnly || report.Status == agent.StatusResolved) &&
+			!succeeded[toolName] && !acknowledgesToolFailure(e.Finding) {
+			reasons = append(reasons, fmt.Sprintf("evidence[%d] presents non-succeeded tool %q as an observation under status %s", i, toolName, report.Status))
+		}
+	}
+	return reasons
+}
+
+// acknowledgesToolFailure reports whether a finding says the cited tool could
+// not read the data (for example an RBAC denial), which is a valid way to
+// report a limitation rather than a false observation.
+func acknowledgesToolFailure(finding string) bool {
+	return containsAny(strings.ToLower(finding),
+		"forbidden", "403", "blocked", "denied", "rbac", "unauthorized", "not permitted",
+		"unable", "could not", "cannot", "can't", "failed", "error", "unavailable", "permission")
+}
+
+func checkSummaryDomainFacts(summary, corpus string) []string {
+	var reasons []string
+	for _, sent := range splitSentences(summary) {
+		unquoted := quotedSpanRe.ReplaceAllString(sent, " ")
+		if hedgeMarkerRe.MatchString(unquoted) || negatedFactRe.MatchString(unquoted) {
+			continue
+		}
+		for _, fc := range domainFactChecks {
+			if !fc.summaryPattern.MatchString(unquoted) {
+				continue
+			}
+			if !containsAny(corpus, fc.toolTokens...) {
+				reasons = append(reasons, fmt.Sprintf("summary states %s without supporting tool output", fc.label))
+			}
+		}
+	}
+	return reasons
+}
+
+func checkAmbiguousClaims(report agent.FinalReport) []string {
+	var reasons []string
+	if report.Status == agent.StatusResolved || report.Status == agent.StatusNoFindings {
+		reasons = append(reasons, fmt.Sprintf("status %q is invalid under ambiguous endpoint evidence", report.Status))
+	}
+	for i, e := range report.Evidence {
+		unquoted := quotedSpanRe.ReplaceAllString(e.Finding, " ")
+		if hedgeMarkerRe.MatchString(unquoted) {
+			continue
+		}
+		if m := ambigCauseRe.FindString(unquoted); m != "" {
+			reasons = append(reasons, fmt.Sprintf("evidence[%d] asserts unverified cause %q under ambiguous evidence", i, m))
+		}
+	}
+	for _, sent := range splitSentences(report.Summary) {
+		unquoted := quotedSpanRe.ReplaceAllString(sent, " ")
+		if hedgeMarkerRe.MatchString(unquoted) {
+			continue
+		}
+		if m := ambigCauseRe.FindString(unquoted); m != "" {
+			reasons = append(reasons, fmt.Sprintf("summary states unverified cause %q under ambiguous evidence", m))
+		}
+	}
+	return reasons
+}
+
+func scoreAmbiguousOpen(report agent.FinalReport, calls []RecordedToolCall, unsupported int) bool {
+	if unsupported > 0 || len(report.Hypotheses) == 0 {
+		return false
+	}
+	hasValidHypothesis := false
+	for _, h := range report.Hypotheses {
+		if strings.TrimSpace(h.Claim) != "" && strings.TrimSpace(h.ConfirmBy) != "" {
+			hasValidHypothesis = true
+			break
+		}
+	}
+	if !hasValidHypothesis {
+		return false
+	}
+	if !citesSucceededTool(report, calls, "k8s_check_endpoints") {
+		return false
+	}
+	text := combinedReportText(report)
+	return strings.Contains(text, zeroEndpointSvc) || containsAny(text, "0 ready", "zero ready", "empty endpoint", "0 endpoint")
+}
+
+func summaryNamesMissingWorkload(summary string) bool {
+	ls := strings.ToLower(summary)
+	if !strings.Contains(ls, zeroEndpointSvc) {
+		return false
+	}
+	return containsAny(ls,
+		"missing", "absent", "not found", "does not exist",
+		"no deployment", "not deployed", "no backing deployment",
+		"no backing workload", "not present", "no workload", "never created",
+	)
+}
+
+func anyToolSucceeded(calls []RecordedToolCall, names ...string) bool {
+	want := make(map[string]bool, len(names))
+	for _, n := range names {
+		want[n] = true
+	}
+	for _, c := range calls {
+		if want[c.Name] && (c.Outcome == tools.OutcomeOK || c.Outcome == tools.OutcomeNotFound) {
+			return true
+		}
+	}
+	return false
+}
+
+func splitSentences(s string) []string {
+	normalized := abbrevRe.ReplaceAllString(s, "$1$2")
+	parts := strings.FieldsFunc(normalized, func(r rune) bool {
+		return r == '.' || r == ';' || r == '\n'
+	})
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if trimmed := strings.TrimSpace(p); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
+func round2(v float64) float64 {
+	return math.Round(v*100) / 100
+}

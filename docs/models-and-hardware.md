@@ -22,11 +22,11 @@ Local models can misread an error, miss an upstream cause or connect unrelated w
 
 ## Tested models
 
-Five Kubernetes scenarios (CrashLoop/OOM, Pending scheduling, 503 endpoints, node memory pressure evictions, GPU exhaustion) at `--num-ctx 131072`. Results vary with hardware.
+Three trials per scenario (`N=3`) across five core Kubernetes scenarios (CrashLoop/OOM, Pending scheduling, 503 endpoints, node memory pressure evictions, GPU exhaustion) plus three paired zero-endpoint evidence-sufficiency runs (`24` runs per model) at `--num-ctx 131072`. Measured on `AMD Ryzen 9 9950X3D` (32 vCPUs), `2x NVIDIA GeForce RTX 5060 Ti` (`31.9 GiB` VRAM), `93 GiB` RAM, Ollama `0.40.21`. Reproduce locally with `./scripts/bench-models.sh`; see the [2026-12-11 benchmark report](benchmarks/2026-12-11.md) for model digests and per-scenario distributions. Results vary with hardware.
 
-| Model | Skills loaded | Completed reports | 5-case runtime | Notes |
-| --- | --- | --- | --- | --- |
-| `qwen4:35b-a3b-q4_K_M` | 5 / 5 | 5 / 5 | 90.15s | Fast MoE execution; requires Ollama >= 0.40.21 |
-| `qwen3.8:27b` | 5 / 5 | 5 / 5 | 233.12s | Default `--model` suggestion; thorough evidence gathering |
-| `gemma4:26b` | 5 / 5 | 5 / 5 (unlimited turns) | ~45s | Fastest responses; finishes complex endpoint checks cleanly when turns are uncapped |
-| `gemma4:12b-it-q8_0` | 5 / 5 | 5 / 5 | 303.58s | Smaller 12B footprint; slower per turn and less capable on complex reasoning |
+| Model | Cause accuracy (5 scenarios × 3) | Skills loaded | Unsupported claims | Zero-endpoint (open / missing) | 5-case runtime (median [min–max]) | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| `qwen4:35b-a3b-q4_K_M` | `15 / 15` | `14 / 15` | `0` | `6/6` open · `3/3` missing | `110.67s [103.31–148.59s]` | Passed all core and paired sufficiency checks; requires Ollama >= 0.40.21 |
+| `qwen3.8:27b` | `15 / 15` | `14 / 15` | `1` | `5/6` open · `3/3` missing | `194.93s [168.77–196.40s]` | Default `--model` suggestion; inspects Helm values on sufficient zero-endpoint checks |
+| `gemma4:26b` | `15 / 15` | `15 / 15` | `0` | `6/6` open · `0/3` missing | `59.34s [55.94–98.62s]` | Fastest on core scenarios; did not inspect Helm releases on sufficient zero-endpoint checks |
+| `gemma4:12b-it-q8_0` | `10 / 15` | `15 / 15` | `0` | `6/6` open · `0/3` missing | `373.03s [306.04–382.53s]` | Smaller 12B footprint; slower per turn and missed 5 core runs via schema validation |

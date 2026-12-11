@@ -318,18 +318,18 @@ Any local Ollama model that supports tool calling works via `--model`, and `--nu
 
 > **Local-only & remote Ollama host warning:** By default, `opsllama` connects to `http://localhost:11434`. If you set `--ollama-host` or `OLLAMA_HOST` to another host, cluster metadata, pod specs, and redacted logs leave your workstation over the network (`opsllama` logs a warning at startup). Only point `--ollama-host` at hosts you control over a trusted network (TLS, VPN, or private VPC) and keep the Ollama port restricted.
 
-**Tested models matrix**
+**Tested models matrix (`N=3` trials per scenario)**
 
-All four models below were tested across five Kubernetes diagnostic scenarios (`crashloop-oom-triage`, `pending-pod-scheduling`, `service-5xx-endpoints`, `node-pressure-evictions`, `gpu-triage`) using `--num-ctx 131072`:
+Measured across five core Kubernetes diagnostic scenarios (`crashloop-oom-triage`, `pending-pod-scheduling`, `service-5xx-endpoints`, `node-pressure-evictions`, `gpu-triage`) plus three paired zero-endpoint evidence-sufficiency runs (`24` total runs per model) using `--num-ctx 131072`. Run on `AMD Ryzen 9 9950X3D` (32 vCPUs), `2x NVIDIA GeForce RTX 5060 Ti` (`31.9 GiB` VRAM), `93 GiB` RAM, Linux/WSL2, Ollama `0.40.21`; reproduce with `./scripts/bench-models.sh`. Full methodology, model digests, per-scenario distributions, and raw JSON output are published in [`docs/benchmarks/2026-12-11.md`](docs/benchmarks/2026-12-11.md) ([JSON](docs/benchmarks/2026-12-11.json)).
 
-| Model | Test `--num-ctx` | Skill lookup (`5` scenarios) | Completed reports (`findings_only`) | Total run time | Notes |
-|-------|------------------|------------------------------|-------------------------------------|----------------|-------|
-| `qwen4:35b-a3b-q4_K_M` | `131072` | `5/5` | `5/5` | `90.15s` | Fast MoE execution and consistent tool discipline (requires Ollama >= 0.40.21) |
-| `qwen3.8:27b` | `131072` | `5/5` | `5/5` | `233.12s` | Current `--model` default; thorough evidence gathering |
-| `gemma4:26b` | `131072` | `5/5` | `4/5` with `--max-iterations 20` (stopped at the cap on `service-5xx-endpoints`); `5/5` with the default unlimited turns | `45.53s` | Fastest responses; works best without an artificial turn limit |
-| `gemma4:12b-it-q8_0` | `131072` | `5/5` | `5/5` | `303.58s` | Smaller 12B footprint; slower per turn on this host |
+| Model | Cause accuracy (5 scenarios × 3) | Skills loaded | Unsupported claims | Zero-endpoint sufficiency (open / missing) | 5-case runtime (median [min–max]) | Notes |
+|-------|----------------------------------|---------------|--------------------|--------------------------------------------|-----------------------------------|-------|
+| `qwen4:35b-a3b-q4_K_M` | `15/15` | `14/15` | `0` | `6/6` open · `3/3` missing | `110.67s [103.31–148.59s]` | Passed every cause check including Helm-backed missing workload; requires Ollama >= 0.40.21 |
+| `qwen3.8:27b` | `15/15` | `14/15` | `1` | `5/6` open · `3/3` missing | `194.93s [168.77–196.40s]` | Current `--model` default; uses Helm values/manifest checks on sufficient zero-endpoint cases |
+| `gemma4:26b` | `15/15` | `15/15` | `0` | `6/6` open · `0/3` missing | `59.34s [55.94–98.62s]` | Fastest on core checks; left missing-workload zero-endpoint cases open without calling Helm tools |
+| `gemma4:12b-it-q8_0` | `10/15` | `15/15` | `0` | `6/6` open · `0/3` missing | `373.03s [306.04–382.53s]` | Smaller 12B footprint; 5 schema-invalid `inconclusive` reports across core runs and slower on this host |
 
-Models are not limited to Qwen or Gemma: any Ollama model with tool calling support can be passed to `--model`.
+Results vary with hardware. Models are not limited to Qwen or Gemma: any Ollama model with tool calling support can be passed to `--model`.
 
 **Hardware sizing & accuracy notes**
 
