@@ -1,12 +1,10 @@
-<!-- Generated from the opsllama.ai docs content. Edit the website data and regenerate. -->
-
 # Deploying in a cluster
 
 Run opsllama inside Kubernetes on a schedule with the Helm chart, use a bundled or existing Ollama, and install in networks without internet access.
 
 ## Install the chart
 
-The chart creates a ServiceAccount, the read-only ClusterRole, and optionally a CronJob, a bundled Ollama and namespace-scoped recovery Roles.
+The chart always installs a ServiceAccount and the read-only diagnostic ClusterRole. A CronJob, a bundled Ollama, namespace-scoped recovery Roles and a long-running Deployment are each opt-in. The [chart README](../charts/opsllama/README.md) documents every value.
 
 ```bash
 helm install opsllama oci://ghcr.io/opsllama/charts/opsllama \
@@ -27,6 +25,9 @@ helm install opsllama oci://ghcr.io/opsllama/charts/opsllama \
 - `rbac.recovery`: namespace allow-list for recovery Roles; system namespaces and the release namespace are rejected.
 - `skills`, `mcp`, `agentsContent`: mount runbooks, an `mcp.json` (prefer `mcp.secretName` when it holds tokens) and an `AGENTS.md`.
 - `otel`: OTLP endpoint, protocol and TLS setting.
+- `controller.enabled`: a long-running Deployment. Leave it off; the controller's watch loop has not shipped yet.
+
+To install from a checkout instead of the registry, replace the OCI URL with `./charts/opsllama`.
 
 ## Air-gapped networks
 

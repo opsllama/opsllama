@@ -1,10 +1,9 @@
 # Releasing
 
 Releases are cut by [release-please](https://github.com/googleapis/release-please)
-from Conventional Commits on `main`. The mechanics (version computation, the
-manual override workflow, labels and the release GitHub App) are in the
-README's [Releases](../README.md#releases) section. This page is the release
-manager's checklist and describes how releases are signed and verified.
+from [Conventional Commits](https://www.conventionalcommits.org/) on `main`.
+This page has the release manager's checklist, how versions are computed, and
+how releases are signed and verified.
 
 ## Cutting a release
 
@@ -35,6 +34,115 @@ manager's checklist and describes how releases are signed and verified.
    version.
 6. Verify the published release as described below.
 
+## Version pull requests
+
+release-please runs on every push to `main`
+(`.github/workflows/release-please.yaml`) and maintains a single release pull request:
+
+- The next semantic version is computed from commits since the last tag
+  (`fix:` → patch, `feat:` → minor, `feat!:`/`BREAKING CHANGE:` → major).
+- `CHANGELOG.md`, `internal/build.Version`, and the Helm chart `version`/`appVersion`
+  are updated in the PR.
+- The PR is labelled `release` and assigned to the maintainer.
+- Merging it creates the `vX.Y.Z` tag, which drives the binary and image publish jobs.
+
+```text
+feat: add karpenter drift detection   →  release PR titled "chore: release 0.4.0"
+fix: handle empty event list          →  release PR titled "chore: release 0.3.1"
+```
+
+## Manual override
+
+For an emergency major bump, a hotfix, or a pre-release line, the
+**release-override** workflow (`.github/workflows/release-override.yaml`) opens the
+same kind of release PR on demand, without waiting for the next push to `main`:
+
+```bash
+gh workflow run release-override.yaml -f bump=major
+gh workflow run release-override.yaml -f bump=patch -f prerelease=true
+```
+
+| Input | Values | Default | Effect |
+| --- | --- | --- | --- |
+| `bump` | `patch` \| `minor` \| `major` | `patch` | Semver component to bump from the baseline in `.release-please-manifest.json` |
+| `prerelease` | `true` \| `false` | `false` | Produce `vX.Y.Z-rc.N` instead of a stable release, picking the next free `rc` number |
+
+It computes the next version from the baseline recorded in
+`.release-please-manifest.json`, which release-please maintains and this
+workflow rewrites. Tags are consulted only to
+pick the next free `rc` number. A baseline that is already a release candidate
+continues its line (`prerelease: true`) or is finalised to its stable core
+(`prerelease: false`); in that state `bump` does not apply, and the run says so.
+A computed version that is not strictly greater than the baseline aborts the
+workflow rather than renumbering the tree downwards.
+
+It then rewrites the same annotated lines release-please owns
+(`internal/build.Version`, the chart `version`/`appVersion`, and
+`.release-please-manifest.json`), prepends a CHANGELOG section built from the
+conventional commits since the previous release, and opens a PR carrying
+both `release` and `autorelease: pending`.
+
+Those two labels must stay in sync with the `label` value in
+`release-please-config.json` (a single comma-separated string — release-please
+reads `config["label"]`, not a `labels` array): release-please identifies merged
+release PRs by their labels. `internal/build/release_labels_test.go` asserts
+the two stay in sync. Merging the override PR pushes to `main`, release-please runs,
+recognises the PR, and cuts the tag and GitHub release from the manifest the
+override updated. Without `autorelease: pending`, the PR merges without producing a tag, and the
+manifest ends up ahead of the real tags.
+
+## Release GitHub App
+
+Release workflows authenticate as a GitHub App owned by the `opsllama`
+organization instead of a personal access token. Each job mints a token that
+expires within an hour and is limited to what it needs:
+
+| Workflow | Token scope |
+|----------|-------------|
+| `release-please.yaml`, `release-override.yaml` | `opsllama/opsllama`: contents and pull requests (write) |
+| `goreleaser.yaml` | `opsllama/homebrew-tap`: contents (write), to publish the cask |
+
+The app needs **Contents** and **Pull requests** (read and write) repository
+permissions and must be installed on `opsllama` and `homebrew-tap`. Configure
+it in this repository with:
+
+- the `RELEASE_APP_CLIENT_ID` Actions **variable** (the app's client ID), and
+- the `RELEASE_APP_PRIVATE_KEY` Actions **secret** (a private key generated for the app).
+
+Without the app, release-please falls back to `GITHUB_TOKEN` with a warning.
+That fallback is degraded on purpose: GitHub does not start new workflow runs
+for events created with `GITHUB_TOKEN`, so a tag cut with it never triggers
+`goreleaser.yaml` or `release.yml` (no binaries, no container image), and
+release pull requests opened with it do not run CI.
+
+## What a tag publishes
+
+| Workflow | Produces |
+| --- | --- |
+| `.github/workflows/goreleaser.yaml` | Cross-platform binaries, `.deb`/`.rpm`, Homebrew tap |
+| `.github/workflows/release.yml` | Multi-arch container image, SBOM, cosign signatures, build provenance |
+
+## Helm chart publishing
+
+When `charts/opsllama/Chart.yaml`'s `version` changes on `main`, the **chart-release**
+workflow (`.github/workflows/chart-release.yaml`) packages the chart, pushes it to
+`oci://ghcr.io/opsllama/charts`, and signs it with [cosign](https://docs.sigstore.dev/):
+
+```bash
+helm pull oci://ghcr.io/opsllama/charts/opsllama --version X.Y.Z
+
+cosign verify \
+  --certificate-identity-regexp '^https://github.com/opsllama/opsllama/\.github/workflows/chart-release\.yaml@' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  ghcr.io/opsllama/charts/opsllama:X.Y.Z
+```
+
+A version is skipped only when it is already published **and** carries a valid
+signature. If signing fails after the push succeeded, the next run republishes
+and re-signs that version rather than treating it as done. `force` is a boolean
+`workflow_dispatch` input defaulting to `false`; dispatching with `force: true`
+re-signs even a version that already verifies.
+
 ## What is signed
 
 | Artifact | Signature | Provenance |
@@ -52,6 +160,26 @@ hand over.
 Version tags are created by the release GitHub App through the GitHub API and
 are not themselves cryptographically signed. Verify a release through its
 artifacts' signatures and provenance instead.
+
+### Container image details
+
+Every released image (the `:vX.Y.Z`, `:vX.Y`, `:latest` and `:edge` tags) is
+signed and carries one SPDX SBOM attestation per platform, for `linux/amd64`
+and `linux/arm64`. A single document generated from the multi-arch index would
+describe only the runner's own architecture. Signing and attestation both
+complete against the build digest before any public tag is promoted, so a
+release tag never points at an unsigned image.
+
+The pipeline also pushes an intermediate `:sha-<commit>` tag before the
+vulnerability gate runs. Those staging tags are not signed or attested, and one
+is left behind when a build fails the gate. They are never promoted and nothing
+references them, but they remain pullable, so treat only the tags listed above
+as released artifacts. `cosign verify` fails on a staging tag by design.
+
+SLSA v1.0 build provenance is attached to version tags only; `:edge` omits it.
+The provenance is attested from this repository's release workflow, not by an
+isolated builder, so it is not SLSA Build L3. It records what built the image
+and from which commit.
 
 ## macOS signing and notarization
 
@@ -110,7 +238,8 @@ spctl --assess --type execute --verbose opsllama   # "source=Notarized Developer
 
 ## Verifying a release
 
-Use Cosign 3 or newer.
+Use Cosign 3 or newer: signatures use the Sigstore bundle format, and image
+signatures are stored as OCI 1.1 referrers.
 
 ```sh
 # Release archives and packages
@@ -123,6 +252,10 @@ gh attestation verify opsllama_X.Y.Z_linux_amd64.tar.gz --repo opsllama/opsllama
 
 # Container image
 cosign verify ghcr.io/opsllama/opsllama:vX.Y.Z \
+  --certificate-identity-regexp '^https://github.com/opsllama/opsllama/\.github/workflows/release\.yml@refs/tags/v' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+cosign verify-attestation ghcr.io/opsllama/opsllama:vX.Y.Z \
+  --type spdxjson \
   --certificate-identity-regexp '^https://github.com/opsllama/opsllama/\.github/workflows/release\.yml@refs/tags/v' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 gh attestation verify oci://ghcr.io/opsllama/opsllama:vX.Y.Z --repo opsllama/opsllama

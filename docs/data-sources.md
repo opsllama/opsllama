@@ -1,5 +1,3 @@
-<!-- Generated from the opsllama.ai docs content. Edit the website data and regenerate. -->
-
 # Connecting data sources
 
 Turn on Prometheus or Mimir, Datadog, New Relic, AWS services, and the GitOps and autoscaling tools, with the flags and credentials each one needs.
@@ -35,7 +33,7 @@ NEWRELIC_HEADERS=API-Key=zzz
 
 ## AWS services
 
-Each AWS service has its own flag, so you grant the agent exactly the services you want it to read. All AWS tools need `--region` and credentials from the standard AWS chain (`--profile`, environment, IRSA or EKS Pod Identity). They work with both an EKS `--cluster` and a plain kubeconfig.
+Each AWS service has its own flag, so you grant the agent exactly the services you want it to read. All AWS tools need `--region` and credentials from the standard AWS chain (`--profile`, environment, IRSA or EKS Pod Identity). They work with both an EKS `--cluster` and a plain kubeconfig, and each service has its own circuit breaker. [Permissions](permissions.md#aws-service-tools) lists the IAM actions per flag.
 
 Metric reads default to the last hour and are capped at 7 days and 1440 data points. Logs, SQL text and console output are size-capped and scrubbed before the model sees them.
 

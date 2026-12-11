@@ -1,12 +1,10 @@
-<!-- Generated from the opsllama.ai docs content. Edit the website data and regenerate. -->
-
 # Security model
 
 Why the model cannot run commands, where your data goes, what gets redacted, and how releases are signed.
 
 ## No shell, only typed tools
 
-Every tool is a typed Go client with a JSON schema for its arguments. Process execution (`os/exec`, `syscall`) is banned in tool and agent code by static analysis in CI, so there is no path from model output to a shell, and kubeconfig exec plugins are rejected too.
+Every tool is a typed Go client with a JSON schema for its arguments. Process execution (`os/exec`, `syscall`) is banned in tool and agent code by static analysis in CI, so there is no path from model output to a shell, and kubeconfig exec plugins are rejected too. Skills are read as Markdown only and cannot run scripts.
 
 ## Where data goes
 
@@ -31,3 +29,5 @@ cosign verify ghcr.io/opsllama/opsllama:vX.Y.Z \
   --certificate-identity-regexp '^https://github.com/opsllama/opsllama/\.github/workflows/release\.yml@refs/tags/v' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
+
+[Releasing](RELEASING.md#verifying-a-release) has the full set of verification commands for images, archives and the chart.

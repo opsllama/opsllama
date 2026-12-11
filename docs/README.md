@@ -1,8 +1,6 @@
-<!-- Generated from the opsllama.ai docs content. Edit the website data and regenerate. -->
-
 # opsllama documentation
 
-The same content is published at [opsllama.ai/docs](https://opsllama.ai/docs/).
+These files are the source for the documentation. The same content is published at [opsllama.ai/docs](https://opsllama.ai/docs/).
 
 - [Getting started](getting-started.md): Install the binary, point it at a cluster and an Ollama model, and run a first read-only investigation.
 - [How a run works](how-it-works.md): What happens between your question and the report: preflight, runbook loading, tool calls, the guards that keep a run bounded, and the final report.
