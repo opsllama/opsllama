@@ -18,9 +18,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/cloudwatch"
 	"github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs"
@@ -204,11 +204,16 @@ func NewAWSClients(ctx context.Context, profile, region, proxyURL string) (*AWSC
 		opts = append(opts, config.WithRegion(region))
 	}
 	if proxyURL != "" {
-		transport, err := httpproxy.NewTransport(proxyURL)
+		configure, err := httpproxy.TransportOption(proxyURL)
 		if err != nil {
 			return nil, fmt.Errorf("aws: proxy transport: %w", err)
 		}
-		opts = append(opts, config.WithHTTPClient(&http.Client{Transport: transport}))
+		// The SDK adds a custom CA bundle (AWS_CA_BUNDLE or ca_bundle in the
+		// profile) only to its own BuildableClient, so set the proxy through
+		// a transport option instead of replacing the client.
+		opts = append(opts, config.WithHTTPClient(
+			awshttp.NewBuildableClient().WithTransportOptions(configure),
+		))
 	}
 
 	cfg, err := config.LoadDefaultConfig(ctx, opts...)

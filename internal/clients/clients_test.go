@@ -31,6 +31,7 @@ import (
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/eks"
 	eksTypes "github.com/aws/aws-sdk-go-v2/service/eks/types"
@@ -67,6 +68,64 @@ func TestNewAWSClients_WithProxy_Succeeds(t *testing.T) {
 	c, err := clients.NewAWSClients(context.Background(), "", "us-east-1", "http://127.0.0.1:9")
 	require.NoError(t, err)
 	require.NotNil(t, c)
+}
+
+// writeCABundle writes a self-signed test certificate as a PEM file, points
+// AWS_CA_BUNDLE at it, and returns the pool the SDK is expected to build.
+func writeCABundle(t *testing.T) *x509.CertPool {
+	t.Helper()
+	srv := httptest.NewTLSServer(http.NotFoundHandler())
+	t.Cleanup(srv.Close)
+	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
+	path := filepath.Join(t.TempDir(), "ca.pem")
+	require.NoError(t, os.WriteFile(path, pemBytes, 0o600))
+	t.Setenv("AWS_CA_BUNDLE", path)
+	want := x509.NewCertPool()
+	require.True(t, want.AppendCertsFromPEM(pemBytes))
+	return want
+}
+
+// awsTransport returns the transport the SDK built for c.
+func awsTransport(t *testing.T, c *clients.AWSClients) *http.Transport {
+	t.Helper()
+	bc, ok := c.Config.HTTPClient.(*awshttp.BuildableClient)
+	require.Truef(t, ok, "HTTPClient is %T, want *awshttp.BuildableClient", c.Config.HTTPClient)
+	return bc.GetTransport()
+}
+
+// Regression for #536: a custom CA bundle combined with --proxy failed with
+// "unable to add custom RootCAs HTTPClient, has no WithTransportOptions".
+func TestNewAWSClients_WithProxyAndCABundle_KeepsBoth(t *testing.T) {
+	isolateAWSConfig(t)
+	wantPool := writeCABundle(t)
+
+	c, err := clients.NewAWSClients(context.Background(), "", "us-east-1", "http://127.0.0.1:9")
+	require.NoError(t, err)
+
+	tr := awsTransport(t, c)
+	require.NotNil(t, tr.TLSClientConfig)
+	require.True(t, wantPool.Equal(tr.TLSClientConfig.RootCAs), "CA bundle not applied to the SDK transport")
+	require.NotNil(t, tr.Proxy)
+	req, err := http.NewRequest(http.MethodGet, "https://eks.us-east-1.amazonaws.com/", nil)
+	require.NoError(t, err)
+	proxyURL, err := tr.Proxy(req)
+	require.NoError(t, err)
+	require.NotNil(t, proxyURL)
+	require.Equal(t, "127.0.0.1:9", proxyURL.Host)
+}
+
+func TestNewAWSClients_WithSOCKS5ProxyAndCABundle_KeepsBoth(t *testing.T) {
+	isolateAWSConfig(t)
+	wantPool := writeCABundle(t)
+
+	c, err := clients.NewAWSClients(context.Background(), "", "us-east-1", "socks5://127.0.0.1:1080")
+	require.NoError(t, err)
+
+	tr := awsTransport(t, c)
+	require.NotNil(t, tr.TLSClientConfig)
+	require.True(t, wantPool.Equal(tr.TLSClientConfig.RootCAs), "CA bundle not applied to the SDK transport")
+	require.Nil(t, tr.Proxy)
+	require.NotNil(t, tr.DialContext)
 }
 
 func TestNewAWSClients_WithInvalidProxy_Fails(t *testing.T) {

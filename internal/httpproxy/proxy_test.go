@@ -90,6 +90,46 @@ func TestNewTransport_SOCKS5(t *testing.T) {
 	require.Error(t, dialErr)
 }
 
+func TestTransportOption_ConfiguresExistingTransport(t *testing.T) {
+	configure, err := httpproxy.TransportOption("http://proxy:3128")
+	require.NoError(t, err)
+
+	tr := &http.Transport{}
+	configure(tr)
+	require.NotNil(t, tr.Proxy)
+	req, err := http.NewRequest(http.MethodGet, "https://example.com/", nil)
+	require.NoError(t, err)
+	u, err := tr.Proxy(req)
+	require.NoError(t, err)
+	require.Equal(t, "proxy:3128", u.Host)
+}
+
+func TestTransportOption_EmptyUsesEnvironment(t *testing.T) {
+	configure, err := httpproxy.TransportOption("  ")
+	require.NoError(t, err)
+	tr := &http.Transport{}
+	configure(tr)
+	require.NotNil(t, tr.Proxy)
+}
+
+func TestTransportOption_SOCKS5SetsDialer(t *testing.T) {
+	configure, err := httpproxy.TransportOption("socks5://127.0.0.1:1080")
+	require.NoError(t, err)
+	tr := &http.Transport{Proxy: http.ProxyFromEnvironment}
+	configure(tr)
+	require.Nil(t, tr.Proxy)
+	require.NotNil(t, tr.DialContext)
+}
+
+func TestTransportOption_Invalid(t *testing.T) {
+	_, err := httpproxy.TransportOption("ftp://proxy:21")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "unsupported scheme")
+
+	_, err = httpproxy.TransportOption("://nope")
+	require.Error(t, err)
+}
+
 func TestNewTransport_InvalidURL(t *testing.T) {
 	_, err := httpproxy.NewTransport("://nope")
 	require.Error(t, err)
