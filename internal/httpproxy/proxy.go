@@ -58,12 +58,25 @@ func NewTransport(proxyURL string) (*http.Transport, error) {
 	if !ok {
 		return nil, fmt.Errorf("httpproxy: unexpected DefaultTransport type %T", http.DefaultTransport)
 	}
+	configure, err := TransportOption(proxyURL)
+	if err != nil {
+		return nil, err
+	}
 	transport := base.Clone()
+	configure(transport)
+	return transport, nil
+}
 
+// TransportOption validates proxyURL and returns a function that routes an
+// existing http.Transport through it. Use it when another library owns the
+// transport, such as the AWS SDK's BuildableClient, so the library's own
+// settings (custom CA bundles, timeouts) are kept. When proxyURL is empty the
+// option sets http.ProxyFromEnvironment, which respects HTTPS_PROXY and
+// NO_PROXY.
+func TransportOption(proxyURL string) (func(*http.Transport), error) {
 	proxyURL = strings.TrimSpace(proxyURL)
 	if proxyURL == "" {
-		transport.Proxy = http.ProxyFromEnvironment
-		return transport, nil
+		return func(tr *http.Transport) { tr.Proxy = http.ProxyFromEnvironment }, nil
 	}
 
 	u, err := url.Parse(proxyURL)
@@ -73,20 +86,22 @@ func NewTransport(proxyURL string) (*http.Transport, error) {
 
 	switch u.Scheme {
 	case "http", "https":
-		transport.Proxy = http.ProxyURL(u)
+		proxyFunc := http.ProxyURL(u)
+		return func(tr *http.Transport) { tr.Proxy = proxyFunc }, nil
 	case "socks5":
 		dialer, err := proxy.FromURL(u, proxy.Direct)
 		if err != nil {
 			return nil, fmt.Errorf("httpproxy: socks5: %w", err)
 		}
-		transport.Proxy = nil
-		transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-			return dialContext(dialer, ctx, network, addr)
-		}
+		return func(tr *http.Transport) {
+			tr.Proxy = nil
+			tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+				return dialContext(dialer, ctx, network, addr)
+			}
+		}, nil
 	default:
 		return nil, fmt.Errorf("httpproxy: unsupported scheme %q (want http, https, or socks5)", u.Scheme)
 	}
-	return transport, nil
 }
 
 // ProxyFunc returns the http.Transport.Proxy function for proxyURL. When

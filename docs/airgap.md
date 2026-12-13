@@ -174,6 +174,8 @@ opsllama "diagnose failing pods" \
   --datadog-headers "DD-API-KEY=...,DD-APPLICATION-KEY=..."
 ```
 
+If the proxy intercepts TLS, point the AWS SDK at your CA certificates with `AWS_CA_BUNDLE` or `ca_bundle` in your AWS profile. AWS calls then go through `--proxy` and trust those certificates.
+
 ### Environment variables (fallback)
 
 When `--proxy` is not set, outbound HTTP clients honor standard proxy environment variables:
