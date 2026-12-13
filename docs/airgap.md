@@ -42,7 +42,9 @@ To automate pull, verify, and package in one step, use the bootstrap script:
 
 ## Transferring models
 
-Ollama stores models under `~/.ollama/models` by default (override with the `OLLAMA_MODELS` environment variable). Export this directory on the build machine:
+Where Ollama stores models depends on how it runs: `~/.ollama/models` when it runs as your user, and `/usr/share/ollama/.ollama/models` for the standard Linux service install. `OLLAMA_MODELS` overrides both. The commands below and `bootstrap-airgap.sh` read `~/.ollama/models` unless `OLLAMA_MODELS` is set, so on a build machine where Ollama runs as a Linux service, set `OLLAMA_MODELS` to the service's model store first (for example `export OLLAMA_MODELS=/usr/share/ollama/.ollama/models`).
+
+Export the directory on the build machine:
 
 ```bash
 OLLAMA_MODELS_DIR="${OLLAMA_MODELS:-${HOME}/.ollama/models}"
@@ -58,7 +60,7 @@ Transfer the archive to the air-gapped target using any available channel:
 ### Import on the target machine
 
 1. Stop the Ollama service if it is running.
-2. Extract the archive into the Ollama models directory (match the build machine's `OLLAMA_MODELS` layout):
+2. Extract the archive into the parent of the model directory that the Ollama service on the target uses. The archive holds one top-level directory, named after the build machine's model directory (normally `models`), so extracting into the model directory itself leaves you with `models/models`:
 
 ```bash
 OLLAMA_MODELS_DIR="${OLLAMA_MODELS:-${HOME}/.ollama/models}"
@@ -66,7 +68,7 @@ mkdir -p "$(dirname "$OLLAMA_MODELS_DIR")"
 tar -C "$(dirname "$OLLAMA_MODELS_DIR")" -xzf ollama-models.tar.gz
 ```
 
-If the build machine used a custom path, set `OLLAMA_MODELS` on the target to the same value (for example `export OLLAMA_MODELS=/data/ollama/models`) and add it to the Ollama service environment.
+The destination does not have to match the build machine's path. Set `OLLAMA_MODELS` in the shell above to the target's model store before running the commands. If that is a custom location (for example `/data/ollama/models`), also add `OLLAMA_MODELS` to the Ollama service environment and make sure the service user can read the files.
 
 3. Start Ollama and confirm the model is present:
 
