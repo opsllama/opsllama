@@ -17,6 +17,7 @@ package ollama_test
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -737,6 +738,48 @@ func TestChatWithOptions_StreamHookErrorAborts(t *testing.T) {
 	)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "chat")
+}
+
+// ─── Close ────────────────────────────────────────────────────────────────────
+
+func TestClose_ReleasesIdleConnections(t *testing.T) {
+	var newConns, closedConns atomic.Int32
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"models":[]}`))
+	}))
+	srv.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		switch state {
+		case http.StateNew:
+			newConns.Add(1)
+		case http.StateClosed:
+			closedConns.Add(1)
+		case http.StateActive, http.StateIdle, http.StateHijacked:
+		}
+	}
+	srv.Start()
+	t.Cleanup(srv.Close)
+
+	t.Setenv("OLLAMA_HOST", srv.URL)
+	client, err := ollama.New("test-model", ollama.Options{})
+	require.NoError(t, err)
+
+	require.NoError(t, client.Ping(context.Background()))
+	require.Equal(t, int32(1), newConns.Load())
+	require.Equal(t, int32(0), closedConns.Load())
+
+	client.Close()
+	require.Eventually(t, func() bool {
+		return closedConns.Load() >= 1
+	}, 2*time.Second, 10*time.Millisecond)
+
+	// Close is idempotent, nil-safe, and allows subsequent requests on a new connection.
+	client.Close()
+	var nilClient *ollama.Client
+	nilClient.Close()
+
+	require.NoError(t, client.Ping(context.Background()))
+	require.GreaterOrEqual(t, newConns.Load(), int32(2))
 }
 
 // ─── stub tool ────────────────────────────────────────────────────────────────

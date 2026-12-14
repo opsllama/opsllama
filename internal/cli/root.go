@@ -253,7 +253,7 @@ type runContext struct {
 // initRunContext creates the Ollama client, connects to Kubernetes, sets up the
 // audit writer, builds the tool registry, optionally creates the async job
 // store, and assembles the tool dependencies. The caller is responsible for
-// closing auditWriter and jobStore when the run finishes.
+// closing ollamaClient, auditWriter, and jobStore when the run finishes.
 func initRunContext(
 	ctx context.Context, cfg *config.Config, runID string,
 	instr *instructions.File, tel telemetry.Providers, logger *slog.Logger,
@@ -269,6 +269,7 @@ func initRunContext(
 
 	allClusters, awsClients, err := connectKubernetes(ctx, cfg, logger)
 	if err != nil {
+		ollamaClient.Close()
 		return nil, err
 	}
 
@@ -281,12 +282,14 @@ func initRunContext(
 	if (cfg.EnableCloudWatch || cfg.EnableRDS || cfg.EnableSQS || cfg.EnableElastiCache || cfg.EnableEC2 || cfg.EnableECS || cfg.EnableOpenSearch || cfg.EnableMSK || cfg.EnableLambda) && awsClients == nil {
 		awsClients, err = newAWSClients(ctx, cfg.Profile, cfg.Region, cfg.ProxyURL)
 		if err != nil {
+			ollamaClient.Close()
 			return nil, fmt.Errorf("aws: %w", err)
 		}
 	}
 
 	auditWriter, err := audit.NewWriter(cfg.AuditFile)
 	if err != nil {
+		ollamaClient.Close()
 		return nil, err
 	}
 
@@ -307,6 +310,7 @@ func initRunContext(
 		mcpMgr, merr = connectMCPServers(ctx, cfg, reg, logger)
 		if merr != nil {
 			_ = auditWriter.Close()
+			ollamaClient.Close()
 			return nil, merr
 		}
 	}
@@ -338,6 +342,7 @@ func initRunContext(
 		if mcpMgr != nil {
 			_ = mcpMgr.Close()
 		}
+		ollamaClient.Close()
 		return nil, err
 	}
 
@@ -410,6 +415,9 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 	if err != nil {
 		return err
 	}
+	if rc.ollamaClient != nil {
+		defer rc.ollamaClient.Close()
+	}
 	defer func() {
 		if rc != nil && rc.auditWriter != nil {
 			if dropped := rc.auditWriter.DroppedEvents(); dropped > 0 {
@@ -477,10 +485,12 @@ func newOllamaClient(ctx context.Context, cfg *config.Config, logger *slog.Logge
 	}
 	logger.Info("checking Ollama server")
 	if err := c.Ping(ctx); err != nil {
+		c.Close()
 		return nil, err
 	}
 	logger.Info("checking model tool capability", "model", cfg.Model)
 	if err := c.CheckToolCapability(ctx); err != nil {
+		c.Close()
 		return nil, err
 	}
 	logger.Info(

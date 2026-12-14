@@ -18,10 +18,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"strings"
 	"sync"
 
 	ollamaapi "github.com/ollama/ollama/api"
+	ollamaenv "github.com/ollama/ollama/envconfig"
 	ollamamodel "github.com/ollama/ollama/types/model"
 
 	"github.com/opsllama/opsllama/internal/errwrap"
@@ -30,9 +32,10 @@ import (
 
 // Client wraps the Ollama API client with SRE-agent-specific logic.
 type Client struct {
-	api   *ollamaapi.Client
-	model string
-	opts  Options
+	api        *ollamaapi.Client
+	httpClient *http.Client
+	model      string
+	opts       Options
 
 	mu        sync.Mutex
 	toolCache map[*tools.Registry]ollamaapi.Tools
@@ -74,18 +77,35 @@ type TurnResult struct {
 	Usage   TokenUsage
 }
 
+// newHTTPClient returns an HTTP client with an isolated transport cloned from
+// http.DefaultTransport when possible so Close only releases this client's pool.
+func newHTTPClient() *http.Client {
+	if base, ok := http.DefaultTransport.(*http.Transport); ok {
+		return &http.Client{Transport: base.Clone()}
+	}
+	return &http.Client{Transport: http.DefaultTransport}
+}
+
 // New creates a new Ollama Client using the default Ollama host.
 func New(model string, opts Options) (*Client, error) {
-	api, err := ollamaapi.ClientFromEnvironment()
-	if err != nil {
-		return nil, fmt.Errorf("ollama: create client: %w", err)
-	}
+	httpClient := newHTTPClient()
+	api := ollamaapi.NewClient(ollamaenv.Host(), httpClient)
 	return &Client{
-		api:       api,
-		model:     model,
-		opts:      opts,
-		toolCache: make(map[*tools.Registry]ollamaapi.Tools),
+		api:        api,
+		httpClient: httpClient,
+		model:      model,
+		opts:       opts,
+		toolCache:  make(map[*tools.Registry]ollamaapi.Tools),
 	}, nil
+}
+
+// Close releases idle HTTP connections held by the underlying Ollama client.
+// Calling Close on a nil Client or multiple times is safe.
+func (c *Client) Close() {
+	if c == nil || c.httpClient == nil {
+		return
+	}
+	c.httpClient.CloseIdleConnections()
 }
 
 // Model returns the model name this client is configured to use.
