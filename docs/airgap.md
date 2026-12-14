@@ -264,6 +264,12 @@ Run these steps on the air-gapped target before relying on opsllama in productio
    - [ ] When using env-var proxying (`HTTPS_PROXY`), confirm Ollama (`localhost:11434`) and in-cluster endpoints are listed in `NO_PROXY`
    - [ ] When using `--proxy`, confirm external HTTP APIs route correctly; `--proxy` does not affect the Ollama client (local `localhost:11434` calls are unchanged)
 
+8. **Cold start**
+   - [ ] Reboot the target with outbound internet still blocked, without exporting anything in a shell first
+   - [ ] Ollama starts on its own and `ollama list` shows the model (this catches `OLLAMA_MODELS` or `OLLAMA_HOST` set in your shell during the restore but not in the Ollama service)
+   - [ ] One real query, with the same flags and `--enable-*` options your scheduled job uses, completes
+   - [ ] On Helm installs: delete the opsllama and Ollama pods instead, and repeat the two checks above
+
 ---
 
 ## Related
