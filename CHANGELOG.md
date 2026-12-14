@@ -1,5 +1,27 @@
 # Changelog
 
+## [1.1.0](https://github.com/opsllama/opsllama/compare/v1.0.3...v1.1.0) (2026-12-14)
+
+
+### Features
+
+* **bench:** add reproducible model benchmark with report-accuracy scoring ([#523](https://github.com/opsllama/opsllama/issues/523)) ([#532](https://github.com/opsllama/opsllama/issues/532)) ([ea6270a](https://github.com/opsllama/opsllama/commit/ea6270ad53d4431cfd18ab414f04e4bd854fde89))
+* **demo:** add reproducible demo script, sample report, and terminal recording ([#522](https://github.com/opsllama/opsllama/issues/522)) ([#528](https://github.com/opsllama/opsllama/issues/528)) ([a79764a](https://github.com/opsllama/opsllama/commit/a79764a6e8b7734512910a6db5ca0c3649d41c5e))
+
+
+### Bug Fixes
+
+* **agent:** deduplicate repeated final report evidence ([#525](https://github.com/opsllama/opsllama/issues/525)) ([a158122](https://github.com/opsllama/opsllama/commit/a15812218009def80eae2ade3c04250f105d550f))
+* **clients:** keep AWS CA bundle when --proxy is set ([#537](https://github.com/opsllama/opsllama/issues/537)) ([37dafbd](https://github.com/opsllama/opsllama/commit/37dafbda8e7b9ddcaee84ef9a9fd36756125dd63))
+
+
+### Documentation
+
+* **airgap:** add a cold-start check to the validation checklist ([#539](https://github.com/opsllama/opsllama/issues/539)) ([1e87235](https://github.com/opsllama/opsllama/commit/1e872359cd510ac495c6063a49fdf66157d54357))
+* **airgap:** correct where models are stored and how to restore them ([#538](https://github.com/opsllama/opsllama/issues/538)) ([e4fbc6c](https://github.com/opsllama/opsllama/commit/e4fbc6c5ebaf201ec7eb7a9f71022a87e79ffb84))
+* **deploying:** give the full command to trigger the CronJob by hand ([#535](https://github.com/opsllama/opsllama/issues/535)) ([8659c25](https://github.com/opsllama/opsllama/commit/8659c252b4341886b9978cd9be6893d9997069e9))
+* shorten the README and move reference detail into docs/ ([#534](https://github.com/opsllama/opsllama/issues/534)) ([198d4f0](https://github.com/opsllama/opsllama/commit/198d4f0e0ba94e1198db684cfd9185ed1ff17703))
+
 ## [1.0.3](https://github.com/opsllama/opsllama/compare/v1.0.2...v1.0.3) (2026-12-09)
 
 
