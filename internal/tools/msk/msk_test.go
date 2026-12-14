@@ -31,6 +31,7 @@ import (
 
 	"github.com/opsllama/opsllama/internal/clients"
 	"github.com/opsllama/opsllama/internal/guard"
+	"github.com/opsllama/opsllama/internal/testfakes"
 	"github.com/opsllama/opsllama/internal/tools"
 	"github.com/opsllama/opsllama/internal/tools/msk"
 )
@@ -38,31 +39,22 @@ import (
 // ─── fakes ────────────────────────────────────────────────────────────────────
 
 type fakeKafka struct {
-	describeOut *kafka.DescribeClusterOutput
-	describeErr error
-	bootOut     *kafka.GetBootstrapBrokersOutput
-	bootErr     error
+	describeOut    *kafka.DescribeClusterOutput
+	describeErr    error
+	bootOut        *kafka.GetBootstrapBrokersOutput
+	bootErr        error
+	lastDescribeIn *kafka.DescribeClusterInput
+	lastBootIn     *kafka.GetBootstrapBrokersInput
 }
 
-func (f *fakeKafka) DescribeCluster(_ context.Context, _ *kafka.DescribeClusterInput, _ ...func(*kafka.Options)) (*kafka.DescribeClusterOutput, error) {
+func (f *fakeKafka) DescribeCluster(_ context.Context, in *kafka.DescribeClusterInput, _ ...func(*kafka.Options)) (*kafka.DescribeClusterOutput, error) {
+	f.lastDescribeIn = in
 	return f.describeOut, f.describeErr
 }
 
-func (f *fakeKafka) GetBootstrapBrokers(_ context.Context, _ *kafka.GetBootstrapBrokersInput, _ ...func(*kafka.Options)) (*kafka.GetBootstrapBrokersOutput, error) {
+func (f *fakeKafka) GetBootstrapBrokers(_ context.Context, in *kafka.GetBootstrapBrokersInput, _ ...func(*kafka.Options)) (*kafka.GetBootstrapBrokersOutput, error) {
+	f.lastBootIn = in
 	return f.bootOut, f.bootErr
-}
-
-type fakeCW struct {
-	getOut *cloudwatch.GetMetricDataOutput
-	getErr error
-}
-
-func (f *fakeCW) GetMetricData(_ context.Context, _ *cloudwatch.GetMetricDataInput, _ ...func(*cloudwatch.Options)) (*cloudwatch.GetMetricDataOutput, error) {
-	return f.getOut, f.getErr
-}
-
-func (f *fakeCW) DescribeAlarms(_ context.Context, _ *cloudwatch.DescribeAlarmsInput, _ ...func(*cloudwatch.Options)) (*cloudwatch.DescribeAlarmsOutput, error) {
-	return nil, nil
 }
 
 func depsWithClients(k clients.KafkaAPI, cw clients.CloudWatchAPI) tools.Deps {
@@ -155,6 +147,10 @@ func TestDescribeCluster_Execute_OK(t *testing.T) {
 	require.Contains(t, env.Summary, "version=2.8.1")
 	require.Contains(t, string(env.Data), `"kafka_version":"2.8.1"`)
 	require.Equal(t, []string{"msk_get_partition_lag_metric", "msk_get_broker_metrics"}, env.NextTools)
+	require.NotNil(t, k.lastDescribeIn)
+	require.Equal(t, "arn:123", aws.ToString(k.lastDescribeIn.ClusterArn))
+	require.NotNil(t, k.lastBootIn)
+	require.Equal(t, "arn:123", aws.ToString(k.lastBootIn.ClusterArn))
 }
 
 func TestDescribeCluster_Execute_Error(t *testing.T) {
@@ -208,8 +204,8 @@ func TestGetPartitionLagMetric_Validate(t *testing.T) {
 
 func TestGetPartitionLagMetric_Execute_OK(t *testing.T) {
 	ts := time.Date(2026, 5, 31, 12, 0, 0, 0, time.UTC)
-	cw := &fakeCW{
-		getOut: &cloudwatch.GetMetricDataOutput{
+	cw := &testfakes.FakeCloudWatch{
+		GetOut: &cloudwatch.GetMetricDataOutput{
 			MetricDataResults: []cwtypes.MetricDataResult{
 				{
 					Id:         aws.String("sum_lag"),
@@ -227,11 +223,38 @@ func TestGetPartitionLagMetric_Execute_OK(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, tools.OutcomeOK, env.Outcome)
 	require.Contains(t, env.Summary, "lag metrics retrieved")
+
+	require.NotNil(t, cw.LastGetIn)
+	queries := cw.LastGetIn.MetricDataQueries
+	require.Len(t, queries, 3)
+	want := []struct {
+		id   string
+		name string
+		stat string
+	}{
+		{"sum_lag", "SumOffsetLag", "Sum"},
+		{"max_lag", "MaxOffsetLag", "Maximum"},
+		{"time_lag", "EstimatedMaxTimeLag", "Maximum"},
+	}
+	for i, w := range want {
+		require.Equal(t, w.id, aws.ToString(queries[i].Id))
+		require.Equal(t, w.name, aws.ToString(queries[i].MetricStat.Metric.MetricName))
+		require.Equal(t, "AWS/Kafka", aws.ToString(queries[i].MetricStat.Metric.Namespace))
+		require.Equal(t, w.stat, aws.ToString(queries[i].MetricStat.Stat))
+		dims := queries[i].MetricStat.Metric.Dimensions
+		require.Len(t, dims, 3)
+		require.Equal(t, "Cluster Name", aws.ToString(dims[0].Name))
+		require.Equal(t, "demo", aws.ToString(dims[0].Value))
+		require.Equal(t, "Consumer Group", aws.ToString(dims[1].Name))
+		require.Equal(t, "cg1", aws.ToString(dims[1].Value))
+		require.Equal(t, "Topic", aws.ToString(dims[2].Name))
+		require.Equal(t, "orders", aws.ToString(dims[2].Value))
+	}
 }
 
 func TestGetPartitionLagMetric_Execute_ZeroDatapoints(t *testing.T) {
-	cw := &fakeCW{
-		getOut: &cloudwatch.GetMetricDataOutput{
+	cw := &testfakes.FakeCloudWatch{
+		GetOut: &cloudwatch.GetMetricDataOutput{
 			MetricDataResults: []cwtypes.MetricDataResult{},
 		},
 	}
@@ -281,8 +304,8 @@ func TestGetBrokerMetrics_Validate(t *testing.T) {
 
 func TestGetBrokerMetrics_Execute_OK(t *testing.T) {
 	ts := time.Date(2026, 5, 31, 12, 0, 0, 0, time.UTC)
-	cw := &fakeCW{
-		getOut: &cloudwatch.GetMetricDataOutput{
+	cw := &testfakes.FakeCloudWatch{
+		GetOut: &cloudwatch.GetMetricDataOutput{
 			MetricDataResults: []cwtypes.MetricDataResult{
 				{
 					Id:         aws.String("cpu_user"),
@@ -300,6 +323,39 @@ func TestGetBrokerMetrics_Execute_OK(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, tools.OutcomeOK, env.Outcome)
 	require.Contains(t, env.Summary, "broker metrics retrieved")
+
+	require.NotNil(t, cw.LastGetIn)
+	queries := cw.LastGetIn.MetricDataQueries
+	require.Len(t, queries, 4)
+	want := []struct {
+		id      string
+		name    string
+		stat    string
+		withBkr bool
+	}{
+		{"cpu_user", "CpuUser", "Average", true},
+		{"disk_used", "KafkaDataLogsDiskUsed", "Average", true},
+		{"under_replicated", "UnderReplicatedPartitions", "Maximum", true},
+		{"active_controller", "ActiveControllerCount", "Maximum", false},
+	}
+	for i, w := range want {
+		require.Equal(t, w.id, aws.ToString(queries[i].Id))
+		require.Equal(t, w.name, aws.ToString(queries[i].MetricStat.Metric.MetricName))
+		require.Equal(t, "AWS/Kafka", aws.ToString(queries[i].MetricStat.Metric.Namespace))
+		require.Equal(t, w.stat, aws.ToString(queries[i].MetricStat.Stat))
+		dims := queries[i].MetricStat.Metric.Dimensions
+		if w.withBkr {
+			require.Len(t, dims, 2)
+			require.Equal(t, "Cluster Name", aws.ToString(dims[0].Name))
+			require.Equal(t, "demo", aws.ToString(dims[0].Value))
+			require.Equal(t, "Broker ID", aws.ToString(dims[1].Name))
+			require.Equal(t, "1", aws.ToString(dims[1].Value))
+		} else {
+			require.Len(t, dims, 1)
+			require.Equal(t, "Cluster Name", aws.ToString(dims[0].Name))
+			require.Equal(t, "demo", aws.ToString(dims[0].Value))
+		}
+	}
 }
 
 // ─── shared metric-tool error/branch paths ────────────────────────────────────
@@ -350,7 +406,7 @@ func TestGetBrokerMetrics_Execute_NoCloudWatch(t *testing.T) {
 }
 
 func TestGetPartitionLagMetric_Execute_FetchError(t *testing.T) {
-	cw := &fakeCW{getErr: errors.New("throttled by cloudwatch")}
+	cw := &testfakes.FakeCloudWatch{GetErr: errors.New("throttled by cloudwatch")}
 	tool := msk.GetPartitionLagMetricTool{}
 	args, _ := tool.Validate(json.RawMessage(`{"cluster_name":"demo","consumer_group":"cg1","topic":"orders"}`))
 	env, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
@@ -360,7 +416,7 @@ func TestGetPartitionLagMetric_Execute_FetchError(t *testing.T) {
 }
 
 func TestGetBrokerMetrics_Execute_ContextCanceled(t *testing.T) {
-	cw := &fakeCW{getErr: context.Canceled}
+	cw := &testfakes.FakeCloudWatch{GetErr: context.Canceled}
 	tool := msk.GetBrokerMetricsTool{}
 	args, _ := tool.Validate(json.RawMessage(`{"cluster_name":"demo"}`))
 	_, err := tool.Execute(context.Background(), args, depsWithClients(nil, cw))
@@ -481,8 +537,8 @@ func TestDescribeCluster_Execute_NoBreaker(t *testing.T) {
 
 func TestGetPartitionLagMetric_Execute_TopicAndTruncate(t *testing.T) {
 	ts := time.Date(2026, 5, 31, 12, 0, 0, 0, time.UTC)
-	cw := &fakeCW{
-		getOut: &cloudwatch.GetMetricDataOutput{
+	cw := &testfakes.FakeCloudWatch{
+		GetOut: &cloudwatch.GetMetricDataOutput{
 			MetricDataResults: []cwtypes.MetricDataResult{
 				{Id: aws.String("sum_lag"), Timestamps: []time.Time{ts, ts, ts}, Values: []float64{1, 2, 3}},
 			},
@@ -505,7 +561,7 @@ func TestGetPartitionLagMetric_Execute_TopicAndTruncate(t *testing.T) {
 }
 
 func TestGetBrokerMetrics_Execute_BrokerIDAndBadWindow(t *testing.T) {
-	cw := &fakeCW{getOut: &cloudwatch.GetMetricDataOutput{}}
+	cw := &testfakes.FakeCloudWatch{GetOut: &cloudwatch.GetMetricDataOutput{}}
 	tool := msk.GetBrokerMetricsTool{}
 
 	// broker_id dimension branch on the happy path.
@@ -523,8 +579,8 @@ func TestGetBrokerMetrics_Execute_BrokerIDAndBadWindow(t *testing.T) {
 
 func TestGetBrokerMetrics_Execute_ClusterScope(t *testing.T) {
 	ts := time.Date(2026, 5, 31, 12, 0, 0, 0, time.UTC)
-	cw := &fakeCW{
-		getOut: &cloudwatch.GetMetricDataOutput{
+	cw := &testfakes.FakeCloudWatch{
+		GetOut: &cloudwatch.GetMetricDataOutput{
 			MetricDataResults: []cwtypes.MetricDataResult{
 				{
 					Id:         aws.String("active_controller"),
@@ -542,4 +598,15 @@ func TestGetBrokerMetrics_Execute_ClusterScope(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, tools.OutcomeOK, env.Outcome)
 	require.Contains(t, env.Summary, "broker metrics retrieved")
+
+	require.NotNil(t, cw.LastGetIn)
+	require.Len(t, cw.LastGetIn.MetricDataQueries, 1)
+	q := cw.LastGetIn.MetricDataQueries[0]
+	require.Equal(t, "active_controller", aws.ToString(q.Id))
+	require.Equal(t, "ActiveControllerCount", aws.ToString(q.MetricStat.Metric.MetricName))
+	require.Equal(t, "AWS/Kafka", aws.ToString(q.MetricStat.Metric.Namespace))
+	require.Equal(t, "Maximum", aws.ToString(q.MetricStat.Stat))
+	require.Len(t, q.MetricStat.Metric.Dimensions, 1)
+	require.Equal(t, "Cluster Name", aws.ToString(q.MetricStat.Metric.Dimensions[0].Name))
+	require.Equal(t, "demo", aws.ToString(q.MetricStat.Metric.Dimensions[0].Value))
 }
