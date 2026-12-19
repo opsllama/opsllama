@@ -156,7 +156,7 @@ func TestEKSBearerTransport_SetsCurrentToken(t *testing.T) {
 		now:      time.Now,
 		generate: func(context.Context, aws.Config, string) (string, error) { return "k8s-aws-v1.abc", nil },
 	}
-	rt := &eksBearerTransport{src: src, inner: http.DefaultTransport}
+	rt := &bearerTransport{src: src, inner: http.DefaultTransport}
 	client := &http.Client{Transport: rt}
 
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL, nil)
@@ -184,7 +184,7 @@ func TestEKSBearerTransport_TokenErrorFailsRequest(t *testing.T) {
 			return "", errors.New("expired SSO session")
 		},
 	}
-	rt := &eksBearerTransport{src: src, inner: http.DefaultTransport}
+	rt := &bearerTransport{src: src, inner: http.DefaultTransport}
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://127.0.0.1:1", nil)
 	require.NoError(t, err)
 	_, err = rt.RoundTrip(req) //nolint:bodyclose // no response on error
@@ -227,7 +227,8 @@ func sequenceSource(tokens ...string) *eksTokenSource {
 
 func TestEKSBearerTransport_RetriesOnceWithFreshTokenOn401(t *testing.T) {
 	srv, seen := rejectingServer(t, map[string]bool{"stale": true})
-	rt := &eksBearerTransport{src: sequenceSource("stale", "fresh"), inner: http.DefaultTransport}
+	src := sequenceSource("stale", "fresh")
+	rt := &bearerTransport{src: src, inner: http.DefaultTransport}
 
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, srv.URL, strings.NewReader("payload"))
 	require.NoError(t, err)
@@ -237,12 +238,12 @@ func TestEKSBearerTransport_RetriesOnceWithFreshTokenOn401(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	require.Equal(t, []string{"Bearer stale|payload", "Bearer fresh|payload"}, *seen, "body is replayed on retry")
-	require.Equal(t, "fresh", rt.src.cached)
+	require.Equal(t, "fresh", src.cached)
 }
 
 func TestEKSBearerTransport_SecondRejectionIsReturned(t *testing.T) {
 	srv, seen := rejectingServer(t, map[string]bool{"a": true, "b": true})
-	rt := &eksBearerTransport{src: sequenceSource("a", "b"), inner: http.DefaultTransport}
+	rt := &bearerTransport{src: sequenceSource("a", "b"), inner: http.DefaultTransport}
 
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL, nil)
 	require.NoError(t, err)
@@ -256,7 +257,7 @@ func TestEKSBearerTransport_SecondRejectionIsReturned(t *testing.T) {
 
 func TestEKSBearerTransport_NoRetryWhenBodyCannotBeReplayed(t *testing.T) {
 	srv, seen := rejectingServer(t, map[string]bool{"stale": true})
-	rt := &eksBearerTransport{src: sequenceSource("stale", "fresh"), inner: http.DefaultTransport}
+	rt := &bearerTransport{src: sequenceSource("stale", "fresh"), inner: http.DefaultTransport}
 
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, srv.URL, io.NopCloser(strings.NewReader("once")))
 	require.NoError(t, err)
@@ -271,7 +272,7 @@ func TestEKSBearerTransport_NoRetryWhenBodyCannotBeReplayed(t *testing.T) {
 
 func TestEKSBearerTransport_KeepsOriginal401WhenRegenerationFails(t *testing.T) {
 	srv, seen := rejectingServer(t, map[string]bool{"stale": true})
-	rt := &eksBearerTransport{src: sequenceSource("stale"), inner: http.DefaultTransport}
+	rt := &bearerTransport{src: sequenceSource("stale"), inner: http.DefaultTransport}
 
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL, nil)
 	require.NoError(t, err)
@@ -310,7 +311,7 @@ func TestNewKubeClientsFromEKS_TokenFailureFailsConnect(t *testing.T) {
 }
 
 func TestEKSBearerTransport_GetBodyErrorFailsRequest(t *testing.T) {
-	rt := &eksBearerTransport{src: sequenceSource("tok"), inner: http.DefaultTransport}
+	rt := &bearerTransport{src: sequenceSource("tok"), inner: http.DefaultTransport}
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, "http://127.0.0.1:1", strings.NewReader("x"))
 	require.NoError(t, err)
 	req.GetBody = func() (io.ReadCloser, error) { return nil, errors.New("body gone") }

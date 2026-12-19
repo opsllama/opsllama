@@ -108,7 +108,7 @@ func NewKubeClientsFromEKS(ctx context.Context, cluster *eksTypes.Cluster, awsCl
 			CAData: caData,
 		},
 		WrapTransport: func(rt http.RoundTripper) http.RoundTripper {
-			return &eksBearerTransport{src: src, inner: rt}
+			return &bearerTransport{src: src, inner: rt}
 		},
 	}
 
@@ -189,14 +189,21 @@ func (s *eksTokenSource) invalidate(tok string) {
 	}
 }
 
-// eksBearerTransport sets the current EKS token as the bearer credential on
-// each request that does not already carry an Authorization header.
-type eksBearerTransport struct {
-	src   *eksTokenSource
+// bearerTokenSource supplies short-lived bearer tokens for Kubernetes API
+// calls and supports invalidating a rejected token so requests retry once.
+type bearerTokenSource interface {
+	token(ctx context.Context) (string, error)
+	invalidate(tok string)
+}
+
+// bearerTransport sets the current bearer token on each request that does not
+// already carry an Authorization header.
+type bearerTransport struct {
+	src   bearerTokenSource
 	inner http.RoundTripper
 }
 
-func (t *eksBearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+func (t *bearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.Header.Get("Authorization") != "" {
 		return t.inner.RoundTrip(req)
 	}
@@ -222,7 +229,7 @@ func (t *eksBearerTransport) RoundTrip(req *http.Request) (*http.Response, error
 	return t.send(req, fresh)
 }
 
-func (t *eksBearerTransport) send(req *http.Request, tok string) (*http.Response, error) {
+func (t *bearerTransport) send(req *http.Request, tok string) (*http.Response, error) {
 	r := req.Clone(req.Context())
 	if req.Body != nil && req.GetBody != nil {
 		body, err := req.GetBody()
@@ -242,7 +249,7 @@ func canReplay(req *http.Request) bool {
 }
 
 // WrappedRoundTripper lets client-go reach the inner transport.
-func (t *eksBearerTransport) WrappedRoundTripper() http.RoundTripper { return t.inner }
+func (t *bearerTransport) WrappedRoundTripper() http.RoundTripper { return t.inner }
 
 // NewKubeClientsInCluster builds Kubernetes clients from the pod's mounted
 // ServiceAccount token and cluster CA (in-cluster config). Returns
@@ -256,9 +263,13 @@ func NewKubeClientsInCluster() (*KubeClients, error) {
 }
 
 // NewKubeClientsFromKubeconfig builds Kubernetes clients from an existing
-// kubeconfig, enforcing safety rules on the selected context: no exec plugins,
-// no auth-provider, no proxy-url. Entries for other contexts are ignored.
-func NewKubeClientsFromKubeconfig(kubeconfigPath, contextName string) (*KubeClients, error) {
+// kubeconfig, enforcing safety rules on the selected context: unrecognised
+// exec plugins, auth-provider blocks, and proxy-url entries are rejected.
+// The exact gke-gcloud-auth-plugin exec configuration (no extra args or env) is
+// handled in-process via Google Application Default Credentials without
+// executing any external binary; proxyURL applies only to the OAuth2 token
+// exchange. Entries for other contexts are ignored.
+func NewKubeClientsFromKubeconfig(ctx context.Context, kubeconfigPath, contextName, proxyURL string) (*KubeClients, error) {
 	loader := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(
 		&clientcmd.ClientConfigLoadingRules{ExplicitPath: kubeconfigPath},
 		&clientcmd.ConfigOverrides{CurrentContext: contextName},
@@ -273,9 +284,17 @@ func NewKubeClientsFromKubeconfig(kubeconfigPath, contextName string) (*KubeClie
 		return nil, err
 	}
 
-	restCfg, err := loader.ClientConfig()
+	var restCfg *rest.Config
+	if resolved.useGKEAuth {
+		restCfg, err = buildGKERestConfig(ctx, &rawCfg, resolved, contextName, proxyURL)
+	} else {
+		restCfg, err = loader.ClientConfig()
+		if err != nil {
+			err = fmt.Errorf("kube: build rest config: %w", err)
+		}
+	}
 	if err != nil {
-		return nil, fmt.Errorf("kube: build rest config: %w", err)
+		return nil, err
 	}
 
 	kc, err := buildClients(restCfg)
@@ -286,12 +305,48 @@ func NewKubeClientsFromKubeconfig(kubeconfigPath, contextName string) (*KubeClie
 	return kc, nil
 }
 
+func buildGKERestConfig(ctx context.Context, rawCfg *clientcmdapi.Config, resolved resolvedKubeContext, contextName, proxyURL string) (*rest.Config, error) {
+	// Strip the exec block before passing the config to client-go so it can
+	// never spawn gke-gcloud-auth-plugin.
+	cfgCopy := rawCfg.DeepCopy()
+	if cfgCopy.AuthInfos[resolved.userName] != nil {
+		cfgCopy.AuthInfos[resolved.userName].Exec = nil
+	}
+	restCfg, err := clientcmd.NewDefaultClientConfig(
+		*cfgCopy,
+		&clientcmd.ConfigOverrides{CurrentContext: contextName},
+	).ClientConfig()
+	if err != nil {
+		return nil, fmt.Errorf("kube: build rest config: %w", err)
+	}
+
+	src, err := newGKETokenSource(ctx, proxyURL)
+	if err != nil {
+		return nil, err
+	}
+	// Fetch the first token now so missing or expired ADC fails at connect
+	// time instead of after model turns.
+	if _, err := src.token(ctx); err != nil {
+		return nil, err
+	}
+
+	prev := restCfg.WrapTransport
+	restCfg.WrapTransport = func(rt http.RoundTripper) http.RoundTripper {
+		if prev != nil {
+			rt = prev(rt)
+		}
+		return &bearerTransport{src: src, inner: rt}
+	}
+	return restCfg, nil
+}
+
 type resolvedKubeContext struct {
 	name        string
 	clusterName string
 	userName    string
 	cluster     *clientcmdapi.Cluster
 	authInfo    *clientcmdapi.AuthInfo
+	useGKEAuth  bool
 }
 
 func resolveKubeContext(cfg *clientcmdapi.Config, contextName string) (resolvedKubeContext, error) {
@@ -339,7 +394,10 @@ func validateKubeconfig(cfg *clientcmdapi.Config, contextName string) (resolvedK
 	}
 	if resolved.authInfo != nil {
 		if resolved.authInfo.Exec != nil {
-			return resolvedKubeContext{}, fmt.Errorf("kube: user %q uses exec plugin which is not allowed; use --cluster/--region instead", resolved.userName)
+			if !isGKEExecPlugin(resolved.authInfo.Exec) {
+				return resolvedKubeContext{}, fmt.Errorf("kube: user %q uses exec plugin which is not allowed; use --cluster/--region instead", resolved.userName)
+			}
+			resolved.useGKEAuth = true
 		}
 		if resolved.authInfo.AuthProvider != nil {
 			return resolvedKubeContext{}, fmt.Errorf("kube: user %q uses deprecated auth-provider which is not allowed; use --cluster/--region instead", resolved.userName)

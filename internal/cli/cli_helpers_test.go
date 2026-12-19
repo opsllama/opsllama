@@ -247,21 +247,21 @@ func TestConnectViaKubeconfig_ValidKubeconfig_Succeeds(t *testing.T) {
 	require.NoError(t, os.WriteFile(f, []byte(validKubeconfigYAML), 0o600))
 
 	cfg := &config.Config{Kubeconfig: f}
-	kc, err := connectViaKubeconfig(cfg, slog.Default())
+	kc, err := connectViaKubeconfig(context.Background(), cfg, slog.Default())
 	require.NoError(t, err)
 	require.NotNil(t, kc)
 }
 
 func TestConnectViaKubeconfig_NonExistentPath(t *testing.T) {
 	cfg := &config.Config{Kubeconfig: "/no/such/kubeconfig/file"}
-	_, err := connectViaKubeconfig(cfg, slog.Default())
+	_, err := connectViaKubeconfig(context.Background(), cfg, slog.Default())
 	require.Error(t, err)
 }
 
 func TestConnectViaKubeconfig_EmptyPath_FallsBackToDefault(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	cfg := &config.Config{}
-	_, err := connectViaKubeconfig(cfg, slog.Default())
+	_, err := connectViaKubeconfig(context.Background(), cfg, slog.Default())
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "kubernetes")
 }
@@ -293,7 +293,7 @@ users:
 	require.NoError(t, os.WriteFile(f, []byte(kubeconfig), 0o600))
 
 	cfg := &config.Config{Kubeconfig: f}
-	_, err := connectViaKubeconfig(cfg, slog.Default())
+	_, err := connectViaKubeconfig(context.Background(), cfg, slog.Default())
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "exec plugin")
 }

@@ -120,7 +120,7 @@ func resolveKubernetes(ctx context.Context, cfg *config.Config, logger *slog.Log
 			return nil, nil, fmt.Errorf("kubernetes (in-cluster): %w", err)
 		}
 	}
-	kc, err := connectViaKubeconfig(cfg, logger)
+	kc, err := connectViaKubeconfig(ctx, cfg, logger)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -156,7 +156,7 @@ func connectViaEKS(ctx context.Context, cfg *config.Config, logger *slog.Logger)
 	return all, awsClients, nil
 }
 
-func connectViaKubeconfig(cfg *config.Config, logger *slog.Logger) (*clients.KubeClients, error) {
+func connectViaKubeconfig(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*clients.KubeClients, error) {
 	kubeconfigPath := cfg.Kubeconfig
 	if kubeconfigPath == "" {
 		home, err := os.UserHomeDir()
@@ -167,7 +167,7 @@ func connectViaKubeconfig(cfg *config.Config, logger *slog.Logger) (*clients.Kub
 	}
 	kubeCtx := cfg.KubeContext
 	logger.Info("connecting via kubeconfig", "path", kubeconfigPath)
-	kubeClients, err := clients.NewKubeClientsFromKubeconfig(kubeconfigPath, kubeCtx)
+	kubeClients, err := clients.NewKubeClientsFromKubeconfig(ctx, kubeconfigPath, kubeCtx, cfg.ProxyURL)
 	if err != nil {
 		return nil, fmt.Errorf("kubernetes: %w", err)
 	}

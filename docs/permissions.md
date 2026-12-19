@@ -297,12 +297,13 @@ Actions for the remaining flags:
 
 ## GKE, AKS and exec-based kubeconfigs
 
-opsllama rejects kubeconfig `exec` plugins (such as `gke-gcloud-auth-plugin`, `kubelogin` and `aws eks get-token`) and legacy `auth-provider` blocks, so it never runs an external program to get credentials. A `proxy-url` on a cluster entry is rejected too. Only the selected context's user and cluster entries are checked; other contexts in the same file are ignored.
+opsllama never executes kubeconfig `exec` plugins or legacy `auth-provider` blocks. Only the exact `gke-gcloud-auth-plugin` entry (no extra `args` or custom `env`) is recognised: opsllama ignores the binary and fetches bearer tokens in-process from Google Application Default Credentials (`GOOGLE_APPLICATION_CREDENTIALS`, `gcloud auth application-default login`, or the GCE/GKE metadata server). Every other `exec` plugin (including `aws eks get-token` and AKS `kubelogin`, planned for a later release), every `auth-provider` block, and any `proxy-url` on the selected cluster entry are rejected. Only the selected context's user and cluster entries are checked; other contexts in the same file are ignored.
 
-That leaves three ways to connect:
+That leaves these ways to connect:
 
+- Google GKE: use the kubeconfig written by `gcloud container clusters get-credentials` with Google Application Default Credentials configured. No `gke-gcloud-auth-plugin` binary is needed or executed.
 - Amazon EKS: skip the kubeconfig and pass `--cluster <name> --region <region>`.
-- Any platform: run opsllama in the cluster with the [Helm chart](deploying.md). The pod's ServiceAccount is used automatically.
+- Any platform (including AKS until `kubelogin` support lands): run opsllama in the cluster with the [Helm chart](deploying.md). The pod's ServiceAccount is used automatically.
 - Any platform, from your workstation: make a kubeconfig that holds a short-lived ServiceAccount token.
 
 For the third option, with `kubectl` already logged in to the cluster and the read-only ClusterRole applied:
