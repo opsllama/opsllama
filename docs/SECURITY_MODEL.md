@@ -13,7 +13,7 @@ To report a vulnerability, see [SECURITY.md](../SECURITY.md).
   entries on the selected context are rejected
   ([`internal/clients/kubeconfig.go`](../internal/clients/kubeconfig.go)), so
   no external program runs to fetch credentials; entries for other contexts in
-  the file are not loaded or checked.
+  the file are not used or checked.
 - **Read-only by default.** Write tools (rollout restart, rollout undo, Helm
   rollback) are not registered unless their flag is set
   ([`internal/registry/standard.go`](../internal/registry/standard.go)). When
