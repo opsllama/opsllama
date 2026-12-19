@@ -54,8 +54,6 @@ Cloud clusters need one more step, because opsllama refuses to run the login plu
 | Amazon EKS | Pass `--cluster <name> --region <region>` with AWS credentials. Do not use the kubeconfig from `aws eks update-kubeconfig`. [IAM actions needed](docs/permissions.md#aws-iam). |
 | GKE, AKS, other `exec`-plugin kubeconfigs | Use a short-lived token kubeconfig, or run opsllama in the cluster with the [Helm chart](docs/deploying.md). [Steps](docs/permissions.md#gke-aks-and-exec-based-kubeconfigs). |
 
-If your `~/.kube/config` has any entry that uses an `exec` plugin, even for a context you are not using, the file is rejected. [Getting started](docs/getting-started.md#how-opsllama-connects-to-the-cluster) shows how to export one context to its own file.
-
 ## Quick start
 
 These steps run on your workstation against the cluster in your current kubeconfig context. Replace `payments` with a namespace you want to look at.

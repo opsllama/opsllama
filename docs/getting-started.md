@@ -24,13 +24,8 @@ opsllama is one binary. Run it from any directory, on any machine that can reach
 
 Two things differ from `kubectl`:
 
-- The `KUBECONFIG` environment variable is not read. Use `--kubeconfig` or `OPSLLAMA_KUBECONFIG`.
-- The whole kubeconfig file is rejected if any user entry in it uses an `exec` plugin, including entries for contexts you are not using. If your `~/.kube/config` mixes a kind cluster with a GKE or EKS entry, write the one context to its own file:
-
-```bash
-kubectl config view --minify --flatten --context kind-dev > ~/.kube/kind-dev.yaml
-opsllama "Why are pods failing in payments?" --namespace payments --kubeconfig ~/.kube/kind-dev.yaml
-```
+- The `KUBECONFIG` environment variable is not read. Use `--kubeconfig` or `OPSLLAMA_KUBECONFIG`, and pick a context with `--context`.
+- Only the selected context's user and cluster entries are checked, so unused `exec` or `auth-provider` entries in the same kubeconfig file are ignored.
 
 ## Check access first
 

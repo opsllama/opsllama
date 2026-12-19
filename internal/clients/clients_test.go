@@ -569,6 +569,202 @@ users:
 	require.Equal(t, "staging-cluster", kcExplicit.ClusterName)
 }
 
+func TestNewKubeClientsFromKubeconfig_MixedContexts_IgnoresUnusedEntries(t *testing.T) {
+	kcYAML := `apiVersion: v1
+kind: Config
+clusters:
+- name: kind-cluster
+  cluster:
+    server: https://127.0.0.1:6443
+    insecure-skip-tls-verify: true
+- name: eks-cluster
+  cluster:
+    server: https://eks.example.com
+- name: gcp-cluster
+  cluster:
+    server: https://gcp.example.com
+- name: proxied-cluster
+  cluster:
+    server: https://proxied.example.com
+    proxy-url: http://proxy:8080
+contexts:
+- name: kind-dev
+  context:
+    cluster: kind-cluster
+    user: kind-user
+- name: eks-prod
+  context:
+    cluster: eks-cluster
+    user: eks-user
+- name: gcp-legacy
+  context:
+    cluster: gcp-cluster
+    user: gcp-user
+- name: proxied
+  context:
+    cluster: proxied-cluster
+    user: kind-user
+current-context: eks-prod
+users:
+- name: kind-user
+  user:
+    token: kind-token
+- name: eks-user
+  user:
+    exec:
+      command: aws
+      args: ["eks", "get-token"]
+      apiVersion: client.authentication.k8s.io/v1beta1
+- name: gcp-user
+  user:
+    auth-provider:
+      name: gcp
+`
+	f := writeKubeconfig(t, kcYAML)
+
+	// Selecting the clean context ignores exec, auth-provider, and proxy-url entries on other contexts.
+	kc, err := clients.NewKubeClientsFromKubeconfig(f, "kind-dev")
+	require.NoError(t, err)
+	require.Equal(t, "kind-cluster", kc.ClusterName)
+
+	// Same behavior when the clean context is current-context.
+	defaultCleanYAML := strings.Replace(kcYAML, "current-context: eks-prod", "current-context: kind-dev", 1)
+	fDefault := writeKubeconfig(t, defaultCleanYAML)
+	kcDefault, err := clients.NewKubeClientsFromKubeconfig(fDefault, "")
+	require.NoError(t, err)
+	require.Equal(t, "kind-cluster", kcDefault.ClusterName)
+
+	// Selecting each unsafe context still fails with the existing error message.
+	_, err = clients.NewKubeClientsFromKubeconfig(f, "eks-prod")
+	require.ErrorContains(t, err, "exec plugin")
+
+	_, err = clients.NewKubeClientsFromKubeconfig(f, "gcp-legacy")
+	require.ErrorContains(t, err, "auth-provider")
+
+	_, err = clients.NewKubeClientsFromKubeconfig(f, "proxied")
+	require.ErrorContains(t, err, "proxy-url")
+}
+
+func TestNewKubeClientsFromKubeconfig_MissingAndDanglingContext(t *testing.T) {
+	cases := []struct {
+		name        string
+		kubeconfig  string
+		contextName string
+		wantErr     string
+	}{
+		{
+			name: "no current context and no explicit context",
+			kubeconfig: `apiVersion: v1
+kind: Config
+clusters: []
+contexts: []
+users: []
+`,
+			wantErr: "no context selected",
+		},
+		{
+			name: "unknown explicit context",
+			kubeconfig: `apiVersion: v1
+kind: Config
+clusters:
+- name: c
+  cluster:
+    server: https://127.0.0.1:6443
+contexts:
+- name: dev
+  context:
+    cluster: c
+    user: u
+current-context: dev
+users:
+- name: u
+  user:
+    token: tok
+`,
+			contextName: "missing",
+			wantErr:     `context "missing" not found`,
+		},
+		{
+			name: "context has empty cluster",
+			kubeconfig: `apiVersion: v1
+kind: Config
+clusters: []
+contexts:
+- name: dev
+  context:
+    user: u
+current-context: dev
+users:
+- name: u
+  user:
+    token: tok
+`,
+			wantErr: "has no cluster entry",
+		},
+		{
+			name: "context references missing cluster",
+			kubeconfig: `apiVersion: v1
+kind: Config
+clusters: []
+contexts:
+- name: dev
+  context:
+    cluster: missing-cluster
+    user: u
+current-context: dev
+users:
+- name: u
+  user:
+    token: tok
+`,
+			wantErr: `cluster "missing-cluster" referenced by context "dev" not found`,
+		},
+		{
+			name: "context has empty user",
+			kubeconfig: `apiVersion: v1
+kind: Config
+clusters:
+- name: c
+  cluster:
+    server: https://127.0.0.1:6443
+contexts:
+- name: dev
+  context:
+    cluster: c
+current-context: dev
+users: []
+`,
+			wantErr: "has no user entry",
+		},
+		{
+			name: "context references missing user",
+			kubeconfig: `apiVersion: v1
+kind: Config
+clusters:
+- name: c
+  cluster:
+    server: https://127.0.0.1:6443
+contexts:
+- name: dev
+  context:
+    cluster: c
+    user: missing-user
+current-context: dev
+users: []
+`,
+			wantErr: `user "missing-user" referenced by context "dev" not found`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := writeKubeconfig(t, tc.kubeconfig)
+			_, err := clients.NewKubeClientsFromKubeconfig(f, tc.contextName)
+			require.ErrorContains(t, err, tc.wantErr)
+		})
+	}
+}
+
 func generateTestCertPEM(t *testing.T) string {
 	t.Helper()
 	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
