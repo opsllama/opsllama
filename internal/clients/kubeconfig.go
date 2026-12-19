@@ -309,9 +309,7 @@ func buildGKERestConfig(ctx context.Context, rawCfg *clientcmdapi.Config, resolv
 	// Strip the exec block before passing the config to client-go so it can
 	// never spawn gke-gcloud-auth-plugin.
 	cfgCopy := rawCfg.DeepCopy()
-	if cfgCopy.AuthInfos[resolved.userName] != nil {
-		cfgCopy.AuthInfos[resolved.userName].Exec = nil
-	}
+	cfgCopy.AuthInfos[resolved.userName].Exec = nil
 	restCfg, err := clientcmd.NewDefaultClientConfig(
 		*cfgCopy,
 		&clientcmd.ConfigOverrides{CurrentContext: contextName},
@@ -330,11 +328,7 @@ func buildGKERestConfig(ctx context.Context, rawCfg *clientcmdapi.Config, resolv
 		return nil, err
 	}
 
-	prev := restCfg.WrapTransport
 	restCfg.WrapTransport = func(rt http.RoundTripper) http.RoundTripper {
-		if prev != nil {
-			rt = prev(rt)
-		}
 		return &bearerTransport{src: src, inner: rt}
 	}
 	return restCfg, nil

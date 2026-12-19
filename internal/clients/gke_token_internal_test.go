@@ -131,6 +131,21 @@ func TestGKETokenSource_NewAndErrors(t *testing.T) {
 		require.ErrorContains(t, err, "gcloud auth application-default login")
 	})
 
+	t.Run("nil context falls back to background", func(t *testing.T) {
+		googleDefaultTokenSource = func(ctx context.Context, _ ...string) (oauth2.TokenSource, error) {
+			require.NotNil(t, ctx)
+			return funcTokenSource{fn: func() (*oauth2.Token, error) {
+				return &oauth2.Token{AccessToken: "bg-tok"}, nil
+			}}, nil
+		}
+		var nilCtx context.Context
+		src, err := newGKETokenSource(nilCtx, "")
+		require.NoError(t, err)
+		tok, err := src.token(context.Background())
+		require.NoError(t, err)
+		require.Equal(t, "bg-tok", tok)
+	})
+
 	t.Run("empty access token fails", func(t *testing.T) {
 		googleDefaultTokenSource = func(context.Context, ...string) (oauth2.TokenSource, error) {
 			return funcTokenSource{fn: func() (*oauth2.Token, error) {

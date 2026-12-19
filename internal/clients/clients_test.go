@@ -977,6 +977,76 @@ func TestNewKubeClientsFromKubeconfig_GKEExecPlugin_UnexpectedArgsOrEnv_Rejected
 	}
 }
 
+func TestNewKubeClientsFromKubeconfig_BuildRestConfigAndTokenFetchErrors(t *testing.T) {
+	t.Run("non-GKE kubeconfig with invalid client-certificate path fails rest config", func(t *testing.T) {
+		kcYAML := `apiVersion: v1
+kind: Config
+clusters:
+- name: c
+  cluster:
+    server: ""
+    certificate-authority: /no/such/ca.pem
+contexts:
+- name: dev
+  context:
+    cluster: c
+    user: u
+current-context: dev
+users:
+- name: u
+  user:
+    token: tok
+`
+		f := writeKubeconfig(t, kcYAML)
+		_, err := clients.NewKubeClientsFromKubeconfig(context.Background(), f, "", "")
+		require.ErrorContains(t, err, "kube: build rest config")
+	})
+
+	t.Run("GKE kubeconfig with missing CA file fails rest config", func(t *testing.T) {
+		kcYAML := `apiVersion: v1
+kind: Config
+clusters:
+- name: gke_test-project_us-central1_prod
+  cluster:
+    server: https://127.0.0.1:6443
+    certificate-authority: /no/such/ca.pem
+contexts:
+- name: gke-prod
+  context:
+    cluster: gke_test-project_us-central1_prod
+    user: gke_test-project_us-central1_prod
+current-context: gke-prod
+users:
+- name: gke_test-project_us-central1_prod
+  user:
+    exec:
+      apiVersion: client.authentication.k8s.io/v1beta1
+      command: gke-gcloud-auth-plugin
+      provideClusterInfo: true
+`
+		f := writeKubeconfig(t, kcYAML)
+		_, err := clients.NewKubeClientsFromKubeconfig(context.Background(), f, "", "")
+		require.ErrorContains(t, err, "kube: build rest config")
+	})
+
+	t.Run("GKE kubeconfig with failing token endpoint fails eagerly at connect time", func(t *testing.T) {
+		oauthSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":"invalid_grant","error_description":"revoked"}`))
+		}))
+		t.Cleanup(oauthSrv.Close)
+
+		saPath := writeTestServiceAccountJSON(t, oauthSrv.URL)
+		t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", saPath)
+
+		f := writeKubeconfig(t, gkeKubeconfigYAML("https://127.0.0.1:6443", ""))
+		_, err := clients.NewKubeClientsFromKubeconfig(context.Background(), f, "", "")
+		require.ErrorContains(t, err, "gcloud auth application-default login")
+		require.ErrorContains(t, err, "invalid_grant")
+	})
+}
+
 func generateTestCertPEM(t *testing.T) string {
 	t.Helper()
 	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
