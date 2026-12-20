@@ -720,23 +720,6 @@ users:
 			wantErr: `cluster "missing-cluster" referenced by context "dev" not found`,
 		},
 		{
-			name: "context has empty user",
-			kubeconfig: `apiVersion: v1
-kind: Config
-clusters:
-- name: c
-  cluster:
-    server: https://127.0.0.1:6443
-contexts:
-- name: dev
-  context:
-    cluster: c
-current-context: dev
-users: []
-`,
-			wantErr: "has no user entry",
-		},
-		{
 			name: "context references missing user",
 			kubeconfig: `apiVersion: v1
 kind: Config
@@ -763,6 +746,49 @@ users: []
 			require.ErrorContains(t, err, tc.wantErr)
 		})
 	}
+}
+
+func TestNewKubeClientsFromKubeconfig_OmittedUser_Allowed(t *testing.T) {
+	kcYAML := `apiVersion: v1
+kind: Config
+clusters:
+- name: anon-cluster
+  cluster:
+    server: https://127.0.0.1:6443
+    insecure-skip-tls-verify: true
+- name: proxied-cluster
+  cluster:
+    server: https://proxied.example.com
+    proxy-url: http://proxy:8080
+contexts:
+- name: anon
+  context:
+    cluster: anon-cluster
+- name: anon-proxied
+  context:
+    cluster: proxied-cluster
+- name: unused-exec
+  context:
+    cluster: anon-cluster
+    user: exec-user
+current-context: anon
+users:
+- name: exec-user
+  user:
+    exec:
+      command: aws
+      args: ["eks", "get-token"]
+      apiVersion: client.authentication.k8s.io/v1beta1
+`
+	f := writeKubeconfig(t, kcYAML)
+
+	kc, err := clients.NewKubeClientsFromKubeconfig(f, "")
+	require.NoError(t, err)
+	require.Equal(t, "anon-cluster", kc.ClusterName)
+
+	// A cluster proxy-url is still rejected even when the user field is omitted.
+	_, err = clients.NewKubeClientsFromKubeconfig(f, "anon-proxied")
+	require.ErrorContains(t, err, "proxy-url")
 }
 
 func generateTestCertPEM(t *testing.T) string {

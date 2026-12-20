@@ -313,12 +313,13 @@ func resolveKubeContext(cfg *clientcmdapi.Config, contextName string) (resolvedK
 	if !ok || cluster == nil {
 		return resolvedKubeContext{}, fmt.Errorf("kube: cluster %q referenced by context %q not found in kubeconfig", ctxObj.Cluster, effectiveCtx)
 	}
-	if ctxObj.AuthInfo == "" {
-		return resolvedKubeContext{}, fmt.Errorf("kube: context %q has no user entry", effectiveCtx)
-	}
-	authInfo, ok := cfg.AuthInfos[ctxObj.AuthInfo]
-	if !ok || authInfo == nil {
-		return resolvedKubeContext{}, fmt.Errorf("kube: user %q referenced by context %q not found in kubeconfig", ctxObj.AuthInfo, effectiveCtx)
+	var authInfo *clientcmdapi.AuthInfo
+	if ctxObj.AuthInfo != "" {
+		var found bool
+		authInfo, found = cfg.AuthInfos[ctxObj.AuthInfo]
+		if !found || authInfo == nil {
+			return resolvedKubeContext{}, fmt.Errorf("kube: user %q referenced by context %q not found in kubeconfig", ctxObj.AuthInfo, effectiveCtx)
+		}
 	}
 	return resolvedKubeContext{
 		name:        effectiveCtx,
@@ -336,11 +337,13 @@ func validateKubeconfig(cfg *clientcmdapi.Config, contextName string) (resolvedK
 	if err != nil {
 		return resolvedKubeContext{}, err
 	}
-	if resolved.authInfo.Exec != nil {
-		return resolvedKubeContext{}, fmt.Errorf("kube: user %q uses exec plugin which is not allowed; use --cluster/--region instead", resolved.userName)
-	}
-	if resolved.authInfo.AuthProvider != nil {
-		return resolvedKubeContext{}, fmt.Errorf("kube: user %q uses deprecated auth-provider which is not allowed; use --cluster/--region instead", resolved.userName)
+	if resolved.authInfo != nil {
+		if resolved.authInfo.Exec != nil {
+			return resolvedKubeContext{}, fmt.Errorf("kube: user %q uses exec plugin which is not allowed; use --cluster/--region instead", resolved.userName)
+		}
+		if resolved.authInfo.AuthProvider != nil {
+			return resolvedKubeContext{}, fmt.Errorf("kube: user %q uses deprecated auth-provider which is not allowed; use --cluster/--region instead", resolved.userName)
+		}
 	}
 	if resolved.cluster.ProxyURL != "" {
 		return resolvedKubeContext{}, fmt.Errorf("kube: cluster %q specifies proxy-url which is not supported; remove it or use direct access", resolved.clusterName)
