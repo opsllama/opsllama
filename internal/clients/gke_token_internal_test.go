@@ -229,6 +229,6 @@ func TestGKETokenSource_BearerTransportRetriesOn401(t *testing.T) {
 	_ = resp.Body.Close()
 
 	require.Equal(t, http.StatusOK, resp.StatusCode)
-	require.Equal(t, []string{"Bearer tok-1|", "Bearer tok-2|"}, *seen)
+	require.Equal(t, []string{"Bearer tok-1|", "Bearer tok-2|"}, seen())
 	require.Equal(t, 2, calls)
 }

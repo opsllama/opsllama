@@ -24,6 +24,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -193,13 +194,18 @@ func TestEKSBearerTransport_TokenErrorFailsRequest(t *testing.T) {
 
 // rejectingServer returns 401 for every token in reject and 200 otherwise,
 // recording the Authorization header and body of each request.
-func rejectingServer(t *testing.T, reject map[string]bool) (*httptest.Server, *[]string) {
+func rejectingServer(t *testing.T, reject map[string]bool) (*httptest.Server, func() []string) {
 	t.Helper()
-	var seen []string
+	var (
+		mu   sync.Mutex
+		seen []string
+	)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		auth := r.Header.Get("Authorization")
+		mu.Lock()
 		seen = append(seen, auth+"|"+string(body))
+		mu.Unlock()
 		if reject[strings.TrimPrefix(auth, "Bearer ")] {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
@@ -207,7 +213,11 @@ func rejectingServer(t *testing.T, reject map[string]bool) (*httptest.Server, *[
 		w.WriteHeader(http.StatusOK)
 	}))
 	t.Cleanup(srv.Close)
-	return srv, &seen
+	return srv, func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string(nil), seen...)
+	}
 }
 
 func sequenceSource(tokens ...string) *eksTokenSource {
@@ -237,7 +247,7 @@ func TestEKSBearerTransport_RetriesOnceWithFreshTokenOn401(t *testing.T) {
 	_ = resp.Body.Close()
 
 	require.Equal(t, http.StatusOK, resp.StatusCode)
-	require.Equal(t, []string{"Bearer stale|payload", "Bearer fresh|payload"}, *seen, "body is replayed on retry")
+	require.Equal(t, []string{"Bearer stale|payload", "Bearer fresh|payload"}, seen(), "body is replayed on retry")
 	require.Equal(t, "fresh", src.cached)
 }
 
@@ -252,7 +262,7 @@ func TestEKSBearerTransport_SecondRejectionIsReturned(t *testing.T) {
 	_ = resp.Body.Close()
 
 	require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
-	require.Len(t, *seen, 2, "retried exactly once")
+	require.Len(t, seen(), 2, "retried exactly once")
 }
 
 func TestEKSBearerTransport_NoRetryWhenBodyCannotBeReplayed(t *testing.T) {
@@ -267,7 +277,7 @@ func TestEKSBearerTransport_NoRetryWhenBodyCannotBeReplayed(t *testing.T) {
 	_ = resp.Body.Close()
 
 	require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
-	require.Len(t, *seen, 1)
+	require.Len(t, seen(), 1)
 }
 
 func TestEKSBearerTransport_KeepsOriginal401WhenRegenerationFails(t *testing.T) {
@@ -281,7 +291,7 @@ func TestEKSBearerTransport_KeepsOriginal401WhenRegenerationFails(t *testing.T) 
 	_ = resp.Body.Close()
 
 	require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
-	require.Len(t, *seen, 1)
+	require.Len(t, seen(), 1)
 }
 
 func TestEKSTokenSource_InvalidateKeepsRenewedToken(t *testing.T) {

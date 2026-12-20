@@ -32,6 +32,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -849,28 +850,37 @@ func TestNewKubeClientsFromKubeconfig_GKEExecPlugin_OverTheWire(t *testing.T) {
 
 	var (
 		tokenCalls     atomic.Int64
+		oauthMu        sync.Mutex
 		oauthMethod    string
 		oauthGrantType string
 		oauthAssertion string
 		oauthParseErr  error
 	)
 	oauthSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		parseErr := r.ParseForm()
+		oauthMu.Lock()
 		oauthMethod = r.Method
-		oauthParseErr = r.ParseForm()
+		oauthParseErr = parseErr
 		oauthGrantType = r.Form.Get("grant_type")
 		oauthAssertion = r.Form.Get("assertion")
+		oauthMu.Unlock()
 		n := tokenCalls.Add(1)
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"access_token":"gke-e2e-tok-` + strconv.FormatInt(n, 10) + `","token_type":"Bearer","expires_in":3600}`))
 	}))
 	t.Cleanup(oauthSrv.Close)
 
-	var seenAuth []string
-	var apiHits atomic.Int64
+	var (
+		authMu   sync.Mutex
+		seenAuth []string
+		apiHits  atomic.Int64
+	)
 	_, leafCert := generateCustomCAAndLeaf(t)
 	kubeSrv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		auth := r.Header.Get("Authorization")
+		authMu.Lock()
 		seenAuth = append(seenAuth, auth)
+		authMu.Unlock()
 		// Reject the first token once to verify automatic 401 refresh.
 		if apiHits.Add(1) == 1 && auth == "Bearer gke-e2e-tok-1" {
 			w.WriteHeader(http.StatusUnauthorized)
@@ -899,30 +909,43 @@ func TestNewKubeClientsFromKubeconfig_GKEExecPlugin_OverTheWire(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, nsList.Items, 1)
 	require.Equal(t, "default", nsList.Items[0].Name)
-	require.NoError(t, oauthParseErr)
-	require.Equal(t, http.MethodPost, oauthMethod)
-	require.Equal(t, "urn:ietf:params:oauth:grant-type:jwt-bearer", oauthGrantType)
-	require.NotEmpty(t, oauthAssertion)
+	oauthMu.Lock()
+	gotMethod, gotGrantType, gotAssertion, gotParseErr := oauthMethod, oauthGrantType, oauthAssertion, oauthParseErr
+	oauthMu.Unlock()
+	require.NoError(t, gotParseErr)
+	require.Equal(t, http.MethodPost, gotMethod)
+	require.Equal(t, "urn:ietf:params:oauth:grant-type:jwt-bearer", gotGrantType)
+	require.NotEmpty(t, gotAssertion)
 	require.Equal(t, int64(2), tokenCalls.Load(), "401 response should trigger a token refresh")
-	require.Equal(t, []string{"Bearer gke-e2e-tok-1", "Bearer gke-e2e-tok-2"}, seenAuth)
+	authMu.Lock()
+	gotAuth := append([]string(nil), seenAuth...)
+	authMu.Unlock()
+	require.Equal(t, []string{"Bearer gke-e2e-tok-1", "Bearer gke-e2e-tok-2"}, gotAuth)
 
 	// Verify --proxy routes the OAuth2 token exchange through the configured proxy
 	// (plain HTTP target uses an absolute-URI proxy request), while the K8s API
 	// server is still reached directly.
-	var proxyHits atomic.Int64
-	var proxyErr error
+	var (
+		proxyHits atomic.Int64
+		proxyMu   sync.Mutex
+		proxyErr  error
+	)
 	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		proxyHits.Add(1)
 		req, perr := http.NewRequestWithContext(r.Context(), r.Method, oauthSrv.URL, r.Body)
 		if perr != nil {
+			proxyMu.Lock()
 			proxyErr = perr
+			proxyMu.Unlock()
 			http.Error(w, perr.Error(), http.StatusBadGateway)
 			return
 		}
 		req.Header = r.Header.Clone()
 		resp, perr := http.DefaultTransport.RoundTrip(req)
 		if perr != nil {
+			proxyMu.Lock()
 			proxyErr = perr
+			proxyMu.Unlock()
 			http.Error(w, perr.Error(), http.StatusBadGateway)
 			return
 		}
@@ -940,7 +963,10 @@ func TestNewKubeClientsFromKubeconfig_GKEExecPlugin_OverTheWire(t *testing.T) {
 	beforeTokenCalls := tokenCalls.Load()
 	kcProxied, err := clients.NewKubeClientsFromKubeconfig(context.Background(), f, "", proxySrv.URL)
 	require.NoError(t, err)
-	require.NoError(t, proxyErr)
+	proxyMu.Lock()
+	gotProxyErr := proxyErr
+	proxyMu.Unlock()
+	require.NoError(t, gotProxyErr)
 	require.Nil(t, kcProxied.RESTConfig.ExecProvider)
 	require.Equal(t, int64(1), proxyHits.Load(), "OAuth2 token exchange must go through --proxy")
 	require.Equal(t, beforeTokenCalls+1, tokenCalls.Load())
