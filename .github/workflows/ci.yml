@@ -318,6 +318,71 @@ jobs:
         if: steps.govulncheck.outcome == 'failure'
         run: echo "vulnerabilities found — see job output"
 
+  # Hard gate mirroring release.yml's Trivy scan so fixable HIGH/CRITICAL
+  # vulnerabilities in Go modules, the Go stdlib, or the container base image
+  # fail pull requests before merge. `govulncheck` above stays warning-only
+  # because it has no flag to ignore the eight unfixed Ollama server advisories.
+  vuln-scan:
+    name: Vulnerability scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/go/pkg/mod
+          key: ${{ runner.os }}-gomod-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-gomod-
+
+      - name: Install trivy
+        env:
+          TRIVY_VERSION: v0.74.0
+          TRIVY_SHA256_AMD64: 2ae6fe3ee734b7fdf11335663e18c75ea12dccc76062f09f164a3b0f8be4371a
+          TRIVY_SHA256_ARM64: b94ce1976bbf3c15b514b605ee88be7c6d94a29be2302847ff01cb794d47aad5
+        run: |
+          set -euo pipefail
+          ARCH=$(uname -m); [ "$ARCH" = "aarch64" ] && SUF=Linux-ARM64 || SUF=Linux-64bit
+          SHA_VAR="TRIVY_SHA256_$([ "$SUF" = "Linux-ARM64" ] && echo ARM64 || echo AMD64)"
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl --proto '=https' --tlsv1.2 -fsSLo "$RUNNER_TEMP/trivy.tgz" \
+            "https://github.com/aquasecurity/trivy/releases/download/${TRIVY_VERSION}/trivy_${TRIVY_VERSION#v}_${SUF}.tar.gz"
+          echo "${!SHA_VAR}  $RUNNER_TEMP/trivy.tgz" | sha256sum -c -
+          tar xz -C "$RUNNER_TEMP/bin" -f "$RUNNER_TEMP/trivy.tgz" trivy
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/bin/trivy" --version
+
+      - name: Build and scan go.mod binary
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/scan-bin"
+          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/scan-bin/opsllama" ./cmd/opsllama
+          trivy rootfs \
+            --scanners vuln \
+            --format table \
+            --exit-code 1 \
+            --severity HIGH,CRITICAL \
+            --ignore-unfixed \
+            --ignorefile .trivyignore \
+            "$RUNNER_TEMP/scan-bin"
+
+      - name: Build and scan container image
+        run: |
+          set -euo pipefail
+          docker build -t opsllama:ci .
+          trivy image \
+            --format table \
+            --exit-code 1 \
+            --severity HIGH,CRITICAL \
+            --ignore-unfixed \
+            --ignorefile .trivyignore \
+            opsllama:ci
+
   # ─── Helm chart ──────────────────────────────────────────────────────────────
   helm:
     name: Helm chart
