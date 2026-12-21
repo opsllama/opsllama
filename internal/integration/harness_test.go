@@ -111,7 +111,7 @@ func setup() (*harness, error) {
 	}
 
 	// An empty path makes the loader fall back to KUBECONFIG / ~/.kube/config.
-	kc, err := clients.NewKubeClientsFromKubeconfig(os.Getenv("KUBECONFIG"), "")
+	kc, err := clients.NewKubeClientsFromKubeconfig(context.Background(), os.Getenv("KUBECONFIG"), "", "")
 	if err != nil {
 		return nil, fmt.Errorf("build kube clients: %w", err)
 	}

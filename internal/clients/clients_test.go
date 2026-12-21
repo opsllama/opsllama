@@ -18,16 +18,22 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"io"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -39,6 +45,7 @@ import (
 	"go.opentelemetry.io/otel"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/opsllama/opsllama/internal/clients"
 )
@@ -224,7 +231,7 @@ func TestNewAWSClients_EmptyRegion_ReturnsError(t *testing.T) {
 // ─── NewKubeClientsFromKubeconfig ─────────────────────────────────────────────
 
 func TestNewKubeClientsFromKubeconfig_NonExistentFile(t *testing.T) {
-	_, err := clients.NewKubeClientsFromKubeconfig("/no/such/kubeconfig", "")
+	_, err := clients.NewKubeClientsFromKubeconfig(context.Background(), "/no/such/kubeconfig", "", "")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "kube")
 }
@@ -252,7 +259,7 @@ users:
       apiVersion: client.authentication.k8s.io/v1beta1
 `
 	f := writeKubeconfig(t, kubeconfig)
-	_, err := clients.NewKubeClientsFromKubeconfig(f, "")
+	_, err := clients.NewKubeClientsFromKubeconfig(context.Background(), f, "", "")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "exec plugin")
 }
@@ -277,7 +284,7 @@ users:
   user: {}
 `
 	f := writeKubeconfig(t, kubeconfig)
-	_, err := clients.NewKubeClientsFromKubeconfig(f, "")
+	_, err := clients.NewKubeClientsFromKubeconfig(context.Background(), f, "", "")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "proxy-url")
 }
@@ -303,7 +310,7 @@ users:
       name: gcp
 `
 	f := writeKubeconfig(t, kubeconfig)
-	_, err := clients.NewKubeClientsFromKubeconfig(f, "")
+	_, err := clients.NewKubeClientsFromKubeconfig(context.Background(), f, "", "")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "auth-provider")
 }
@@ -332,7 +339,7 @@ users:
     token: testtoken
 `
 	f := writeKubeconfig(t, kubeconfig)
-	kc, err := clients.NewKubeClientsFromKubeconfig(f, "")
+	kc, err := clients.NewKubeClientsFromKubeconfig(context.Background(), f, "", "")
 	// The kubeconfig is valid, so clients should be built (no real server needed for creation).
 	require.NoError(t, err)
 	require.NotNil(t, kc)
@@ -560,11 +567,11 @@ users:
 `
 	path := writeKubeconfig(t, kcYAML)
 
-	kcDefault, err := clients.NewKubeClientsFromKubeconfig(path, "")
+	kcDefault, err := clients.NewKubeClientsFromKubeconfig(context.Background(), path, "", "")
 	require.NoError(t, err)
 	require.Equal(t, "gke-prod", kcDefault.ClusterName)
 
-	kcExplicit, err := clients.NewKubeClientsFromKubeconfig(path, "staging-ctx")
+	kcExplicit, err := clients.NewKubeClientsFromKubeconfig(context.Background(), path, "staging-ctx", "")
 	require.NoError(t, err)
 	require.Equal(t, "staging-cluster", kcExplicit.ClusterName)
 }
@@ -623,25 +630,25 @@ users:
 	f := writeKubeconfig(t, kcYAML)
 
 	// Selecting the clean context ignores exec, auth-provider, and proxy-url entries on other contexts.
-	kc, err := clients.NewKubeClientsFromKubeconfig(f, "kind-dev")
+	kc, err := clients.NewKubeClientsFromKubeconfig(context.Background(), f, "kind-dev", "")
 	require.NoError(t, err)
 	require.Equal(t, "kind-cluster", kc.ClusterName)
 
 	// Same behavior when the clean context is current-context.
 	defaultCleanYAML := strings.Replace(kcYAML, "current-context: eks-prod", "current-context: kind-dev", 1)
 	fDefault := writeKubeconfig(t, defaultCleanYAML)
-	kcDefault, err := clients.NewKubeClientsFromKubeconfig(fDefault, "")
+	kcDefault, err := clients.NewKubeClientsFromKubeconfig(context.Background(), fDefault, "", "")
 	require.NoError(t, err)
 	require.Equal(t, "kind-cluster", kcDefault.ClusterName)
 
 	// Selecting each unsafe context still fails with the existing error message.
-	_, err = clients.NewKubeClientsFromKubeconfig(f, "eks-prod")
+	_, err = clients.NewKubeClientsFromKubeconfig(context.Background(), f, "eks-prod", "")
 	require.ErrorContains(t, err, "exec plugin")
 
-	_, err = clients.NewKubeClientsFromKubeconfig(f, "gcp-legacy")
+	_, err = clients.NewKubeClientsFromKubeconfig(context.Background(), f, "gcp-legacy", "")
 	require.ErrorContains(t, err, "auth-provider")
 
-	_, err = clients.NewKubeClientsFromKubeconfig(f, "proxied")
+	_, err = clients.NewKubeClientsFromKubeconfig(context.Background(), f, "proxied", "")
 	require.ErrorContains(t, err, "proxy-url")
 }
 
@@ -742,7 +749,7 @@ users: []
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			f := writeKubeconfig(t, tc.kubeconfig)
-			_, err := clients.NewKubeClientsFromKubeconfig(f, tc.contextName)
+			_, err := clients.NewKubeClientsFromKubeconfig(context.Background(), f, tc.contextName, "")
 			require.ErrorContains(t, err, tc.wantErr)
 		})
 	}
@@ -782,13 +789,306 @@ users:
 `
 	f := writeKubeconfig(t, kcYAML)
 
-	kc, err := clients.NewKubeClientsFromKubeconfig(f, "")
+	kc, err := clients.NewKubeClientsFromKubeconfig(context.Background(), f, "", "")
 	require.NoError(t, err)
 	require.Equal(t, "anon-cluster", kc.ClusterName)
 
 	// A cluster proxy-url is still rejected even when the user field is omitted.
-	_, err = clients.NewKubeClientsFromKubeconfig(f, "anon-proxied")
+	_, err = clients.NewKubeClientsFromKubeconfig(context.Background(), f, "anon-proxied", "")
 	require.ErrorContains(t, err, "proxy-url")
+}
+
+func writeTestServiceAccountJSON(t *testing.T, tokenURL string) string {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	pkcs8, err := x509.MarshalPKCS8PrivateKey(key)
+	require.NoError(t, err)
+	keyPEM := string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8}))
+	sa := map[string]string{
+		"type":         "service_account",
+		"project_id":   "test-project",
+		"client_email": "opsllama@test-project.iam.gserviceaccount.com",
+		"token_uri":    tokenURL,
+		"private_key":  keyPEM,
+	}
+	b, err := json.Marshal(sa)
+	require.NoError(t, err)
+	path := filepath.Join(t.TempDir(), "sa.json")
+	require.NoError(t, os.WriteFile(path, b, 0o600))
+	return path
+}
+
+func gkeKubeconfigYAML(serverURL, extraExec string) string {
+	return `apiVersion: v1
+kind: Config
+clusters:
+- name: gke_test-project_us-central1_prod
+  cluster:
+    server: ` + serverURL + `
+    insecure-skip-tls-verify: true
+contexts:
+- name: gke-prod
+  context:
+    cluster: gke_test-project_us-central1_prod
+    user: gke_test-project_us-central1_prod
+current-context: gke-prod
+users:
+- name: gke_test-project_us-central1_prod
+  user:
+    exec:
+      apiVersion: client.authentication.k8s.io/v1beta1
+      command: gke-gcloud-auth-plugin
+      installHint: Install gke-gcloud-auth-plugin
+      provideClusterInfo: true
+` + extraExec
+}
+
+func TestNewKubeClientsFromKubeconfig_GKEExecPlugin_OverTheWire(t *testing.T) {
+	// Ensure no external gke-gcloud-auth-plugin binary can be invoked.
+	t.Setenv("PATH", "")
+
+	var (
+		tokenCalls     atomic.Int64
+		oauthMu        sync.Mutex
+		oauthMethod    string
+		oauthGrantType string
+		oauthAssertion string
+		oauthParseErr  error
+	)
+	oauthSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		parseErr := r.ParseForm()
+		oauthMu.Lock()
+		oauthMethod = r.Method
+		oauthParseErr = parseErr
+		oauthGrantType = r.Form.Get("grant_type")
+		oauthAssertion = r.Form.Get("assertion")
+		oauthMu.Unlock()
+		n := tokenCalls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"gke-e2e-tok-` + strconv.FormatInt(n, 10) + `","token_type":"Bearer","expires_in":3600}`))
+	}))
+	t.Cleanup(oauthSrv.Close)
+
+	var (
+		authMu   sync.Mutex
+		seenAuth []string
+		apiHits  atomic.Int64
+	)
+	_, leafCert := generateCustomCAAndLeaf(t)
+	kubeSrv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth := r.Header.Get("Authorization")
+		authMu.Lock()
+		seenAuth = append(seenAuth, auth)
+		authMu.Unlock()
+		// Reject the first token once to verify automatic 401 refresh.
+		if apiHits.Add(1) == 1 && auth == "Bearer gke-e2e-tok-1" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"apiVersion":"v1","kind":"NamespaceList","items":[{"metadata":{"name":"default"}}]}`))
+	}))
+	kubeSrv.TLS = &tls.Config{
+		MinVersion:   tls.VersionTLS12,
+		Certificates: []tls.Certificate{leafCert},
+	}
+	kubeSrv.StartTLS()
+	t.Cleanup(kubeSrv.Close)
+
+	saPath := writeTestServiceAccountJSON(t, oauthSrv.URL)
+	t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", saPath)
+
+	f := writeKubeconfig(t, gkeKubeconfigYAML(kubeSrv.URL, ""))
+	kc, err := clients.NewKubeClientsFromKubeconfig(context.Background(), f, "", "")
+	require.NoError(t, err)
+	require.Equal(t, "gke_test-project_us-central1_prod", kc.ClusterName)
+	require.Nil(t, kc.RESTConfig.ExecProvider, "exec provider must be stripped so client-go cannot execute the plugin")
+
+	nsList, err := kc.Kube.CoreV1().Namespaces().List(context.Background(), metav1.ListOptions{})
+	require.NoError(t, err)
+	require.Len(t, nsList.Items, 1)
+	require.Equal(t, "default", nsList.Items[0].Name)
+	oauthMu.Lock()
+	gotMethod, gotGrantType, gotAssertion, gotParseErr := oauthMethod, oauthGrantType, oauthAssertion, oauthParseErr
+	oauthMu.Unlock()
+	require.NoError(t, gotParseErr)
+	require.Equal(t, http.MethodPost, gotMethod)
+	require.Equal(t, "urn:ietf:params:oauth:grant-type:jwt-bearer", gotGrantType)
+	require.NotEmpty(t, gotAssertion)
+	require.Equal(t, int64(2), tokenCalls.Load(), "401 response should trigger a token refresh")
+	authMu.Lock()
+	gotAuth := append([]string(nil), seenAuth...)
+	authMu.Unlock()
+	require.Equal(t, []string{"Bearer gke-e2e-tok-1", "Bearer gke-e2e-tok-2"}, gotAuth)
+
+	// Verify --proxy routes the OAuth2 token exchange through the configured proxy
+	// (plain HTTP target uses an absolute-URI proxy request), while the K8s API
+	// server is still reached directly.
+	var (
+		proxyHits atomic.Int64
+		proxyMu   sync.Mutex
+		proxyErr  error
+	)
+	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		proxyHits.Add(1)
+		req, perr := http.NewRequestWithContext(r.Context(), r.Method, oauthSrv.URL, r.Body)
+		if perr != nil {
+			proxyMu.Lock()
+			proxyErr = perr
+			proxyMu.Unlock()
+			http.Error(w, perr.Error(), http.StatusBadGateway)
+			return
+		}
+		req.Header = r.Header.Clone()
+		resp, perr := http.DefaultTransport.RoundTrip(req)
+		if perr != nil {
+			proxyMu.Lock()
+			proxyErr = perr
+			proxyMu.Unlock()
+			http.Error(w, perr.Error(), http.StatusBadGateway)
+			return
+		}
+		defer func() { _ = resp.Body.Close() }()
+		for k, vals := range resp.Header {
+			for _, v := range vals {
+				w.Header().Add(k, v)
+			}
+		}
+		w.WriteHeader(resp.StatusCode)
+		_, _ = io.Copy(w, resp.Body)
+	}))
+	t.Cleanup(proxySrv.Close)
+
+	beforeTokenCalls := tokenCalls.Load()
+	kcProxied, err := clients.NewKubeClientsFromKubeconfig(context.Background(), f, "", proxySrv.URL)
+	require.NoError(t, err)
+	proxyMu.Lock()
+	gotProxyErr := proxyErr
+	proxyMu.Unlock()
+	require.NoError(t, gotProxyErr)
+	require.Nil(t, kcProxied.RESTConfig.ExecProvider)
+	require.Equal(t, int64(1), proxyHits.Load(), "OAuth2 token exchange must go through --proxy")
+	require.Equal(t, beforeTokenCalls+1, tokenCalls.Load())
+	// K8s API call still works directly without hitting the proxy.
+	_, err = kcProxied.Kube.CoreV1().Namespaces().List(context.Background(), metav1.ListOptions{})
+	require.NoError(t, err)
+	require.Equal(t, int64(1), proxyHits.Load(), "Kubernetes API call must bypass --proxy")
+
+	_, err = clients.NewKubeClientsFromKubeconfig(context.Background(), f, "", "://bad-proxy")
+	require.ErrorContains(t, err, "gke token proxy")
+}
+
+func TestNewKubeClientsFromKubeconfig_GKEExecPlugin_MissingADC_FailsAtConnectTime(t *testing.T) {
+	t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", filepath.Join(t.TempDir(), "does-not-exist.json"))
+	f := writeKubeconfig(t, gkeKubeconfigYAML("https://127.0.0.1:6443", ""))
+	_, err := clients.NewKubeClientsFromKubeconfig(context.Background(), f, "", "")
+	require.ErrorContains(t, err, "gcloud auth application-default login")
+}
+
+func TestNewKubeClientsFromKubeconfig_GKEExecPlugin_UnexpectedArgsOrEnv_Rejected(t *testing.T) {
+	cases := []struct {
+		name      string
+		extraExec string
+	}{
+		{name: "extra args", extraExec: "      args: [\"--foo\"]\n"},
+		{name: "custom env", extraExec: "      env:\n      - name: FOO\n        value: bar\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := writeKubeconfig(t, gkeKubeconfigYAML("https://127.0.0.1:6443", tc.extraExec))
+			_, err := clients.NewKubeClientsFromKubeconfig(context.Background(), f, "", "")
+			require.ErrorContains(t, err, "exec plugin")
+		})
+	}
+}
+
+func TestNewKubeClientsFromKubeconfig_GKEExecPlugin_WithOtherCredentials_Rejected(t *testing.T) {
+	cases := []struct {
+		name      string
+		extraUser string
+	}{
+		{name: "static token", extraUser: "    token: static-tok\n"},
+		{name: "basic auth", extraUser: "    username: admin\n    password: secret\n"},
+		{name: "client certificate data", extraUser: "    client-certificate-data: ZGF0YQ==\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := writeKubeconfig(t, gkeKubeconfigYAML("https://127.0.0.1:6443", tc.extraUser))
+			_, err := clients.NewKubeClientsFromKubeconfig(context.Background(), f, "", "")
+			require.ErrorContains(t, err, "combines gke-gcloud-auth-plugin with other credentials")
+		})
+	}
+}
+
+func TestNewKubeClientsFromKubeconfig_BuildRestConfigAndTokenFetchErrors(t *testing.T) {
+	t.Run("non-GKE kubeconfig with invalid client-certificate path fails rest config", func(t *testing.T) {
+		kcYAML := `apiVersion: v1
+kind: Config
+clusters:
+- name: c
+  cluster:
+    server: ""
+    certificate-authority: /no/such/ca.pem
+contexts:
+- name: dev
+  context:
+    cluster: c
+    user: u
+current-context: dev
+users:
+- name: u
+  user:
+    token: tok
+`
+		f := writeKubeconfig(t, kcYAML)
+		_, err := clients.NewKubeClientsFromKubeconfig(context.Background(), f, "", "")
+		require.ErrorContains(t, err, "kube: build rest config")
+	})
+
+	t.Run("GKE kubeconfig with missing CA file fails rest config", func(t *testing.T) {
+		kcYAML := `apiVersion: v1
+kind: Config
+clusters:
+- name: gke_test-project_us-central1_prod
+  cluster:
+    server: https://127.0.0.1:6443
+    certificate-authority: /no/such/ca.pem
+contexts:
+- name: gke-prod
+  context:
+    cluster: gke_test-project_us-central1_prod
+    user: gke_test-project_us-central1_prod
+current-context: gke-prod
+users:
+- name: gke_test-project_us-central1_prod
+  user:
+    exec:
+      apiVersion: client.authentication.k8s.io/v1beta1
+      command: gke-gcloud-auth-plugin
+      provideClusterInfo: true
+`
+		f := writeKubeconfig(t, kcYAML)
+		_, err := clients.NewKubeClientsFromKubeconfig(context.Background(), f, "", "")
+		require.ErrorContains(t, err, "kube: build rest config")
+	})
+
+	t.Run("GKE kubeconfig with failing token endpoint fails eagerly at connect time", func(t *testing.T) {
+		oauthSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":"invalid_grant","error_description":"revoked"}`))
+		}))
+		t.Cleanup(oauthSrv.Close)
+
+		saPath := writeTestServiceAccountJSON(t, oauthSrv.URL)
+		t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", saPath)
+
+		f := writeKubeconfig(t, gkeKubeconfigYAML("https://127.0.0.1:6443", ""))
+		_, err := clients.NewKubeClientsFromKubeconfig(context.Background(), f, "", "")
+		require.ErrorContains(t, err, "gcloud auth application-default login")
+		require.ErrorContains(t, err, "invalid_grant")
+	})
 }
 
 func generateTestCertPEM(t *testing.T) string {

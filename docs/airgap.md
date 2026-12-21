@@ -164,7 +164,7 @@ When **limited** outbound connectivity exists (e.g. a corporate forward proxy or
 
 ### `--proxy` flag (recommended)
 
-Use **`--proxy`** / `OPSLLAMA_PROXY` to set a proxy URL for outbound HTTP clients. It takes precedence over `HTTPS_PROXY` and applies to Datadog, New Relic, Prometheus, OTLP over HTTP (`http/protobuf`), and AWS SDK calls. It does **not** affect Kubernetes API traffic or OTLP over gRPC.
+Use **`--proxy`** / `OPSLLAMA_PROXY` to set a proxy URL for outbound HTTP clients. It takes precedence over `HTTPS_PROXY` and applies to Datadog, New Relic, Prometheus, OTLP over HTTP (`http/protobuf`), AWS SDK calls, and Google OAuth2 token requests for GKE kubeconfigs (`gke-gcloud-auth-plugin`). It does **not** affect Kubernetes API traffic or OTLP over gRPC.
 
 Supported schemes: `http`, `https`, and `socks5`.
 
@@ -221,6 +221,7 @@ Set `--proxy` (or `HTTPS_PROXY` as a fallback) before starting opsllama so OTLP 
 | Ollama client (opsllama → Ollama) | No | Local HTTP to `--ollama-host` (default `http://localhost:11434`) |
 | Ollama server (model pull) | Yes, at install time | Pre-pull or transfer models; no pull needed at runtime |
 | Kubernetes API | No | Requires network path to API server (VPN, bastion, or in-VPC) |
+| Google OAuth2 (GKE kubeconfig auth) | No* | *When using a `gke-gcloud-auth-plugin` kubeconfig, tokens are fetched in-process from `oauth2.googleapis.com` (requires Private Google Access or a forward proxy via `--proxy` / `HTTPS_PROXY`), or from the GCE/GKE metadata server on GCP hosts |
 | `AWS APIs` | No* | *Requires AWS network path (VPC endpoints or VPN), not public internet |
 | Datadog / New Relic | Yes | SaaS APIs on the public internet |
 | Prometheus | Depends | Offline if endpoint is in-cluster or on-prem |
