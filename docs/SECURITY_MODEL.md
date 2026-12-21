@@ -9,9 +9,11 @@ To report a vulnerability, see [SECURITY.md](../SECURITY.md).
 - **No shell from the model.** The model can only call typed tools. Process
   execution (`os/exec`, `syscall.Exec`) is forbidden in the tool and agent
   packages by `forbidigo` in [`.golangci.yml`](../.golangci.yml), which CI
-  enforces. Kubeconfig `exec` plugins and `auth-provider` blocks are rejected
+  enforces. Kubeconfig `exec` plugins, `auth-provider` blocks and `proxy-url`
+  entries on the selected context are rejected
   ([`internal/clients/kubeconfig.go`](../internal/clients/kubeconfig.go)), so
-  no external program runs to fetch credentials.
+  no external program runs to fetch credentials; entries for other contexts in
+  the file are not used or checked.
 - **Read-only by default.** Write tools (rollout restart, rollout undo, Helm
   rollback) are not registered unless their flag is set
   ([`internal/registry/standard.go`](../internal/registry/standard.go)). When

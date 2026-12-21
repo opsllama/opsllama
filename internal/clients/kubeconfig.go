@@ -256,8 +256,8 @@ func NewKubeClientsInCluster() (*KubeClients, error) {
 }
 
 // NewKubeClientsFromKubeconfig builds Kubernetes clients from an existing
-// kubeconfig, enforcing safety rules: no exec plugins, no auth-provider,
-// no proxy-url.
+// kubeconfig, enforcing safety rules on the selected context: no exec plugins,
+// no auth-provider, no proxy-url. Entries for other contexts are ignored.
 func NewKubeClientsFromKubeconfig(kubeconfigPath, contextName string) (*KubeClients, error) {
 	loader := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(
 		&clientcmd.ClientConfigLoadingRules{ExplicitPath: kubeconfigPath},
@@ -268,7 +268,8 @@ func NewKubeClientsFromKubeconfig(kubeconfigPath, contextName string) (*KubeClie
 	if err != nil {
 		return nil, fmt.Errorf("kube: load kubeconfig: %w", err)
 	}
-	if err := validateKubeconfig(&rawCfg); err != nil {
+	resolved, err := validateKubeconfig(&rawCfg, contextName)
+	if err != nil {
 		return nil, err
 	}
 
@@ -281,34 +282,73 @@ func NewKubeClientsFromKubeconfig(kubeconfigPath, contextName string) (*KubeClie
 	if err != nil {
 		return nil, err
 	}
-	effectiveCtx := contextName
-	if effectiveCtx == "" {
-		effectiveCtx = rawCfg.CurrentContext
-	}
-	if ctxObj, ok := rawCfg.Contexts[effectiveCtx]; ok && ctxObj.Cluster != "" {
-		kc.ClusterName = ctxObj.Cluster
-	} else {
-		kc.ClusterName = effectiveCtx
-	}
+	kc.ClusterName = resolved.clusterName
 	return kc, nil
 }
 
-// validateKubeconfig rejects unsafe authentication modes.
-func validateKubeconfig(cfg *clientcmdapi.Config) error {
-	for name, authInfo := range cfg.AuthInfos {
-		if authInfo.Exec != nil {
-			return fmt.Errorf("kube: user %q uses exec plugin which is not allowed; use --cluster/--region instead", name)
-		}
-		if authInfo.AuthProvider != nil {
-			return fmt.Errorf("kube: user %q uses deprecated auth-provider which is not allowed; use --cluster/--region instead", name)
+type resolvedKubeContext struct {
+	name        string
+	clusterName string
+	userName    string
+	cluster     *clientcmdapi.Cluster
+	authInfo    *clientcmdapi.AuthInfo
+}
+
+func resolveKubeContext(cfg *clientcmdapi.Config, contextName string) (resolvedKubeContext, error) {
+	effectiveCtx := contextName
+	if effectiveCtx == "" {
+		effectiveCtx = cfg.CurrentContext
+	}
+	if effectiveCtx == "" {
+		return resolvedKubeContext{}, errors.New("kube: no context selected (set --context or current-context in kubeconfig)")
+	}
+	ctxObj, ok := cfg.Contexts[effectiveCtx]
+	if !ok || ctxObj == nil {
+		return resolvedKubeContext{}, fmt.Errorf("kube: context %q not found in kubeconfig", effectiveCtx)
+	}
+	if ctxObj.Cluster == "" {
+		return resolvedKubeContext{}, fmt.Errorf("kube: context %q has no cluster entry", effectiveCtx)
+	}
+	cluster, ok := cfg.Clusters[ctxObj.Cluster]
+	if !ok || cluster == nil {
+		return resolvedKubeContext{}, fmt.Errorf("kube: cluster %q referenced by context %q not found in kubeconfig", ctxObj.Cluster, effectiveCtx)
+	}
+	var authInfo *clientcmdapi.AuthInfo
+	if ctxObj.AuthInfo != "" {
+		var found bool
+		authInfo, found = cfg.AuthInfos[ctxObj.AuthInfo]
+		if !found || authInfo == nil {
+			return resolvedKubeContext{}, fmt.Errorf("kube: user %q referenced by context %q not found in kubeconfig", ctxObj.AuthInfo, effectiveCtx)
 		}
 	}
-	for name, cluster := range cfg.Clusters {
-		if cluster.ProxyURL != "" {
-			return fmt.Errorf("kube: cluster %q specifies proxy-url which is not supported; remove it or use direct access", name)
+	return resolvedKubeContext{
+		name:        effectiveCtx,
+		clusterName: ctxObj.Cluster,
+		userName:    ctxObj.AuthInfo,
+		cluster:     cluster,
+		authInfo:    authInfo,
+	}, nil
+}
+
+// validateKubeconfig resolves the selected context and rejects unsafe
+// authentication or proxy modes on its user and cluster entries.
+func validateKubeconfig(cfg *clientcmdapi.Config, contextName string) (resolvedKubeContext, error) {
+	resolved, err := resolveKubeContext(cfg, contextName)
+	if err != nil {
+		return resolvedKubeContext{}, err
+	}
+	if resolved.authInfo != nil {
+		if resolved.authInfo.Exec != nil {
+			return resolvedKubeContext{}, fmt.Errorf("kube: user %q uses exec plugin which is not allowed; use --cluster/--region instead", resolved.userName)
+		}
+		if resolved.authInfo.AuthProvider != nil {
+			return resolvedKubeContext{}, fmt.Errorf("kube: user %q uses deprecated auth-provider which is not allowed; use --cluster/--region instead", resolved.userName)
 		}
 	}
-	return nil
+	if resolved.cluster.ProxyURL != "" {
+		return resolvedKubeContext{}, fmt.Errorf("kube: cluster %q specifies proxy-url which is not supported; remove it or use direct access", resolved.clusterName)
+	}
+	return resolved, nil
 }
 
 // normalizeKubePath replaces variable path segments (namespace values and

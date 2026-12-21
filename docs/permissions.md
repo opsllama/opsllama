@@ -297,7 +297,7 @@ Actions for the remaining flags:
 
 ## GKE, AKS and exec-based kubeconfigs
 
-opsllama rejects kubeconfig `exec` plugins (such as `gke-gcloud-auth-plugin`, `kubelogin` and `aws eks get-token`) and legacy `auth-provider` blocks, so it never runs an external program to get credentials. A `proxy-url` on a cluster entry is rejected too. The check covers every user entry in the file, not only the one your context uses.
+opsllama rejects kubeconfig `exec` plugins (such as `gke-gcloud-auth-plugin`, `kubelogin` and `aws eks get-token`) and legacy `auth-provider` blocks, so it never runs an external program to get credentials. A `proxy-url` on a cluster entry is rejected too. Only the selected context's user and cluster entries are checked; other contexts in the same file are ignored.
 
 That leaves three ways to connect:
 
