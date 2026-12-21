@@ -547,6 +547,7 @@ func TestChatStream_DispatchErrorDuringStream(t *testing.T) {
 	mux.HandleFunc("/api/chat", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/x-ndjson")
 		_, _ = w.Write([]byte(`{"model":"test-model","message":{"role":"assistant","tool_calls":[{"function":{"index":0,"name":"echo","arguments":{"k":"v"}}}]}}` + "\n"))
+		_, _ = w.Write([]byte(`{"model":"test-model","done":true}` + "\n"))
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)

@@ -1012,7 +1012,7 @@ func TestLoop_MultiChunkIncrementalBudgetTerminal(t *testing.T) {
 	reg := tools.NewRegistry()
 	reg.Register(newEchoTool("echo"))
 
-	var turn int
+	var turns atomic.Int32
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/version", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -1029,16 +1029,19 @@ func TestLoop_MultiChunkIncrementalBudgetTerminal(t *testing.T) {
 			}
 		}
 		w.Header().Set("Content-Type", "application/x-ndjson")
-		if turn == 0 {
+		if turns.Add(1) == 1 {
 			_, _ = w.Write([]byte(`{"model":"test-model","message":{"role":"assistant","content":"checking"}}` + "\n"))
 			flush()
 			_, _ = w.Write([]byte(`{"model":"test-model","message":{"role":"assistant","tool_calls":[{"function":{"index":0,"name":"echo","arguments":{}}}]}}` + "\n"))
 			flush()
 			_, _ = w.Write([]byte(`{"model":"test-model","message":{"role":"assistant","tool_calls":[{"function":{"index":0,"name":"echo","arguments":{"msg":"hi"}}}]}}` + "\n"))
 			flush()
+			_, _ = w.Write([]byte(`{"model":"test-model","message":{"role":"assistant","tool_calls":[{"function":{"index":1,"name":"echo","arguments":{"msg":"second"}}}]}}` + "\n"))
+			flush()
 			_, _ = w.Write([]byte(`{"model":"test-model","done":true,"prompt_eval_count":5,"eval_count":3}` + "\n"))
+		} else {
+			_, _ = w.Write([]byte(`{"model":"test-model","done":true}` + "\n"))
 		}
-		turn++
 		flush()
 	})
 	srv := httptest.NewServer(mux)
@@ -1051,7 +1054,7 @@ func TestLoop_MultiChunkIncrementalBudgetTerminal(t *testing.T) {
 	logger, _ := testfakes.NewCaptureLogger()
 	deps.Logger = logger
 	budget := minBudget()
-	budget.MaxToolCalls = 0
+	budget.MaxToolCalls = 1
 	report, err := agent.Run(context.Background(), agent.RunConfig{
 		Task:         "test task",
 		SystemPrompt: prompt.SystemPrompt,
@@ -1060,6 +1063,8 @@ func TestLoop_MultiChunkIncrementalBudgetTerminal(t *testing.T) {
 	}, client, reg, deps)
 	require.NoError(t, err)
 	require.Equal(t, agent.StatusBudgetExhausted, report.Status)
+	require.Contains(t, report.Summary, "max tool calls")
+	require.Equal(t, int32(1), turns.Load())
 }
 
 // TestLoop_Prewarm verifies that the pre-warm Chat call is made asynchronously,

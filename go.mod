@@ -28,7 +28,7 @@ require (
 	// GO-2025-3824, GO-2025-3695, GO-2025-3689, GO-2025-3582, GO-2025-3559,
 	// GO-2025-3558, GO-2025-3557) currently have Fixed: N/A upstream and are
 	// not exploitable via client API calls; see SECURITY.md.
-	github.com/ollama/ollama v0.40.21
+	github.com/ollama/ollama v0.40.24
 	github.com/prometheus/client_golang v1.25.0
 	github.com/prometheus/common v0.74.0
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
@@ -58,7 +58,7 @@ require (
 	golang.org/x/sys v0.50.0
 	google.golang.org/grpc v1.85.0
 	gopkg.in/yaml.v3 v3.0.1
-	helm.sh/helm/v3 v3.22.1
+	helm.sh/helm/v3 v3.22.2
 	k8s.io/api v0.37.3
 	k8s.io/apimachinery v0.37.3
 	k8s.io/client-go v0.37.3
@@ -66,7 +66,7 @@ require (
 )
 
 require (
-	github.com/modelcontextprotocol/go-sdk v1.9.0
+	github.com/modelcontextprotocol/go-sdk v1.9.1
 	golang.org/x/oauth2 v0.38.0
 )
 
