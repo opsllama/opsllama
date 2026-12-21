@@ -66,7 +66,7 @@ We follow the principle of
 
 The `go` directive in `go.mod` is kept at a patch release that carries the
 current standard-library security fixes, and CI builds with it via
-`go-version-file: go.mod`. At the time of writing that is `go 1.26.11`.
+`go-version-file: go.mod`. At the time of writing that is `go 1.26.12`.
 
 ### Audit log file permissions
 
