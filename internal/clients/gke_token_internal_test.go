@@ -80,6 +80,34 @@ func TestIsGKEExecPlugin(t *testing.T) {
 	}
 }
 
+func TestHasOtherAuthCredentials(t *testing.T) {
+	cases := []struct {
+		name string
+		auth clientcmdapi.AuthInfo
+		want bool
+	}{
+		{
+			name: "exec only",
+			auth: clientcmdapi.AuthInfo{Exec: &clientcmdapi.ExecConfig{Command: gkeAuthPluginCommand}},
+			want: false,
+		},
+		{name: "token", auth: clientcmdapi.AuthInfo{Token: "tok"}, want: true},
+		{name: "tokenFile", auth: clientcmdapi.AuthInfo{TokenFile: t.TempDir()}, want: true},
+		{name: "username", auth: clientcmdapi.AuthInfo{Username: "admin"}, want: true},
+		{name: "password", auth: clientcmdapi.AuthInfo{Password: "pw"}, want: true},
+		{name: "clientCertificate", auth: clientcmdapi.AuthInfo{ClientCertificate: "/path/cert.pem"}, want: true},
+		{name: "clientCertificateData", auth: clientcmdapi.AuthInfo{ClientCertificateData: []byte("pem")}, want: true},
+		{name: "clientKey", auth: clientcmdapi.AuthInfo{ClientKey: "/path/key.pem"}, want: true},
+		{name: "clientKeyData", auth: clientcmdapi.AuthInfo{ClientKeyData: []byte("key")}, want: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, hasOtherAuthCredentials(&tc.auth))
+		})
+	}
+}
+
 func TestGKETokenSource_NewAndErrors(t *testing.T) {
 	orig := googleDefaultTokenSource
 	t.Cleanup(func() { googleDefaultTokenSource = orig })

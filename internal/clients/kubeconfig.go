@@ -391,6 +391,9 @@ func validateKubeconfig(cfg *clientcmdapi.Config, contextName string) (resolvedK
 			if !isGKEExecPlugin(resolved.authInfo.Exec) {
 				return resolvedKubeContext{}, fmt.Errorf("kube: user %q uses exec plugin which is not allowed; use --cluster/--region instead", resolved.userName)
 			}
+			if hasOtherAuthCredentials(resolved.authInfo) {
+				return resolvedKubeContext{}, fmt.Errorf("kube: user %q combines gke-gcloud-auth-plugin with other credentials, which is ambiguous; remove the extra credential fields", resolved.userName)
+			}
 			resolved.useGKEAuth = true
 		}
 		if resolved.authInfo.AuthProvider != nil {

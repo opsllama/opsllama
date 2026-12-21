@@ -55,6 +55,20 @@ func isGKEExecPlugin(exec *clientcmdapi.ExecConfig) bool {
 		len(exec.Env) == 0
 }
 
+// hasOtherAuthCredentials reports whether a carries any static credential
+// alongside an exec plugin (which could otherwise override or bypass the
+// in-process ADC bearer token and break 401 refresh).
+func hasOtherAuthCredentials(a *clientcmdapi.AuthInfo) bool {
+	return a.Token != "" ||
+		a.TokenFile != "" ||
+		a.Username != "" ||
+		a.Password != "" ||
+		a.ClientCertificate != "" ||
+		len(a.ClientCertificateData) > 0 ||
+		a.ClientKey != "" ||
+		len(a.ClientKeyData) > 0
+}
+
 // gkeTokenSource fetches and refreshes GKE bearer tokens in-process from
 // Google Application Default Credentials without executing any external binary.
 type gkeTokenSource struct {

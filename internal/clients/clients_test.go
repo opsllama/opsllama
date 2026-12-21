@@ -1003,6 +1003,24 @@ func TestNewKubeClientsFromKubeconfig_GKEExecPlugin_UnexpectedArgsOrEnv_Rejected
 	}
 }
 
+func TestNewKubeClientsFromKubeconfig_GKEExecPlugin_WithOtherCredentials_Rejected(t *testing.T) {
+	cases := []struct {
+		name      string
+		extraUser string
+	}{
+		{name: "static token", extraUser: "    token: static-tok\n"},
+		{name: "basic auth", extraUser: "    username: admin\n    password: secret\n"},
+		{name: "client certificate data", extraUser: "    client-certificate-data: ZGF0YQ==\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := writeKubeconfig(t, gkeKubeconfigYAML("https://127.0.0.1:6443", tc.extraUser))
+			_, err := clients.NewKubeClientsFromKubeconfig(context.Background(), f, "", "")
+			require.ErrorContains(t, err, "combines gke-gcloud-auth-plugin with other credentials")
+		})
+	}
+}
+
 func TestNewKubeClientsFromKubeconfig_BuildRestConfigAndTokenFetchErrors(t *testing.T) {
 	t.Run("non-GKE kubeconfig with invalid client-certificate path fails rest config", func(t *testing.T) {
 		kcYAML := `apiVersion: v1
