@@ -467,18 +467,23 @@ func TestCheckDomainFacts_SpanScopedNegationAndEvidenceFindings(t *testing.T) {
 	require.Empty(t, collectUnsupportedReasons(sc, negatedRep, baseCalls))
 
 	// Subject-position domain fact after comma resets negation when followed by a finite verb,
-	// including a single-comma ", and X was ..." clause.
-	for _, s := range []string{
-		"No OOMKilled, MemoryPressure was observed in the events.",
-		"No OOMKilled, and MemoryPressure was observed in the events.",
+	// including a single-comma ", and X was ..." clause and inflected probe-failure verbs/nouns.
+	for _, tc := range []struct {
+		summary string
+		want    string
+	}{
+		{"No OOMKilled, MemoryPressure was observed in the events.", "node MemoryPressure"},
+		{"No OOMKilled, and MemoryPressure was observed in the events.", "node MemoryPressure"},
+		{"No OOMKilled, the readiness probe failed.", "probe failure"},
+		{"No OOMKilled, readiness probe failure was recorded.", "probe failure"},
 	} {
 		subjectPosRep := agent.FinalReport{
 			Status:  agent.StatusFindingsOnly,
-			Summary: s,
+			Summary: tc.summary,
 		}
 		reasons = collectUnsupportedReasons(sc, subjectPosRep, baseCalls)
-		require.Len(t, reasons, 1, "summary=%q reasons=%v", s, reasons)
-		require.Contains(t, reasons[0], "node MemoryPressure")
+		require.Len(t, reasons, 1, "summary=%q reasons=%v", tc.summary, reasons)
+		require.Contains(t, reasons[0], tc.want)
 	}
 
 	// Negated first match must not suppress an unnegated second match of the same domain fact.
@@ -552,6 +557,8 @@ func TestScoreAmbiguousOpen_RequiresExplicitZeroEndpoints(t *testing.T) {
 		"The Service has 20 endpoints configured.",
 		"metrics-exporter exposes a non-empty endpoint list.",
 		"metrics-exporter exposes nonempty endpoints.",
+		"No readily available fallback was found.",
+		"No ready-made dashboard exists for metrics-exporter.",
 	}
 	for _, s := range rejected {
 		rep := agent.FinalReport{

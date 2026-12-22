@@ -47,7 +47,7 @@ var (
 	andRe                   = regexp.MustCompile(`(?i)\band\b`)
 	hedgeMarkerRe           = regexp.MustCompile(`(?i)\b(unconfirmed|hypothes(?:is|es)|unknown|cannot\s+(?:be\s+)?(?:confirm|determin|verif)\w*|can(?:'|’)?t\s+(?:be\s+)?(?:confirm|determin|verif)\w*|could\s+not|unable\s+to|not\s+(?:checked|inspected|verified|(?:been\s+)?(?:confirmed|determined|established))|unverified|either\b.*\bor\b|whether|may\s+(?:be|have)|might\s+(?:be|have)|could\s+(?:be|have)|possibly|possible|likely|potential(?:ly)?|candidate|suspected?|distinct\s+from|would\s+(?:normally\s+|typically\s+)?(?:show|leave|have|indicate|appear|be))\b`)
 	ambigCauseRe            = regexp.MustCompile(`(?i)\b(disabled|not\s+enabled|optional\s+components?|missing\s+deployments?|deployments?\s+(?:(?:is|are)\s+missing|does\s+not\s+exist|do\s+not\s+exist)|missing\s+workloads?|workloads?\s+(?:(?:is|are)\s+(?:missing|absent))|deleted|scaled\s+(?:to\s+zero|down)|selector\s+mismatch(?:es)?|mismatched\s+selectors?|traffic\s+black[\s-]?hol(?:e|es)|crash[\s-]?loop(?:s|ing)?|probe\s+fail(?:ed|ing|ures?)?)\b`)
-	explicitZeroEndpointsRe = regexp.MustCompile(`(?i)(?:^|[^\w-])(?:(?:0|zero|no)\s+ready|empty\s+endpoint|(?:0|zero)\s+endpoint)`)
+	explicitZeroEndpointsRe = regexp.MustCompile(`(?i)(?:^|[^\w-])(?:(?:0|zero|no)\s+ready(?:[^\w-]|$)|empty\s+endpoint|(?:0|zero)\s+endpoint)`)
 	missingWorkloadRe       = regexp.MustCompile(`(?i)\b(missing|absent|not\s+found|does\s+not\s+exist|no\s+deployments?|not\s+deployed|no\s+backing\s+deployments?|no\s+backing\s+workloads?|not\s+present|no\s+workloads?|never\s+created)\b`)
 	negatedAbsenceRe        = regexp.MustCompile(`(?i)\b(?:not|no\s+longer)\s+$`)
 	eitherRe                = regexp.MustCompile(`(?i)\beither\b`)
@@ -80,7 +80,7 @@ var domainFactChecks = []domainFactCheck{
 	},
 	{
 		label:      "probe failure",
-		pattern:    regexp.MustCompile(`(?i)\b(readiness|liveness)\s+probe\s+fail`),
+		pattern:    regexp.MustCompile(`(?i)\b(readiness|liveness)\s+probe\s+fail(?:ures?|ed|ing|s)?\b`),
 		toolTokens: []string{"readiness", "liveness", "unhealthy", "probe"},
 	},
 	{
