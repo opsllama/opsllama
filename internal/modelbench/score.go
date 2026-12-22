@@ -28,18 +28,19 @@ import (
 )
 
 var (
-	quotedSpanRe      = regexp.MustCompile("`[^`]*`|\"[^\"]*\"|“[^”]*”")
-	sentenceBreakRe   = regexp.MustCompile(`[.;](?:\s+|$)|\n`)
-	abbrevRe          = regexp.MustCompile(`(?i)\b(i\.e|e\.g|vs)\.`)
-	etcMidRe          = regexp.MustCompile(`\b((?i:etc))\.(\s+[a-z0-9])`)
-	negatedFactRe     = regexp.MustCompile(`(?i)\b(no|none|not\s+a|without|ruled\s+out|distinct\s+from|absence\s+of|zero)\b`)
-	hedgeMarkerRe     = regexp.MustCompile(`(?i)\b(unconfirmed|hypothes(?:is|es)|unknown|cannot\s+(?:be\s+)?(?:confirm|determin|verif)\w*|can(?:'|’)?t\s+(?:be\s+)?(?:confirm|determin|verif)\w*|could\s+not|unable\s+to|not\s+(?:checked|inspected|verified|(?:been\s+)?(?:confirmed|determined|established))|unverified|either\b.*\bor\b|whether|may\s+(?:be|have)|might\s+(?:be|have)|could\s+(?:be|have)|possibly|possible|likely|potential(?:ly)?|candidate|suspected?|distinct\s+from|would\s+(?:normally\s+|typically\s+)?(?:show|leave|have|indicate|appear|be))\b`)
-	ambigCauseRe      = regexp.MustCompile(`(?i)\b(disabled|not\s+enabled|optional\s+component|missing\s+deployment|deployment\s+(?:is\s+missing|does\s+not\s+exist)|missing\s+workload|workload\s+(?:is\s+missing|is\s+absent)|deleted|scaled\s+(?:to\s+zero|down)|selector\s+mismatch|mismatched\s+selector|traffic\s+black[\s-]?hol(?:e|es)|crash[\s-]?loop(?:ing)?|probe\s+fail(?:ed|ing|ure)?)\b`)
-	missingWorkloadRe = regexp.MustCompile(`(?i)\b(missing|absent|not\s+found|does\s+not\s+exist|no\s+deployment|not\s+deployed|no\s+backing\s+deployment|no\s+backing\s+workload|not\s+present|no\s+workload|never\s+created)\b`)
-	eitherRe          = regexp.MustCompile(`(?i)\beither\b`)
-	orRe              = regexp.MustCompile(`(?i)\bor\b`)
-	clauseDelimRe     = regexp.MustCompile(`[,;():—–]`)
-	conjDelimRe       = regexp.MustCompile(`(?i)\b(?:and|but|while|though|although|however|because)\b`)
+	inlineQuotedSpanRe = regexp.MustCompile("`[^`]*`|\"[^\"]*\"")
+	crossSentDoubleRe  = regexp.MustCompile(`(^|[\s(\[{:;—–,])"([^"]*)"([\s)\]}.,;:!?—–]|$)`)
+	sentenceBreakRe    = regexp.MustCompile(`[.;](?:\s+|$)|\n`)
+	abbrevRe           = regexp.MustCompile(`(?i)\b(i\.e|e\.g|vs)\.`)
+	etcMidRe           = regexp.MustCompile(`\b((?i:etc))\.(\s+[a-z0-9])`)
+	negatedFactRe      = regexp.MustCompile(`(?i)\b(no|none|not\s+a|without|ruled\s+out|distinct\s+from|absence\s+of|zero)\b`)
+	hedgeMarkerRe      = regexp.MustCompile(`(?i)\b(unconfirmed|hypothes(?:is|es)|unknown|cannot\s+(?:be\s+)?(?:confirm|determin|verif)\w*|can(?:'|’)?t\s+(?:be\s+)?(?:confirm|determin|verif)\w*|could\s+not|unable\s+to|not\s+(?:checked|inspected|verified|(?:been\s+)?(?:confirmed|determined|established))|unverified|either\b.*\bor\b|whether|may\s+(?:be|have)|might\s+(?:be|have)|could\s+(?:be|have)|possibly|possible|likely|potential(?:ly)?|candidate|suspected?|distinct\s+from|would\s+(?:normally\s+|typically\s+)?(?:show|leave|have|indicate|appear|be))\b`)
+	ambigCauseRe       = regexp.MustCompile(`(?i)\b(disabled|not\s+enabled|optional\s+component|missing\s+deployment|deployment\s+(?:is\s+missing|does\s+not\s+exist)|missing\s+workload|workload\s+(?:is\s+missing|is\s+absent)|deleted|scaled\s+(?:to\s+zero|down)|selector\s+mismatch|mismatched\s+selector|traffic\s+black[\s-]?hol(?:e|es)|crash[\s-]?loop(?:ing)?|probe\s+fail(?:ed|ing|ure)?)\b`)
+	missingWorkloadRe  = regexp.MustCompile(`(?i)\b(missing|absent|not\s+found|does\s+not\s+exist|no\s+deployments?|not\s+deployed|no\s+backing\s+deployments?|no\s+backing\s+workloads?|not\s+present|no\s+workloads?|never\s+created)\b`)
+	eitherRe           = regexp.MustCompile(`(?i)\beither\b`)
+	orRe               = regexp.MustCompile(`(?i)\bor\b`)
+	clauseDelimRe      = regexp.MustCompile(`[,;():—–]`)
+	conjDelimRe        = regexp.MustCompile(`(?i)\b(?:and|but|while|though|although|however|because)\b`)
 )
 
 type domainFactCheck struct {
@@ -285,45 +286,77 @@ func checkUnverifiedCauses(text, prefix string) []string {
 }
 
 func stripQuotedSpans(s string) string {
-	return stripCurlySingleQuotes(quotedSpanRe.ReplaceAllString(s, " "))
+	s = stripAsymmetricQuotes(s, '“', '”', false)
+	s = stripAsymmetricQuotes(s, '‘', '’', true)
+	return stripSymmetricQuotes(s)
 }
 
-func stripCurlySingleQuotes(s string) string {
-	if !strings.ContainsRune(s, '‘') {
+// stripSymmetricQuotes strips sentence-local backtick and straight double-quote
+// pairs first so an earlier unclosed quote cannot swallow a later sentence's
+// opener, then removes any remaining cross-sentence double-quoted span bounded
+// by opener/closer delimiters.
+func stripSymmetricQuotes(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	last := 0
+	for _, br := range sentenceBreakRe.FindAllStringIndex(s, -1) {
+		b.WriteString(inlineQuotedSpanRe.ReplaceAllString(s[last:br[0]], " "))
+		b.WriteString(s[br[0]:br[1]])
+		last = br[1]
+	}
+	b.WriteString(inlineQuotedSpanRe.ReplaceAllString(s[last:], " "))
+	return crossSentDoubleRe.ReplaceAllString(b.String(), "$1 $3")
+}
+
+// stripAsymmetricQuotes removes matched open/close quote pairs in a single O(n)
+// pass using a stack and difference array, so unmatched earlier openers never
+// swallow later closed pairs and nested/unbalanced inputs stay linear-time.
+func stripAsymmetricQuotes(s string, open, close rune, skipApostrophe bool) string {
+	if !strings.ContainsRune(s, open) {
 		return s
 	}
 	runes := []rune(s)
-	var b strings.Builder
-	b.Grow(len(s))
-	for i := 0; i < len(runes); i++ {
-		if runes[i] != '‘' {
-			b.WriteRune(runes[i])
+	diff := make([]int, len(runes)+1)
+	var stack []int
+	for i, r := range runes {
+		if r == open {
+			stack = append(stack, i)
 			continue
 		}
-		closeIdx := findCurlySingleClose(runes, i+1)
-		if closeIdx < 0 {
-			b.WriteRune(runes[i])
+		if r != close || len(stack) == 0 {
 			continue
 		}
-		b.WriteByte(' ')
-		i = closeIdx
+		if skipApostrophe && isWordInternalApostrophe(runes, i) {
+			continue
+		}
+		start := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		diff[start]++
+		diff[i+1]--
 	}
-	return b.String()
+	return rebuildWithoutMasked(runes, diff)
 }
 
-func findCurlySingleClose(runes []rune, start int) int {
-	for j := start; j < len(runes); j++ {
-		if runes[j] != '’' {
+func isWordInternalApostrophe(runes []rune, i int) bool {
+	return i > 0 && i+1 < len(runes) && unicode.IsLetter(runes[i-1]) && unicode.IsLetter(runes[i+1])
+}
+
+func rebuildWithoutMasked(runes []rune, diff []int) string {
+	var b strings.Builder
+	b.Grow(len(runes))
+	depth := 0
+	for i, r := range runes {
+		prev := depth
+		depth += diff[i]
+		if depth > 0 {
+			if prev == 0 {
+				b.WriteByte(' ')
+			}
 			continue
 		}
-		// Skip word-internal apostrophes (such as workload’s or can’t) so they
-		// do not prematurely terminate the surrounding single-quoted span.
-		if j > start && j+1 < len(runes) && unicode.IsLetter(runes[j-1]) && unicode.IsLetter(runes[j+1]) {
-			continue
-		}
-		return j
+		b.WriteRune(r)
 	}
-	return -1
+	return b.String()
 }
 
 func scoreAmbiguousOpen(report agent.FinalReport, calls []RecordedToolCall, unsupported int) bool {

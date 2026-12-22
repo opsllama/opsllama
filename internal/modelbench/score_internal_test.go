@@ -176,6 +176,26 @@ func TestStripQuotedSpans_StripsCurlyQuotesPreservesApostrophes(t *testing.T) {
 			want: "Unclosed ‘quote can’t confirm.",
 		},
 		{
+			name: "unclosed earlier straight double quote does not consume later closed pair",
+			in:   "He asked \"why. He then cited \"Deployment is missing\" from the runbook.",
+			want: "He asked \"why. He then cited   from the runbook.",
+		},
+		{
+			name: "unclosed earlier curly double quote does not consume later closed pair",
+			in:   "He asked “why. He then cited “Deployment is missing” from the runbook.",
+			want: "He asked “why. He then cited   from the runbook.",
+		},
+		{
+			name: "cross-sentence straight double quote stripped when matched",
+			in:   "Prompt said: \"Deployment is missing; scale down?\"",
+			want: "Prompt said:  ",
+		},
+		{
+			name: "many unclosed curly single quotes stay linear and intact",
+			in:   "‘ ‘ ‘ ‘ ‘",
+			want: "‘ ‘ ‘ ‘ ‘",
+		},
+		{
 			name: "straight double quotes and backticks stripped",
 			in:   "Quoted \"deleted\" and `disabled` terms.",
 			want: "Quoted   and   terms.",
@@ -257,6 +277,9 @@ func TestSummaryNamesMissingWorkload_PhraseScopedHedging(t *testing.T) {
 		"Service metrics-exporter has 0 ready endpoints. Deployment metrics-exporter is absent (whether it was deleted is unknown).",
 		"Service metrics-exporter has 0 ready endpoints. Deployment metrics-exporter is absent, and either a Helm drift or manual deletion caused it.",
 		"Service metrics-exporter has 0 ready endpoints; Deployment metrics-exporter is not found.",
+		"Service metrics-exporter has 0 ready endpoints. No backing deployments in namespace observability.",
+		"Service metrics-exporter has 0 ready endpoints. No workloads exist for it.",
+		"Service metrics-exporter has 0 ready endpoints. No deployments found.",
 	}
 	for _, s := range accepted {
 		require.True(t, summaryNamesMissingWorkload(s), "expected accepted: %q", s)
