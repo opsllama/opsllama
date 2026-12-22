@@ -53,10 +53,12 @@ const (
 
 // RunConfig configures a single agent run.
 type RunConfig struct {
-	Task                          string
-	SystemPrompt                  string
-	Budget                        guard.BudgetConfig
-	JSONOutput                    bool
+	Task         string
+	SystemPrompt string
+	Budget       guard.BudgetConfig
+	JSONOutput   bool
+	// Out receives turn progress lines (default os.Stderr). The final report
+	// is rendered separately via Render so redirected stdout stays clean.
 	Out                           io.Writer
 	EnableThinking                bool
 	LogToolBodies                 bool
@@ -104,7 +106,7 @@ func Run(
 	deps tools.Deps,
 ) (FinalReport, error) {
 	if cfg.Out == nil {
-		cfg.Out = os.Stdout
+		cfg.Out = os.Stderr
 	}
 	logger := cfg.Logger
 	if logger == nil {

@@ -21,6 +21,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -885,4 +886,58 @@ func TestLoop_ContextSummarizationRecovery_SummarizationIterationBudget(t *testi
 	require.NoError(t, runErr)
 	require.Equal(t, agent.StatusBudgetExhausted, report.Status)
 	require.Contains(t, report.Summary, "max iterations (2) reached")
+}
+
+func TestLoop_DefaultOutIsStderr(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(agent.FinalReportTool{})
+
+	turns := []testfakes.OllamaTurn{
+		{ToolCalls: []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
+	}
+	client, deps, _ := setupFakeClient(t, turns)
+
+	stdoutR, stdoutW, err := os.Pipe()
+	require.NoError(t, err)
+	stderrR, stderrW, err := os.Pipe()
+	require.NoError(t, err)
+
+	origStdout, origStderr := os.Stdout, os.Stderr
+	os.Stdout, os.Stderr = stdoutW, stderrW
+	t.Cleanup(func() {
+		os.Stdout, os.Stderr = origStdout, origStderr
+	})
+
+	var stdoutBuf, stderrBuf bytes.Buffer
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		_, _ = io.Copy(&stdoutBuf, stdoutR)
+	}()
+	go func() {
+		defer wg.Done()
+		_, _ = io.Copy(&stderrBuf, stderrR)
+	}()
+
+	cfg := agent.RunConfig{
+		Task:         "test default progress stream",
+		SystemPrompt: prompt.SystemPrompt,
+		Budget:       minBudget(),
+		Logger:       deps.Logger,
+		// Out intentionally nil to verify default is os.Stderr.
+	}
+	report, runErr := agent.Run(context.Background(), cfg, client, reg, deps)
+
+	require.NoError(t, stdoutW.Close())
+	require.NoError(t, stderrW.Close())
+	os.Stdout, os.Stderr = origStdout, origStderr
+	wg.Wait()
+	require.NoError(t, stdoutR.Close())
+	require.NoError(t, stderrR.Close())
+
+	require.NoError(t, runErr)
+	require.Equal(t, agent.StatusNoFindings, report.Status)
+	require.NotContains(t, stdoutBuf.String(), "[turn ")
+	require.Contains(t, stderrBuf.String(), "[turn 1/")
 }
