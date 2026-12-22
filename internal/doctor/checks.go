@@ -104,6 +104,7 @@ type Options struct {
 	Prometheus      PrometheusProbe
 	PrometheusErr   error
 	MCP             MCPProbe
+	MCPErr          error
 	PerCheckTimeout time.Duration
 }
 
@@ -690,10 +691,14 @@ func checkMCP(ctx context.Context, r *Report, opts Options, timeout time.Duratio
 	}
 
 	if opts.MCP == nil {
+		detail := "MCP probe unavailable"
+		if opts.MCPErr != nil {
+			detail = tools.ScrubRedact(opts.MCPErr.Error())
+		}
 		r.add(Check{
 			Group: "mcp", Name: "config", Status: StatusFail, Required: true,
-			Detail: "MCP probe unavailable",
-			Hint:   "Verify --mcp-config and retry.",
+			Detail: detail,
+			Hint:   "Verify --mcp-config and --proxy settings, then retry.",
 		})
 		return
 	}

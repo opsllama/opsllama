@@ -115,7 +115,14 @@ func defaultDoctorOptions(ctx context.Context, cfg *config.Config) (doctor.Optio
 	opts := doctor.Options{Cfg: cfg}
 
 	if err := tools.ConfigureHTTPProxy(cfg.ProxyURL); err != nil {
-		opts.KubeConnectErr = fmt.Errorf("proxy: %w", err)
+		proxyErr := fmt.Errorf("proxy: %w", err)
+		opts.OllamaErr = proxyErr
+		opts.KubeConnectErr = proxyErr
+		opts.PrometheusErr = proxyErr
+		opts.MCPErr = proxyErr
+		if needsAWSChecks(cfg) {
+			opts.AWS = &doctor.AWSProbe{Region: strings.TrimSpace(cfg.Region), InitErr: proxyErr}
+		}
 		return opts, func() {}
 	}
 
@@ -182,13 +189,16 @@ func sortedKubeClusters(all map[string]*clients.KubeClients) []doctor.KubeCluste
 	return out
 }
 
-func buildDoctorAWSProbe(ctx context.Context, cfg *config.Config, existing *clients.AWSClients) *doctor.AWSProbe {
-	needsAWS := cfg.Cluster != "" || len(cfg.Clusters) > 0 ||
+func needsAWSChecks(cfg *config.Config) bool {
+	return cfg.Cluster != "" || len(cfg.Clusters) > 0 ||
 		strings.TrimSpace(cfg.Region) != "" ||
 		cfg.EnableCloudWatch || cfg.EnableRDS || cfg.EnableSQS ||
 		cfg.EnableElastiCache || cfg.EnableEC2 || cfg.EnableECS ||
 		cfg.EnableOpenSearch || cfg.EnableMSK || cfg.EnableLambda
-	if !needsAWS {
+}
+
+func buildDoctorAWSProbe(ctx context.Context, cfg *config.Config, existing *clients.AWSClients) *doctor.AWSProbe {
+	if !needsAWSChecks(cfg) {
 		return nil
 	}
 

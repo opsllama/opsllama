@@ -309,3 +309,35 @@ func TestDoctorAdapters_AWSAndMCP(t *testing.T) {
 	_, err = adapter.LoadServers(filepath.Join(t.TempDir(), "missing.json"))
 	require.Error(t, err)
 }
+
+func TestDefaultDoctorOptions_MalformedProxyPropagatesToAllProbes(t *testing.T) {
+	cfg := &config.Config{
+		Model:            "qwen3.8:27b",
+		ProxyURL:         "://bad",
+		Region:           "us-east-1",
+		EnablePrometheus: true,
+		PrometheusURL:    "http://prom.local:9090",
+		EnableMCP:        true,
+	}
+	opts, cleanup := defaultDoctorOptions(context.Background(), cfg)
+	t.Cleanup(cleanup)
+
+	require.ErrorContains(t, opts.OllamaErr, "proxy:")
+	require.ErrorContains(t, opts.KubeConnectErr, "proxy:")
+	require.ErrorContains(t, opts.PrometheusErr, "proxy:")
+	require.ErrorContains(t, opts.MCPErr, "proxy:")
+	require.NotNil(t, opts.AWS)
+	require.ErrorContains(t, opts.AWS.InitErr, "proxy:")
+
+	rep := doctor.Run(context.Background(), opts)
+	require.True(t, rep.HasFailure())
+	groupsSeen := map[string]string{}
+	for _, c := range rep.Checks {
+		if c.Status == doctor.StatusFail {
+			groupsSeen[c.Group] = c.Detail
+		}
+	}
+	for _, group := range []string{"ollama", "kubernetes", "aws", "prometheus", "mcp"} {
+		require.Contains(t, groupsSeen[group], "proxy:", "group %s should surface proxy error", group)
+	}
+}
