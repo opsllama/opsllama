@@ -44,9 +44,30 @@ func TestScrubRedact(t *testing.T) {
 		{"found ASIAIOSFODNN7EXAMPLE in env", "found [REDACTED] in env"},
 		{"leaked ghp_1234567890abcdefghij123456 in event", "leaked [REDACTED] in event"},
 		{"leaked gho_ABCDEFGHIJ1234567890abcd in log", "leaked [REDACTED] in log"},
+		{"leaked ghu_1234567890abcdefghij123456 in log", "leaked [REDACTED] in log"},
+		{"leaked ghs_1234567890abcdefghij123456 in log", "leaked [REDACTED] in log"},
+		{"leaked ghr_1234567890abcdefghij123456 in log", "leaked [REDACTED] in log"},
 		{"gitlab glpat-abc123_XYZ789-0123456789", "gitlab [REDACTED]"},
 		{"slack xoxb-1234567890-abcdef123456", "slack [REDACTED]"},
+		{"slack xoxa-1234567890-abcdef123456", "slack [REDACTED]"},
+		{"slack xoxp-1234567890-abcdef123456", "slack [REDACTED]"},
+		{"slack xoxr-1234567890-abcdef123456", "slack [REDACTED]"},
+		{"slack xoxs-1234567890-abcdef123456", "slack [REDACTED]"},
 		{"openai sk-proj-abc1234567890DEFGHIJKLMN", "openai [REDACTED]"},
+		// Remaining key-value patterns and case variants
+		{"PASSWORD=hunter2", "PASSWORD=[REDACTED]"},
+		{"SECRET: topsecret123", "SECRET: [REDACTED]"},
+		{"TOKEN=tok_abc_123", "TOKEN=[REDACTED]"},
+		{"API-KEY: key_xyz_456", "API-KEY: [REDACTED]"},
+		{"access_key=myaccessval", "access_key=[REDACTED]"},
+		{"ACCESS_KEY: myaccessval", "ACCESS_KEY: [REDACTED]"},
+		{"private_key=myprivval", "private_key=[REDACTED]"},
+		{"PRIVATE-KEY: myprivval", "PRIVATE-KEY: [REDACTED]"},
+		{"authorization: bearer abcDEF123_-.", "authorization: bearer [REDACTED]"},
+		{"lowercase aws key akiaiosfodnn7example and asiaiosfodnn7example", "lowercase aws key [REDACTED] and [REDACTED]"},
+		// Multi-occurrence and mid-sentence secrets
+		{"first password=one then secret=two and token=three end", "first password=[REDACTED] then secret=[REDACTED] and token=[REDACTED] end"},
+		{"user failed login with password=hunter2 from 10.0.0.1 using ghp_1234567890abcdefghij123456.", "user failed login with password=[REDACTED] from 10.0.0.1 using [REDACTED]."},
 		// False-positive checks on ordinary identifiers
 		{"pod payments-api-7f9b8c-x9z2k failed", "pod payments-api-7f9b8c-x9z2k failed"},
 		{"task-abcdefghij1234567890 volume disk-1234", "task-abcdefghij1234567890 volume disk-1234"},
@@ -55,7 +76,8 @@ func TestScrubRedact(t *testing.T) {
 
 	for _, c := range cases {
 		got := sanitize.ScrubRedact(c.input)
-		require.Equal(t, c.expected, got)
+		require.Equal(t, c.expected, got, "input=%q", c.input)
+		require.Equal(t, got, sanitize.ScrubRedact(got), "ScrubRedact must be idempotent for %q", c.input)
 	}
 }
 
