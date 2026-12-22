@@ -63,10 +63,11 @@ func ApplySecrets(v *viper.Viper) error {
 
 	for _, mapping := range canonicalKeys {
 		// Prefer the uppercase envKey format, fall back to lowercase/kebab format
-		if val, ok := secrets[mapping.envKey]; ok {
-			v.Set(mapping.kebabKey, val)
-			OverriddenSecrets[mapping.kebabKey] = true
-		} else if val, ok := secrets[mapping.kebabKey]; ok {
+		val, ok := secrets[mapping.envKey]
+		if !ok {
+			val, ok = secrets[mapping.kebabKey]
+		}
+		if ok {
 			v.Set(mapping.kebabKey, val)
 			OverriddenSecrets[mapping.kebabKey] = true
 		}
