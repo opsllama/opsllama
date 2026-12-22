@@ -1,17 +1,22 @@
 name: Integration (kind)
 
-# Manual-only: this suite spins up a real kind cluster and is expensive, so it
-# never runs automatically on push, pull_request, or merges into main. Trigger
-# it on demand from the Actions tab (Run workflow).
+# Runs automatically on merges to main, on a weekly cron backstop (so the kind
+# suite stays exercised during quiet periods), and on demand via
+# workflow_dispatch. Excluded from pull_request triggers because provisioning a
+# real kind cluster and running the 30-minute suite is too expensive per PR.
 on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 6 * * 1" # Monday 06:00 UTC
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   integration:
