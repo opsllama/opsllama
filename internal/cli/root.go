@@ -260,7 +260,7 @@ type runContext struct {
 // initRunContext creates the Ollama client, connects to Kubernetes, sets up the
 // audit writer, builds the tool registry, optionally creates the async job
 // store, and assembles the tool dependencies. The caller is responsible for
-// closing auditWriter and jobStore when the run finishes.
+// closing ollamaClient, auditWriter, jobStore, and mcpManager when the run finishes.
 func initRunContext(
 	ctx context.Context, cfg *config.Config, runID string,
 	instr *instructions.File, tel telemetry.Providers, logger *slog.Logger,
@@ -273,6 +273,12 @@ func initRunContext(
 	if err != nil {
 		return nil, err
 	}
+	committed := false
+	defer func() {
+		if !committed {
+			ollamaClient.Close()
+		}
+	}()
 
 	allClusters, awsClients, err := connectKubernetes(ctx, cfg, logger)
 	if err != nil {
@@ -348,6 +354,7 @@ func initRunContext(
 		return nil, err
 	}
 
+	committed = true
 	return &runContext{
 		ollamaClient: ollamaClient,
 		registry:     reg,
@@ -417,6 +424,7 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 	if err != nil {
 		return err
 	}
+	defer rc.ollamaClient.Close()
 	defer func() {
 		if rc != nil && rc.auditWriter != nil {
 			if dropped := rc.auditWriter.DroppedEvents(); dropped > 0 {
@@ -484,10 +492,12 @@ func newOllamaClient(ctx context.Context, cfg *config.Config, logger *slog.Logge
 	}
 	logger.Info("checking Ollama server")
 	if err := c.Ping(ctx); err != nil {
+		c.Close()
 		return nil, err
 	}
 	logger.Info("checking model tool capability", "model", cfg.Model)
 	if err := c.CheckToolCapability(ctx); err != nil {
+		c.Close()
 		return nil, err
 	}
 	logger.Info(
