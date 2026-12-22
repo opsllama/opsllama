@@ -22,6 +22,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -348,6 +349,7 @@ func RunSingleTrial(
 		tr.Iterations = iters
 		tr.ToolCalls = totalTools
 		tr.SkillLoaded = skillWasLoaded(sc.ExpectedSkill, calls)
+		tr.RecordedToolCalls = slices.Clone(calls)
 		return report, tr, err
 	}
 

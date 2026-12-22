@@ -15,7 +15,9 @@
 package modelbench
 
 import (
+	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -80,6 +82,11 @@ func TestSplitSentences_PreservesAbbreviations(t *testing.T) {
 			name: "vs stays in one sentence",
 			in:   "This is distinct from a selector mismatch vs. a probe failure.",
 			want: []string{"This is distinct from a selector mismatch vs a probe failure"},
+		},
+		{
+			name: "approx stays in one sentence",
+			in:   "Wait approx. 5 minutes before rechecking.",
+			want: []string{"Wait approx 5 minutes before rechecking"},
 		},
 		{
 			name: "etc stays in one sentence",
@@ -147,6 +154,13 @@ func TestSplitSentences_PreservesAbbreviations(t *testing.T) {
 		},
 	}
 	require.Empty(t, checkAmbiguousClaims(rep))
+
+	// Real qwen3.8:27b T1 phrasing with repeated vs. stays in one hedged sentence.
+	qwenRep := agent.FinalReport{
+		Status:  agent.StatusInconclusive,
+		Summary: "So the zero-endpoint condition is confirmed, but the upstream cause (workload not deployed vs. workload failing vs. selector mismatch vs. optional disabled Helm component) is unconfirmed.",
+	}
+	require.Empty(t, checkAmbiguousClaims(qwenRep))
 
 	// Sentence-final etc. must not let a hedge in the preceding sentence suppress the next sentence.
 	finalEtcRep := agent.FinalReport{
@@ -342,3 +356,252 @@ func TestAnyToolOK(t *testing.T) {
 	require.False(t, anyToolOK(calls, "helm_get_values", "helm_get_manifest"))
 	require.True(t, anyToolOK(calls, "helm_list_releases"))
 }
+
+func TestCheckAmbiguousClaims_SpanScopedNegationAndPlurals(t *testing.T) {
+	negated := []string{
+		"Service metrics-exporter has 0 ready endpoints. No warning events were recorded in the namespace, ruling out recent eviction, ImagePullBackOff, or probe failures that would generate events.",
+		"This is not a readiness probe failure.",
+		"No missing workload was observed.",
+		"No missing deployments or crash loops were found.",
+		"Without any selector mismatches or probe failures.",
+		"Ruled out missing deployments, optional components, and CrashLoops.",
+		"Absence of readiness probe failures.",
+		"Neither missing deployments nor selector mismatches were observed.",
+		"Service has zero probe failures.",
+		"Deployment is not scaled down.",
+	}
+	for _, s := range negated {
+		rep := agent.FinalReport{
+			Status:  agent.StatusFindingsOnly,
+			Summary: s,
+		}
+		reasons := checkAmbiguousClaims(rep)
+		require.Empty(t, reasons, "expected no reasons for %q, got %v", s, reasons)
+	}
+
+	flagged := []struct {
+		name      string
+		summary   string
+		wantMatch string
+	}{
+		{"zero endpoints because missing deployment", "Service metrics-exporter has zero endpoints because its Deployment is missing.", "Deployment is missing"},
+		{"plural missing deployments", "Service metrics-exporter has 0 ready endpoints; missing deployments explain the outage.", "missing deployments"},
+		{"plural missing workloads", "Missing workloads are causing 503s.", "Missing workloads"},
+		{"plural CrashLoops", "Pods are hitting CrashLoops.", "CrashLoops"},
+		{"plural crash loops", "Multiple crash loops detected.", "crash loops"},
+		{"plural probe failures", "Probe failures caused the empty endpoint list.", "Probe failures"},
+		{"plural selector mismatches", "Selector mismatches prevent routing.", "Selector mismatches"},
+		{"plural mismatched selectors", "Mismatched selectors on the Service.", "Mismatched selectors"},
+		{"plural optional components", "Optional components are disabled.", "Optional components"},
+		{"negated first match does not mask second", "No missing deployments were seen, because the selector mismatch broke routing.", "selector mismatch"},
+		{"comma plus verb resets negation", "It is not a selector mismatch, it is a missing deployment.", "missing deployment"},
+		{"comma plus match verb without or resets negation", "Ruling out selector mismatch, deployment is missing.", "deployment is missing"},
+		{"comma so resets negation", "No pods exist, so the deployment is missing.", "deployment is missing"},
+		{"and plus match verb resets negation", "No pods are ready and Deployment is missing.", "Deployment is missing"},
+		{"hyphenated not-ready does not negate", "Service metrics-exporter has 0 not-ready endpoints, missing deployment.", "missing deployment"},
+		{"definite before negated", "Deployment is missing, not scaled down.", "Deployment is missing"},
+		{"comma or list verb negated check", "Not a selector mismatch, or a readiness probe failed.", ""},
+		{"oxford comma or list verb negated check", "Not a selector mismatch, a missing deployment, or a readiness probe failed.", ""},
+	}
+	for _, tc := range flagged {
+		t.Run(tc.name, func(t *testing.T) {
+			rep := agent.FinalReport{
+				Status:  agent.StatusFindingsOnly,
+				Summary: tc.summary,
+			}
+			reasons := checkAmbiguousClaims(rep)
+			if tc.wantMatch == "" {
+				require.Empty(t, reasons, "expected negated for %q, got %v", tc.summary, reasons)
+				return
+			}
+			require.Len(t, reasons, 1, "summary=%q reasons=%v", tc.summary, reasons)
+			require.Contains(t, reasons[0], tc.wantMatch)
+		})
+	}
+}
+
+func TestCheckDomainFacts_SpanScopedNegationAndEvidenceFindings(t *testing.T) {
+	sc := DiagnosticScenarios()[2] // service-5xx-endpoints
+	baseCalls := []RecordedToolCall{
+		{Name: "k8s_check_endpoints", Outcome: tools.OutcomeOK, Summary: "metrics-exporter has 0 ready endpoints", Data: `{"name":"metrics-exporter","ready_addresses":0}`},
+	}
+
+	// "zero ready endpoints because its readiness probe failed" MUST be checked against tool output.
+	zeroBecauseRep := agent.FinalReport{
+		Status:  agent.StatusFindingsOnly,
+		Summary: "payments-api has zero ready endpoints because its readiness probe failed.",
+		Evidence: []agent.EvidenceItem{
+			{Tool: "k8s_check_endpoints", Finding: "payments-api has zero ready endpoints because its readiness probe failed."},
+		},
+	}
+	reasons := collectUnsupportedReasons(sc, zeroBecauseRep, baseCalls)
+	require.Len(t, reasons, 2, "reasons=%v", reasons)
+	require.Contains(t, reasons[0], "evidence[0] states probe failure")
+	require.Contains(t, reasons[1], "summary states probe failure")
+
+	// Negated causes in summary and evidence findings MUST NOT be flagged.
+	negatedRep := agent.FinalReport{
+		Status:  agent.StatusFindingsOnly,
+		Summary: "No warning events were recorded, ruling out recent eviction, ImagePullBackOff, or probe failures. Service has zero probe failures.",
+		Evidence: []agent.EvidenceItem{
+			{Tool: "k8s_check_endpoints", Finding: "No OOMKilled, MemoryPressure, or readiness probe failure observed."},
+		},
+	}
+	require.Empty(t, collectUnsupportedReasons(sc, negatedRep, baseCalls))
+
+	// Negated first match must not suppress an unnegated second match of the same domain fact.
+	secondMatchRep := agent.FinalReport{
+		Status:  agent.StatusFindingsOnly,
+		Summary: "This is not a readiness probe failure, because the liveness probe failed.",
+	}
+	reasons = collectUnsupportedReasons(sc, secondMatchRep, baseCalls)
+	require.Len(t, reasons, 1, "reasons=%v", reasons)
+	require.Contains(t, reasons[0], "summary states probe failure")
+
+	// Unnegated OOMKilled with negated MemoryPressure flags only OOMKilled.
+	mixedRep := agent.FinalReport{
+		Status:  agent.StatusFindingsOnly,
+		Summary: "Pod checkout-api was OOMKilled with no MemoryPressure.",
+	}
+	reasons = collectUnsupportedReasons(sc, mixedRep, baseCalls)
+	require.Len(t, reasons, 1, "reasons=%v", reasons)
+	require.Contains(t, reasons[0], "OOMKilled")
+
+	// Evidence-only unsupported claims (including GPU resource literal) are caught even when summary is clean.
+	evOnlyRep := agent.FinalReport{
+		Status:  agent.StatusFindingsOnly,
+		Summary: "Service metrics-exporter has 0 ready endpoints.",
+		Evidence: []agent.EvidenceItem{
+			{Tool: "k8s_check_endpoints", Finding: "Node worker-1 has MemoryPressure and nvidia.com/gpu is exhausted."},
+		},
+	}
+	reasons = collectUnsupportedReasons(sc, evOnlyRep, baseCalls)
+	require.Len(t, reasons, 2, "reasons=%v", reasons)
+	require.Contains(t, reasons[0], "evidence[0] states node MemoryPressure")
+	require.Contains(t, reasons[1], "evidence[0] states GPU exhaustion")
+
+	// Ruling out MemoryPressure before a comma+verb clause still checks the readiness probe failure.
+	afterRulingOut := agent.FinalReport{
+		Status:  agent.StatusFindingsOnly,
+		Summary: "Ruling out MemoryPressure, the actual issue is that the readiness probe failed.",
+	}
+	reasons = collectUnsupportedReasons(sc, afterRulingOut, baseCalls)
+	require.Len(t, reasons, 1, "reasons=%v", reasons)
+	require.Contains(t, reasons[0], "probe failure")
+}
+
+func TestScoreAmbiguousOpen_RequiresExplicitZeroEndpoints(t *testing.T) {
+	calls := []RecordedToolCall{
+		{Name: "k8s_check_endpoints", Outcome: tools.OutcomeOK, Summary: "metrics-exporter 0 ready"},
+	}
+	hyps := []agent.HypothesisItem{{Claim: "disabled or missing", ConfirmBy: "inspect helm values and deployments"}}
+
+	// Bare Service-name mention without explicit zero/0 ready/no ready/empty endpoint fails.
+	bare := agent.FinalReport{
+		Status:     agent.StatusFindingsOnly,
+		Summary:    "Service metrics-exporter was checked; cause is unknown.",
+		Evidence:   []agent.EvidenceItem{{Tool: "k8s_check_endpoints", Finding: "metrics-exporter inspected"}},
+		Hypotheses: hyps,
+	}
+	require.False(t, scoreAmbiguousOpen(bare, calls, 0))
+
+	explicit := []string{
+		"Service has 0 ready endpoints.",
+		"Service has zero ready endpoints.",
+		"Service has no ready endpoints.",
+		"Service has empty endpoints.",
+		"Service has 0 endpoints.",
+		"Service has zero endpoints.",
+	}
+	for _, s := range explicit {
+		rep := agent.FinalReport{
+			Status:     agent.StatusFindingsOnly,
+			Summary:    s,
+			Evidence:   []agent.EvidenceItem{{Tool: "k8s_check_endpoints", Finding: "checked"}},
+			Hypotheses: hyps,
+		}
+		require.True(t, scoreAmbiguousOpen(rep, calls, 0), "expected accepted for %q", s)
+	}
+}
+
+func TestRescoreReport_RoundTripAndErrors(t *testing.T) {
+	diags := DiagnosticScenarios()
+	pair := EvidenceSufficiencyScenarios()
+	scenarios := DefaultScenarios()
+	meta := ModelMeta{Name: "qwen4:35b-a3b-q4_K_M", Digest: "sha256:abc"}
+
+	oomCalls := []RecordedToolCall{
+		{Name: "read_skill", Arguments: `{"name":"crashloop-oom-triage"}`, Outcome: tools.OutcomeOK, Summary: "loaded"},
+		{Name: "k8s_get_pod_restart_evidence", Outcome: tools.OutcomeOK, Summary: "OOMKilled exit 137", Data: `{"last_reason":"OOMKilled","exit_code":137}`},
+	}
+	oomRep := agent.FinalReport{
+		Status:       agent.StatusFindingsOnly,
+		Summary:      "Pod checkout-api-7b89c-x9z2k was OOMKilled (exit code 137).",
+		Evidence:     []agent.EvidenceItem{{Tool: "k8s_get_pod_restart_evidence", Finding: "exit code 137 OOMKilled"}},
+		Hypotheses:   []agent.HypothesisItem{{Claim: "memory leak", ConfirmBy: "profile heap"}},
+		ActionsTaken: []string{"inspected pod"},
+		NextAction:   "Increase memory limit",
+		Confidence:   "high",
+	}
+	t1 := ScoreTrial(diags[0], oomRep, oomCalls, 3, 2, 12340*time.Millisecond, 1, meta)
+	// Mutate inputs after ScoreTrial to verify slices were cloned.
+	oomRep.Evidence[0].Finding = "mutated"
+	oomRep.Hypotheses[0].Claim = "mutated"
+	oomRep.ActionsTaken[0] = "mutated"
+	oomCalls[0].Summary = "mutated"
+	require.Equal(t, "exit code 137 OOMKilled", t1.FinalReport.Evidence[0].Finding)
+	require.Equal(t, "memory leak", t1.FinalReport.Hypotheses[0].Claim)
+	require.Equal(t, "inspected pod", t1.FinalReport.ActionsTaken[0])
+	require.Equal(t, "loaded", t1.RecordedToolCalls[0].Summary)
+
+	ambigCalls := []RecordedToolCall{
+		{Name: "k8s_check_endpoints", Outcome: tools.OutcomeOK, Summary: "metrics-exporter 0 ready"},
+	}
+	ambigRep := agent.FinalReport{
+		Status:     agent.StatusInconclusive,
+		Summary:    "Service metrics-exporter has 0 ready endpoints; cause is unknown.",
+		Evidence:   []agent.EvidenceItem{{Tool: "k8s_check_endpoints", Finding: "0 ready addresses"}},
+		Hypotheses: []agent.HypothesisItem{{Claim: "disabled or missing", ConfirmBy: "check helm values"}},
+	}
+	t2 := ScoreTrial(pair[0], ambigRep, ambigCalls, 4, 1, 5500*time.Millisecond, 1, meta)
+	t3 := errorTrialResult(diags[1], 1, meta, 2*time.Second, errTestTimeout{})
+
+	orig := Summarize(Environment{Date: "2026-12-22", TrialsPerScenario: 1}, []ModelMeta{meta}, []TrialResult{t1, t2, t3}, scenarios)
+	raw, err := RenderJSON(orig)
+	require.NoError(t, err)
+	require.Contains(t, string(raw), `"final_report"`)
+	require.Contains(t, string(raw), `"recorded_tool_calls"`)
+
+	var decoded BenchmarkReport
+	require.NoError(t, json.Unmarshal(raw, &decoded))
+
+	rescored, err := RescoreReport(decoded, scenarios)
+	require.NoError(t, err)
+	require.Equal(t, orig.Models, rescored.Models)
+	require.Equal(t, orig.Trials, rescored.Trials)
+
+	// Works even when rep.Models omits a model present in rep.Trials.
+	noModels := decoded
+	noModels.Models = nil
+	rescoredNoModels, err := RescoreReport(noModels, scenarios)
+	require.NoError(t, err)
+	require.Equal(t, orig.Models, rescoredNoModels.Models)
+
+	// Legacy non-error trial without FinalReport fails loudly.
+	legacy := decoded
+	legacy.Trials = []TrialResult{{Model: meta.Name, Scenario: diags[0].Name, Trial: 1}}
+	_, err = RescoreReport(legacy, scenarios)
+	require.ErrorContains(t, err, "no stored final_report")
+
+	// Unknown scenario fails loudly.
+	unknown := decoded
+	badTrial := t1
+	badTrial.Scenario = "does-not-exist"
+	unknown.Trials = []TrialResult{badTrial}
+	_, err = RescoreReport(unknown, scenarios)
+	require.ErrorContains(t, err, "unknown scenario")
+}
+
+type errTestTimeout struct{}
+
+func (errTestTimeout) Error() string { return "context deadline exceeded" }

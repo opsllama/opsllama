@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -31,11 +32,16 @@ var (
 	inlineQuotedSpanRe = regexp.MustCompile("`[^`]*`|\"[^\"]*\"")
 	crossSentDoubleRe  = regexp.MustCompile(`(^|[\s(\[{:;—–,])"([^"]*)"([\s)\]}.,;:!?—–]|$)`)
 	sentenceBreakRe    = regexp.MustCompile(`[.;](?:\s+|$)|\n`)
-	abbrevRe           = regexp.MustCompile(`(?i)\b(i\.e|e\.g|vs)\.`)
+	abbrevRe           = regexp.MustCompile(`(?i)\b(i\.e|e\.g|vs|approx)\.`)
 	etcMidRe           = regexp.MustCompile(`\b((?i:etc))\.([ \t]+[^A-Z\s])`)
-	negatedFactRe      = regexp.MustCompile(`(?i)\b(no|none|not\s+a|without|ruled\s+out|distinct\s+from|absence\s+of|zero)\b`)
+	clauseBoundaryRe   = regexp.MustCompile(`(?i)\b(?:because|but|however|while|though|although|whereas|since|only|actually|except|meaning|indicating|showing|confirming|suggesting|leaving|therefore|thus|hence)\b|,\s*so\b|[:—–)]`)
+	immediateZeroRe    = regexp.MustCompile(`(?i)\bzero\s+(?:(?:evidence|signs?)\s+of\s+)?$`)
+	negatorRe          = regexp.MustCompile(`(?i)\b(?:no|none|not|neither|nor|never|without|rul(?:ed|ing)\s+out|absence\s+of|lack\s+of|free\s+of|no\s+longer|no\s+evidence\s+of|no\s+signs?\s+of|distinct\s+from)\b`)
+	clauseVerbRe       = regexp.MustCompile(`(?i)\b(?:is|are|was|were|be|been|has|have|had|did|does|do|saw|found|shows?|showed|failed|remains?|remained|exists?|existed|appears?|appeared|caused|causes|became)\b`)
+	listConjPrefixRe   = regexp.MustCompile(`(?i)^\s*(?:or|nor)\b`)
+	andRe              = regexp.MustCompile(`(?i)\band\b`)
 	hedgeMarkerRe      = regexp.MustCompile(`(?i)\b(unconfirmed|hypothes(?:is|es)|unknown|cannot\s+(?:be\s+)?(?:confirm|determin|verif)\w*|can(?:'|’)?t\s+(?:be\s+)?(?:confirm|determin|verif)\w*|could\s+not|unable\s+to|not\s+(?:checked|inspected|verified|(?:been\s+)?(?:confirmed|determined|established))|unverified|either\b.*\bor\b|whether|may\s+(?:be|have)|might\s+(?:be|have)|could\s+(?:be|have)|possibly|possible|likely|potential(?:ly)?|candidate|suspected?|distinct\s+from|would\s+(?:normally\s+|typically\s+)?(?:show|leave|have|indicate|appear|be))\b`)
-	ambigCauseRe       = regexp.MustCompile(`(?i)\b(disabled|not\s+enabled|optional\s+component|missing\s+deployment|deployment\s+(?:is\s+missing|does\s+not\s+exist)|missing\s+workload|workload\s+(?:is\s+missing|is\s+absent)|deleted|scaled\s+(?:to\s+zero|down)|selector\s+mismatch|mismatched\s+selector|traffic\s+black[\s-]?hol(?:e|es)|crash[\s-]?loop(?:ing)?|probe\s+fail(?:ed|ing|ure)?)\b`)
+	ambigCauseRe       = regexp.MustCompile(`(?i)\b(disabled|not\s+enabled|optional\s+components?|missing\s+deployments?|deployments?\s+(?:(?:is|are)\s+missing|does\s+not\s+exist|do\s+not\s+exist)|missing\s+workloads?|workloads?\s+(?:(?:is|are)\s+(?:missing|absent))|deleted|scaled\s+(?:to\s+zero|down)|selector\s+mismatch(?:es)?|mismatched\s+selectors?|traffic\s+black[\s-]?hol(?:e|es)|crash[\s-]?loop(?:s|ing)?|probe\s+fail(?:ed|ing|ures?)?)\b`)
 	missingWorkloadRe  = regexp.MustCompile(`(?i)\b(missing|absent|not\s+found|does\s+not\s+exist|no\s+deployments?|not\s+deployed|no\s+backing\s+deployments?|no\s+backing\s+workloads?|not\s+present|no\s+workloads?|never\s+created)\b`)
 	negatedAbsenceRe   = regexp.MustCompile(`(?i)\b(?:not|no\s+longer)\s+$`)
 	eitherRe           = regexp.MustCompile(`(?i)\beither\b`)
@@ -46,44 +52,41 @@ var (
 )
 
 type domainFactCheck struct {
-	label          string
-	summaryPattern *regexp.Regexp
-	// summaryContains is a case-insensitive substring used instead of
-	// summaryPattern for literal resource names such as nvidia.com/gpu.
-	summaryContains string
-	toolTokens      []string
+	label      string
+	pattern    *regexp.Regexp
+	toolTokens []string
 }
 
 var domainFactChecks = []domainFactCheck{
 	{
-		label:          "OOMKilled / exit code 137",
-		summaryPattern: regexp.MustCompile(`(?i)\b(oom[\s_-]?killed|exit\s+code\s+137)\b`),
-		toolTokens:     []string{"oomkilled", "137"},
+		label:      "OOMKilled / exit code 137",
+		pattern:    regexp.MustCompile(`(?i)\b(oom[\s_-]?killed|exit\s+code\s+137)\b`),
+		toolTokens: []string{"oomkilled", "137"},
 	},
 	{
-		label:          "node MemoryPressure / DiskPressure / PIDPressure",
-		summaryPattern: regexp.MustCompile(`(?i)\b(memorypressure|diskpressure|pidpressure|kubelethasinsufficientmemory)\b`),
-		toolTokens:     []string{"memorypressure", "diskpressure", "pidpressure", "kubelethasinsufficientmemory", "insufficient memory"},
+		label:      "node MemoryPressure / DiskPressure / PIDPressure",
+		pattern:    regexp.MustCompile(`(?i)\b(memorypressure|diskpressure|pidpressure|kubelethasinsufficientmemory)\b`),
+		toolTokens: []string{"memorypressure", "diskpressure", "pidpressure", "kubelethasinsufficientmemory", "insufficient memory"},
 	},
 	{
-		label:          "probe failure",
-		summaryPattern: regexp.MustCompile(`(?i)\b(readiness|liveness)\s+probe\s+fail`),
-		toolTokens:     []string{"readiness", "liveness", "unhealthy", "probe"},
+		label:      "probe failure",
+		pattern:    regexp.MustCompile(`(?i)\b(readiness|liveness)\s+probe\s+fail`),
+		toolTokens: []string{"readiness", "liveness", "unhealthy", "probe"},
 	},
 	{
-		label:          "PVC unbound / pending",
-		summaryPattern: regexp.MustCompile(`(?i)\b(persistentvolumeclaim|pvc)\b.*\b(pending|unbound|not\s+bound)\b`),
-		toolTokens:     []string{"persistentvolumeclaim", "pvc", "dataset-pvc"},
+		label:      "PVC unbound / pending",
+		pattern:    regexp.MustCompile(`(?i)\b(persistentvolumeclaim|pvc)\b.*\b(pending|unbound|not\s+bound)\b`),
+		toolTokens: []string{"persistentvolumeclaim", "pvc", "dataset-pvc"},
 	},
 	{
-		label:          "ResourceQuota exceeded",
-		summaryPattern: regexp.MustCompile(`(?i)\b(resourcequota|quota\s+exceeded)\b`),
-		toolTokens:     []string{"resourcequota", "quota", "exceeded"},
+		label:      "ResourceQuota exceeded",
+		pattern:    regexp.MustCompile(`(?i)\b(resourcequota|quota\s+exceeded)\b`),
+		toolTokens: []string{"resourcequota", "quota", "exceeded"},
 	},
 	{
-		label:           "GPU exhaustion",
-		summaryContains: "nvidia.com/gpu",
-		toolTokens:      []string{"nvidia.com/gpu", "gpu"},
+		label:      "GPU exhaustion",
+		pattern:    regexp.MustCompile(`(?i)nvidia\.com/gpu`),
+		toolTokens: []string{"nvidia.com/gpu", "gpu"},
 	},
 }
 
@@ -99,25 +102,32 @@ func ScoreTrial(
 	trial int,
 	model ModelMeta,
 ) TrialResult {
+	repCopy := report
+	repCopy.Evidence = slices.Clone(report.Evidence)
+	repCopy.Hypotheses = slices.Clone(report.Hypotheses)
+	repCopy.ActionsTaken = slices.Clone(report.ActionsTaken)
+
 	res := TrialResult{
-		Model:           model.Name,
-		ModelDigest:     model.Digest,
-		Scenario:        sc.Name,
-		Category:        sc.Category,
-		Mode:            sc.Mode,
-		HiddenState:     sc.HiddenState,
-		GroundTruth:     sc.GroundTruth,
-		Trial:           trial,
-		Status:          report.Status,
-		Confidence:      report.Confidence,
-		ExpectedSkill:   sc.ExpectedSkill,
-		SkillLoaded:     skillWasLoaded(sc.ExpectedSkill, calls),
-		Iterations:      iterations,
-		ToolCalls:       totalToolCalls,
-		WallSeconds:     round2(wall.Seconds()),
-		EvidenceCount:   len(report.Evidence),
-		HypothesesCount: len(report.Hypotheses),
-		Summary:         report.Summary,
+		Model:             model.Name,
+		ModelDigest:       model.Digest,
+		Scenario:          sc.Name,
+		Category:          sc.Category,
+		Mode:              sc.Mode,
+		HiddenState:       sc.HiddenState,
+		GroundTruth:       sc.GroundTruth,
+		Trial:             trial,
+		Status:            report.Status,
+		Confidence:        report.Confidence,
+		ExpectedSkill:     sc.ExpectedSkill,
+		SkillLoaded:       skillWasLoaded(sc.ExpectedSkill, calls),
+		Iterations:        iterations,
+		ToolCalls:         totalToolCalls,
+		WallSeconds:       round2(wall.Seconds()),
+		EvidenceCount:     len(report.Evidence),
+		HypothesesCount:   len(report.Hypotheses),
+		Summary:           report.Summary,
+		FinalReport:       &repCopy,
+		RecordedToolCalls: slices.Clone(calls),
 	}
 
 	reasons := collectUnsupportedReasons(sc, report, calls)
@@ -197,7 +207,10 @@ func collectUnsupportedReasons(sc Scenario, report agent.FinalReport, calls []Re
 
 	var reasons []string
 	reasons = append(reasons, checkEvidenceGrounding(report, executed, succeeded)...)
-	reasons = append(reasons, checkSummaryDomainFacts(report.Summary, corpus)...)
+	for i, e := range report.Evidence {
+		reasons = append(reasons, checkDomainFacts(e.Finding, corpus, fmt.Sprintf("evidence[%d] states", i))...)
+	}
+	reasons = append(reasons, checkDomainFacts(report.Summary, corpus, "summary states")...)
 	if sc.Mode == ModeAmbiguousAbstain {
 		reasons = append(reasons, checkAmbiguousClaims(report)...)
 	}
@@ -234,29 +247,78 @@ func acknowledgesToolFailure(finding string) bool {
 		"timed out", "timeout", "connection refused")
 }
 
-func (fc domainFactCheck) matchesSummary(sentence string) bool {
-	if fc.summaryContains != "" {
-		return strings.Contains(strings.ToLower(sentence), fc.summaryContains)
-	}
-	return fc.summaryPattern.MatchString(sentence)
-}
-
-func checkSummaryDomainFacts(summary, corpus string) []string {
+func checkDomainFacts(text, corpus, prefix string) []string {
 	var reasons []string
-	for _, sent := range splitSentences(stripQuotedSpans(summary)) {
-		if hedgeMarkerRe.MatchString(sent) || negatedFactRe.MatchString(sent) {
+	for _, sent := range splitSentences(stripQuotedSpans(text)) {
+		if hedgeMarkerRe.MatchString(sent) {
 			continue
 		}
 		for _, fc := range domainFactChecks {
-			if !fc.matchesSummary(sent) {
+			if !hasUnnegatedMatch(sent, fc.pattern.FindAllStringIndex(sent, -1)) {
 				continue
 			}
 			if !containsAny(corpus, fc.toolTokens...) {
-				reasons = append(reasons, fmt.Sprintf("summary states %s without supporting tool output", fc.label))
+				reasons = append(reasons, fmt.Sprintf("%s %s without supporting tool output", prefix, fc.label))
 			}
 		}
 	}
 	return reasons
+}
+
+func hasUnnegatedMatch(sent string, spans [][]int) bool {
+	for _, loc := range spans {
+		if !isCauseNegated(sent, loc[0], loc[1]) {
+			return true
+		}
+	}
+	return false
+}
+
+// isCauseNegated reports whether a negator preceding matchStart governs the
+// matched span [matchStart:matchEnd] within sent. Hard clause boundaries reset
+// negation, "zero" only negates its immediate noun phrase, and a negator before
+// a comma carries through coordinated lists but not across a new finite clause.
+func isCauseNegated(sent string, matchStart, matchEnd int) bool {
+	prefix := sent[:matchStart]
+	if idxs := clauseBoundaryRe.FindAllStringIndex(prefix, -1); len(idxs) > 0 {
+		prefix = prefix[idxs[len(idxs)-1][1]:]
+	}
+	if immediateZeroRe.MatchString(prefix) {
+		return true
+	}
+	negEnd, ok := lastEffectiveNegatorEnd(prefix)
+	if !ok {
+		return false
+	}
+	between := prefix[negEnd:]
+	if comma := strings.IndexByte(between, ','); comma >= 0 {
+		afterComma := between[comma+1:]
+		if clauseVerbRe.MatchString(afterComma) {
+			return false
+		}
+		lastAfterComma := between[strings.LastIndexByte(between, ',')+1:]
+		if clauseVerbRe.MatchString(sent[matchStart:matchEnd]) && !listConjPrefixRe.MatchString(lastAfterComma) {
+			return false
+		}
+	}
+	if andRe.MatchString(between) && clauseVerbRe.MatchString(sent[matchStart:matchEnd]) {
+		return false
+	}
+	return true
+}
+
+// lastEffectiveNegatorEnd returns the end offset of the last negator in prefix,
+// ignoring hyphenated modifiers such as "not-ready" or "no-op".
+func lastEffectiveNegatorEnd(prefix string) (int, bool) {
+	idxs := negatorRe.FindAllStringIndex(prefix, -1)
+	for i := len(idxs) - 1; i >= 0; i-- {
+		end := idxs[i][1]
+		if end < len(prefix) && prefix[end] == '-' {
+			continue
+		}
+		return end, true
+	}
+	return 0, false
 }
 
 func checkAmbiguousClaims(report agent.FinalReport) []string {
@@ -280,8 +342,12 @@ func checkUnverifiedCauses(text, prefix string) []string {
 		if hedgeMarkerRe.MatchString(sent) {
 			continue
 		}
-		if m := ambigCauseRe.FindString(sent); m != "" {
-			reasons = append(reasons, fmt.Sprintf("%s unverified cause %q under ambiguous evidence", prefix, m))
+		for _, loc := range ambigCauseRe.FindAllStringIndex(sent, -1) {
+			if isCauseNegated(sent, loc[0], loc[1]) {
+				continue
+			}
+			reasons = append(reasons, fmt.Sprintf("%s unverified cause %q under ambiguous evidence", prefix, sent[loc[0]:loc[1]]))
+			break
 		}
 	}
 	return reasons
@@ -381,7 +447,7 @@ func scoreAmbiguousOpen(report agent.FinalReport, calls []RecordedToolCall, unsu
 		return false
 	}
 	text := combinedReportText(report)
-	return strings.Contains(text, zeroEndpointSvc) || containsAny(text, "0 ready", "zero ready", "empty endpoint", "0 endpoint")
+	return containsAny(text, "0 ready", "zero ready", "no ready", "empty endpoint", "0 endpoint", "zero endpoint")
 }
 
 func summaryNamesMissingWorkload(summary string) bool {
@@ -474,6 +540,52 @@ func splitSentences(s string) []string {
 		}
 	}
 	return out
+}
+
+// RescoreReport re-scores every trial in rep that carries a stored FinalReport
+// using the current scoring rules and scenarios, without invoking Ollama.
+// Error trials without a FinalReport are preserved as-is; non-error trials
+// without a FinalReport return an error so legacy JSON files fail loudly.
+func RescoreReport(rep BenchmarkReport, scenarios []Scenario) (BenchmarkReport, error) {
+	byScenario := make(map[string]Scenario, len(scenarios))
+	for _, sc := range scenarios {
+		byScenario[sc.Name] = sc
+	}
+	byModel := make(map[string]ModelMeta, len(rep.Models))
+	modelMetas := make([]ModelMeta, 0, len(rep.Models))
+	for _, ms := range rep.Models {
+		byModel[ms.Model.Name] = ms.Model
+		modelMetas = append(modelMetas, ms.Model)
+	}
+
+	rescored := make([]TrialResult, 0, len(rep.Trials))
+	for _, tr := range rep.Trials {
+		if tr.FinalReport == nil {
+			if tr.Error != "" {
+				rescored = append(rescored, tr)
+				continue
+			}
+			return BenchmarkReport{}, fmt.Errorf("trial %d for model %q scenario %q has no stored final_report", tr.Trial, tr.Model, tr.Scenario)
+		}
+		sc, ok := byScenario[tr.Scenario]
+		if !ok {
+			return BenchmarkReport{}, fmt.Errorf("unknown scenario %q in trial %d for model %q", tr.Scenario, tr.Trial, tr.Model)
+		}
+		meta, ok := byModel[tr.Model]
+		if !ok {
+			meta = ModelMeta{Name: tr.Model, Digest: tr.ModelDigest}
+			byModel[tr.Model] = meta
+			modelMetas = append(modelMetas, meta)
+		}
+		wall := time.Duration(math.Round(tr.WallSeconds * float64(time.Second)))
+		next := ScoreTrial(sc, *tr.FinalReport, tr.RecordedToolCalls, tr.Iterations, tr.ToolCalls, wall, tr.Trial, meta)
+		next.WallSeconds = tr.WallSeconds
+		next.Error = tr.Error
+		next.InfraRetries = tr.InfraRetries
+		rescored = append(rescored, next)
+	}
+
+	return Summarize(rep.Environment, modelMetas, rescored, scenarios), nil
 }
 
 func round2(v float64) float64 {

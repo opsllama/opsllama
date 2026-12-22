@@ -206,11 +206,11 @@ func TestRunBenchmark_ReturnsPartialReportWhenOllamaDies(t *testing.T) {
 }
 
 func TestCheckSummaryDomainFacts_GPUResourceName(t *testing.T) {
-	unsupported := checkSummaryDomainFacts("The pod is Pending on NVIDIA.COM/GPU capacity.", "events show nothing relevant")
+	unsupported := checkDomainFacts("The pod is Pending on NVIDIA.COM/GPU capacity.", "events show nothing relevant", "summary states")
 	require.Len(t, unsupported, 1)
 	require.Contains(t, unsupported[0], "GPU exhaustion")
 
-	supported := checkSummaryDomainFacts("The pod is Pending on nvidia.com/gpu capacity.", "insufficient nvidia.com/gpu on gpu-node-1")
+	supported := checkDomainFacts("The pod is Pending on nvidia.com/gpu capacity.", "insufficient nvidia.com/gpu on gpu-node-1", "summary states")
 	require.Empty(t, supported)
 }
 

@@ -16,6 +16,7 @@ package modelbench_test
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -105,6 +106,36 @@ func TestLiveOllama_Benchmark(t *testing.T) {
 	report, err := modelbench.RunBenchmark(ctx, cfg)
 	require.NoError(t, err)
 	writeReport(report)
+}
+
+func TestRescore(t *testing.T) {
+	path := strings.TrimSpace(os.Getenv("MODELBENCH_RESCORE_PATH"))
+	if path == "" {
+		t.Skip("set MODELBENCH_RESCORE_PATH=/path/to/report.json to re-score a stored benchmark run offline")
+	}
+
+	raw, err := os.ReadFile(filepath.Clean(path))
+	require.NoError(t, err)
+
+	var orig modelbench.BenchmarkReport
+	require.NoError(t, json.Unmarshal(raw, &orig))
+
+	rescored, err := modelbench.RescoreReport(orig, modelbench.DefaultScenarios())
+	require.NoError(t, err)
+
+	for i := range orig.Trials {
+		before, after := orig.Trials[i], rescored.Trials[i]
+		if before.FoundExpectedCause != after.FoundExpectedCause || before.UnsupportedClaims != after.UnsupportedClaims || before.UnnecessaryAbstention != after.UnnecessaryAbstention {
+			t.Logf("changed model=%s trial=%d scenario=%s cause=%v->%v unsupported=%d->%d (%v -> %v) abstain=%v->%v",
+				before.Model, before.Trial, before.Scenario,
+				before.FoundExpectedCause, after.FoundExpectedCause,
+				before.UnsupportedClaims, after.UnsupportedClaims,
+				before.UnsupportedReasons, after.UnsupportedReasons,
+				before.UnnecessaryAbstention, after.UnnecessaryAbstention)
+		}
+	}
+	require.Equal(t, orig.Models, rescored.Models)
+	require.Equal(t, orig.Trials, rescored.Trials)
 }
 
 func envOrDefault(key, def string) string {

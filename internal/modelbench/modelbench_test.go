@@ -428,8 +428,11 @@ func TestSummarizeAndRender_DistributionsAndMarkdown(t *testing.T) {
 	require.Contains(t, md, "./scripts/bench-models.sh")
 	require.Contains(t, md, "excluding `read_skill` and `final_report`")
 	require.Contains(t, md, "with a values or manifest call that returned ok in the trial")
-	require.Contains(t, md, "with `i.e.`, `e.g.`, `vs.`, and mid-sentence `etc.` exempt")
+	require.Contains(t, md, "with `i.e.`, `e.g.`, `vs.`, `approx.`, and mid-sentence `etc.` exempt")
 	require.Contains(t, md, "paired curly double/single quotes")
+	require.Contains(t, md, "either the summary or any evidence finding")
+	require.Contains(t, md, "full `final_report`")
+	require.Contains(t, md, "bare Service-name mention is not sufficient")
 }
 
 func TestQueryOllamaMeta_AndRunBenchmarkWithFakeServer(t *testing.T) {
@@ -534,6 +537,16 @@ func TestQueryOllamaMeta_AndRunBenchmarkWithFakeServer(t *testing.T) {
 	_, errRes, runErr := modelbench.RunSingleTrial(context.Background(), nil, nil, modelbench.Scenario{Name: "bad"}, 1, modelbench.ModelMeta{Name: "m"}, time.Second)
 	require.Error(t, runErr)
 	require.NotEmpty(t, errRes.Error)
+
+	// A canceled context records partial tool calls without a final report.
+	client, err := ollama.New("test-model", ollama.Options{NumCtx: 8192})
+	require.NoError(t, err)
+	cancelCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, cancelRes, cancelErr := modelbench.RunSingleTrial(cancelCtx, client, cat, modelbench.DiagnosticScenarios()[0], 1, modelbench.ModelMeta{Name: "test-model"}, time.Second)
+	require.Error(t, cancelErr)
+	require.Nil(t, cancelRes.FinalReport)
+	require.NotEmpty(t, cancelRes.Error)
 }
 
 func TestScoreTrial_SufficientWrongCauseIsNotAbstention(t *testing.T) {
