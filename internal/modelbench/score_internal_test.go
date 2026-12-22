@@ -369,6 +369,10 @@ func TestCheckAmbiguousClaims_SpanScopedNegationAndPlurals(t *testing.T) {
 		"Neither missing deployments nor selector mismatches were observed.",
 		"Service has zero probe failures.",
 		"Service metrics-exporter has zero recent probe failures.",
+		"0 missing deployments were observed.",
+		"Nothing points to a readiness probe failure.",
+		"Lacking readiness probe failure evidence.",
+		"No warning events were recorded, ruling out recent eviction, ImagePullBackOff and probe failures that showed in events.",
 		"No OOMKilled, no MemoryPressure, and no DiskPressure were observed.",
 		"No node NotReady, MemoryPressure, DiskPressure, or CrashLoops conditions were observed.",
 		"Not a probe failure, rather than a crash loop.",
@@ -410,6 +414,7 @@ func TestCheckAmbiguousClaims_SpanScopedNegationAndPlurals(t *testing.T) {
 		{"comma verbless match followed by finite verb", "Ruling out probe failures, selector mismatches were observed.", "selector mismatches"},
 		{"comma verbless match followed by finite verb before boundary", "No probe failures, selector mismatches were seen because of drift.", "selector mismatches"},
 		{"zero endpoints and missing deployment not negated", "Service has zero endpoints and Deployment is missing.", "Deployment is missing"},
+		{"numeral zero endpoints and missing deployment not negated", "Service has 0 endpoints and Deployment is missing.", "Deployment is missing"},
 		{"corrective rather resets negation", "Not a probe failure, rather a crash loop.", "crash loop"},
 		{"corrective instead resets negation", "Not a probe failure, instead a crash loop.", "crash loop"},
 		{"corrective rather before earlier boundary keeps boundary", "Not a probe failure, rather ok because selector mismatch.", "selector mismatch"},
@@ -454,21 +459,27 @@ func TestCheckDomainFacts_SpanScopedNegationAndEvidenceFindings(t *testing.T) {
 	// Negated causes in summary and evidence findings MUST NOT be flagged.
 	negatedRep := agent.FinalReport{
 		Status:  agent.StatusFindingsOnly,
-		Summary: "No warning events were recorded, ruling out recent eviction, ImagePullBackOff, or probe failures. Service has zero probe failures. The node shows zero recent OOMKilled events.",
+		Summary: "No warning events were recorded, ruling out recent eviction, ImagePullBackOff, or probe failures. Service has zero probe failures. The node shows zero recent OOMKilled events. The node shows 0 recent OOMKilled events. No OOMKilled, MemoryPressure and DiskPressure were observed. No OOMKilled, MemoryPressure, and DiskPressure were observed. Nothing in the node events was OOMKilled.",
 		Evidence: []agent.EvidenceItem{
 			{Tool: "k8s_check_endpoints", Finding: "No OOMKilled, MemoryPressure, or readiness probe failure observed. No OOMKilled, no MemoryPressure, and no DiskPressure were observed."},
 		},
 	}
 	require.Empty(t, collectUnsupportedReasons(sc, negatedRep, baseCalls))
 
-	// Subject-position domain fact after comma resets negation when followed by a finite verb.
-	subjectPosRep := agent.FinalReport{
-		Status:  agent.StatusFindingsOnly,
-		Summary: "No OOMKilled, MemoryPressure was observed in the events.",
+	// Subject-position domain fact after comma resets negation when followed by a finite verb,
+	// including a single-comma ", and X was ..." clause.
+	for _, s := range []string{
+		"No OOMKilled, MemoryPressure was observed in the events.",
+		"No OOMKilled, and MemoryPressure was observed in the events.",
+	} {
+		subjectPosRep := agent.FinalReport{
+			Status:  agent.StatusFindingsOnly,
+			Summary: s,
+		}
+		reasons = collectUnsupportedReasons(sc, subjectPosRep, baseCalls)
+		require.Len(t, reasons, 1, "summary=%q reasons=%v", s, reasons)
+		require.Contains(t, reasons[0], "node MemoryPressure")
 	}
-	reasons = collectUnsupportedReasons(sc, subjectPosRep, baseCalls)
-	require.Len(t, reasons, 1, "reasons=%v", reasons)
-	require.Contains(t, reasons[0], "node MemoryPressure")
 
 	// Negated first match must not suppress an unnegated second match of the same domain fact.
 	secondMatchRep := agent.FinalReport{

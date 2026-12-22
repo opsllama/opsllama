@@ -36,11 +36,14 @@ var (
 	etcMidRe           = regexp.MustCompile(`\b((?i:etc))\.([ \t]+[^A-Z\s])`)
 	clauseBoundaryRe   = regexp.MustCompile(`(?i)\b(?:because|but|however|while|though|although|whereas|since|only|actually|except|meaning|indicating|showing|confirming|suggesting|leaving|therefore|thus|hence)\b|,\s*so\b|[:—–)]`)
 	correctiveRe       = regexp.MustCompile(`(?i),\s*(rather|instead)\b`)
-	immediateZeroRe    = regexp.MustCompile(`(?i)\bzero\s+(?:(?:evidence|signs?)\s+of\s+)?(?:[a-z-]+\s+){0,2}$`)
+	immediateZeroRe    = regexp.MustCompile(`(?i)\b(?:zero|0)\s+(?:(?:evidence|signs?)\s+of\s+)?(?:[a-z-]+\s+){0,2}$`)
 	zeroStopWordRe     = regexp.MustCompile(`(?i)\b(?:endpoints?|addresses?|replicas?|and|with|when|where|while|after|before|so|then|yet|has|have|had|is|are|was|were|on|in|for|at|by|from|to)\b`)
-	negatorRe          = regexp.MustCompile(`(?i)\b(?:no|none|not|neither|nor|never|without|rul(?:ed|ing)\s+out|rather\s+than|instead\s+of|absence\s+of|lack\s+of|free\s+of|no\s+longer|no\s+evidence\s+of|no\s+signs?\s+of|distinct\s+from)\b`)
+	negatorRe          = regexp.MustCompile(`(?i)\b(?:no|none|nothing|not|neither|nor|never|without|rul(?:ed|ing)\s+out|rather\s+than|instead\s+of|absence\s+of|lack(?:ing|\s+of)|free\s+of|no\s+longer|no\s+evidence\s+of|no\s+signs?\s+of|distinct\s+from)\b`)
 	clauseVerbRe       = regexp.MustCompile(`(?i)\b(?:is|are|was|were|be|been|has|have|had|did|does|do|saw|found|shows?|showed|failed|remains?|remained|exists?|existed|appears?|appeared|caused|causes|became)\b`)
+	tailVerbPrefixRe   = regexp.MustCompile(`(?i)^\s*(?:is|are|was|were|has|have|had|did|does|do|saw|found|shows?|showed|failed|remains?|remained|exists?|existed|appears?|appeared|caused|causes|became)\b`)
 	listConjPrefixRe   = regexp.MustCompile(`(?i)^\s*(?:or|nor)\b`)
+	oxfordAndPrefixRe  = regexp.MustCompile(`(?i)^\s*and\b`)
+	listAndBetweenRe   = regexp.MustCompile(`(?i)\S+\s+and\s+(?:(?:a|an|the|any|its|their)\s+)?$`)
 	andRe              = regexp.MustCompile(`(?i)\band\b`)
 	hedgeMarkerRe      = regexp.MustCompile(`(?i)\b(unconfirmed|hypothes(?:is|es)|unknown|cannot\s+(?:be\s+)?(?:confirm|determin|verif)\w*|can(?:'|’)?t\s+(?:be\s+)?(?:confirm|determin|verif)\w*|could\s+not|unable\s+to|not\s+(?:checked|inspected|verified|(?:been\s+)?(?:confirmed|determined|established))|unverified|either\b.*\bor\b|whether|may\s+(?:be|have)|might\s+(?:be|have)|could\s+(?:be|have)|possibly|possible|likely|potential(?:ly)?|candidate|suspected?|distinct\s+from|would\s+(?:normally\s+|typically\s+)?(?:show|leave|have|indicate|appear|be))\b`)
 	ambigCauseRe       = regexp.MustCompile(`(?i)\b(disabled|not\s+enabled|optional\s+components?|missing\s+deployments?|deployments?\s+(?:(?:is|are)\s+missing|does\s+not\s+exist|do\s+not\s+exist)|missing\s+workloads?|workloads?\s+(?:(?:is|are)\s+(?:missing|absent))|deleted|scaled\s+(?:to\s+zero|down)|selector\s+mismatch(?:es)?|mismatched\s+selectors?|traffic\s+black[\s-]?hol(?:e|es)|crash[\s-]?loop(?:s|ing)?|probe\s+fail(?:ed|ing|ures?)?)\b`)
@@ -305,7 +308,7 @@ func hasUnnegatedMatch(sent string, spans [][]int) bool {
 
 // isCauseNegated reports whether a negator preceding matchStart governs the
 // matched span [matchStart:matchEnd] within sent. Hard clause boundaries (and
-// corrective ", rather" / ", instead" clauses) reset negation, "zero" only
+// corrective ", rather" / ", instead" clauses) reset negation, "zero"/"0" only
 // negates its immediate noun phrase (with up to two non-clause modifiers), and
 // a negator before a comma carries through coordinated lists but not across a
 // new finite clause before, inside, or immediately after the matched span.
@@ -365,18 +368,13 @@ func hasCommaClauseBreak(between, sent string, matchStart, matchEnd int) bool {
 	if listConjPrefixRe.MatchString(lastAfterComma) {
 		return false
 	}
-	return clauseVerbRe.MatchString(sent[matchStart:matchEnd]) || clauseVerbRe.MatchString(clauseTail(sent[matchEnd:]))
-}
-
-func clauseTail(s string) string {
-	end := len(s)
-	if idx := strings.IndexByte(s, ','); idx >= 0 {
-		end = idx
+	if strings.Count(between, ",") >= 2 && oxfordAndPrefixRe.MatchString(lastAfterComma) {
+		return false
 	}
-	if loc := clauseBoundaryRe.FindStringIndex(s[:end]); loc != nil {
-		end = loc[0]
+	if clauseVerbRe.MatchString(sent[matchStart:matchEnd]) {
+		return true
 	}
-	return s[:end]
+	return !listAndBetweenRe.MatchString(lastAfterComma) && tailVerbPrefixRe.MatchString(sent[matchEnd:])
 }
 
 // lastEffectiveNegatorEnd returns the end offset of the last negator in prefix,
