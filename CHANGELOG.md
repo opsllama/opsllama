@@ -1,5 +1,52 @@
 # Changelog
 
+## [1.1.0](https://github.com/opsllama/opsllama/compare/v1.0.3...v1.1.0) (2026-12-22)
+
+
+### Features
+
+* **bench:** add reproducible model benchmark with report-accuracy scoring ([#523](https://github.com/opsllama/opsllama/issues/523)) ([#532](https://github.com/opsllama/opsllama/issues/532)) ([ea6270a](https://github.com/opsllama/opsllama/commit/ea6270ad53d4431cfd18ab414f04e4bd854fde89))
+* **cli:** add opsllama doctor pre-flight checks ([#517](https://github.com/opsllama/opsllama/issues/517)) ([#581](https://github.com/opsllama/opsllama/issues/581)) ([b30a483](https://github.com/opsllama/opsllama/commit/b30a483c708204deba29de65654f4b9b61f42ab0))
+* **clients:** authenticate GKE kubeconfigs in-process via ADC ([#549](https://github.com/opsllama/opsllama/issues/549)) ([01665e7](https://github.com/opsllama/opsllama/commit/01665e7af8101605248361dc1c4f3539ae7863e5))
+* **clients:** recognise EKS kubeconfig exec plugins in-process ([#576](https://github.com/opsllama/opsllama/issues/576)) ([e4b849e](https://github.com/opsllama/opsllama/commit/e4b849e979675689d781a23edbec1e30b51ff407))
+* **demo:** add reproducible demo script, sample report, and terminal recording ([#522](https://github.com/opsllama/opsllama/issues/522)) ([#528](https://github.com/opsllama/opsllama/issues/528)) ([a79764a](https://github.com/opsllama/opsllama/commit/a79764a6e8b7734512910a6db5ca0c3649d41c5e))
+* **modelbench:** store full trials, span-scope negation, and check evidence facts ([#533](https://github.com/opsllama/opsllama/issues/533)) ([#578](https://github.com/opsllama/opsllama/issues/578)) ([4d348ac](https://github.com/opsllama/opsllama/commit/4d348ac8ce3f06fef054885732da3254be4a5627))
+* **ollama:** add Close() to release HTTP connection pool ([#563](https://github.com/opsllama/opsllama/issues/563)) ([a8e3fb9](https://github.com/opsllama/opsllama/commit/a8e3fb9c289afd58853043b770977f0bafd272a6))
+
+
+### Bug Fixes
+
+* **agent:** deduplicate repeated final report evidence ([#525](https://github.com/opsllama/opsllama/issues/525)) ([a158122](https://github.com/opsllama/opsllama/commit/a15812218009def80eae2ade3c04250f105d550f))
+* **clients:** keep AWS CA bundle when --proxy is set ([#537](https://github.com/opsllama/opsllama/issues/537)) ([37dafbd](https://github.com/opsllama/opsllama/commit/37dafbda8e7b9ddcaee84ef9a9fd36756125dd63))
+* **clients:** validate only selected kubeconfig context ([#548](https://github.com/opsllama/opsllama/issues/548)) ([38a6b53](https://github.com/opsllama/opsllama/commit/38a6b53a16b8ebbe50873810aa17a66332d36667))
+* **cli:** separate progress to stderr and normalize non-TTY report output ([#515](https://github.com/opsllama/opsllama/issues/515)) ([#579](https://github.com/opsllama/opsllama/issues/579)) ([4c130f3](https://github.com/opsllama/opsllama/commit/4c130f3c9263563915da8e0e1617ef61c34ca0b2))
+* **deps:** bump ollama/helm/mcp patches and fix streaming test mocks ([#554](https://github.com/opsllama/opsllama/issues/554)) ([d2714b3](https://github.com/opsllama/opsllama/commit/d2714b3c61556bea06190c3e838daa7d21c86ed8))
+* **k8s:** paginate and set Truncated in TopNodes, TopPods, and ListWarningEvents ([#572](https://github.com/opsllama/opsllama/issues/572)) ([581d740](https://github.com/opsllama/opsllama/commit/581d740f9c8ccaa9ffd49bdf03f4dff7f80f516f))
+* **modelbench:** harden grounding corpus, Helm gate, and text-parsing checks ([#574](https://github.com/opsllama/opsllama/issues/574)) ([9db4e29](https://github.com/opsllama/opsllama/commit/9db4e2996169c7636e0f5327cc1d31753a7304cb))
+* **ollama:** invalidate toolCache when registry tool count changes ([#573](https://github.com/opsllama/opsllama/issues/573)) ([bf355b3](https://github.com/opsllama/opsllama/commit/bf355b30d48e7b1487d48d372dcd34a082ef9cc0))
+* **preflight:** explain how to enable AWS tools when unconfigured ([#580](https://github.com/opsllama/opsllama/issues/580)) ([7c44ce5](https://github.com/opsllama/opsllama/commit/7c44ce52edb6c134dfd88c39303d4f95107539ce))
+* **security:** patch Go/x/net CVEs, allow Go PATENTS license, and gate PRs with Trivy ([#552](https://github.com/opsllama/opsllama/issues/552)) ([f823cce](https://github.com/opsllama/opsllama/commit/f823cce5b48b17db641b7d2f55104a61547b689c))
+
+
+### Documentation
+
+* **airgap:** add a cold-start check to the validation checklist ([#539](https://github.com/opsllama/opsllama/issues/539)) ([1e87235](https://github.com/opsllama/opsllama/commit/1e872359cd510ac495c6063a49fdf66157d54357))
+* **airgap:** correct where models are stored and how to restore them ([#538](https://github.com/opsllama/opsllama/issues/538)) ([e4fbc6c](https://github.com/opsllama/opsllama/commit/e4fbc6c5ebaf201ec7eb7a9f71022a87e79ffb84))
+* **deploying:** give the full command to trigger the CronJob by hand ([#535](https://github.com/opsllama/opsllama/issues/535)) ([8659c25](https://github.com/opsllama/opsllama/commit/8659c252b4341886b9978cd9be6893d9997069e9))
+* shorten the README and move reference detail into docs/ ([#534](https://github.com/opsllama/opsllama/issues/534)) ([198d4f0](https://github.com/opsllama/opsllama/commit/198d4f0e0ba94e1198db684cfd9185ed1ff17703))
+
+
+### Build System
+
+* **deps:** bump github.com/aws/aws-sdk-go-v2/service/ec2 from 1.352.0 to 1.354.0 ([#545](https://github.com/opsllama/opsllama/issues/545)) ([161ed2a](https://github.com/opsllama/opsllama/commit/161ed2acea77c3d6dd2f4960fe2109e8a28da090))
+* **deps:** bump github.com/aws/aws-sdk-go-v2/service/ec2 from 1.354.0 to 1.356.1 ([#557](https://github.com/opsllama/opsllama/issues/557)) ([606c609](https://github.com/opsllama/opsllama/commit/606c6090d5c2eb87625ddc49e10cc1fe7475fb05))
+* **deps:** bump github.com/aws/aws-sdk-go-v2/service/pi from 1.46.12 to 1.47.1 ([#547](https://github.com/opsllama/opsllama/issues/547)) ([343cd4c](https://github.com/opsllama/opsllama/commit/343cd4c318953977f0aa1cf5a2ee679535c07c47))
+* **deps:** bump github.com/aws/aws-sdk-go-v2/service/pi from 1.47.1 to 1.48.2 ([#556](https://github.com/opsllama/opsllama/issues/556)) ([67900be](https://github.com/opsllama/opsllama/commit/67900beaa232779a1f6578350751765296ff43ca))
+* **deps:** bump github.com/aws/aws-sdk-go-v2/service/rds from 1.136.0 to 1.139.1 ([#559](https://github.com/opsllama/opsllama/issues/559)) ([7f11aef](https://github.com/opsllama/opsllama/commit/7f11aeff381aa544b86622d7f03ef77ddc2a6da6))
+* **deps:** bump google.golang.org/grpc from 1.85.0 to 1.86.0 ([#558](https://github.com/opsllama/opsllama/issues/558)) ([58aff14](https://github.com/opsllama/opsllama/commit/58aff14f3796015222c1541561f6add236949aa3))
+* **deps:** bump the actions group with 2 updates ([#542](https://github.com/opsllama/opsllama/issues/542)) ([8a3f3ec](https://github.com/opsllama/opsllama/commit/8a3f3ecf1668dc6dfa67df45a926307e5ddf041f))
+* **deps:** bump the actions group with 4 updates ([#555](https://github.com/opsllama/opsllama/issues/555)) ([bba8f87](https://github.com/opsllama/opsllama/commit/bba8f875c3ea0825e1aa72a86ba51fdf0228b6ef))
+
 ## [1.0.3](https://github.com/opsllama/opsllama/compare/v1.0.2...v1.0.3) (2026-12-09)
 
 
