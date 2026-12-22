@@ -413,4 +413,8 @@ func TestNormalizePlainText_MultiLineBoldAndBoundaries(t *testing.T) {
 	// Unclosed bold in a heading does not pair with the following paragraph.
 	headingUnclosed := "## **Heading\nbody**"
 	require.Equal(t, "**Heading\nbody**", normalizePlainText(headingUnclosed))
+
+	// Unmatched backtick runs still allow bold stripping in linear time.
+	unmatchedTicks := "```a ``b `c **bold** text"
+	require.Equal(t, "```a ``b `c bold text", normalizePlainText(unmatchedTicks))
 }

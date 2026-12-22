@@ -291,15 +291,20 @@ func stripBoldOutsideCode(line string) string {
 	if !strings.Contains(line, "**") {
 		return line
 	}
+	runs := indexBacktickRuns(line)
 	var drop []int
 	openIdx := -1
 	for i := 0; i < len(line); {
 		if line[i] == '`' {
-			if end := matchCodeSpan(line, i); end > i {
-				i = end
-				continue
+			end := i
+			for end < len(line) && line[end] == '`' {
+				end++
 			}
-			i++
+			if closeEnd := nextClosingBacktickRun(runs, end-i, end); closeEnd > 0 {
+				i = closeEnd
+			} else {
+				i = end
+			}
 			continue
 		}
 		if line[i] == '*' && i+1 < len(line) && line[i+1] == '*' {
@@ -330,27 +335,38 @@ func stripBoldOutsideCode(line string) string {
 	return sb.String()
 }
 
-func matchCodeSpan(line string, start int) int {
-	end := start
-	for end < len(line) && line[end] == '`' {
-		end++
-	}
-	tickLen := end - start
-	for i := end; i < len(line); {
-		if line[i] != '`' {
+// indexBacktickRuns maps each backtick run length to its ordered start offsets
+// in s so code-span matching runs in O(n) total time even with unmatched runs.
+func indexBacktickRuns(s string) map[int][]int {
+	var runs map[int][]int
+	for i := 0; i < len(s); {
+		if s[i] != '`' {
 			i++
 			continue
 		}
-		runEnd := i
-		for runEnd < len(line) && line[runEnd] == '`' {
-			runEnd++
+		end := i
+		for end < len(s) && s[end] == '`' {
+			end++
 		}
-		if runEnd-i == tickLen {
-			return runEnd
+		if runs == nil {
+			runs = make(map[int][]int)
 		}
-		i = runEnd
+		runs[end-i] = append(runs[end-i], i)
+		i = end
 	}
-	return 0
+	return runs
+}
+
+func nextClosingBacktickRun(runs map[int][]int, tickLen, after int) int {
+	list := runs[tickLen]
+	for len(list) > 0 && list[0] < after {
+		list = list[1:]
+	}
+	runs[tickLen] = list
+	if len(list) == 0 {
+		return 0
+	}
+	return list[0] + tickLen
 }
 
 func isSpaceByte(b byte) bool {
