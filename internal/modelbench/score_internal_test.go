@@ -87,6 +87,21 @@ func TestSplitSentences_PreservesAbbreviations(t *testing.T) {
 			want: []string{"Checked pods, events, etc and found nothing"},
 		},
 		{
+			name: "etc before parenthetical stays in one sentence",
+			in:   "Checked pods, events, etc. (most were fine) and nothing abnormal was found.",
+			want: []string{"Checked pods, events, etc (most were fine) and nothing abnormal was found"},
+		},
+		{
+			name: "etc before em-dash stays in one sentence",
+			in:   "Checked pods, events, etc. — nothing abnormal was found.",
+			want: []string{"Checked pods, events, etc — nothing abnormal was found"},
+		},
+		{
+			name: "etc before newline still splits",
+			in:   "Checked pods, events, etc.\nNext sentence.",
+			want: []string{"Checked pods, events, etc", "Next sentence"},
+		},
+		{
 			name: "ie and eg stay in one sentence",
 			in:   "Optional (e.g. disabled) i.e. not deployed.",
 			want: []string{"Optional (e.g disabled) i.e not deployed"},
@@ -296,7 +311,11 @@ func TestSummaryNamesMissingWorkload_PhraseScopedHedging(t *testing.T) {
 		"Service metrics-exporter has 0 ready endpoints. Missing deployment is a hypothesis.",
 		"Service metrics-exporter has 0 ready endpoints. Deployment metrics-exporter is either missing or scaled down.",
 		"Service metrics-exporter has 0 ready endpoints. Either Deployment metrics-exporter is absent, or the selector is wrong.",
+		"Service metrics-exporter has 0 ready endpoints. Either Deployment metrics-exporter is absent (in observability), or the selector is wrong.",
 		"Service metrics-exporter has 0 ready endpoints. Either it was deleted or Deployment metrics-exporter is missing.",
+		"Service metrics-exporter has 0 ready endpoints. Deployment metrics-exporter is missing or scaled down.",
+		"Service metrics-exporter has 0 ready endpoints. Deployment metrics-exporter was scaled down or is missing.",
+		"Service metrics-exporter has 0 ready endpoints. Deployment metrics-exporter is missing, or its selector is wrong.",
 		"Service metrics-exporter has 0 ready endpoints. Suspected missing workload.",
 		"Service metrics-exporter has 0 ready endpoints. Likely no backing deployment.",
 		"Service metrics-exporter has 0 ready endpoints. The prompt mentioned “Deployment metrics-exporter is missing”.",

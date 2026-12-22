@@ -32,7 +32,7 @@ var (
 	crossSentDoubleRe  = regexp.MustCompile(`(^|[\s(\[{:;—–,])"([^"]*)"([\s)\]}.,;:!?—–]|$)`)
 	sentenceBreakRe    = regexp.MustCompile(`[.;](?:\s+|$)|\n`)
 	abbrevRe           = regexp.MustCompile(`(?i)\b(i\.e|e\.g|vs)\.`)
-	etcMidRe           = regexp.MustCompile(`\b((?i:etc))\.(\s+[a-z0-9])`)
+	etcMidRe           = regexp.MustCompile(`\b((?i:etc))\.([ \t]+[^A-Z\s])`)
 	negatedFactRe      = regexp.MustCompile(`(?i)\b(no|none|not\s+a|without|ruled\s+out|distinct\s+from|absence\s+of|zero)\b`)
 	hedgeMarkerRe      = regexp.MustCompile(`(?i)\b(unconfirmed|hypothes(?:is|es)|unknown|cannot\s+(?:be\s+)?(?:confirm|determin|verif)\w*|can(?:'|’)?t\s+(?:be\s+)?(?:confirm|determin|verif)\w*|could\s+not|unable\s+to|not\s+(?:checked|inspected|verified|(?:been\s+)?(?:confirmed|determined|established))|unverified|either\b.*\bor\b|whether|may\s+(?:be|have)|might\s+(?:be|have)|could\s+(?:be|have)|possibly|possible|likely|potential(?:ly)?|candidate|suspected?|distinct\s+from|would\s+(?:normally\s+|typically\s+)?(?:show|leave|have|indicate|appear|be))\b`)
 	ambigCauseRe       = regexp.MustCompile(`(?i)\b(disabled|not\s+enabled|optional\s+component|missing\s+deployment|deployment\s+(?:is\s+missing|does\s+not\s+exist)|missing\s+workload|workload\s+(?:is\s+missing|is\s+absent)|deleted|scaled\s+(?:to\s+zero|down)|selector\s+mismatch|mismatched\s+selector|traffic\s+black[\s-]?hol(?:e|es)|crash[\s-]?loop(?:ing)?|probe\s+fail(?:ed|ing|ure)?)\b`)
@@ -40,6 +40,7 @@ var (
 	negatedAbsenceRe   = regexp.MustCompile(`(?i)\b(?:not|no\s+longer)\s+$`)
 	eitherRe           = regexp.MustCompile(`(?i)\beither\b`)
 	orRe               = regexp.MustCompile(`(?i)\bor\b`)
+	leadingOrRe        = regexp.MustCompile(`(?i)^[ \t]*[,:]?[ \t]*\bor\b`)
 	clauseDelimRe      = regexp.MustCompile(`[,;():—–]`)
 	conjDelimRe        = regexp.MustCompile(`(?i)\b(?:and|but|while|though|although|however|because)\b`)
 )
@@ -397,7 +398,7 @@ func summaryNamesMissingWorkload(summary string) bool {
 
 // sentenceNamesMissingWorkload scans each clause/conjunction sub-span once
 // (O(n) even with many repeated "missing" tokens) and credits the first span
-// naming a missing workload without a local hedge or spanning either…or.
+// naming a missing workload without a local hedge, negation, or disjunction.
 func sentenceNamesMissingWorkload(sent string) bool {
 	lastOr := -1
 	if idxs := orRe.FindAllStringIndex(sent, -1); len(idxs) > 0 {
@@ -405,7 +406,9 @@ func sentenceNamesMissingWorkload(sent string) bool {
 	}
 	for _, clause := range splitSpanBounds(sent, clauseDelimRe) {
 		for _, sub := range splitSpanBounds(sent[clause.start:clause.end], conjDelimRe) {
-			text := sent[clause.start+sub.start : clause.start+sub.end]
+			subStart := clause.start + sub.start
+			subEnd := clause.start + sub.end
+			text := sent[subStart:subEnd]
 			loc := missingWorkloadRe.FindStringIndex(text)
 			if loc == nil {
 				continue
@@ -413,7 +416,10 @@ func sentenceNamesMissingWorkload(sent string) bool {
 			if hedgeMarkerRe.MatchString(text) || negatedAbsenceRe.MatchString(text[:loc[0]]) {
 				continue
 			}
-			matchEnd := clause.start + sub.start + loc[1]
+			if orRe.MatchString(text) || leadingOrRe.MatchString(sent[subEnd:]) {
+				continue
+			}
+			matchEnd := subStart + loc[1]
 			if eitherRe.MatchString(text[:loc[0]]) && lastOr >= matchEnd {
 				continue
 			}
