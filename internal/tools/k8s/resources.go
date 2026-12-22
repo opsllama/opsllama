@@ -64,6 +64,54 @@ func paginateListWithPageSize[List any](
 	return nil
 }
 
+// paginateLimited pages through a Kubernetes list using paginateListWithPageSize,
+// capping the per-page Limit at min(limit, maxPageSize) and collecting at most
+// limit converted items. It reports truncated=true when the server returns more
+// items than fit in the remaining limit (e.g. ignores Limit) or returns a
+// non-empty Continue token after limit is reached.
+func paginateLimited[List, Item, Out any](
+	limit int,
+	maxPageSize int64,
+	listFn func(metav1.ListOptions) (List, error),
+	getContinue func(List) string,
+	getItems func(List) []Item,
+	convert func(*Item) Out,
+) ([]Out, bool, error) {
+	if limit <= 0 {
+		return nil, false, nil
+	}
+	pageSize := min(int64(limit), maxPageSize)
+	var out []Out
+	var truncated bool
+	err := paginateListWithPageSize(
+		pageSize,
+		listFn,
+		getContinue,
+		func(page List) bool {
+			items := getItems(page)
+			remaining := limit - len(out)
+			if len(items) > remaining {
+				items = items[:remaining]
+				truncated = true
+			}
+			for i := range items {
+				out = append(out, convert(&items[i]))
+			}
+			if len(out) >= limit {
+				if getContinue(page) != "" {
+					truncated = true
+				}
+				return false
+			}
+			return true
+		},
+	)
+	if err != nil {
+		return nil, false, err
+	}
+	return out, truncated, nil
+}
+
 // ─── k8s_get_resource_quotas ─────────────────────────────────────────────────
 
 // GetResourceQuotasArgs holds the arguments for the k8s_get_resource_quotas tool.
