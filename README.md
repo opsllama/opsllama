@@ -92,7 +92,15 @@ ollama pull qwen3.8:27b
 
 On an 8 GB GPU, pull `qwen3.5:4b-q4_K_M` instead and add `--model qwen3.5:4b-q4_K_M --num-ctx 32768` to the command in step 4.
 
-**4. Ask a question**
+**4. Check the setup with `opsllama doctor`**
+
+```bash
+opsllama doctor --namespace payments
+```
+
+`doctor` accepts the same flags as a normal run, never calls the model, and checks Ollama reachability, model tool-calling support, `--num-ctx`, Kubernetes connectivity/auth/RBAC (via `SelfSubjectAccessReview`), AWS credentials (when `--cluster` or `--region` is set), and any enabled integrations (Prometheus, MCP). Add `--json` for machine-readable output. It exits non-zero if any required check fails.
+
+**5. Ask a question**
 
 ```bash
 opsllama "Why are pods in the 'payments' namespace failing?" --namespace payments
@@ -100,7 +108,7 @@ opsllama "Why are pods in the 'payments' namespace failing?" --namespace payment
 
 This run is read-only. For EKS, add `--cluster prod-east --region us-east-1`. For another kubeconfig or context, add `--kubeconfig` and `--context`. If Ollama runs on another host, add `--ollama-host http://<host>:11434`.
 
-**5. Read the report**
+**6. Read the report**
 
 The run ends with a report: a status, a summary, the evidence with the tool that produced each item, open hypotheses with a way to confirm each, and a suggested next action. Add `--json` for the machine-readable form.
 

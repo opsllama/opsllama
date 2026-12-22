@@ -136,6 +136,81 @@ func (c *Client) Ping(ctx context.Context) error {
 	return nil
 }
 
+// Version queries the Ollama server version endpoint (/api/version).
+func (c *Client) Version(ctx context.Context) (string, error) {
+	ver, err := c.api.Version(ctx)
+	if err != nil {
+		return "", errwrap.WithSentinel(ErrUnreachable, fmt.Errorf("ollama: server unreachable: %w", err))
+	}
+	return ver, nil
+}
+
+// ModelInfo holds metadata returned by Ollama /api/show without loading the model.
+type ModelInfo struct {
+	Capabilities         []string
+	ServingContextLength int
+	ModelContextLength   int
+}
+
+// InspectModel queries /api/show for the configured model and returns its
+// capabilities and known context length limits.
+func (c *Client) InspectModel(ctx context.Context) (ModelInfo, error) {
+	resp, err := c.api.Show(ctx, &ollamaapi.ShowRequest{Model: c.model})
+	if err != nil {
+		showErr := fmt.Errorf("ollama: show model %q: %w", c.model, err)
+		if isModelNotFound(err) {
+			return ModelInfo{}, errwrap.WithSentinel(ErrModelNotFound, showErr)
+		}
+		return ModelInfo{}, showErr
+	}
+	caps := make([]string, len(resp.Capabilities))
+	for i, cap := range resp.Capabilities {
+		caps[i] = string(cap)
+	}
+	return ModelInfo{
+		Capabilities:         caps,
+		ServingContextLength: resp.ServingContextLength,
+		ModelContextLength:   extractContextLength(resp.ModelInfo),
+	}, nil
+}
+
+// extractContextLength finds the largest positive context_length value in
+// Ollama's model_info metadata map (keys such as "qwen3.context_length").
+func extractContextLength(modelInfo map[string]any) int {
+	maxCtx := 0
+	for k, v := range modelInfo {
+		if k != "context_length" && !strings.HasSuffix(k, ".context_length") {
+			continue
+		}
+		if n := toPositiveInt(v); n > maxCtx {
+			maxCtx = n
+		}
+	}
+	return maxCtx
+}
+
+func toPositiveInt(v any) int {
+	switch n := v.(type) {
+	case int:
+		if n > 0 {
+			return n
+		}
+	case int64:
+		if n > 0 {
+			return int(n)
+		}
+	case float64:
+		if n > 0 {
+			return int(n)
+		}
+	case json.Number:
+		if i, err := n.Int64(); err == nil && i > 0 {
+			return int(i)
+		}
+	}
+	return 0
+}
+
 // CheckToolCapability verifies the model supports tool calling.
 func (c *Client) CheckToolCapability(ctx context.Context) error {
 	resp, err := c.api.Show(ctx, &ollamaapi.ShowRequest{Model: c.model})

@@ -66,8 +66,9 @@ const (
 	flagOTelHeaders       = "otel-headers"
 )
 
-// NewRootCmd builds the root command.
-func NewRootCmd() *cobra.Command {
+// newConfigViper initializes viper with defaults, OPSLLAMA_* environment
+// binding, and merged config files.
+func newConfigViper() (*viper.Viper, error) {
 	v := viper.New()
 	config.SetDefaults(v)
 
@@ -75,14 +76,19 @@ func NewRootCmd() *cobra.Command {
 	v.SetEnvKeyReplacer(strings.NewReplacer("-", "_"))
 	v.AutomaticEnv()
 
-	// cfgErr holds any config-file parse error so the task path can fail loudly
-	// instead of silently running with defaults/lower-precedence settings.
 	// Home and working dir are resolved independently: if HOME cannot be
 	// resolved we still load project-scoped files (CandidateFiles skips the
 	// scope whose base directory is empty).
 	home, _ := os.UserHomeDir()
 	wd, _ := os.Getwd()
-	cfgErr := config.MergeFiles(v, config.DiscoverFiles(home, wd))
+	return v, config.MergeFiles(v, config.DiscoverFiles(home, wd))
+}
+
+// NewRootCmd builds the root command.
+func NewRootCmd() *cobra.Command {
+	// cfgErr holds any config-file parse error so the task path can fail loudly
+	// instead of silently running with defaults/lower-precedence settings.
+	v, cfgErr := newConfigViper()
 
 	root := &cobra.Command{
 		Use:   "opsllama <task>",
@@ -117,6 +123,7 @@ Example:
 	registerFlags(root)
 	_ = v.BindPFlags(root.Flags())
 	root.AddCommand(newConfigCmd(v))
+	root.AddCommand(newDoctorCmd())
 	root.AddCommand(newPollCmd())
 	return root
 }
@@ -652,35 +659,11 @@ func buildDeps(
 
 	var promAPI prometheusv1.API
 	if cfg.EnablePrometheus && cfg.PrometheusURL != "" {
-		promCfg := promapi.Config{Address: cfg.PrometheusURL}
-		if cfg.ProxyURL != "" {
-			client, err := httpproxy.NewClient(cfg.ProxyURL)
-			if err != nil {
-				return tools.Deps{}, fmt.Errorf("prometheus: proxy client: %w", err)
-			}
-			promCfg.Client = client
-		}
-		if promHeaders := telemetry.ParseHeaders(cfg.PrometheusHeaders); len(promHeaders) > 0 {
-			baseClient := promCfg.Client
-			if baseClient == nil {
-				baseClient = &http.Client{}
-			}
-			baseRT := baseClient.Transport
-			if baseRT == nil {
-				baseRT = http.DefaultTransport
-			}
-			promCfg.Client = &http.Client{
-				Transport:     &promHeaderTransport{base: baseRT, headers: promHeaders},
-				CheckRedirect: baseClient.CheckRedirect,
-				Jar:           baseClient.Jar,
-				Timeout:       baseClient.Timeout,
-			}
-		}
-		pc, err := promapi.NewClient(promCfg)
+		var err error
+		promAPI, err = newPrometheusAPI(cfg)
 		if err != nil {
-			return tools.Deps{}, fmt.Errorf("prometheus: failed to build client: %w", err)
+			return tools.Deps{}, err
 		}
-		promAPI = prometheusv1.NewAPI(pc)
 	}
 
 	// Resolve the primary cluster clients. For EKS runs the primary is the first
@@ -964,6 +947,38 @@ func runPoll(cmd *cobra.Command, id string) error {
 	enc := json.NewEncoder(cmd.OutOrStdout())
 	enc.SetIndent("", "  ")
 	return enc.Encode(jf)
+}
+
+func newPrometheusAPI(cfg *config.Config) (prometheusv1.API, error) {
+	promCfg := promapi.Config{Address: cfg.PrometheusURL}
+	if cfg.ProxyURL != "" {
+		client, err := httpproxy.NewClient(cfg.ProxyURL)
+		if err != nil {
+			return nil, fmt.Errorf("prometheus: proxy client: %w", err)
+		}
+		promCfg.Client = client
+	}
+	if promHeaders := telemetry.ParseHeaders(cfg.PrometheusHeaders); len(promHeaders) > 0 {
+		baseClient := promCfg.Client
+		if baseClient == nil {
+			baseClient = &http.Client{}
+		}
+		baseRT := baseClient.Transport
+		if baseRT == nil {
+			baseRT = http.DefaultTransport
+		}
+		promCfg.Client = &http.Client{
+			Transport:     &promHeaderTransport{base: baseRT, headers: promHeaders},
+			CheckRedirect: baseClient.CheckRedirect,
+			Jar:           baseClient.Jar,
+			Timeout:       baseClient.Timeout,
+		}
+	}
+	pc, err := promapi.NewClient(promCfg)
+	if err != nil {
+		return nil, fmt.Errorf("prometheus: failed to build client: %w", err)
+	}
+	return prometheusv1.NewAPI(pc), nil
 }
 
 type promHeaderTransport struct {
