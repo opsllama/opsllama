@@ -654,3 +654,48 @@ func TestClient_GetTools_Concurrency(t *testing.T) {
 	close(start)
 	wg.Wait()
 }
+
+func TestClient_GetTools_InvalidatesOnRegister(t *testing.T) {
+	client, err := New("test-model", Options{})
+	require.NoError(t, err)
+
+	reg := tools.NewRegistry()
+
+	empty := client.getTools(reg)
+	require.Empty(t, empty)
+
+	reg.Register(&internalStubTool{name: "first_tool"})
+	first := client.getTools(reg)
+	require.Len(t, first, 1)
+	require.Equal(t, "first_tool", first[0].Function.Name)
+
+	// Cache hit must return the exact same backing slice (zero allocation).
+	firstHit := client.getTools(reg)
+	require.Len(t, firstHit, 1)
+	require.Same(t, &first[0], &firstHit[0])
+
+	reg.Register(&internalStubTool{name: "second_tool"})
+	second := client.getTools(reg)
+	require.Len(t, second, 2)
+	require.Equal(t, "first_tool", second[0].Function.Name)
+	require.Equal(t, "second_tool", second[1].Function.Name)
+
+	// Concurrent callers after invalidation must all observe the rebuilt slice.
+	var wg sync.WaitGroup
+	const numGoroutines = 100
+	start := make(chan struct{})
+	for i := 0; i < numGoroutines; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			res := client.getTools(reg)
+			assert.Len(t, res, 2)
+			if len(res) == 2 {
+				assert.Same(t, &second[0], &res[0])
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+}

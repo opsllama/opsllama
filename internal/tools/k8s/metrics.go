@@ -21,6 +21,7 @@ import (
 	"fmt"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	metricsv1beta1 "k8s.io/metrics/pkg/apis/metrics/v1beta1"
 
 	"github.com/opsllama/opsllama/internal/tools"
 )
@@ -115,31 +116,36 @@ func (TopNodesTool) Execute(ctx context.Context, args any, deps tools.Deps) (too
 		return tools.Envelope{Outcome: tools.OutcomeOK, Summary: "metrics-server is not available; node metrics cannot be retrieved."}, nil
 	}
 	limit := effectiveLimit(deps)
-	list, err := deps.Metrics.MetricsV1beta1().NodeMetricses().List(ctx, metav1.ListOptions{
-		Limit: int64(limit),
-	})
+	out, listTruncated, err := paginateLimited(
+		limit,
+		resourcePageSize,
+		func(opts metav1.ListOptions) (*metricsv1beta1.NodeMetricsList, error) {
+			return deps.Metrics.MetricsV1beta1().NodeMetricses().List(ctx, opts)
+		},
+		func(l *metricsv1beta1.NodeMetricsList) string { return l.Continue },
+		func(l *metricsv1beta1.NodeMetricsList) []metricsv1beta1.NodeMetrics { return l.Items },
+		toNodeMetric,
+	)
 	if err != nil {
 		return tools.TryMapKubeError(err)
 	}
-	var out []nodeMetric
-	for i, nm := range list.Items {
-		if i >= limit {
-			break
-		}
-		cpu := nm.Usage.Cpu()
-		mem := nm.Usage.Memory()
-		out = append(out, nodeMetric{
-			Node:      nm.Name,
-			CPUCores:  fmt.Sprintf("%.3f", float64(cpu.MilliValue())/1000.0),
-			MemoryMiB: mem.Value() / (1024 * 1024),
-		})
-	}
-	data, truncated := tools.TruncateForModel(out, deps.Limits.MaxToolBytes)
+	data, modelTruncated := tools.TruncateForModel(out, deps.Limits.MaxToolBytes)
+	truncated := listTruncated || modelTruncated
 	sum := fmt.Sprintf("%d node metric(s)", len(out))
 	if truncated {
 		sum += truncatedSuffix
 	}
 	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
+}
+
+func toNodeMetric(nm *metricsv1beta1.NodeMetrics) nodeMetric {
+	cpu := nm.Usage.Cpu()
+	mem := nm.Usage.Memory()
+	return nodeMetric{
+		Node:      nm.Name,
+		CPUCores:  fmt.Sprintf("%.3f", float64(cpu.MilliValue())/1000.0),
+		MemoryMiB: mem.Value() / (1024 * 1024),
+	}
 }
 
 // TopPodsArgs holds the arguments for the k8s_top_pods tool.
@@ -211,33 +217,38 @@ func (TopPodsTool) Execute(ctx context.Context, args any, deps tools.Deps) (tool
 	if !avail {
 		return tools.Envelope{Outcome: tools.OutcomeOK, Summary: "metrics-server is not available; pod metrics cannot be retrieved."}, nil
 	}
-	list, err := deps.Metrics.MetricsV1beta1().PodMetricses(a.Namespace).List(ctx, metav1.ListOptions{
-		Limit: int64(a.Limit),
-	})
+	out, listTruncated, err := paginateLimited(
+		a.Limit,
+		resourcePageSize,
+		func(opts metav1.ListOptions) (*metricsv1beta1.PodMetricsList, error) {
+			return deps.Metrics.MetricsV1beta1().PodMetricses(a.Namespace).List(ctx, opts)
+		},
+		func(l *metricsv1beta1.PodMetricsList) string { return l.Continue },
+		func(l *metricsv1beta1.PodMetricsList) []metricsv1beta1.PodMetrics { return l.Items },
+		toPodMetric,
+	)
 	if err != nil {
 		return tools.TryMapKubeError(err)
 	}
-	var out []podMetric
-	for i, pm := range list.Items {
-		if i >= a.Limit {
-			break
-		}
-		p := podMetric{Namespace: pm.Namespace, Pod: pm.Name}
-		for _, c := range pm.Containers {
-			cpu := c.Usage.Cpu()
-			mem := c.Usage.Memory()
-			p.Containers = append(p.Containers, containerMetric{
-				Name:      c.Name,
-				CPUCores:  fmt.Sprintf("%.3f", float64(cpu.MilliValue())/1000.0),
-				MemoryMiB: mem.Value() / (1024 * 1024),
-			})
-		}
-		out = append(out, p)
-	}
-	data, truncated := tools.TruncateForModel(out, deps.Limits.MaxToolBytes)
+	data, modelTruncated := tools.TruncateForModel(out, deps.Limits.MaxToolBytes)
+	truncated := listTruncated || modelTruncated
 	sum := fmt.Sprintf("%d pod metric(s) in namespace %q", len(out), coalesceNS(a.Namespace))
 	if truncated {
 		sum += truncatedSuffix
 	}
 	return tools.Envelope{Outcome: tools.OutcomeOK, Summary: sum, Data: data, Truncated: truncated}, nil
+}
+
+func toPodMetric(pm *metricsv1beta1.PodMetrics) podMetric {
+	p := podMetric{Namespace: pm.Namespace, Pod: pm.Name}
+	for _, c := range pm.Containers {
+		cpu := c.Usage.Cpu()
+		mem := c.Usage.Memory()
+		p.Containers = append(p.Containers, containerMetric{
+			Name:      c.Name,
+			CPUCores:  fmt.Sprintf("%.3f", float64(cpu.MilliValue())/1000.0),
+			MemoryMiB: mem.Value() / (1024 * 1024),
+		})
+	}
+	return p
 }
