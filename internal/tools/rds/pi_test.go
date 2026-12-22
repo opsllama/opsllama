@@ -571,6 +571,32 @@ func TestPISQLText_Execute_OK(t *testing.T) {
 	require.Equal(t, "SELECT * FROM employees", details[0]["statement"])
 }
 
+func TestPISQLText_Execute_ScrubsSecrets(t *testing.T) {
+	piAPI := &fakePI{detailsOut: &pi.GetDimensionKeyDetailsOutput{
+		Dimensions: []pitypes.DimensionKeyDetail{{
+			Dimension: aws.String("db.sql.statement"),
+			Status:    pitypes.DetailStatusAvailable,
+			Value:     aws.String("SELECT * FROM users WHERE aws_key='AKIAIOSFODNN7EXAMPLE' AND password=hunter2"),
+		}},
+	}}
+	rdsAPI := &fakeRDS{instOut: piEnabledInstance()}
+	tool := rdstools.PISQLTextTool{}
+	args, failEnv := tool.Validate(json.RawMessage(`{"db_instance_identifier":"prod-db","sql_id":"ABC123"}`))
+	require.Nil(t, failEnv)
+
+	env, err := tool.Execute(context.Background(), args, depsWithPI(piAPI, rdsAPI, nil))
+	require.NoError(t, err)
+	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.NotContains(t, string(env.Data), "hunter2")
+	require.NotContains(t, string(env.Data), "AKIAIOSFODNN7EXAMPLE")
+	require.Contains(t, string(env.Data), "[REDACTED]")
+
+	var details []map[string]any
+	require.NoError(t, json.Unmarshal(env.Data, &details))
+	require.Len(t, details, 1)
+	require.Equal(t, "SELECT * FROM users WHERE aws_key='[REDACTED]' AND password=[REDACTED]", details[0]["statement"])
+}
+
 func TestPISQLText_Execute_Processing(t *testing.T) {
 	piAPI := &fakePI{detailsOut: &pi.GetDimensionKeyDetailsOutput{
 		Dimensions: []pitypes.DimensionKeyDetail{{

@@ -31,6 +31,7 @@ import (
 
 	"github.com/opsllama/opsllama/internal/clients"
 	"github.com/opsllama/opsllama/internal/guard"
+	"github.com/opsllama/opsllama/internal/testfakes"
 	"github.com/opsllama/opsllama/internal/tools"
 	cloudwatchtools "github.com/opsllama/opsllama/internal/tools/cloudwatch"
 	"github.com/opsllama/opsllama/internal/tools/elbv2"
@@ -50,42 +51,6 @@ func (f *fakeELBv2) DescribeTargetHealth(ctx context.Context, in *elasticloadbal
 	}
 	f.lastIn = in
 	return f.describeOut, f.describeErr
-}
-
-type fakeCW struct {
-	getOut    *cloudwatch.GetMetricDataOutput
-	getErr    error
-	lastGetIn *cloudwatch.GetMetricDataInput
-	allIns    []*cloudwatch.GetMetricDataInput
-	callCount int
-	getOuts   []*cloudwatch.GetMetricDataOutput
-	getErrs   []error
-}
-
-func (f *fakeCW) GetMetricData(ctx context.Context, in *cloudwatch.GetMetricDataInput, _ ...func(*cloudwatch.Options)) (*cloudwatch.GetMetricDataOutput, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	f.lastGetIn = in
-	f.allIns = append(f.allIns, in)
-	idx := f.callCount
-	f.callCount++
-	if len(f.getOuts) > 0 || len(f.getErrs) > 0 {
-		var out *cloudwatch.GetMetricDataOutput
-		var err error
-		if idx < len(f.getOuts) {
-			out = f.getOuts[idx]
-		}
-		if idx < len(f.getErrs) {
-			err = f.getErrs[idx]
-		}
-		return out, err
-	}
-	return f.getOut, f.getErr
-}
-
-func (f *fakeCW) DescribeAlarms(_ context.Context, _ *cloudwatch.DescribeAlarmsInput, _ ...func(*cloudwatch.Options)) (*cloudwatch.DescribeAlarmsOutput, error) {
-	return nil, nil
 }
 
 func depsWithClients(elb clients.ELBv2Describer, cw clients.CloudWatchAPI) tools.Deps {
@@ -233,8 +198,8 @@ func TestGet5xxMetric_Validate(t *testing.T) {
 
 func TestGet5xxMetric_Execute_OK(t *testing.T) {
 	ts := time.Now().UTC().Truncate(time.Second)
-	cw := &fakeCW{
-		getOut: &cloudwatch.GetMetricDataOutput{
+	cw := &testfakes.FakeCloudWatch{
+		GetOut: &cloudwatch.GetMetricDataOutput{
 			MetricDataResults: []cwtypes.MetricDataResult{
 				{
 					Id:         aws.String("target_5xx"),
@@ -281,8 +246,8 @@ func TestGetLatencyMetric_Metadata(t *testing.T) {
 
 func TestGetLatencyMetric_Execute_OK(t *testing.T) {
 	ts := time.Now().UTC().Truncate(time.Second)
-	cw := &fakeCW{
-		getOut: &cloudwatch.GetMetricDataOutput{
+	cw := &testfakes.FakeCloudWatch{
+		GetOut: &cloudwatch.GetMetricDataOutput{
 			MetricDataResults: []cwtypes.MetricDataResult{
 				{
 					Id:         aws.String("p50"),
@@ -327,6 +292,23 @@ func TestGetLatencyMetric_Execute_OK(t *testing.T) {
 	require.Equal(t, "p95", res[1].ID)
 	require.Equal(t, "[p99] TargetResponseTime p99", res[2].Label)
 	require.Equal(t, "p99", res[2].ID)
+
+	require.Len(t, cw.AllIns, 1)
+	queries := cw.AllIns[0].MetricDataQueries
+	require.Len(t, queries, 3)
+	wantStats := []string{"p50", "p95", "p99"}
+	for i, wantStat := range wantStats {
+		require.Equal(t, wantStat, aws.ToString(queries[i].Id))
+		require.Equal(t, "TargetResponseTime", aws.ToString(queries[i].MetricStat.Metric.MetricName))
+		require.Equal(t, "AWS/ApplicationELB", aws.ToString(queries[i].MetricStat.Metric.Namespace))
+		require.Equal(t, wantStat, aws.ToString(queries[i].MetricStat.Stat))
+		dims := queries[i].MetricStat.Metric.Dimensions
+		require.Len(t, dims, 2)
+		require.Equal(t, "LoadBalancer", aws.ToString(dims[0].Name))
+		require.Equal(t, "app/my-alb/123", aws.ToString(dims[0].Value))
+		require.Equal(t, "TargetGroup", aws.ToString(dims[1].Name))
+		require.Equal(t, "targetgroup/my-tg/456", aws.ToString(dims[1].Value))
+	}
 }
 
 // ─── elbv2_get_connection_metrics ──────────────────────────────────
@@ -340,8 +322,8 @@ func TestGetConnectionMetrics_Metadata(t *testing.T) {
 
 func TestGetConnectionMetrics_Execute_OK(t *testing.T) {
 	ts := time.Now().UTC().Truncate(time.Second)
-	cw := &fakeCW{
-		getOut: &cloudwatch.GetMetricDataOutput{
+	cw := &testfakes.FakeCloudWatch{
+		GetOut: &cloudwatch.GetMetricDataOutput{
 			MetricDataResults: []cwtypes.MetricDataResult{
 				{
 					Id:         aws.String("activeConnectionCount"),
@@ -384,13 +366,13 @@ func TestGetConnectionMetrics_Execute_OK(t *testing.T) {
 	require.Equal(t, "rejectedConnectionCount", res[1].ID)
 	require.Equal(t, "targetConnectionErrorCount", res[2].ID)
 
-	require.Len(t, cw.allIns, 1)
-	require.Equal(t, "ActiveConnectionCount", *cw.allIns[0].MetricDataQueries[0].MetricStat.Metric.MetricName)
-	require.Equal(t, "Average", *cw.allIns[0].MetricDataQueries[0].MetricStat.Stat)
-	require.Equal(t, "RejectedConnectionCount", *cw.allIns[0].MetricDataQueries[1].MetricStat.Metric.MetricName)
-	require.Equal(t, "Sum", *cw.allIns[0].MetricDataQueries[1].MetricStat.Stat)
-	require.Equal(t, "TargetConnectionErrorCount", *cw.allIns[0].MetricDataQueries[2].MetricStat.Metric.MetricName)
-	require.Equal(t, "Sum", *cw.allIns[0].MetricDataQueries[2].MetricStat.Stat)
+	require.Len(t, cw.AllIns, 1)
+	require.Equal(t, "ActiveConnectionCount", *cw.AllIns[0].MetricDataQueries[0].MetricStat.Metric.MetricName)
+	require.Equal(t, "Average", *cw.AllIns[0].MetricDataQueries[0].MetricStat.Stat)
+	require.Equal(t, "RejectedConnectionCount", *cw.AllIns[0].MetricDataQueries[1].MetricStat.Metric.MetricName)
+	require.Equal(t, "Sum", *cw.AllIns[0].MetricDataQueries[1].MetricStat.Stat)
+	require.Equal(t, "TargetConnectionErrorCount", *cw.AllIns[0].MetricDataQueries[2].MetricStat.Metric.MetricName)
+	require.Equal(t, "Sum", *cw.AllIns[0].MetricDataQueries[2].MetricStat.Stat)
 }
 
 // ─── Extra Coverage Tests ─────────────────────────────────────────
@@ -480,8 +462,8 @@ func TestGet5xxMetric_EdgeCases(t *testing.T) {
 
 	// 2. execute with TargetGroup present
 	ts := time.Now().UTC().Truncate(time.Second)
-	cw := &fakeCW{
-		getOut: &cloudwatch.GetMetricDataOutput{
+	cw := &testfakes.FakeCloudWatch{
+		GetOut: &cloudwatch.GetMetricDataOutput{
 			MetricDataResults: []cwtypes.MetricDataResult{
 				{
 					Id:         aws.String("target_5xx"),
@@ -496,21 +478,21 @@ func TestGet5xxMetric_EdgeCases(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, tools.OutcomeOK, env.Outcome)
 
-	require.Len(t, cw.allIns, 1)
+	require.Len(t, cw.AllIns, 1)
 	// Query 1: Target level (HTTPCode_Target_5XX_Count) includes TargetGroup
-	q1Dims := cw.allIns[0].MetricDataQueries[0].MetricStat.Metric.Dimensions
+	q1Dims := cw.AllIns[0].MetricDataQueries[0].MetricStat.Metric.Dimensions
 	require.Len(t, q1Dims, 2)
 	require.Equal(t, "LoadBalancer", *q1Dims[0].Name)
 	require.Equal(t, "TargetGroup", *q1Dims[1].Name)
 
 	// Query 2: ELB level (HTTPCode_ELB_5XX_Count) excludes TargetGroup
-	q2Dims := cw.allIns[0].MetricDataQueries[1].MetricStat.Metric.Dimensions
+	q2Dims := cw.AllIns[0].MetricDataQueries[1].MetricStat.Metric.Dimensions
 	require.Len(t, q2Dims, 1)
 	require.Equal(t, "LoadBalancer", *q2Dims[0].Name)
 
 	// 3. CloudWatch returns error outcome
-	cwQueryFail := &fakeCW{
-		getErr: errors.New("AWS API failure"),
+	cwQueryFail := &testfakes.FakeCloudWatch{
+		GetErr: errors.New("AWS API failure"),
 	}
 	env2, err2 := tool.Execute(context.Background(), args, depsWithClients(nil, cwQueryFail))
 	require.NoError(t, err2)
@@ -538,8 +520,8 @@ func TestGetConnectionMetrics_EdgeCases(t *testing.T) {
 	require.NotNil(t, failEnv)
 
 	// 2. Query fails
-	cwQueryFail := &fakeCW{
-		getErr: errors.New("AWS API failure"),
+	cwQueryFail := &testfakes.FakeCloudWatch{
+		GetErr: errors.New("AWS API failure"),
 	}
 	env, err := tool.Execute(context.Background(), elbv2.GetConnectionMetricsArgs{LoadBalancer: "app/lb", Period: 60}, depsWithClients(nil, cwQueryFail))
 	require.NoError(t, err)
@@ -547,8 +529,8 @@ func TestGetConnectionMetrics_EdgeCases(t *testing.T) {
 
 	// 3. Truncated output
 	ts := time.Now().UTC().Truncate(time.Second)
-	cw := &fakeCW{
-		getOut: &cloudwatch.GetMetricDataOutput{
+	cw := &testfakes.FakeCloudWatch{
+		GetOut: &cloudwatch.GetMetricDataOutput{
 			MetricDataResults: []cwtypes.MetricDataResult{
 				{
 					Id:         aws.String("activeConnectionCount"),
@@ -579,8 +561,8 @@ func TestGetLatencyMetric_EdgeCases(t *testing.T) {
 	require.NotNil(t, failEnv)
 
 	// 2. Query fails
-	cwQueryFail := &fakeCW{
-		getErr: errors.New("AWS API failure"),
+	cwQueryFail := &testfakes.FakeCloudWatch{
+		GetErr: errors.New("AWS API failure"),
 	}
 	env, err := tool.Execute(context.Background(), elbv2.GetLatencyMetricArgs{LoadBalancer: "app/lb", Period: 60}, depsWithClients(nil, cwQueryFail))
 	require.NoError(t, err)
@@ -588,8 +570,8 @@ func TestGetLatencyMetric_EdgeCases(t *testing.T) {
 
 	// 3. Truncated output
 	ts := time.Now().UTC().Truncate(time.Second)
-	cw := &fakeCW{
-		getOut: &cloudwatch.GetMetricDataOutput{
+	cw := &testfakes.FakeCloudWatch{
+		GetOut: &cloudwatch.GetMetricDataOutput{
 			MetricDataResults: []cwtypes.MetricDataResult{
 				{
 					Id:         aws.String("p50"),
@@ -628,7 +610,7 @@ func TestWithELBv2Breaker_NilBreakers(t *testing.T) {
 func TestGet5xxMetric_ResolveWindowError(t *testing.T) {
 	tool := elbv2.Get5xxMetricTool{}
 	args := elbv2.Get5xxMetricArgs{LoadBalancer: "app/lb", StartTime: "invalid"}
-	deps := depsWithClients(nil, &fakeCW{})
+	deps := depsWithClients(nil, &testfakes.FakeCloudWatch{})
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
 	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
@@ -638,7 +620,7 @@ func TestGet5xxMetric_ResolveWindowError(t *testing.T) {
 func TestGetConnectionMetrics_ResolveWindowError(t *testing.T) {
 	tool := elbv2.GetConnectionMetricsTool{}
 	args := elbv2.GetConnectionMetricsArgs{LoadBalancer: "app/lb", StartTime: "invalid"}
-	deps := depsWithClients(nil, &fakeCW{})
+	deps := depsWithClients(nil, &testfakes.FakeCloudWatch{})
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
 	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
@@ -647,7 +629,7 @@ func TestGetConnectionMetrics_ResolveWindowError(t *testing.T) {
 func TestGetLatencyMetric_ResolveWindowError(t *testing.T) {
 	tool := elbv2.GetLatencyMetricTool{}
 	args := elbv2.GetLatencyMetricArgs{LoadBalancer: "app/lb", StartTime: "invalid"}
-	deps := depsWithClients(nil, &fakeCW{})
+	deps := depsWithClients(nil, &testfakes.FakeCloudWatch{})
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
 	require.Equal(t, tools.OutcomeInvalidArgs, env.Outcome)
@@ -656,8 +638,8 @@ func TestGetLatencyMetric_ResolveWindowError(t *testing.T) {
 func TestGet5xxMetric_FetchMetricsEnvelope(t *testing.T) {
 	// Instead of triggering invalid args, trigger truncation to hit an envelope path
 	// actually produced by the fetch.
-	cw := &fakeCW{
-		getOut: &cloudwatch.GetMetricDataOutput{
+	cw := &testfakes.FakeCloudWatch{
+		GetOut: &cloudwatch.GetMetricDataOutput{
 			MetricDataResults: []cwtypes.MetricDataResult{
 				{
 					Id:         aws.String("elb_5xx"),

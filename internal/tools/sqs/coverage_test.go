@@ -88,7 +88,8 @@ func TestMetricTools_GetQueueUrlError(t *testing.T) {
 		require.Nil(t, env)
 		got, err := tool.Execute(context.Background(), args, deps(sqs, &fakeCW{}))
 		require.NoError(t, err)
-		require.NotEqual(t, tools.OutcomeOK, got.Outcome, tool.Name())
+		require.Equal(t, tools.OutcomeError, got.Outcome, tool.Name())
+		require.True(t, got.Retryable, tool.Name())
 	}
 }
 
@@ -99,7 +100,8 @@ func TestMetricTools_GetMetricDataError(t *testing.T) {
 		args, _ := tool.Validate(json.RawMessage(`{"queue_url":"` + testQueueURL + `"}`))
 		got, err := tool.Execute(context.Background(), args, deps(sqs, cw))
 		require.NoError(t, err)
-		require.NotEqual(t, tools.OutcomeOK, got.Outcome, tool.Name())
+		require.Equal(t, tools.OutcomeError, got.Outcome, tool.Name())
+		require.True(t, got.Retryable, tool.Name())
 	}
 }
 
@@ -134,7 +136,8 @@ func TestDescribeDLQ_GetQueueUrlError(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"queue_name":"missing"}`))
 	got, err := tool.Execute(context.Background(), args, deps(sqs, nil))
 	require.NoError(t, err)
-	require.NotEqual(t, tools.OutcomeOK, got.Outcome)
+	require.Equal(t, tools.OutcomeError, got.Outcome)
+	require.True(t, got.Retryable)
 }
 
 func TestDescribeDLQ_AttributesError(t *testing.T) {
@@ -143,7 +146,8 @@ func TestDescribeDLQ_AttributesError(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"queue_url":"` + testQueueURL + `"}`))
 	got, err := tool.Execute(context.Background(), args, deps(sqs, nil))
 	require.NoError(t, err)
-	require.NotEqual(t, tools.OutcomeOK, got.Outcome)
+	require.Equal(t, tools.OutcomeError, got.Outcome)
+	require.True(t, got.Retryable)
 }
 
 func TestDescribeDLQ_ListSourcesError(t *testing.T) {
@@ -155,7 +159,8 @@ func TestDescribeDLQ_ListSourcesError(t *testing.T) {
 	args, _ := tool.Validate(json.RawMessage(`{"queue_url":"` + testQueueURL + `"}`))
 	got, err := tool.Execute(context.Background(), args, deps(sqs, nil))
 	require.NoError(t, err)
-	require.NotEqual(t, tools.OutcomeOK, got.Outcome)
+	require.Equal(t, tools.OutcomeError, got.Outcome)
+	require.True(t, got.Retryable)
 }
 
 func TestDescribeDLQ_EmptyDLQ(t *testing.T) {
