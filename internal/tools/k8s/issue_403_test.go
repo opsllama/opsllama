@@ -208,8 +208,8 @@ func TestTopNodes_EarlyExit(t *testing.T) {
 	deps.Limits.MaxItems = 1
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
-
-	require.Contains(t, env.Summary, "1 node metric(s)")
+	require.True(t, env.Truncated)
+	require.Equal(t, "1 node metric(s) (truncated)", env.Summary)
 	var entries []map[string]any
 	require.NoError(t, json.Unmarshal(env.Data, &entries))
 	require.Len(t, entries, 1)
