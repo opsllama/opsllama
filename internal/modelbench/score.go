@@ -35,8 +35,10 @@ var (
 	abbrevRe                = regexp.MustCompile(`(?i)\b(i\.e|e\.g|vs|approx)\.`)
 	etcMidRe                = regexp.MustCompile(`\b((?i:etc))\.([ \t]+[^A-Z\s])`)
 	clauseBoundaryRe        = regexp.MustCompile(`(?i)\b(?:because|but|however|while|though|although|whereas|since|only|actually|except|meaning|indicating|showing|confirming|suggesting|leaving|therefore|thus|hence)\b|,\s*so\b|[:—–)]`)
+	negatorBeforeActuallyRe = regexp.MustCompile(`(?i)\b(?:not|no|never|neither|nor|without)\s+$`)
 	correctiveRe            = regexp.MustCompile(`(?i),\s*(rather|instead)\b`)
 	immediateZeroRe         = regexp.MustCompile(`(?i)\b(?:zero|0)\s+(?:(?:evidence|signs?)\s+of\s+)?(?:[a-z-]+\s+){0,2}$`)
+	zeroTrailingPrepRe      = regexp.MustCompile(`(?i)\b(?:for|in|on|at|by|from|to)\s+$`)
 	zeroStopWordRe          = regexp.MustCompile(`(?i)\b(?:endpoints?|addresses?|replicas?|and|with|when|where|while|after|before|so|then|yet|has|have|had|is|are|was|were|on|in|for|at|by|from|to)\b`)
 	negatorRe               = regexp.MustCompile(`(?i)\b(?:no|none|nothing|not|neither|nor|never|without|rul(?:ed|ing)\s+out|rather\s+than|instead\s+of|absence\s+of|lack(?:ing|\s+of)|free\s+of|no\s+longer|no\s+evidence\s+of|no\s+signs?\s+of|distinct\s+from)\b`)
 	clauseVerbRe            = regexp.MustCompile(`(?i)\b(?:is|are|was|were|be|been|has|have|had|did|does|do|saw|found|shows?|showed|failed|remains?|remained|exists?|existed|appears?|appeared|caused|causes|became)\b`)
@@ -334,8 +336,12 @@ func isCauseNegated(sent string, matchStart, matchEnd int) bool {
 
 func trimToLastClauseBoundary(prefix string) string {
 	cut := 0
-	if idxs := clauseBoundaryRe.FindAllStringIndex(prefix, -1); len(idxs) > 0 {
-		cut = idxs[len(idxs)-1][1]
+	for _, m := range clauseBoundaryRe.FindAllStringIndex(prefix, -1) {
+		if strings.EqualFold(prefix[m[0]:m[1]], "actually") &&
+			negatorBeforeActuallyRe.MatchString(prefix[:m[0]]) {
+			continue
+		}
+		cut = m[1]
 	}
 	for _, m := range correctiveRe.FindAllStringSubmatchIndex(prefix, -1) {
 		if m[1] <= cut {
@@ -354,7 +360,13 @@ func trimToLastClauseBoundary(prefix string) string {
 
 func isImmediateZeroNegated(prefix string) bool {
 	m := immediateZeroRe.FindString(prefix)
-	return m != "" && !zeroStopWordRe.MatchString(m)
+	if m == "" {
+		return false
+	}
+	if loc := zeroTrailingPrepRe.FindStringIndex(m); loc != nil {
+		m = m[:loc[0]]
+	}
+	return !zeroStopWordRe.MatchString(m)
 }
 
 func hasCommaClauseBreak(between, sent string, matchStart, matchEnd int) bool {

@@ -378,6 +378,8 @@ func TestCheckAmbiguousClaims_SpanScopedNegationAndPlurals(t *testing.T) {
 		"Not a probe failure, rather than a crash loop.",
 		"Not a probe failure, instead of a crash loop.",
 		"Deployment is not scaled down.",
+		"Service has zero entries for probe failures.",
+		"It was not actually a selector mismatch.",
 	}
 	for _, s := range negated {
 		rep := agent.FinalReport{
@@ -419,6 +421,8 @@ func TestCheckAmbiguousClaims_SpanScopedNegationAndPlurals(t *testing.T) {
 		{"corrective instead resets negation", "Not a probe failure, instead a crash loop.", "crash loop"},
 		{"corrective rather before earlier boundary keeps boundary", "Not a probe failure, rather ok because selector mismatch.", "selector mismatch"},
 		{"corrective rather than after boundary stays negated", "No probe failures because pods crashed, rather than a selector mismatch.", ""},
+		{"comma actually after non-negator resets negation", "The cause is not eviction, actually missing deployments.", "missing deployments"},
+		{"zero endpoints for missing deployment not negated", "Service has zero endpoints for missing deployment.", "missing deployment"},
 	}
 	for _, tc := range flagged {
 		t.Run(tc.name, func(t *testing.T) {
@@ -459,7 +463,7 @@ func TestCheckDomainFacts_SpanScopedNegationAndEvidenceFindings(t *testing.T) {
 	// Negated causes in summary and evidence findings MUST NOT be flagged.
 	negatedRep := agent.FinalReport{
 		Status:  agent.StatusFindingsOnly,
-		Summary: "No warning events were recorded, ruling out recent eviction, ImagePullBackOff, or probe failures. Service has zero probe failures. The node shows zero recent OOMKilled events. The node shows 0 recent OOMKilled events. No OOMKilled, MemoryPressure and DiskPressure were observed. No OOMKilled, MemoryPressure, and DiskPressure were observed. Nothing in the node events was OOMKilled.",
+		Summary: "No warning events were recorded, ruling out recent eviction, ImagePullBackOff, or probe failures. Service has zero probe failures. The node shows zero recent OOMKilled events. The node shows 0 recent OOMKilled events. The node shows zero events for OOMKilled. The node shows 0 warnings for DiskPressure. This is not actually OOMKilled. No OOMKilled, MemoryPressure and DiskPressure were observed. No OOMKilled, MemoryPressure, and DiskPressure were observed. Nothing in the node events was OOMKilled.",
 		Evidence: []agent.EvidenceItem{
 			{Tool: "k8s_check_endpoints", Finding: "No OOMKilled, MemoryPressure, or readiness probe failure observed. No OOMKilled, no MemoryPressure, and no DiskPressure were observed."},
 		},
