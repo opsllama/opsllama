@@ -35,8 +35,10 @@ var (
 	abbrevRe           = regexp.MustCompile(`(?i)\b(i\.e|e\.g|vs|approx)\.`)
 	etcMidRe           = regexp.MustCompile(`\b((?i:etc))\.([ \t]+[^A-Z\s])`)
 	clauseBoundaryRe   = regexp.MustCompile(`(?i)\b(?:because|but|however|while|though|although|whereas|since|only|actually|except|meaning|indicating|showing|confirming|suggesting|leaving|therefore|thus|hence)\b|,\s*so\b|[:—–)]`)
-	immediateZeroRe    = regexp.MustCompile(`(?i)\bzero\s+(?:(?:evidence|signs?)\s+of\s+)?$`)
-	negatorRe          = regexp.MustCompile(`(?i)\b(?:no|none|not|neither|nor|never|without|rul(?:ed|ing)\s+out|absence\s+of|lack\s+of|free\s+of|no\s+longer|no\s+evidence\s+of|no\s+signs?\s+of|distinct\s+from)\b`)
+	correctiveRe       = regexp.MustCompile(`(?i),\s*(rather|instead)\b`)
+	immediateZeroRe    = regexp.MustCompile(`(?i)\bzero\s+(?:(?:evidence|signs?)\s+of\s+)?(?:[a-z-]+\s+){0,2}$`)
+	zeroStopWordRe     = regexp.MustCompile(`(?i)\b(?:endpoints?|addresses?|replicas?|and|with|when|where|while|after|before|so|then|yet|has|have|had|is|are|was|were|on|in|for|at|by|from|to)\b`)
+	negatorRe          = regexp.MustCompile(`(?i)\b(?:no|none|not|neither|nor|never|without|rul(?:ed|ing)\s+out|rather\s+than|instead\s+of|absence\s+of|lack\s+of|free\s+of|no\s+longer|no\s+evidence\s+of|no\s+signs?\s+of|distinct\s+from)\b`)
 	clauseVerbRe       = regexp.MustCompile(`(?i)\b(?:is|are|was|were|be|been|has|have|had|did|does|do|saw|found|shows?|showed|failed|remains?|remained|exists?|existed|appears?|appeared|caused|causes|became)\b`)
 	listConjPrefixRe   = regexp.MustCompile(`(?i)^\s*(?:or|nor)\b`)
 	andRe              = regexp.MustCompile(`(?i)\band\b`)
@@ -275,15 +277,14 @@ func hasUnnegatedMatch(sent string, spans [][]int) bool {
 }
 
 // isCauseNegated reports whether a negator preceding matchStart governs the
-// matched span [matchStart:matchEnd] within sent. Hard clause boundaries reset
-// negation, "zero" only negates its immediate noun phrase, and a negator before
-// a comma carries through coordinated lists but not across a new finite clause.
+// matched span [matchStart:matchEnd] within sent. Hard clause boundaries (and
+// corrective ", rather" / ", instead" clauses) reset negation, "zero" only
+// negates its immediate noun phrase (with up to two non-clause modifiers), and
+// a negator before a comma carries through coordinated lists but not across a
+// new finite clause before, inside, or immediately after the matched span.
 func isCauseNegated(sent string, matchStart, matchEnd int) bool {
-	prefix := sent[:matchStart]
-	if idxs := clauseBoundaryRe.FindAllStringIndex(prefix, -1); len(idxs) > 0 {
-		prefix = prefix[idxs[len(idxs)-1][1]:]
-	}
-	if immediateZeroRe.MatchString(prefix) {
+	prefix := trimToLastClauseBoundary(sent[:matchStart])
+	if isImmediateZeroNegated(prefix) {
 		return true
 	}
 	negEnd, ok := lastEffectiveNegatorEnd(prefix)
@@ -291,20 +292,64 @@ func isCauseNegated(sent string, matchStart, matchEnd int) bool {
 		return false
 	}
 	between := prefix[negEnd:]
-	if comma := strings.IndexByte(between, ','); comma >= 0 {
-		afterComma := between[comma+1:]
-		if clauseVerbRe.MatchString(afterComma) {
-			return false
-		}
-		lastAfterComma := between[strings.LastIndexByte(between, ',')+1:]
-		if clauseVerbRe.MatchString(sent[matchStart:matchEnd]) && !listConjPrefixRe.MatchString(lastAfterComma) {
-			return false
-		}
+	if hasCommaClauseBreak(between, sent, matchStart, matchEnd) {
+		return false
 	}
 	if andRe.MatchString(between) && clauseVerbRe.MatchString(sent[matchStart:matchEnd]) {
 		return false
 	}
 	return true
+}
+
+func trimToLastClauseBoundary(prefix string) string {
+	cut := 0
+	if idxs := clauseBoundaryRe.FindAllStringIndex(prefix, -1); len(idxs) > 0 {
+		cut = idxs[len(idxs)-1][1]
+	}
+	for _, m := range correctiveRe.FindAllStringSubmatchIndex(prefix, -1) {
+		if m[1] <= cut {
+			continue
+		}
+		word := strings.ToLower(prefix[m[2]:m[3]])
+		rest := strings.ToLower(strings.TrimLeft(prefix[m[1]:], " \t"))
+		if (word == "rather" && strings.HasPrefix(rest, "than")) ||
+			(word == "instead" && strings.HasPrefix(rest, "of")) {
+			continue
+		}
+		cut = m[1]
+	}
+	return prefix[cut:]
+}
+
+func isImmediateZeroNegated(prefix string) bool {
+	m := immediateZeroRe.FindString(prefix)
+	return m != "" && !zeroStopWordRe.MatchString(m)
+}
+
+func hasCommaClauseBreak(between, sent string, matchStart, matchEnd int) bool {
+	comma := strings.IndexByte(between, ',')
+	if comma < 0 {
+		return false
+	}
+	if clauseVerbRe.MatchString(between[comma+1:]) {
+		return true
+	}
+	lastAfterComma := between[strings.LastIndexByte(between, ',')+1:]
+	if listConjPrefixRe.MatchString(lastAfterComma) {
+		return false
+	}
+	return clauseVerbRe.MatchString(sent[matchStart:matchEnd]) || clauseVerbRe.MatchString(clauseTail(sent[matchEnd:]))
+}
+
+func clauseTail(s string) string {
+	end := len(s)
+	if idx := strings.IndexByte(s, ','); idx >= 0 {
+		end = idx
+	}
+	if loc := clauseBoundaryRe.FindStringIndex(s[:end]); loc != nil {
+		end = loc[0]
+	}
+	return s[:end]
 }
 
 // lastEffectiveNegatorEnd returns the end offset of the last negator in prefix,

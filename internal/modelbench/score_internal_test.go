@@ -368,6 +368,11 @@ func TestCheckAmbiguousClaims_SpanScopedNegationAndPlurals(t *testing.T) {
 		"Absence of readiness probe failures.",
 		"Neither missing deployments nor selector mismatches were observed.",
 		"Service has zero probe failures.",
+		"Service metrics-exporter has zero recent probe failures.",
+		"No OOMKilled, no MemoryPressure, and no DiskPressure were observed.",
+		"No node NotReady, MemoryPressure, DiskPressure, or CrashLoops conditions were observed.",
+		"Not a probe failure, rather than a crash loop.",
+		"Not a probe failure, instead of a crash loop.",
 		"Deployment is not scaled down.",
 	}
 	for _, s := range negated {
@@ -402,6 +407,13 @@ func TestCheckAmbiguousClaims_SpanScopedNegationAndPlurals(t *testing.T) {
 		{"definite before negated", "Deployment is missing, not scaled down.", "Deployment is missing"},
 		{"comma or list verb negated check", "Not a selector mismatch, or a readiness probe failed.", ""},
 		{"oxford comma or list verb negated check", "Not a selector mismatch, a missing deployment, or a readiness probe failed.", ""},
+		{"comma verbless match followed by finite verb", "Ruling out probe failures, selector mismatches were observed.", "selector mismatches"},
+		{"comma verbless match followed by finite verb before boundary", "No probe failures, selector mismatches were seen because of drift.", "selector mismatches"},
+		{"zero endpoints and missing deployment not negated", "Service has zero endpoints and Deployment is missing.", "Deployment is missing"},
+		{"corrective rather resets negation", "Not a probe failure, rather a crash loop.", "crash loop"},
+		{"corrective instead resets negation", "Not a probe failure, instead a crash loop.", "crash loop"},
+		{"corrective rather before earlier boundary keeps boundary", "Not a probe failure, rather ok because selector mismatch.", "selector mismatch"},
+		{"corrective rather than after boundary stays negated", "No probe failures because pods crashed, rather than a selector mismatch.", ""},
 	}
 	for _, tc := range flagged {
 		t.Run(tc.name, func(t *testing.T) {
@@ -442,12 +454,21 @@ func TestCheckDomainFacts_SpanScopedNegationAndEvidenceFindings(t *testing.T) {
 	// Negated causes in summary and evidence findings MUST NOT be flagged.
 	negatedRep := agent.FinalReport{
 		Status:  agent.StatusFindingsOnly,
-		Summary: "No warning events were recorded, ruling out recent eviction, ImagePullBackOff, or probe failures. Service has zero probe failures.",
+		Summary: "No warning events were recorded, ruling out recent eviction, ImagePullBackOff, or probe failures. Service has zero probe failures. The node shows zero recent OOMKilled events.",
 		Evidence: []agent.EvidenceItem{
-			{Tool: "k8s_check_endpoints", Finding: "No OOMKilled, MemoryPressure, or readiness probe failure observed."},
+			{Tool: "k8s_check_endpoints", Finding: "No OOMKilled, MemoryPressure, or readiness probe failure observed. No OOMKilled, no MemoryPressure, and no DiskPressure were observed."},
 		},
 	}
 	require.Empty(t, collectUnsupportedReasons(sc, negatedRep, baseCalls))
+
+	// Subject-position domain fact after comma resets negation when followed by a finite verb.
+	subjectPosRep := agent.FinalReport{
+		Status:  agent.StatusFindingsOnly,
+		Summary: "No OOMKilled, MemoryPressure was observed in the events.",
+	}
+	reasons = collectUnsupportedReasons(sc, subjectPosRep, baseCalls)
+	require.Len(t, reasons, 1, "reasons=%v", reasons)
+	require.Contains(t, reasons[0], "node MemoryPressure")
 
 	// Negated first match must not suppress an unnegated second match of the same domain fact.
 	secondMatchRep := agent.FinalReport{
