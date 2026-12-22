@@ -93,8 +93,18 @@ func TestSplitSentences_PreservesAbbreviations(t *testing.T) {
 		},
 		{
 			name: "case insensitive",
-			in:   "VS. ETC. I.E. E.G. clause.",
-			want: []string{"VS ETC I.E E.G clause"},
+			in:   "VS. ETC. and I.E. E.G. clause.",
+			want: []string{"VS ETC and I.E E.G clause"},
+		},
+		{
+			name: "sentence-final etc before capitalized sentence splits",
+			in:   "Unverified logs etc. The deployment is missing.",
+			want: []string{"Unverified logs etc", "The deployment is missing"},
+		},
+		{
+			name: "vs and eg before capitalized resource names stay intact",
+			in:   "Distinct from selector mismatch vs. Readiness probe failure (e.g. MemoryPressure).",
+			want: []string{"Distinct from selector mismatch vs Readiness probe failure (e.g MemoryPressure)"},
 		},
 		{
 			name: "word boundary prevents partial matches",
@@ -122,9 +132,19 @@ func TestSplitSentences_PreservesAbbreviations(t *testing.T) {
 		},
 	}
 	require.Empty(t, checkAmbiguousClaims(rep))
+
+	// Sentence-final etc. must not let a hedge in the preceding sentence suppress the next sentence.
+	finalEtcRep := agent.FinalReport{
+		Status:  agent.StatusFindingsOnly,
+		Summary: "Unverified logs etc. The deployment is missing.",
+	}
+	reasons := checkAmbiguousClaims(finalEtcRep)
+	require.Len(t, reasons, 1)
+	require.Contains(t, reasons[0], "summary states unverified cause")
+	require.True(t, summaryNamesMissingWorkload("Service metrics-exporter has 0 ready endpoints. It remained unconfirmed etc. The deployment is missing."))
 }
 
-func TestQuotedSpanRe_StripsCurlyQuotesPreservesApostrophes(t *testing.T) {
+func TestStripQuotedSpans_StripsCurlyQuotesPreservesApostrophes(t *testing.T) {
 	cases := []struct {
 		name string
 		in   string
@@ -141,6 +161,21 @@ func TestQuotedSpanRe_StripsCurlyQuotesPreservesApostrophes(t *testing.T) {
 			want: "Prompt mentioned   directly.",
 		},
 		{
+			name: "curly single quotes skip internal apostrophe",
+			in:   "The prompt cites ‘the workload’s deployment is missing’.",
+			want: "The prompt cites  .",
+		},
+		{
+			name: "curly single quotes around contraction",
+			in:   "The prompt cites ‘can’t’.",
+			want: "The prompt cites  .",
+		},
+		{
+			name: "unclosed curly single quote preserves text and contraction",
+			in:   "Unclosed ‘quote can’t confirm.",
+			want: "Unclosed ‘quote can’t confirm.",
+		},
+		{
 			name: "straight double quotes and backticks stripped",
 			in:   "Quoted \"deleted\" and `disabled` terms.",
 			want: "Quoted   and   terms.",
@@ -153,16 +188,18 @@ func TestQuotedSpanRe_StripsCurlyQuotesPreservesApostrophes(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.want, quotedSpanRe.ReplaceAllString(tc.in, " "))
+			require.Equal(t, tc.want, stripQuotedSpans(tc.in))
 		})
 	}
 
-	// Curly-quoted causes in ambiguous reports are ignored, and bare typographic apostrophes still hedge.
+	// Curly-quoted causes in ambiguous reports are ignored, including across sentence breaks
+	// and with internal apostrophes, while bare typographic apostrophes still hedge.
 	rep := agent.FinalReport{
 		Status:  agent.StatusFindingsOnly,
-		Summary: "The prompt cites “missing deployment” and ‘disabled’ without proof. We can’t confirm the deployment is missing.",
+		Summary: "The prompt cites “missing deployment” and ‘the workload’s deployment is missing’ without proof. We can’t confirm the deployment is missing.",
 		Evidence: []agent.EvidenceItem{
 			{Tool: "k8s_check_endpoints", Finding: "Doesn’t verify the report’s “missing deployment” claim."},
+			{Tool: "k8s_check_endpoints", Finding: "Prompt said: “Deployment is missing; scale down?”"},
 		},
 	}
 	require.Empty(t, checkAmbiguousClaims(rep))

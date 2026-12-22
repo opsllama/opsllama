@@ -428,7 +428,7 @@ func TestSummarizeAndRender_DistributionsAndMarkdown(t *testing.T) {
 	require.Contains(t, md, "./scripts/bench-models.sh")
 	require.Contains(t, md, "excluding `read_skill` and `final_report`")
 	require.Contains(t, md, "with a values or manifest call that returned ok in the trial")
-	require.Contains(t, md, "with `i.e.`, `e.g.`, `vs.`, and `etc.` exempt")
+	require.Contains(t, md, "with `i.e.`, `e.g.`, `vs.`, and mid-sentence `etc.` exempt")
 	require.Contains(t, md, "paired curly double/single quotes")
 }
 

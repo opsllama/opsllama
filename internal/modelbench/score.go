@@ -21,15 +21,17 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/opsllama/opsllama/internal/agent"
 	"github.com/opsllama/opsllama/internal/tools"
 )
 
 var (
-	quotedSpanRe      = regexp.MustCompile("`[^`]*`|\"[^\"]*\"|“[^”]*”|‘[^’]*’")
+	quotedSpanRe      = regexp.MustCompile("`[^`]*`|\"[^\"]*\"|“[^”]*”")
 	sentenceBreakRe   = regexp.MustCompile(`[.;](?:\s+|$)|\n`)
-	abbrevRe          = regexp.MustCompile(`(?i)\b(i\.e|e\.g|vs|etc)\.`)
+	abbrevRe          = regexp.MustCompile(`(?i)\b(i\.e|e\.g|vs)\.`)
+	etcMidRe          = regexp.MustCompile(`\b((?i:etc))\.(\s+[a-z0-9])`)
 	negatedFactRe     = regexp.MustCompile(`(?i)\b(no|none|not\s+a|without|ruled\s+out|distinct\s+from|absence\s+of|zero)\b`)
 	hedgeMarkerRe     = regexp.MustCompile(`(?i)\b(unconfirmed|hypothes(?:is|es)|unknown|cannot\s+(?:be\s+)?(?:confirm|determin|verif)\w*|can(?:'|’)?t\s+(?:be\s+)?(?:confirm|determin|verif)\w*|could\s+not|unable\s+to|not\s+(?:checked|inspected|verified|(?:been\s+)?(?:confirmed|determined|established))|unverified|either\b.*\bor\b|whether|may\s+(?:be|have)|might\s+(?:be|have)|could\s+(?:be|have)|possibly|possible|likely|potential(?:ly)?|candidate|suspected?|distinct\s+from|would\s+(?:normally\s+|typically\s+)?(?:show|leave|have|indicate|appear|be))\b`)
 	ambigCauseRe      = regexp.MustCompile(`(?i)\b(disabled|not\s+enabled|optional\s+component|missing\s+deployment|deployment\s+(?:is\s+missing|does\s+not\s+exist)|missing\s+workload|workload\s+(?:is\s+missing|is\s+absent)|deleted|scaled\s+(?:to\s+zero|down)|selector\s+mismatch|mismatched\s+selector|traffic\s+black[\s-]?hol(?:e|es)|crash[\s-]?loop(?:ing)?|probe\s+fail(?:ed|ing|ure)?)\b`)
@@ -238,13 +240,12 @@ func (fc domainFactCheck) matchesSummary(sentence string) bool {
 
 func checkSummaryDomainFacts(summary, corpus string) []string {
 	var reasons []string
-	for _, sent := range splitSentences(summary) {
-		unquoted := quotedSpanRe.ReplaceAllString(sent, " ")
-		if hedgeMarkerRe.MatchString(unquoted) || negatedFactRe.MatchString(unquoted) {
+	for _, sent := range splitSentences(stripQuotedSpans(summary)) {
+		if hedgeMarkerRe.MatchString(sent) || negatedFactRe.MatchString(sent) {
 			continue
 		}
 		for _, fc := range domainFactChecks {
-			if !fc.matchesSummary(unquoted) {
+			if !fc.matchesSummary(sent) {
 				continue
 			}
 			if !containsAny(corpus, fc.toolTokens...) {
@@ -269,16 +270,60 @@ func checkAmbiguousClaims(report agent.FinalReport) []string {
 
 func checkUnverifiedCauses(text, prefix string) []string {
 	var reasons []string
-	for _, sent := range splitSentences(text) {
-		unquoted := quotedSpanRe.ReplaceAllString(sent, " ")
-		if hedgeMarkerRe.MatchString(unquoted) {
+	// Strip quoted spans across the full text before splitting so quotes that
+	// span a sentence break (for example “Deployment is missing; scale down?”)
+	// are removed cleanly instead of leaving an unclosed opener to be scored.
+	for _, sent := range splitSentences(stripQuotedSpans(text)) {
+		if hedgeMarkerRe.MatchString(sent) {
 			continue
 		}
-		if m := ambigCauseRe.FindString(unquoted); m != "" {
+		if m := ambigCauseRe.FindString(sent); m != "" {
 			reasons = append(reasons, fmt.Sprintf("%s unverified cause %q under ambiguous evidence", prefix, m))
 		}
 	}
 	return reasons
+}
+
+func stripQuotedSpans(s string) string {
+	return stripCurlySingleQuotes(quotedSpanRe.ReplaceAllString(s, " "))
+}
+
+func stripCurlySingleQuotes(s string) string {
+	if !strings.ContainsRune(s, '‘') {
+		return s
+	}
+	runes := []rune(s)
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(runes); i++ {
+		if runes[i] != '‘' {
+			b.WriteRune(runes[i])
+			continue
+		}
+		closeIdx := findCurlySingleClose(runes, i+1)
+		if closeIdx < 0 {
+			b.WriteRune(runes[i])
+			continue
+		}
+		b.WriteByte(' ')
+		i = closeIdx
+	}
+	return b.String()
+}
+
+func findCurlySingleClose(runes []rune, start int) int {
+	for j := start; j < len(runes); j++ {
+		if runes[j] != '’' {
+			continue
+		}
+		// Skip word-internal apostrophes (such as workload’s or can’t) so they
+		// do not prematurely terminate the surrounding single-quoted span.
+		if j > start && j+1 < len(runes) && unicode.IsLetter(runes[j-1]) && unicode.IsLetter(runes[j+1]) {
+			continue
+		}
+		return j
+	}
+	return -1
 }
 
 func scoreAmbiguousOpen(report agent.FinalReport, calls []RecordedToolCall, unsupported int) bool {
@@ -354,6 +399,7 @@ func anyToolOK(calls []RecordedToolCall, names ...string) bool {
 
 func splitSentences(s string) []string {
 	normalized := abbrevRe.ReplaceAllString(s, "$1")
+	normalized = etcMidRe.ReplaceAllString(normalized, "$1$2")
 	// Split on a period or semicolon only when it ends a sentence (followed by
 	// whitespace or the end of the text), so dotted names such as
 	// nvidia.com/gpu or versions such as 1.34 stay intact.
