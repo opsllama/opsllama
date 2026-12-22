@@ -6,7 +6,7 @@ What happens between your question and the report: preflight, runbook loading, t
 
 opsllama builds a system prompt from your question, the run scope, any instruction file (such as `AGENTS.md` or `OLLAMA.md`) and the names of the available runbooks, then lets the model call tools until it files a report.
 
-- Turn 1: `target_preflight` confirms the cluster, namespace, Kubernetes version, metrics-server and Prometheus availability, and AWS access. If a runbook matches the incident, `read_skill` loads it in the same turn.
+- Turn 1: `target_preflight` confirms the cluster, namespace, Kubernetes version, metrics-server and Prometheus availability, and AWS client configuration status. If a runbook matches the incident, `read_skill` loads it in the same turn.
 - Investigation: the model calls typed tools, several per turn when they are independent. Each result is scrubbed for secrets and truncated to its byte budget before the model sees it.
 - Report: the model calls `final_report`. opsllama validates it against the JSON schema and session grounding rules (checking that `evidence` cites executed tools and keeps unconfirmed or causal speculation separate); if validation fails, it returns the error and the model retries.
 

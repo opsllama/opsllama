@@ -54,6 +54,7 @@ import (
 	"github.com/opsllama/opsllama/internal/telemetry"
 	"github.com/opsllama/opsllama/internal/tools"
 	mcptools "github.com/opsllama/opsllama/internal/tools/mcp"
+	"github.com/opsllama/opsllama/internal/tools/preflight"
 
 	"github.com/google/uuid"
 )
@@ -297,6 +298,7 @@ func initRunContext(
 			return nil, fmt.Errorf("aws: %w", err)
 		}
 	}
+	logAWSStatus(cfg, awsClients, logger)
 
 	auditWriter, err := audit.NewWriter(cfg.AuditFile)
 	if err != nil {
@@ -607,6 +609,17 @@ func logWriteScope(cfg *config.Config, logger *slog.Logger) {
 		return
 	}
 	logger.Info("write scope configured", "namespaces", cfg.WriteScope)
+}
+
+func logAWSStatus(cfg *config.Config, awsClients *clients.AWSClients, logger *slog.Logger) {
+	if awsClients != nil {
+		return
+	}
+	if strings.TrimSpace(cfg.Region) == "" {
+		logger.Info("AWS tools not configured", "hint", preflight.AWSNoRegionHint)
+		return
+	}
+	logger.Info("AWS tools not configured", "hint", preflight.AWSNoClientHint)
 }
 
 // logHelmCapabilities logs the Helm rollback capability and its nested

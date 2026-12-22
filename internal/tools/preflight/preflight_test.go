@@ -372,3 +372,116 @@ func TestTargetPreflight_PrometheusAvailable(t *testing.T) {
 	require.False(t, result.MetricsAvailable)
 	require.True(t, result.PrometheusAvailable)
 }
+
+func TestTargetPreflight_AWSStatus(t *testing.T) {
+	tests := []struct {
+		name           string
+		deps           tools.Deps
+		wantOK         bool
+		wantStatus     string
+		wantReason     string
+		wantReasonJSON bool
+		wantSummary    []string
+		notInSummary   []string
+	}{
+		{
+			name: "aws client configured",
+			deps: tools.Deps{
+				Kube:   k8sfake.NewSimpleClientset(),
+				AWS:    nonNilAWSClients(),
+				Target: tools.Target{Cluster: "prod", Region: "us-east-1"},
+			},
+			wantOK:         true,
+			wantStatus:     preflight.AWSStatusConfigured,
+			wantReason:     "",
+			wantReasonJSON: false,
+			wantSummary:    []string{"source=eks", "aws=" + preflight.AWSStatusConfigured},
+			notInSummary:   []string{"--region", "not_configured"},
+		},
+		{
+			name: "kubeconfig mode without region",
+			deps: tools.Deps{
+				Kube:   k8sfake.NewSimpleClientset(),
+				Target: tools.Target{Cluster: "local", Namespace: "default"},
+			},
+			wantOK:         false,
+			wantStatus:     preflight.AWSStatusNotConfigured,
+			wantReason:     preflight.AWSNoRegionHint,
+			wantReasonJSON: true,
+			wantSummary:    []string{"source=kubeconfig", "aws=" + preflight.AWSStatusNotConfigured, "--region", "--profile"},
+		},
+		{
+			name: "kubeconfig mode with whitespace-only region",
+			deps: tools.Deps{
+				Kube:   k8sfake.NewSimpleClientset(),
+				Target: tools.Target{Cluster: "local", Region: "   "},
+			},
+			wantOK:         false,
+			wantStatus:     preflight.AWSStatusNotConfigured,
+			wantReason:     preflight.AWSNoRegionHint,
+			wantReasonJSON: true,
+			wantSummary:    []string{"aws=" + preflight.AWSStatusNotConfigured, preflight.AWSNoRegionHint},
+		},
+		{
+			name: "kubeconfig mode with region but no aws client",
+			deps: tools.Deps{
+				Kube:   k8sfake.NewSimpleClientset(),
+				Target: tools.Target{Cluster: "local", Region: "us-east-1"},
+			},
+			wantOK:         false,
+			wantStatus:     preflight.AWSStatusNotConfigured,
+			wantReason:     preflight.AWSNoClientHint,
+			wantReasonJSON: true,
+			wantSummary:    []string{"aws=" + preflight.AWSStatusNotConfigured, "--cluster", "--enable-cloudwatch"},
+		},
+		{
+			name: "multi-cluster without region includes aws hint in summary",
+			deps: tools.Deps{
+				Kube: k8sfake.NewSimpleClientset(),
+				AllClusters: map[string]*clients.KubeClients{
+					"prod":    {Kube: k8sfake.NewSimpleClientset()},
+					"staging": {Kube: k8sfake.NewSimpleClientset()},
+				},
+				Target: tools.Target{
+					Cluster:  "prod",
+					Clusters: []string{"prod", "staging"},
+				},
+			},
+			wantOK:         false,
+			wantStatus:     preflight.AWSStatusNotConfigured,
+			wantReason:     preflight.AWSNoRegionHint,
+			wantReasonJSON: true,
+			wantSummary:    []string{"clusters=2", "aws=" + preflight.AWSStatusNotConfigured, "--region"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tool := preflight.Tool{}
+			args, _ := tool.Validate(nil)
+			env, err := tool.Execute(context.Background(), args, tt.deps)
+			require.NoError(t, err)
+			require.Equal(t, tools.OutcomeOK, env.Outcome)
+
+			var result preflight.Result
+			require.NoError(t, json.Unmarshal(env.Data, &result))
+			require.Equal(t, tt.wantOK, result.AWSOk)
+			require.Equal(t, tt.wantStatus, result.AWSStatus)
+			require.Equal(t, tt.wantReason, result.AWSReason)
+
+			var raw map[string]any
+			require.NoError(t, json.Unmarshal(env.Data, &raw))
+			require.Equal(t, tt.wantOK, raw["aws_ok"])
+			require.Equal(t, tt.wantStatus, raw["aws_status"])
+			_, hasReason := raw["aws_reason"]
+			require.Equal(t, tt.wantReasonJSON, hasReason)
+
+			for _, s := range tt.wantSummary {
+				require.Contains(t, env.Summary, s)
+			}
+			for _, s := range tt.notInSummary {
+				require.NotContains(t, env.Summary, s)
+			}
+		})
+	}
+}

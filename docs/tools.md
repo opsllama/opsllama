@@ -18,7 +18,7 @@ Always on. Built-in tools the agent uses to orient itself, load runbooks, and fi
 
 | Tool | Description |
 | --- | --- |
-| `target_preflight` | Reports the resolved run context: cluster, region, namespace, Kubernetes API server version, whether metrics-server and Prometheus are reachable, and whether AWS credentials work. The agent calls it first to confirm it is looking at the right target. |
+| `target_preflight` | Reports the resolved run context: cluster, region, namespace, Kubernetes API server version, whether metrics-server and Prometheus are reachable, and whether an AWS client is configured (`aws_status` and `aws_reason` explain how to enable AWS tools when unconfigured). The agent calls it first to confirm it is looking at the right target. |
 | `read_skill` | Loads the full text of a `SKILL.md` runbook whose name and description matched the incident. Called on the first turn, alongside `target_preflight`. |
 | `final_report` | Ends the run with a schema- and grounding-validated report: status, scope, summary, evidence (observed findings with tool and finding), hypotheses (unconfirmed claims with `confirm_by`), actions taken, limitations, next action, and confidence. |
 
