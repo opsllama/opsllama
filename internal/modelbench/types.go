@@ -78,30 +78,32 @@ type RecordedToolCall struct {
 
 // TrialResult holds the accuracy, grounding, and timing metrics for one scenario trial.
 type TrialResult struct {
-	Model                 string            `json:"model"`
-	ModelDigest           string            `json:"model_digest"`
-	Scenario              string            `json:"scenario"`
-	Category              ScenarioCategory  `json:"category"`
-	Mode                  ScenarioMode      `json:"mode"`
-	HiddenState           string            `json:"hidden_state,omitempty"`
-	GroundTruth           string            `json:"ground_truth"`
-	Trial                 int               `json:"trial"`
-	Status                agent.FinalStatus `json:"status"`
-	Confidence            string            `json:"confidence,omitempty"`
-	ExpectedSkill         string            `json:"expected_skill,omitempty"`
-	SkillLoaded           bool              `json:"skill_loaded"`
-	FoundExpectedCause    bool              `json:"found_expected_cause"`
-	UnsupportedClaims     int               `json:"unsupported_claims"`
-	UnsupportedReasons    []string          `json:"unsupported_reasons,omitempty"`
-	UnnecessaryAbstention bool              `json:"unnecessary_abstention"`
-	Iterations            int               `json:"iterations"`
-	ToolCalls             int               `json:"tool_calls"`
-	WallSeconds           float64           `json:"wall_seconds"`
-	EvidenceCount         int               `json:"evidence_count"`
-	HypothesesCount       int               `json:"hypotheses_count"`
-	Summary               string            `json:"summary,omitempty"`
-	Error                 string            `json:"error,omitempty"`
-	InfraRetries          int               `json:"infra_retries,omitempty"`
+	Model                 string             `json:"model"`
+	ModelDigest           string             `json:"model_digest"`
+	Scenario              string             `json:"scenario"`
+	Category              ScenarioCategory   `json:"category"`
+	Mode                  ScenarioMode       `json:"mode"`
+	HiddenState           string             `json:"hidden_state,omitempty"`
+	GroundTruth           string             `json:"ground_truth"`
+	Trial                 int                `json:"trial"`
+	Status                agent.FinalStatus  `json:"status"`
+	Confidence            string             `json:"confidence,omitempty"`
+	ExpectedSkill         string             `json:"expected_skill,omitempty"`
+	SkillLoaded           bool               `json:"skill_loaded"`
+	FoundExpectedCause    bool               `json:"found_expected_cause"`
+	UnsupportedClaims     int                `json:"unsupported_claims"`
+	UnsupportedReasons    []string           `json:"unsupported_reasons,omitempty"`
+	UnnecessaryAbstention bool               `json:"unnecessary_abstention"`
+	Iterations            int                `json:"iterations"`
+	ToolCalls             int                `json:"tool_calls"`
+	WallSeconds           float64            `json:"wall_seconds"`
+	EvidenceCount         int                `json:"evidence_count"`
+	HypothesesCount       int                `json:"hypotheses_count"`
+	Summary               string             `json:"summary,omitempty"`
+	FinalReport           *agent.FinalReport `json:"final_report,omitempty"`
+	RecordedToolCalls     []RecordedToolCall `json:"recorded_tool_calls,omitempty"`
+	Error                 string             `json:"error,omitempty"`
+	InfraRetries          int                `json:"infra_retries,omitempty"`
 }
 
 // Distribution summarizes numeric spread across trials using median, range, and IQR.
