@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -353,7 +354,7 @@ func buildEKSRestConfig(ctx context.Context, rawCfg *clientcmdapi.Config, resolv
 		return nil, err
 	}
 
-	awsCfg, err := awsConfigLoader(ctx, resolved.eksExec.profile, resolved.eksExec.region, proxyURL)
+	awsCfg, err := awsConfigLoader(ctx, resolved.eksExec.profile, resolved.eksExec.effectiveRegion(os.Getenv), proxyURL)
 	if err != nil {
 		return nil, fmt.Errorf("kube: load AWS config for EKS cluster %q: %w", resolved.eksExec.clusterName, err)
 	}

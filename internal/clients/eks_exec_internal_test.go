@@ -70,7 +70,7 @@ func TestParseEKSExecPlugin_Recognised(t *testing.T) {
 					{Name: "AWS_DEFAULT_REGION", Value: "eu-central-1"},
 				},
 			},
-			want: eksExecConfig{clusterName: "prod", region: "ap-southeast-1", profile: "arg-prof"},
+			want: eksExecConfig{clusterName: "prod", region: "ap-southeast-1", defaultRegion: "eu-central-1", profile: "arg-prof"},
 		},
 		{
 			name: "AWS_REGION overrides AWS_DEFAULT_REGION",
@@ -82,10 +82,10 @@ func TestParseEKSExecPlugin_Recognised(t *testing.T) {
 					{Name: "AWS_REGION", Value: "us-east-2"},
 				},
 			},
-			want: eksExecConfig{clusterName: "prod", region: "us-east-2"},
+			want: eksExecConfig{clusterName: "prod", region: "us-east-2", defaultRegion: "eu-central-1"},
 		},
 		{
-			name: "AWS_DEFAULT_REGION used when AWS_REGION absent",
+			name: "AWS_DEFAULT_REGION preserved separately when AWS_REGION absent",
 			exec: &clientcmdapi.ExecConfig{
 				Command: "aws",
 				Args:    []string{"eks", "get-token", "--cluster-name", "prod"},
@@ -93,7 +93,7 @@ func TestParseEKSExecPlugin_Recognised(t *testing.T) {
 					{Name: "AWS_DEFAULT_REGION", Value: "eu-central-1"},
 				},
 			},
-			want: eksExecConfig{clusterName: "prod", region: "eu-central-1"},
+			want: eksExecConfig{clusterName: "prod", defaultRegion: "eu-central-1"},
 		},
 		{
 			name: "aws POSIX full path",
@@ -366,4 +366,37 @@ func TestBuildEKSRestConfig_Errors(t *testing.T) {
 		_, err := loadAWSConfig(context.Background(), "", "us-east-1", "://bad-proxy")
 		require.ErrorContains(t, err, "aws: proxy transport")
 	})
+
+	t.Run("real loadAWSConfig missing profile returns error", func(t *testing.T) {
+		emptyCfg := filepath.Join(t.TempDir(), "config")
+		emptyCreds := filepath.Join(t.TempDir(), "credentials")
+		require.NoError(t, os.WriteFile(emptyCfg, []byte(""), 0o600))
+		require.NoError(t, os.WriteFile(emptyCreds, []byte(""), 0o600))
+		t.Setenv("AWS_CONFIG_FILE", emptyCfg)
+		t.Setenv("AWS_SHARED_CREDENTIALS_FILE", emptyCreds)
+		_, err := loadAWSConfig(context.Background(), "no-such-profile", "us-east-1", "")
+		require.ErrorContains(t, err, "aws: load config")
+	})
+}
+
+func TestEKSExecConfig_EffectiveRegionPrecedence(t *testing.T) {
+	noEnv := func(string) string { return "" }
+	shellRegion := func(k string) string {
+		if k == eksEnvRegion {
+			return "us-east-1"
+		}
+		return ""
+	}
+
+	// Explicit --region or exec.env AWS_REGION always wins.
+	cfg := eksExecConfig{region: "ap-southeast-1", defaultRegion: "eu-central-1"}
+	require.Equal(t, "ap-southeast-1", cfg.effectiveRegion(shellRegion))
+
+	// When only exec.env AWS_DEFAULT_REGION is set and shell AWS_REGION is set,
+	// return "" so the AWS SDK honours the shell's AWS_REGION.
+	cfgDefaultOnly := eksExecConfig{defaultRegion: "eu-central-1"}
+	require.Empty(t, cfgDefaultOnly.effectiveRegion(shellRegion))
+
+	// When shell AWS_REGION is unset, exec.env AWS_DEFAULT_REGION applies.
+	require.Equal(t, "eu-central-1", cfgDefaultOnly.effectiveRegion(noEnv))
 }

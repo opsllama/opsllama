@@ -37,9 +37,20 @@ var awsConfigLoader = loadAWSConfig
 // eksExecConfig holds the validated parameters extracted from a recognised EKS
 // kubeconfig exec credential plugin entry.
 type eksExecConfig struct {
-	clusterName string
-	region      string
-	profile     string
+	clusterName   string
+	region        string
+	defaultRegion string
+	profile       string
+}
+
+func (c eksExecConfig) effectiveRegion(getenv func(string) string) string {
+	if c.region != "" {
+		return c.region
+	}
+	if getenv(eksEnvRegion) != "" {
+		return ""
+	}
+	return c.defaultRegion
 }
 
 type eksExecEnv struct {
@@ -109,18 +120,16 @@ func parseEKSExecPlugin(exec *clientcmdapi.ExecConfig) (eksExecConfig, bool, err
 	if region == "" {
 		region = env.region
 	}
-	if region == "" {
-		region = env.defaultRegion
-	}
 	profile := parsed.profile
 	if profile == "" {
 		profile = env.profile
 	}
 
 	return eksExecConfig{
-		clusterName: parsed.clusterName,
-		region:      region,
-		profile:     profile,
+		clusterName:   parsed.clusterName,
+		region:        region,
+		defaultRegion: env.defaultRegion,
+		profile:       profile,
 	}, true, nil
 }
 
