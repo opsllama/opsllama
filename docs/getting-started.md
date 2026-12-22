@@ -30,7 +30,26 @@ Two things differ from `kubectl`:
 
 ## Check access first
 
-Two commands catch the most common failures. Use the namespace you plan to investigate.
+Before starting an investigation, run `opsllama doctor` with the same flags you plan to pass to `opsllama`:
+
+```bash
+opsllama doctor --namespace payments
+
+# Amazon EKS
+opsllama doctor --cluster prod-east --region us-east-1 --namespace payments
+
+# Machine-readable output
+opsllama doctor --namespace payments --json
+```
+
+`opsllama doctor` never calls the model. It prints a pass/warn/fail/skip table with fix hints for:
+
+- **Ollama**: server reachability (`/api/version`), model availability and tool-calling support, and whether `--num-ctx` fits within the model's context length.
+- **Kubernetes**: API server reachability, authentication (distinguishing HTTP 401 from 403), and read access for the always-on tools via `SelfSubjectAccessReview` (scoped to `--namespace` when set).
+- **AWS**: region and credential resolution via `sts:GetCallerIdentity`, plus `eks:DescribeCluster` when `--cluster` is set (skipped in kubeconfig mode without `--region`).
+- **Enabled integrations**: Prometheus reachability/authentication and MCP server initialization/tool discovery.
+
+It exits non-zero when any required check fails. You can also verify Kubernetes and Ollama independently:
 
 ```bash
 kubectl get pods -n payments   # the cluster answers and you can read pods
