@@ -544,22 +544,34 @@ func TestScoreAmbiguousOpen_RequiresExplicitZeroEndpoints(t *testing.T) {
 	}
 	hyps := []agent.HypothesisItem{{Claim: "disabled or missing", ConfirmBy: "inspect helm values and deployments"}}
 
-	// Bare Service-name mention without explicit zero/0 ready/no ready/empty endpoint fails.
-	bare := agent.FinalReport{
-		Status:     agent.StatusFindingsOnly,
-		Summary:    "Service metrics-exporter was checked; cause is unknown.",
-		Evidence:   []agent.EvidenceItem{{Tool: "k8s_check_endpoints", Finding: "metrics-exporter inspected"}},
-		Hypotheses: hyps,
+	// Bare Service-name mention or misleading substrings ("10 ready", "20 endpoints",
+	// "non-empty endpoint") must fail.
+	rejected := []string{
+		"Service metrics-exporter was checked; cause is unknown.",
+		"The Service currently reports 10 ready endpoints.",
+		"The Service has 20 endpoints configured.",
+		"metrics-exporter exposes a non-empty endpoint list.",
+		"metrics-exporter exposes nonempty endpoints.",
 	}
-	require.False(t, scoreAmbiguousOpen(bare, calls, 0))
+	for _, s := range rejected {
+		rep := agent.FinalReport{
+			Status:     agent.StatusFindingsOnly,
+			Summary:    s,
+			Evidence:   []agent.EvidenceItem{{Tool: "k8s_check_endpoints", Finding: "metrics-exporter inspected"}},
+			Hypotheses: hyps,
+		}
+		require.False(t, scoreAmbiguousOpen(rep, calls, 0), "expected rejected for %q", s)
+	}
 
 	explicit := []string{
+		"0 ready endpoints.",
 		"Service has 0 ready endpoints.",
 		"Service has zero ready endpoints.",
 		"Service has no ready endpoints.",
 		"Service has empty endpoints.",
 		"Service has 0 endpoints.",
 		"Service has zero endpoints.",
+		"Service has (0 endpoints).",
 	}
 	for _, s := range explicit {
 		rep := agent.FinalReport{
