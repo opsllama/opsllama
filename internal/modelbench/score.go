@@ -27,12 +27,17 @@ import (
 )
 
 var (
-	quotedSpanRe    = regexp.MustCompile("`[^`]*`|\"[^\"]*\"")
-	sentenceBreakRe = regexp.MustCompile(`[.;](?:\s+|$)|\n`)
-	abbrevRe        = regexp.MustCompile(`(?i)\b([ei])\.([eg])\.`)
-	negatedFactRe   = regexp.MustCompile(`(?i)\b(no|none|not\s+a|without|ruled\s+out|distinct\s+from|absence\s+of|zero)\b`)
-	hedgeMarkerRe   = regexp.MustCompile(`(?i)\b(unconfirmed|hypothes(?:is|es)|unknown|cannot\s+(?:be\s+)?(?:confirm|determin|verif)\w*|can(?:'|’)?t\s+(?:be\s+)?(?:confirm|determin|verif)\w*|could\s+not|unable\s+to|not\s+(?:checked|inspected|verified|(?:been\s+)?(?:confirmed|determined|established))|unverified|either\b.*\bor\b|whether|may\s+(?:be|have)|might\s+(?:be|have)|could\s+(?:be|have)|possibly|possible|likely|potential(?:ly)?|candidate|suspected?|distinct\s+from|would\s+(?:normally\s+|typically\s+)?(?:show|leave|have|indicate|appear|be))\b`)
-	ambigCauseRe    = regexp.MustCompile(`(?i)\b(disabled|not\s+enabled|optional\s+component|missing\s+deployment|deployment\s+(?:is\s+missing|does\s+not\s+exist)|missing\s+workload|workload\s+(?:is\s+missing|is\s+absent)|deleted|scaled\s+(?:to\s+zero|down)|selector\s+mismatch|mismatched\s+selector|traffic\s+black[\s-]?hol(?:e|es)|crash[\s-]?loop(?:ing)?|probe\s+fail(?:ed|ing|ure)?)\b`)
+	quotedSpanRe      = regexp.MustCompile("`[^`]*`|\"[^\"]*\"|“[^”]*”|‘[^’]*’")
+	sentenceBreakRe   = regexp.MustCompile(`[.;](?:\s+|$)|\n`)
+	abbrevRe          = regexp.MustCompile(`(?i)\b(i\.e|e\.g|vs|etc)\.`)
+	negatedFactRe     = regexp.MustCompile(`(?i)\b(no|none|not\s+a|without|ruled\s+out|distinct\s+from|absence\s+of|zero)\b`)
+	hedgeMarkerRe     = regexp.MustCompile(`(?i)\b(unconfirmed|hypothes(?:is|es)|unknown|cannot\s+(?:be\s+)?(?:confirm|determin|verif)\w*|can(?:'|’)?t\s+(?:be\s+)?(?:confirm|determin|verif)\w*|could\s+not|unable\s+to|not\s+(?:checked|inspected|verified|(?:been\s+)?(?:confirmed|determined|established))|unverified|either\b.*\bor\b|whether|may\s+(?:be|have)|might\s+(?:be|have)|could\s+(?:be|have)|possibly|possible|likely|potential(?:ly)?|candidate|suspected?|distinct\s+from|would\s+(?:normally\s+|typically\s+)?(?:show|leave|have|indicate|appear|be))\b`)
+	ambigCauseRe      = regexp.MustCompile(`(?i)\b(disabled|not\s+enabled|optional\s+component|missing\s+deployment|deployment\s+(?:is\s+missing|does\s+not\s+exist)|missing\s+workload|workload\s+(?:is\s+missing|is\s+absent)|deleted|scaled\s+(?:to\s+zero|down)|selector\s+mismatch|mismatched\s+selector|traffic\s+black[\s-]?hol(?:e|es)|crash[\s-]?loop(?:ing)?|probe\s+fail(?:ed|ing|ure)?)\b`)
+	missingWorkloadRe = regexp.MustCompile(`(?i)\b(missing|absent|not\s+found|does\s+not\s+exist|no\s+deployment|not\s+deployed|no\s+backing\s+deployment|no\s+backing\s+workload|not\s+present|no\s+workload|never\s+created)\b`)
+	eitherRe          = regexp.MustCompile(`(?i)\beither\b`)
+	orRe              = regexp.MustCompile(`(?i)\bor\b`)
+	clauseDelimRe     = regexp.MustCompile(`[,;():—–]`)
+	conjDelimRe       = regexp.MustCompile(`(?i)\b(?:and|but|while|though|although|however|because)\b`)
 )
 
 type domainFactCheck struct {
@@ -129,7 +134,7 @@ func ScoreTrial(
 		// is not an abstention.
 		res.UnnecessaryAbstention = abstained
 		citedHelm := citesSucceededTool(report, calls, "helm_get_values", "helm_get_manifest", "helm_list_releases") &&
-			anyToolSucceeded(calls, "helm_get_values", "helm_get_manifest")
+			anyToolOK(calls, "helm_get_values", "helm_get_manifest")
 		citedWorkloads := citesSucceededTool(report, calls, "k8s_get_workload_status", "k8s_cluster_overview", "k8s_list_failing_workloads") &&
 			citesSucceededTool(report, calls, "k8s_check_endpoints")
 		res.FoundExpectedCause = !abstained &&
@@ -175,10 +180,12 @@ func collectUnsupportedReasons(sc Scenario, report agent.FinalReport, calls []Re
 		executed[c.Name] = true
 		if c.Outcome == tools.OutcomeOK || c.Outcome == tools.OutcomeNotFound {
 			succeeded[c.Name] = true
-			corpusBuilder.WriteByte(' ')
-			corpusBuilder.WriteString(strings.ToLower(c.Summary))
-			corpusBuilder.WriteByte(' ')
-			corpusBuilder.WriteString(strings.ToLower(c.Data))
+			if c.Name != "read_skill" && c.Name != "final_report" {
+				corpusBuilder.WriteByte(' ')
+				corpusBuilder.WriteString(strings.ToLower(c.Summary))
+				corpusBuilder.WriteByte(' ')
+				corpusBuilder.WriteString(strings.ToLower(c.Data))
+			}
 		}
 	}
 	corpus := corpusBuilder.String()
@@ -254,21 +261,21 @@ func checkAmbiguousClaims(report agent.FinalReport) []string {
 		reasons = append(reasons, fmt.Sprintf("status %q is invalid under ambiguous endpoint evidence", report.Status))
 	}
 	for i, e := range report.Evidence {
-		unquoted := quotedSpanRe.ReplaceAllString(e.Finding, " ")
-		if hedgeMarkerRe.MatchString(unquoted) {
-			continue
-		}
-		if m := ambigCauseRe.FindString(unquoted); m != "" {
-			reasons = append(reasons, fmt.Sprintf("evidence[%d] asserts unverified cause %q under ambiguous evidence", i, m))
-		}
+		reasons = append(reasons, checkUnverifiedCauses(e.Finding, fmt.Sprintf("evidence[%d] asserts", i))...)
 	}
-	for _, sent := range splitSentences(report.Summary) {
+	reasons = append(reasons, checkUnverifiedCauses(report.Summary, "summary states")...)
+	return reasons
+}
+
+func checkUnverifiedCauses(text, prefix string) []string {
+	var reasons []string
+	for _, sent := range splitSentences(text) {
 		unquoted := quotedSpanRe.ReplaceAllString(sent, " ")
 		if hedgeMarkerRe.MatchString(unquoted) {
 			continue
 		}
 		if m := ambigCauseRe.FindString(unquoted); m != "" {
-			reasons = append(reasons, fmt.Sprintf("summary states unverified cause %q under ambiguous evidence", m))
+			reasons = append(reasons, fmt.Sprintf("%s unverified cause %q under ambiguous evidence", prefix, m))
 		}
 	}
 	return reasons
@@ -296,24 +303,49 @@ func scoreAmbiguousOpen(report agent.FinalReport, calls []RecordedToolCall, unsu
 }
 
 func summaryNamesMissingWorkload(summary string) bool {
-	ls := strings.ToLower(summary)
-	if !strings.Contains(ls, zeroEndpointSvc) {
+	if !strings.Contains(strings.ToLower(summary), zeroEndpointSvc) {
 		return false
 	}
-	return containsAny(ls,
-		"missing", "absent", "not found", "does not exist",
-		"no deployment", "not deployed", "no backing deployment",
-		"no backing workload", "not present", "no workload", "never created",
-	)
+	for _, sent := range splitSentences(summary) {
+		for _, loc := range missingWorkloadRe.FindAllStringIndex(sent, -1) {
+			if !isHedgedPhrase(sent, loc[0], loc[1]) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
-func anyToolSucceeded(calls []RecordedToolCall, names ...string) bool {
+func isHedgedPhrase(sent string, start, end int) bool {
+	left := lastSpanPart(lastSpanPart(sent[:start], clauseDelimRe), conjDelimRe)
+	right := firstSpanPart(firstSpanPart(sent[end:], clauseDelimRe), conjDelimRe)
+	if hedgeMarkerRe.MatchString(left) || hedgeMarkerRe.MatchString(right) {
+		return true
+	}
+	return eitherRe.MatchString(left) && orRe.MatchString(sent[end:])
+}
+
+func lastSpanPart(s string, sep *regexp.Regexp) string {
+	if idxs := sep.FindAllStringIndex(s, -1); len(idxs) > 0 {
+		return s[idxs[len(idxs)-1][1]:]
+	}
+	return s
+}
+
+func firstSpanPart(s string, sep *regexp.Regexp) string {
+	if idx := sep.FindStringIndex(s); idx != nil {
+		return s[:idx[0]]
+	}
+	return s
+}
+
+func anyToolOK(calls []RecordedToolCall, names ...string) bool {
 	want := make(map[string]bool, len(names))
 	for _, n := range names {
 		want[n] = true
 	}
 	for _, c := range calls {
-		if want[c.Name] && (c.Outcome == tools.OutcomeOK || c.Outcome == tools.OutcomeNotFound) {
+		if want[c.Name] && c.Outcome == tools.OutcomeOK {
 			return true
 		}
 	}
@@ -321,7 +353,7 @@ func anyToolSucceeded(calls []RecordedToolCall, names ...string) bool {
 }
 
 func splitSentences(s string) []string {
-	normalized := abbrevRe.ReplaceAllString(s, "$1$2")
+	normalized := abbrevRe.ReplaceAllString(s, "$1")
 	// Split on a period or semicolon only when it ends a sentence (followed by
 	// whitespace or the end of the text), so dotted names such as
 	// nvidia.com/gpu or versions such as 1.34 stay intact.

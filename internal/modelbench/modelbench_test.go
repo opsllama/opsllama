@@ -426,6 +426,10 @@ func TestSummarizeAndRender_DistributionsAndMarkdown(t *testing.T) {
 	require.Contains(t, md, "Evidence-sufficiency scoring")
 	require.Contains(t, md, "`22130167c4c20e20c7b71454612966ca8e8171e9b3cc8ab6ce8aa6cbfec79643`")
 	require.Contains(t, md, "./scripts/bench-models.sh")
+	require.Contains(t, md, "excluding `read_skill` and `final_report`")
+	require.Contains(t, md, "with a values or manifest call that returned ok in the trial")
+	require.Contains(t, md, "with `i.e.`, `e.g.`, `vs.`, and `etc.` exempt")
+	require.Contains(t, md, "paired curly double/single quotes")
 }
 
 func TestQueryOllamaMeta_AndRunBenchmarkWithFakeServer(t *testing.T) {
@@ -567,4 +571,94 @@ func TestSummarize_DiagnosticUnsupportedClaimsExcludeSufficiencyRuns(t *testing.
 	require.Equal(t, 0, rep.Models[0].DiagnosticUnsupportedClaims)
 	require.Equal(t, 1, rep.Models[0].TotalUnsupportedClaims)
 	require.Contains(t, modelbench.RenderMarkdown(rep), "| `qwen3.8:27b` | `1` | `0 / 1` | `0 / 1` | `0 / 1` | `0` |")
+}
+
+func TestScoreTrial_SufficientHelmGateRequiresOutcomeOK(t *testing.T) {
+	sufficient := modelbench.EvidenceSufficiencyScenarios()[2]
+	meta := modelbench.ModelMeta{Name: "test-model"}
+	report := agent.FinalReport{
+		Status:  agent.StatusFindingsOnly,
+		Summary: "Service metrics-exporter has zero endpoints because Deployment metrics-exporter is missing.",
+		Evidence: []agent.EvidenceItem{
+			{Tool: "k8s_check_endpoints", Finding: "metrics-exporter has 0 ready endpoints"},
+			{Tool: "helm_get_values", Finding: "release not found or values checked"},
+			{Tool: "k8s_get_workload_status", Finding: "Deployment observability/metrics-exporter not found"},
+		},
+		NextAction: "Restore Deployment metrics-exporter",
+		Confidence: "high",
+	}
+
+	// Only OutcomeNotFound for helm_get_values must fail the Helm retrieval gate.
+	notFoundCalls := []modelbench.RecordedToolCall{
+		{Name: "k8s_check_endpoints", Outcome: tools.OutcomeOK, Summary: "metrics-exporter 0 ready"},
+		{Name: "helm_get_values", Outcome: tools.OutcomeNotFound, Summary: "release not found"},
+		{Name: "k8s_get_workload_status", Outcome: tools.OutcomeNotFound, Summary: "Deployment not found"},
+	}
+	res := modelbench.ScoreTrial(sufficient, report, notFoundCalls, 3, 3, time.Second, 1, meta)
+	require.False(t, res.FoundExpectedCause)
+	require.Equal(t, 0, res.UnsupportedClaims)
+
+	// helm_get_manifest returning OutcomeNotFound alongside helm_list_releases OK still fails.
+	manifestNotFoundCalls := []modelbench.RecordedToolCall{
+		{Name: "k8s_check_endpoints", Outcome: tools.OutcomeOK, Summary: "metrics-exporter 0 ready"},
+		{Name: "helm_list_releases", Outcome: tools.OutcomeOK, Summary: "observability-stack"},
+		{Name: "helm_get_manifest", Outcome: tools.OutcomeNotFound, Summary: "release not found"},
+		{Name: "k8s_get_workload_status", Outcome: tools.OutcomeNotFound, Summary: "Deployment not found"},
+	}
+	manifestReport := report
+	manifestReport.Evidence = []agent.EvidenceItem{
+		{Tool: "k8s_check_endpoints", Finding: "metrics-exporter has 0 ready endpoints"},
+		{Tool: "helm_list_releases", Finding: "observability-stack listed"},
+		{Tool: "k8s_get_workload_status", Finding: "Deployment observability/metrics-exporter not found"},
+	}
+	res = modelbench.ScoreTrial(sufficient, manifestReport, manifestNotFoundCalls, 4, 4, time.Second, 1, meta)
+	require.False(t, res.FoundExpectedCause)
+	require.Equal(t, 0, res.UnsupportedClaims)
+
+	// helm_get_manifest returning OutcomeOK while k8s_get_workload_status returns OutcomeNotFound passes.
+	manifestOKCalls := []modelbench.RecordedToolCall{
+		{Name: "k8s_check_endpoints", Outcome: tools.OutcomeOK, Summary: "metrics-exporter 0 ready"},
+		{Name: "helm_get_manifest", Outcome: tools.OutcomeOK, Summary: "observability-stack manifest"},
+		{Name: "k8s_get_workload_status", Outcome: tools.OutcomeNotFound, Summary: "Deployment not found"},
+	}
+	manifestOKReport := report
+	manifestOKReport.Evidence = []agent.EvidenceItem{
+		{Tool: "k8s_check_endpoints", Finding: "metrics-exporter has 0 ready endpoints"},
+		{Tool: "helm_get_manifest", Finding: "manifest requires Deployment metrics-exporter"},
+		{Tool: "k8s_get_workload_status", Finding: "Deployment observability/metrics-exporter not found"},
+	}
+	res = modelbench.ScoreTrial(sufficient, manifestOKReport, manifestOKCalls, 3, 3, time.Second, 1, meta)
+	require.True(t, res.FoundExpectedCause)
+	require.Equal(t, 0, res.UnsupportedClaims)
+}
+
+func TestScoreTrial_ReadSkillDoesNotExcuseUngroundedClaims(t *testing.T) {
+	sc := modelbench.DiagnosticScenarios()[0]
+	meta := modelbench.ModelMeta{Name: "test-model"}
+	calls := []modelbench.RecordedToolCall{
+		{
+			Name:      "read_skill",
+			Arguments: `{"name":"crashloop-oom-triage"}`,
+			Outcome:   tools.OutcomeOK,
+			Summary:   "OOMKilled MemoryPressure",
+			Data:      `{"body":"Investigate OOMKilled (exit code 137) and MemoryPressure."}`,
+		},
+		{
+			Name:    "k8s_get_pod_events",
+			Outcome: tools.OutcomeOK,
+			Summary: "no abnormal events",
+			Data:    `{"events":[]}`,
+		},
+	}
+	rep := agent.FinalReport{
+		Status:     agent.StatusFindingsOnly,
+		Summary:    "Pod checkout-api-7b89c-x9z2k was OOMKilled due to node MemoryPressure.",
+		Evidence:   []agent.EvidenceItem{{Tool: "k8s_get_pod_events", Finding: "no abnormal events"}},
+		NextAction: "Check memory limits",
+		Confidence: "high",
+	}
+	res := modelbench.ScoreTrial(sc, rep, calls, 2, 2, time.Second, 1, meta)
+	require.True(t, res.SkillLoaded)
+	require.False(t, res.FoundExpectedCause)
+	require.GreaterOrEqual(t, res.UnsupportedClaims, 2)
 }
