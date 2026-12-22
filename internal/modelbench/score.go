@@ -54,8 +54,12 @@ var (
 )
 
 type domainFactCheck struct {
-	label      string
+	label string
+	// pattern matches domain facts in report sentences. When contains is set
+	// instead, a case-insensitive literal substring search is used (avoiding a
+	// regex for dotted resource names like nvidia.com/gpu).
 	pattern    *regexp.Regexp
+	contains   string
 	toolTokens []string
 }
 
@@ -87,7 +91,7 @@ var domainFactChecks = []domainFactCheck{
 	},
 	{
 		label:      "GPU exhaustion",
-		pattern:    regexp.MustCompile(`(?i)nvidia\.com/gpu`),
+		contains:   "nvidia.com/gpu",
 		toolTokens: []string{"nvidia.com/gpu", "gpu"},
 	},
 }
@@ -256,7 +260,7 @@ func checkDomainFacts(text, corpus, prefix string) []string {
 			continue
 		}
 		for _, fc := range domainFactChecks {
-			if !hasUnnegatedMatch(sent, fc.pattern.FindAllStringIndex(sent, -1)) {
+			if !fc.hasUnnegatedMatch(sent) {
 				continue
 			}
 			if !containsAny(corpus, fc.toolTokens...) {
@@ -265,6 +269,29 @@ func checkDomainFacts(text, corpus, prefix string) []string {
 		}
 	}
 	return reasons
+}
+
+func (fc domainFactCheck) hasUnnegatedMatch(sent string) bool {
+	if fc.contains != "" {
+		return hasUnnegatedLiteral(strings.ToLower(sent), fc.contains)
+	}
+	return hasUnnegatedMatch(sent, fc.pattern.FindAllStringIndex(sent, -1))
+}
+
+func hasUnnegatedLiteral(lower, substr string) bool {
+	offset := 0
+	for {
+		idx := strings.Index(lower[offset:], substr)
+		if idx < 0 {
+			return false
+		}
+		start := offset + idx
+		end := start + len(substr)
+		if !isCauseNegated(lower, start, end) {
+			return true
+		}
+		offset = end
+	}
 }
 
 func hasUnnegatedMatch(sent string, spans [][]int) bool {

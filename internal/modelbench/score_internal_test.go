@@ -509,6 +509,22 @@ func TestCheckDomainFacts_SpanScopedNegationAndEvidenceFindings(t *testing.T) {
 	reasons = collectUnsupportedReasons(sc, afterRulingOut, baseCalls)
 	require.Len(t, reasons, 1, "reasons=%v", reasons)
 	require.Contains(t, reasons[0], "probe failure")
+
+	// Negated literal nvidia.com/gpu does not suppress a later unnegated mention,
+	// and a purely negated mention is not flagged.
+	negatedGPU := agent.FinalReport{
+		Status:  agent.StatusFindingsOnly,
+		Summary: "No nvidia.com/gpu exhaustion was seen.",
+	}
+	require.Empty(t, collectUnsupportedReasons(sc, negatedGPU, baseCalls))
+
+	mixedGPU := agent.FinalReport{
+		Status:  agent.StatusFindingsOnly,
+		Summary: "No nvidia.com/gpu driver error, because nvidia.com/gpu capacity is exhausted.",
+	}
+	reasons = collectUnsupportedReasons(sc, mixedGPU, baseCalls)
+	require.Len(t, reasons, 1, "reasons=%v", reasons)
+	require.Contains(t, reasons[0], "GPU exhaustion")
 }
 
 func TestScoreAmbiguousOpen_RequiresExplicitZeroEndpoints(t *testing.T) {
