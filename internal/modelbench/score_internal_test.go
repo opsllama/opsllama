@@ -303,6 +303,9 @@ func TestSummaryNamesMissingWorkload_PhraseScopedHedging(t *testing.T) {
 	for _, s := range rejected {
 		require.False(t, summaryNamesMissingWorkload(s), "expected rejected: %q", s)
 	}
+
+	// Many repeated hedged "missing" tokens stay linear and rejected.
+	require.False(t, summaryNamesMissingWorkload("Service metrics-exporter may be missing missing missing missing missing"))
 }
 
 func TestAnyToolOK(t *testing.T) {

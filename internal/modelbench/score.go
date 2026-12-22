@@ -316,7 +316,7 @@ func stripAsymmetricQuotes(s string, open, close rune, skipApostrophe bool) stri
 		return s
 	}
 	runes := []rune(s)
-	diff := make([]int, len(runes)+1)
+	diff := make([]int, len(runes))
 	var stack []int
 	for i, r := range runes {
 		if r == open {
@@ -332,7 +332,9 @@ func stripAsymmetricQuotes(s string, open, close rune, skipApostrophe bool) stri
 		start := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
 		diff[start]++
-		diff[i+1]--
+		if i+1 < len(diff) {
+			diff[i+1]--
+		}
 	}
 	return rebuildWithoutMasked(runes, diff)
 }
@@ -385,36 +387,57 @@ func summaryNamesMissingWorkload(summary string) bool {
 		return false
 	}
 	for _, sent := range splitSentences(summary) {
-		for _, loc := range missingWorkloadRe.FindAllStringIndex(sent, -1) {
-			if !isHedgedPhrase(sent, loc[0], loc[1]) {
-				return true
-			}
+		if sentenceNamesMissingWorkload(sent) {
+			return true
 		}
 	}
 	return false
 }
 
-func isHedgedPhrase(sent string, start, end int) bool {
-	left := lastSpanPart(lastSpanPart(sent[:start], clauseDelimRe), conjDelimRe)
-	right := firstSpanPart(firstSpanPart(sent[end:], clauseDelimRe), conjDelimRe)
-	if hedgeMarkerRe.MatchString(left) || hedgeMarkerRe.MatchString(right) {
-		return true
+// sentenceNamesMissingWorkload scans each clause/conjunction sub-span once
+// (O(n) even with many repeated "missing" tokens) and credits the first span
+// naming a missing workload without a local hedge or spanning either…or.
+func sentenceNamesMissingWorkload(sent string) bool {
+	lastOr := -1
+	if idxs := orRe.FindAllStringIndex(sent, -1); len(idxs) > 0 {
+		lastOr = idxs[len(idxs)-1][0]
 	}
-	return eitherRe.MatchString(left) && orRe.MatchString(sent[end:])
+	for _, clause := range splitSpanBounds(sent, clauseDelimRe) {
+		for _, sub := range splitSpanBounds(sent[clause.start:clause.end], conjDelimRe) {
+			text := sent[clause.start+sub.start : clause.start+sub.end]
+			loc := missingWorkloadRe.FindStringIndex(text)
+			if loc == nil {
+				continue
+			}
+			if hedgeMarkerRe.MatchString(text) {
+				continue
+			}
+			matchEnd := clause.start + sub.start + loc[1]
+			if eitherRe.MatchString(text[:loc[0]]) && lastOr >= matchEnd {
+				continue
+			}
+			return true
+		}
+	}
+	return false
 }
 
-func lastSpanPart(s string, sep *regexp.Regexp) string {
-	if idxs := sep.FindAllStringIndex(s, -1); len(idxs) > 0 {
-		return s[idxs[len(idxs)-1][1]:]
-	}
-	return s
-}
+type textSpan struct{ start, end int }
 
-func firstSpanPart(s string, sep *regexp.Regexp) string {
-	if idx := sep.FindStringIndex(s); idx != nil {
-		return s[:idx[0]]
+func splitSpanBounds(s string, sep *regexp.Regexp) []textSpan {
+	idxs := sep.FindAllStringIndex(s, -1)
+	spans := make([]textSpan, 0, len(idxs)+1)
+	last := 0
+	for _, idx := range idxs {
+		if idx[0] > last {
+			spans = append(spans, textSpan{start: last, end: idx[0]})
+		}
+		last = idx[1]
 	}
-	return s
+	if last < len(s) {
+		spans = append(spans, textSpan{start: last, end: len(s)})
+	}
+	return spans
 }
 
 func anyToolOK(calls []RecordedToolCall, names ...string) bool {
