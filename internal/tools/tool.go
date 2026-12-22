@@ -223,7 +223,7 @@ type Deps struct {
 	// access (e.g. Helm action package). May be nil in tests.
 	RESTConfig *rest.Config
 
-	// AWS is non-nil only for EKS-backed runs.
+	// AWS is non-nil when an EKS cluster or AWS provider tool flag is configured.
 	AWS *clients.AWSClients
 
 	// AllClusters holds KubeClients indexed by cluster name for multi-cluster runs.

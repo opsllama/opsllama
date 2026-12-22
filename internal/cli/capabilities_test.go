@@ -16,12 +16,20 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/opsllama/opsllama/internal/clients"
 	"github.com/opsllama/opsllama/internal/config"
+	"github.com/opsllama/opsllama/internal/telemetry"
+	"github.com/opsllama/opsllama/internal/testfakes"
+	"github.com/opsllama/opsllama/internal/tools/preflight"
 )
 
 // captureCapabilityLog runs fn against a logger writing to a buffer and returns
@@ -140,4 +148,71 @@ func TestLogWriteScope_configured(t *testing.T) {
 	require.Contains(t, out, "write scope configured")
 	require.Contains(t, out, "payments")
 	require.Contains(t, out, "billing")
+}
+
+func TestLogAWSStatus(t *testing.T) {
+	t.Run("aws client configured logs nothing", func(t *testing.T) {
+		out := captureCapabilityLog(func(l *slog.Logger) {
+			logAWSStatus(&config.Config{}, &clients.AWSClients{}, l)
+		})
+		require.Empty(t, out)
+	})
+
+	t.Run("no client and no region logs region hint", func(t *testing.T) {
+		out := captureCapabilityLog(func(l *slog.Logger) {
+			logAWSStatus(&config.Config{}, nil, l)
+		})
+		require.Equal(t, 1, strings.Count(out, "AWS tools not configured"))
+		require.Contains(t, out, preflight.AWSNoRegionHint)
+	})
+
+	t.Run("no client and whitespace region logs region hint", func(t *testing.T) {
+		out := captureCapabilityLog(func(l *slog.Logger) {
+			logAWSStatus(&config.Config{Region: "  "}, nil, l)
+		})
+		require.Equal(t, 1, strings.Count(out, "AWS tools not configured"))
+		require.Contains(t, out, preflight.AWSNoRegionHint)
+	})
+
+	t.Run("no client with region logs provider hint", func(t *testing.T) {
+		out := captureCapabilityLog(func(l *slog.Logger) {
+			logAWSStatus(&config.Config{Region: "us-east-1"}, nil, l)
+		})
+		require.Equal(t, 1, strings.Count(out, "AWS tools not configured"))
+		require.Contains(t, out, preflight.AWSNoClientHint)
+	})
+}
+
+func TestInitRunContext_KubeconfigNoRegion_LogsAWSHintOnce(t *testing.T) {
+	fakeSrv := testfakes.NewFakeOllamaServer(t, nil)
+	t.Setenv("OLLAMA_HOST", fakeSrv.URL)
+
+	dir := t.TempDir()
+	kf := filepath.Join(dir, "kubeconfig")
+	require.NoError(t, os.WriteFile(kf, []byte(validKubeconfigYAML), 0o600))
+	t.Setenv("HOME", dir)
+
+	cfg := &config.Config{
+		Model:      "test-model",
+		OllamaHost: fakeSrv.URL,
+		Kubeconfig: kf,
+	}
+	cfg.ApplyBudgetDefaults()
+
+	tel := telemetry.Setup(context.Background(), telemetry.Config{ServiceName: "test"})
+	defer tel.Shutdown(context.Background())
+
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelInfo}))
+
+	rc, err := initRunContext(context.Background(), cfg, "test-run", nil, tel, logger)
+	require.NoError(t, err)
+	require.NotNil(t, rc)
+	require.Nil(t, rc.deps.AWS)
+	defer rc.ollamaClient.Close()
+	defer func() { _ = rc.auditWriter.Close() }()
+
+	out := buf.String()
+	require.Equal(t, 1, strings.Count(out, "AWS tools not configured"))
+	require.Contains(t, out, preflight.AWSNoRegionHint)
 }

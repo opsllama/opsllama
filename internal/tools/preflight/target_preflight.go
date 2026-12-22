@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/version"
@@ -35,6 +36,18 @@ type ClusterInfo struct {
 	APIServerVersion string `json:"api_server_version,omitempty"`
 	Error            string `json:"error,omitempty"`
 }
+
+const (
+	// AWSStatusConfigured indicates an AWS client is initialized for this run.
+	AWSStatusConfigured = "configured"
+	// AWSStatusNotConfigured indicates no AWS client was created for this run.
+	AWSStatusNotConfigured = "not_configured"
+
+	// AWSNoRegionHint explains how to enable AWS tools when no AWS region is configured.
+	AWSNoRegionHint = "no AWS region set; pass --region (and --profile or AWS environment credentials) to enable AWS tools"
+	// AWSNoClientHint explains how to enable AWS tools when a region is set but no AWS client was created.
+	AWSNoClientHint = "no AWS client created; pass --cluster or an AWS provider flag (e.g. --enable-cloudwatch) with --region to enable AWS tools"
+)
 
 // Result is the structured data returned by the target_preflight tool.
 // The agent loop reads this to populate the run's Scope.
@@ -56,8 +69,17 @@ type Result struct {
 	// APIServerVersion is the Kubernetes server version string for the primary cluster.
 	APIServerVersion string `json:"api_server_version,omitempty"`
 
-	// AWSOk is true when an AWS client is configured (EKS run).
+	// AWSOk is true when an AWS client is configured.
 	AWSOk bool `json:"aws_ok"`
+
+	// AWSStatus classifies AWS client availability ("configured" or
+	// "not_configured") so callers distinguish an unconfigured run from a
+	// credential or API failure.
+	AWSStatus string `json:"aws_status"`
+
+	// AWSReason explains why AWS tools are not configured and how to enable
+	// them. Omitted when AWSStatus is "configured".
+	AWSReason string `json:"aws_reason,omitempty"`
 
 	// Clusters reports API server versions for all registered clusters.
 	// Populated only on multi-cluster runs (len > 1).
@@ -72,7 +94,7 @@ func (Tool) Name() string { return "target_preflight" }
 
 // Description returns a short summary for the model.
 func (Tool) Description() string {
-	return "Report the resolved run context: cluster, region, namespace, Kubernetes API server version, metrics availability, and AWS access. Call this first to confirm the target before any diagnostic tool call."
+	return "Report the resolved run context: cluster, region, namespace, Kubernetes API server version, metrics availability, and AWS client status (aws_status/aws_reason explain whether AWS tools are configured and how to enable them). Call this first to confirm the target before any diagnostic tool call."
 }
 
 // Schema returns the JSON Schema for the tool's arguments.
@@ -85,12 +107,15 @@ func (Tool) Validate(_ json.RawMessage) (any, *tools.Envelope) { return struct{}
 
 // Execute runs the tool and returns an envelope.
 func (Tool) Execute(ctx context.Context, _ any, deps tools.Deps) (tools.Envelope, error) {
+	awsOK, awsStatus, awsReason := resolveAWSStatus(deps)
 	result := Result{
 		Cluster:             deps.Target.Cluster,
 		Region:              deps.Target.Region,
 		Profile:             deps.Target.Profile,
 		Namespace:           coalesceNS(deps.Target.Namespace),
-		AWSOk:               deps.AWS != nil,
+		AWSOk:               awsOK,
+		AWSStatus:           awsStatus,
+		AWSReason:           awsReason,
 		PrometheusAvailable: deps.Prometheus != nil,
 		Source:              resolveSource(deps),
 		APIServerVersion:    discoverAPIServerVersion(ctx, deps),
@@ -111,6 +136,18 @@ func (Tool) Execute(ctx context.Context, _ any, deps tools.Deps) (tools.Envelope
 		Summary: buildSummary(result),
 		Data:    json.RawMessage(data),
 	}, nil
+}
+
+// resolveAWSStatus reports whether an AWS client is configured and, if not,
+// returns a clear status and remediation hint instead of a bare false flag.
+func resolveAWSStatus(deps tools.Deps) (ok bool, status, reason string) {
+	if deps.AWS != nil {
+		return true, AWSStatusConfigured, ""
+	}
+	if strings.TrimSpace(deps.Target.Region) == "" {
+		return false, AWSStatusNotConfigured, AWSNoRegionHint
+	}
+	return false, AWSStatusNotConfigured, AWSNoClientHint
 }
 
 // resolveSource returns "eks" when an AWS client is configured, "kubeconfig" otherwise.
@@ -192,12 +229,16 @@ func buildSummary(r Result) string {
 	if r.PrometheusAvailable {
 		promSuffix = " prometheus=true"
 	}
-	if len(r.Clusters) > 1 {
-		return fmt.Sprintf("Target: source=%s clusters=%d region=%q namespace=%s metrics=%v%s primary-api=%s",
-			r.Source, len(r.Clusters), r.Region, ns, r.MetricsAvailable, promSuffix, r.APIServerVersion)
+	awsSuffix := " aws=" + r.AWSStatus
+	if r.AWSReason != "" {
+		awsSuffix = " aws=" + r.AWSStatus + " (" + r.AWSReason + ")"
 	}
-	return fmt.Sprintf("Target: source=%s cluster=%q region=%q namespace=%s metrics=%v%s api=%s",
-		r.Source, r.Cluster, r.Region, ns, r.MetricsAvailable, promSuffix, r.APIServerVersion)
+	if len(r.Clusters) > 1 {
+		return fmt.Sprintf("Target: source=%s clusters=%d region=%q namespace=%s metrics=%v%s primary-api=%s%s",
+			r.Source, len(r.Clusters), r.Region, ns, r.MetricsAvailable, promSuffix, r.APIServerVersion, awsSuffix)
+	}
+	return fmt.Sprintf("Target: source=%s cluster=%q region=%q namespace=%s metrics=%v%s api=%s%s",
+		r.Source, r.Cluster, r.Region, ns, r.MetricsAvailable, promSuffix, r.APIServerVersion, awsSuffix)
 }
 
 func coalesceNS(ns string) string {
