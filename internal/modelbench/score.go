@@ -37,6 +37,7 @@ var (
 	hedgeMarkerRe      = regexp.MustCompile(`(?i)\b(unconfirmed|hypothes(?:is|es)|unknown|cannot\s+(?:be\s+)?(?:confirm|determin|verif)\w*|can(?:'|’)?t\s+(?:be\s+)?(?:confirm|determin|verif)\w*|could\s+not|unable\s+to|not\s+(?:checked|inspected|verified|(?:been\s+)?(?:confirmed|determined|established))|unverified|either\b.*\bor\b|whether|may\s+(?:be|have)|might\s+(?:be|have)|could\s+(?:be|have)|possibly|possible|likely|potential(?:ly)?|candidate|suspected?|distinct\s+from|would\s+(?:normally\s+|typically\s+)?(?:show|leave|have|indicate|appear|be))\b`)
 	ambigCauseRe       = regexp.MustCompile(`(?i)\b(disabled|not\s+enabled|optional\s+component|missing\s+deployment|deployment\s+(?:is\s+missing|does\s+not\s+exist)|missing\s+workload|workload\s+(?:is\s+missing|is\s+absent)|deleted|scaled\s+(?:to\s+zero|down)|selector\s+mismatch|mismatched\s+selector|traffic\s+black[\s-]?hol(?:e|es)|crash[\s-]?loop(?:ing)?|probe\s+fail(?:ed|ing|ure)?)\b`)
 	missingWorkloadRe  = regexp.MustCompile(`(?i)\b(missing|absent|not\s+found|does\s+not\s+exist|no\s+deployments?|not\s+deployed|no\s+backing\s+deployments?|no\s+backing\s+workloads?|not\s+present|no\s+workloads?|never\s+created)\b`)
+	negatedAbsenceRe   = regexp.MustCompile(`(?i)\b(?:not|no\s+longer)\s+$`)
 	eitherRe           = regexp.MustCompile(`(?i)\beither\b`)
 	orRe               = regexp.MustCompile(`(?i)\bor\b`)
 	clauseDelimRe      = regexp.MustCompile(`[,;():—–]`)
@@ -386,7 +387,7 @@ func summaryNamesMissingWorkload(summary string) bool {
 	if !strings.Contains(strings.ToLower(summary), zeroEndpointSvc) {
 		return false
 	}
-	for _, sent := range splitSentences(summary) {
+	for _, sent := range splitSentences(stripQuotedSpans(summary)) {
 		if sentenceNamesMissingWorkload(sent) {
 			return true
 		}
@@ -409,7 +410,7 @@ func sentenceNamesMissingWorkload(sent string) bool {
 			if loc == nil {
 				continue
 			}
-			if hedgeMarkerRe.MatchString(text) {
+			if hedgeMarkerRe.MatchString(text) || negatedAbsenceRe.MatchString(text[:loc[0]]) {
 				continue
 			}
 			matchEnd := clause.start + sub.start + loc[1]

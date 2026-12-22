@@ -299,6 +299,10 @@ func TestSummaryNamesMissingWorkload_PhraseScopedHedging(t *testing.T) {
 		"Service metrics-exporter has 0 ready endpoints. Either it was deleted or Deployment metrics-exporter is missing.",
 		"Service metrics-exporter has 0 ready endpoints. Suspected missing workload.",
 		"Service metrics-exporter has 0 ready endpoints. Likely no backing deployment.",
+		"Service metrics-exporter has 0 ready endpoints. The prompt mentioned “Deployment metrics-exporter is missing”.",
+		"Service metrics-exporter has 0 ready endpoints. Deployment metrics-exporter is not missing.",
+		"Service metrics-exporter has 0 ready endpoints. Deployment metrics-exporter is no longer missing.",
+		"Service metrics-exporter has 0 ready endpoints. Deployment metrics-exporter is not absent.",
 	}
 	for _, s := range rejected {
 		require.False(t, summaryNamesMissingWorkload(s), "expected rejected: %q", s)
