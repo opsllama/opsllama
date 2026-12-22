@@ -18,7 +18,27 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
+	"os"
+	"regexp"
 	"strings"
+	"unicode/utf8"
+
+	"golang.org/x/term"
+)
+
+const (
+	defaultTermWidth = 80
+	minTermWidth     = 40
+	maxTermWidth     = 120
+	defaultSepWidth  = 60
+	defaultSubSep    = 40
+)
+
+var (
+	mdHeadingRe    = regexp.MustCompile(`^ {0,3}#{1,6}[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$`)
+	mdBoldRe       = regexp.MustCompile(`\*\*([^\s*](?:[^*\n]*[^\s*])?)\*\*`)
+	mdInlineCodeRe = regexp.MustCompile("`[^`\n]*`")
 )
 
 // errWriter wraps an io.Writer and accumulates the first write error,
@@ -70,7 +90,48 @@ func dedupeEvidence(evidence []EvidenceItem) []EvidenceItem {
 }
 
 // Render writes the final report to w in human or JSON format.
+// When w is a terminal, text output wraps to the detected terminal width
+// (clamped to readable bounds); when w is redirected or piped, text output is
+// left unwrapped.
 func Render(w io.Writer, r FinalReport, jsonMode bool) error {
+	width := 0
+	if !jsonMode {
+		width = detectTerminalWidth(w, term.IsTerminal, term.GetSize)
+	}
+	return renderWithWidth(w, r, jsonMode, width)
+}
+
+func detectTerminalWidth(
+	w io.Writer,
+	isTerminal func(int) bool,
+	getSize func(int) (int, int, error),
+) int {
+	f, ok := w.(*os.File)
+	if !ok {
+		return 0
+	}
+	fd := f.Fd()
+	if fd > math.MaxInt || !isTerminal(int(fd)) {
+		return 0
+	}
+	width, _, err := getSize(int(fd))
+	if err != nil || width <= 0 {
+		return defaultTermWidth
+	}
+	return width
+}
+
+func clampTermWidth(width int) int {
+	if width < minTermWidth {
+		return minTermWidth
+	}
+	if width > maxTermWidth {
+		return maxTermWidth
+	}
+	return width
+}
+
+func renderWithWidth(w io.Writer, r FinalReport, jsonMode bool, termWidth int) error {
 	r.Evidence = dedupeEvidence(r.Evidence)
 	if jsonMode {
 		enc := json.NewEncoder(w)
@@ -98,7 +159,22 @@ func Render(w io.Writer, r FinalReport, jsonMode bool) error {
 		conf = r.Confidence
 	}
 
-	sep := strings.Repeat("─", 60)
+	sepWidth := defaultSepWidth
+	subSepWidth := defaultSubSep
+	bodyWidth := 0
+	evidenceWidth := 0
+	confirmWidth := 0
+	if termWidth > 0 {
+		tw := clampTermWidth(termWidth)
+		sepWidth = tw
+		subSepWidth = min(defaultSubSep, tw-4)
+		bodyWidth = tw - 4
+		evidenceWidth = bodyWidth - 2
+		confirmWidth = bodyWidth - 12
+	}
+
+	sep := strings.Repeat("─", sepWidth)
+	subSep := strings.Repeat("·", subSepWidth)
 	ew := &errWriter{w: w}
 	ew.printf("\n%s\n", sep)
 	ew.printf("  %s  SRE Agent Report\n", emoji)
@@ -107,56 +183,123 @@ func Render(w io.Writer, r FinalReport, jsonMode bool) error {
 	ew.printf("  Status:     %s\n", r.Status)
 	ew.printf("  Confidence: %s\n\n", conf)
 
-	ew.printf("  Summary\n  %s\n  %s\n\n", strings.Repeat("·", 40), wrap(r.Summary, 56, "  "))
+	summary := normalizePlainText(r.Summary)
+	ew.printf("  Summary\n  %s\n  %s\n\n", subSep, wrap(summary, bodyWidth, "  "))
 
 	if len(r.Evidence) > 0 {
-		ew.printf("  Observed findings\n  %s\n", strings.Repeat("·", 40))
+		ew.printf("  Observed findings\n  %s\n", subSep)
 		for _, e := range r.Evidence {
-			ew.printf("  [%s]\n    %s\n\n", e.Tool, wrap(e.Finding, 54, "    "))
+			ew.printf("  [%s]\n    %s\n\n", e.Tool, wrap(e.Finding, evidenceWidth, "    "))
 		}
 	}
 
 	if len(r.Hypotheses) > 0 {
-		ew.printf("  Hypotheses (unconfirmed)\n  %s\n", strings.Repeat("·", 40))
+		ew.printf("  Hypotheses (unconfirmed)\n  %s\n", subSep)
 		for _, h := range r.Hypotheses {
-			ew.printf("  • %s\n    Confirm by: %s\n\n", wrap(h.Claim, 54, "    "), wrap(h.ConfirmBy, 44, "    "))
+			ew.printf("  • %s\n    Confirm by: %s\n\n", wrap(h.Claim, evidenceWidth, "    "), wrap(h.ConfirmBy, confirmWidth, "    "))
 		}
 	}
 
 	if len(r.ActionsTaken) > 0 {
-		ew.printf("  Actions taken\n  %s\n", strings.Repeat("·", 40))
+		ew.printf("  Actions taken\n  %s\n", subSep)
 		for _, a := range r.ActionsTaken {
-			ew.printf("  • %s\n", a)
+			ew.printf("  • %s\n", wrap(a, evidenceWidth, "    "))
 		}
 		ew.println()
 	}
 
 	if r.Limitations != "" {
-		ew.printf("  Limitations\n  %s\n  %s\n\n", strings.Repeat("·", 40), wrap(r.Limitations, 56, "  "))
+		ew.printf("  Limitations\n  %s\n  %s\n\n", subSep, wrap(r.Limitations, bodyWidth, "  "))
 	}
 
-	ew.printf("  Recommended next action\n  %s\n  %s\n", strings.Repeat("·", 40), wrap(r.NextAction, 56, "  "))
+	ew.printf("  Recommended next action\n  %s\n  %s\n", subSep, wrap(r.NextAction, bodyWidth, "  "))
 	ew.printf("\n%s\n", sep)
 	return ew.err
 }
 
+// normalizePlainText strips common Markdown heading and bold markers so the
+// plain-text Summary matches other report fields without altering identifiers,
+// paths, inline code spans, globs, or bullets.
+func normalizePlainText(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	lines := strings.Split(s, "\n")
+	for i, line := range lines {
+		if m := mdHeadingRe.FindStringSubmatch(line); m != nil {
+			line = strings.TrimSpace(m[1])
+		}
+		lines[i] = stripBoldOutsideCode(line)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func stripBoldOutsideCode(line string) string {
+	if !strings.Contains(line, "**") {
+		return line
+	}
+	if !strings.Contains(line, "`") {
+		return mdBoldRe.ReplaceAllString(line, "$1")
+	}
+	locs := mdInlineCodeRe.FindAllStringIndex(line, -1)
+	if len(locs) == 0 {
+		return mdBoldRe.ReplaceAllString(line, "$1")
+	}
+	var sb strings.Builder
+	pos := 0
+	for _, loc := range locs {
+		sb.WriteString(mdBoldRe.ReplaceAllString(line[pos:loc[0]], "$1"))
+		sb.WriteString(line[loc[0]:loc[1]])
+		pos = loc[1]
+	}
+	sb.WriteString(mdBoldRe.ReplaceAllString(line[pos:], "$1"))
+	return sb.String()
+}
+
 func wrap(s string, width int, indent string) string {
-	if len(s) <= width {
-		return s
+	lines := strings.Split(s, "\n")
+	if width <= 0 {
+		return indentContinuation(lines, indent)
+	}
+
+	out := make([]string, 0, len(lines))
+	for _, line := range lines {
+		out = append(out, wrapLine(line, width)...)
+	}
+	return indentContinuation(out, indent)
+}
+
+func indentContinuation(lines []string, indent string) string {
+	for i := 1; i < len(lines); i++ {
+		if lines[i] != "" {
+			lines[i] = indent + lines[i]
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func wrapLine(s string, width int) []string {
+	if utf8.RuneCountInString(s) <= width {
+		return []string{s}
 	}
 	words := strings.Fields(s)
+	if len(words) == 0 {
+		return []string{""}
+	}
+	var lines []string
 	var sb strings.Builder
 	col := 0
 	for i, w := range words {
-		if col+len(w)+1 > width && col > 0 {
-			sb.WriteString("\n" + indent)
+		wlen := utf8.RuneCountInString(w)
+		if col+wlen+1 > width && col > 0 {
+			lines = append(lines, sb.String())
+			sb.Reset()
 			col = 0
 		} else if i > 0 {
 			sb.WriteByte(' ')
 			col++
 		}
 		sb.WriteString(w)
-		col += len(w)
+		col += wlen
 	}
-	return sb.String()
+	lines = append(lines, sb.String())
+	return lines
 }

@@ -17,6 +17,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -35,6 +36,7 @@ import (
 
 	"github.com/spf13/viper"
 
+	"github.com/opsllama/opsllama/internal/agent"
 	"github.com/opsllama/opsllama/internal/audit"
 	"github.com/opsllama/opsllama/internal/clients"
 	"github.com/opsllama/opsllama/internal/config"
@@ -549,13 +551,66 @@ func TestRunAsk_Success(t *testing.T) {
 	v.Set("model", "test-model")
 	v.Set("max-iterations", 3)
 
+	var outBuf, errBuf bytes.Buffer
 	cmd := NewRootCmd()
-	cmd.SetOut(io.Discard)
+	cmd.SetOut(&outBuf)
+	cmd.SetErr(&errBuf)
 
 	// 4. Run runAsk
 	err := runAsk(cmd, v, "Check cluster health")
 	require.NoError(t, err)
 	require.Equal(t, 1, fakeSrv.TurnsConsumed())
+
+	// Report goes to stdout with no turn progress lines; progress goes to stderr.
+	require.Contains(t, outBuf.String(), "SRE Agent Report")
+	require.NotContains(t, outBuf.String(), "[turn ")
+	require.Contains(t, errBuf.String(), "[turn 1/3")
+}
+
+func TestRunAsk_JSONOutputCleanStdout(t *testing.T) {
+	rawSummary := "## Summary\n\n**All checks** passed."
+	turns := []testfakes.OllamaTurn{
+		{
+			ToolCalls: []testfakes.OllamaToolCall{
+				{
+					Name: "final_report",
+					Arguments: map[string]any{
+						"status":      "no_findings",
+						"summary":     rawSummary,
+						"next_action": "none",
+						"confidence":  "high",
+					},
+				},
+			},
+		},
+	}
+	fakeSrv := testfakes.NewFakeOllamaServer(t, turns)
+
+	dir := t.TempDir()
+	kf := filepath.Join(dir, "kubeconfig")
+	require.NoError(t, os.WriteFile(kf, []byte(validKubeconfigYAML), 0o600))
+
+	v := viper.New()
+	config.SetDefaults(v)
+	v.Set("ollama-host", fakeSrv.URL)
+	v.Set("kubeconfig", kf)
+	v.Set("model", "test-model")
+	v.Set("max-iterations", 3)
+	v.Set("json", true)
+
+	var outBuf, errBuf bytes.Buffer
+	cmd := NewRootCmd()
+	cmd.SetOut(&outBuf)
+	cmd.SetErr(&errBuf)
+
+	require.NoError(t, runAsk(cmd, v, "Check cluster health"))
+	require.NotContains(t, outBuf.String(), "[turn ")
+	require.NotContains(t, errBuf.String(), "[turn ")
+
+	var got agent.FinalReport
+	require.NoError(t, json.Unmarshal(outBuf.Bytes(), &got))
+	require.Equal(t, agent.StatusNoFindings, got.Status)
+	require.Equal(t, rawSummary, got.Summary)
 }
 
 func TestRunAsk_ConfigError(t *testing.T) {

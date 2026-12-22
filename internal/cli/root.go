@@ -460,7 +460,7 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 		SystemPrompt:                  rc.systemPrompt,
 		Budget:                        cfg.Budget,
 		JSONOutput:                    cfg.JSONOutput,
-		Out:                           cmd.OutOrStdout(),
+		Out:                           cmd.ErrOrStderr(),
 		EnableThinking:                cfg.EnableThinking,
 		LogToolBodies:                 cfg.LogToolBodies,
 		RunID:                         runID,

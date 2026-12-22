@@ -91,19 +91,10 @@ func TestFinalReportTool_Metadata(t *testing.T) {
 
 // ─── Render: wrap and println coverage ───────────────────────────────────────
 
-func TestRender_LongSummaryWraps(t *testing.T) {
-	// Assert the summary is actually wrapped, not merely present. Checking only
-	// Contains(out, "deliberately long") passed even with wrapping removed
-	// entirely, since the words survive either way.
-	//
-	// Summary wraps at column 56 with a two-space indent (render.go), so no
-	// rendered line may exceed 58 columns. The input is a single long run of
-	// short words, so every word fits and no line can legitimately overflow.
-	const (
-		wrapWidth  = 56
-		indentCols = 2
-	)
-	long := "This is a deliberately long summary string that will definitely exceed the fifty-six character column width used in the wrap helper"
+func TestRender_NonTTYSummaryNotWrapped(t *testing.T) {
+	// Writing to a non-TTY writer (such as a redirected file, pipe, or buffer)
+	// must not wrap the summary at the legacy 56-column fixed width.
+	long := "This is a deliberately long summary string that will definitely exceed the fifty-six character column width used for narrow terminal wrapping"
 	r := agent.FinalReport{
 		Status:     agent.StatusFindingsOnly,
 		Summary:    long,
@@ -113,34 +104,8 @@ func TestRender_LongSummaryWraps(t *testing.T) {
 	var sb strings.Builder
 	require.NoError(t, agent.Render(&sb, r, false))
 	out := sb.String()
-	require.Contains(t, out, "deliberately long")
-
-	// Collect the lines the summary was wrapped onto. The horizontal rules are
-	// decorative and intentionally wider, so the column bound applies to the
-	// wrapped text itself.
-	var summaryLines []string
-	for _, line := range strings.Split(out, "\n") {
-		if trimmed := strings.TrimSpace(line); trimmed != "" && strings.Contains(long, trimmed) {
-			summaryLines = append(summaryLines, line)
-		}
-	}
-
-	require.Greaterf(t, len(summaryLines), 1,
-		"a %d-char summary must wrap onto multiple lines at width %d", len(long), wrapWidth)
-
-	for i, line := range summaryLines {
-		require.LessOrEqualf(t, utf8.RuneCountInString(line), wrapWidth+indentCols,
-			"wrapped summary line %d exceeds the wrap column: %q", i, line)
-	}
-
-	// Reassembling the wrapped lines must reproduce the original text — wrapping
-	// must not drop or duplicate words.
-	var joined []string
-	for _, line := range summaryLines {
-		joined = append(joined, strings.TrimSpace(line))
-	}
-	require.Equal(t, long, strings.Join(joined, " "),
-		"wrapping must preserve the summary text exactly")
+	require.Contains(t, out, "  "+long+"\n")
+	require.Greater(t, utf8.RuneCountInString(long), 56)
 }
 
 func TestRender_ActionsTaken_CallsPrintln(t *testing.T) {
