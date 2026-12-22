@@ -18,10 +18,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"strings"
 	"sync"
 
 	ollamaapi "github.com/ollama/ollama/api"
+	ollamaenv "github.com/ollama/ollama/envconfig"
 	ollamamodel "github.com/ollama/ollama/types/model"
 
 	"github.com/opsllama/opsllama/internal/errwrap"
@@ -30,9 +32,11 @@ import (
 
 // Client wraps the Ollama API client with SRE-agent-specific logic.
 type Client struct {
-	api   *ollamaapi.Client
-	model string
-	opts  Options
+	api           *ollamaapi.Client
+	httpClient    *http.Client
+	ownsTransport bool
+	model         string
+	opts          Options
 
 	mu        sync.Mutex
 	toolCache map[*tools.Registry]ollamaapi.Tools
@@ -74,18 +78,41 @@ type TurnResult struct {
 	Usage   TokenUsage
 }
 
+// newHTTPClient returns an HTTP client and reports whether its transport is
+// exclusively owned by this client (cloned from http.DefaultTransport). When
+// http.DefaultTransport is not a *http.Transport (for example, replaced by an
+// instrumentation wrapper), the fallback uses it directly and reports false so
+// Close never tears down the shared process-wide connection pool.
+func newHTTPClient() (*http.Client, bool) {
+	if base, ok := http.DefaultTransport.(*http.Transport); ok {
+		return &http.Client{Transport: base.Clone()}, true
+	}
+	return &http.Client{Transport: http.DefaultTransport}, false
+}
+
 // New creates a new Ollama Client using the default Ollama host.
 func New(model string, opts Options) (*Client, error) {
-	api, err := ollamaapi.ClientFromEnvironment()
-	if err != nil {
-		return nil, fmt.Errorf("ollama: create client: %w", err)
-	}
+	httpClient, ownsTransport := newHTTPClient()
+	api := ollamaapi.NewClient(ollamaenv.Host(), httpClient)
 	return &Client{
-		api:       api,
-		model:     model,
-		opts:      opts,
-		toolCache: make(map[*tools.Registry]ollamaapi.Tools),
+		api:           api,
+		httpClient:    httpClient,
+		ownsTransport: ownsTransport,
+		model:         model,
+		opts:          opts,
+		toolCache:     make(map[*tools.Registry]ollamaapi.Tools),
 	}, nil
+}
+
+// Close releases idle HTTP connections held by the underlying Ollama client.
+// If the client fell back to a shared non-cloneable transport, Close is a
+// no-op so other clients' connection pools are unaffected. Calling Close on a
+// nil Client or multiple times is safe.
+func (c *Client) Close() {
+	if c == nil || c.httpClient == nil || !c.ownsTransport {
+		return
+	}
+	c.httpClient.CloseIdleConnections()
 }
 
 // Model returns the model name this client is configured to use.
