@@ -30,6 +30,11 @@ import (
 	"github.com/opsllama/opsllama/internal/tools"
 )
 
+type cachedTools struct {
+	count int
+	tools ollamaapi.Tools
+}
+
 // Client wraps the Ollama API client with SRE-agent-specific logic.
 type Client struct {
 	api           *ollamaapi.Client
@@ -39,7 +44,7 @@ type Client struct {
 	opts          Options
 
 	mu        sync.Mutex
-	toolCache map[*tools.Registry]ollamaapi.Tools
+	toolCache map[*tools.Registry]cachedTools
 }
 
 // Options configures the Ollama client.
@@ -100,7 +105,7 @@ func New(model string, opts Options) (*Client, error) {
 		ownsTransport: ownsTransport,
 		model:         model,
 		opts:          opts,
-		toolCache:     make(map[*tools.Registry]ollamaapi.Tools),
+		toolCache:     make(map[*tools.Registry]cachedTools),
 	}, nil
 }
 
@@ -151,7 +156,10 @@ func (c *Client) CheckToolCapability(ctx context.Context) error {
 
 // Chat sends a streaming chat request and returns the assembled message + usage.
 // It strips thinking content from the returned message for tool-driven turns
-// (isFinalTurn=false) unless EnableThinkingAllTurns is set.
+// (isFinalTurn=false) unless EnableThinkingAllTurns is set. Tool schemas built
+// from reg are cached per registry and invalidated when reg.Len() changes;
+// mutating an already-registered tool in place is unsupported, and concurrent
+// calls to reg.Register require external synchronization.
 func (c *Client) Chat(ctx context.Context, msgs []ollamaapi.Message, reg *tools.Registry, isFinalTurn bool) (TurnResult, error) {
 	return c.ChatWithOptions(ctx, msgs, reg, isFinalTurn, ChatOptions{})
 }
@@ -160,7 +168,10 @@ func (c *Client) Chat(ctx context.Context, msgs []ollamaapi.Message, reg *tools.
 // When opts.OnToolCall is set, each complete tool call is dispatched from the
 // streaming callback before Chat returns. On stream parse failures the client
 // retries once with a non-streaming request only when OnToolCall is nil, so
-// partially dispatched tools are never executed twice.
+// partially dispatched tools are never executed twice. Tool schemas built from
+// reg are cached per registry and invalidated when reg.Len() changes; mutating
+// an already-registered tool in place is unsupported, and concurrent calls to
+// reg.Register require external synchronization.
 func (c *Client) ChatWithOptions(
 	ctx context.Context,
 	msgs []ollamaapi.Message,
@@ -385,8 +396,13 @@ type ToolResult struct {
 	Envelope tools.Envelope
 }
 
-// getTools retrieves the memoized tools slice for the given registry, constructing it if not cached.
-// The returned slice is read-only and must not be mutated by callers.
+// getTools retrieves the memoized tools slice for the given registry,
+// constructing it if not cached or if the registry tool count has changed.
+// Because tools.Registry is append-only (no unregister or replace), comparing
+// reg.Len() detects every new registration in O(1) with zero allocations on a
+// cache hit. Mutating an already-registered tool in place is unsupported, and
+// concurrent calls to reg.Register require external synchronization. The
+// returned slice is read-only and must not be mutated by callers.
 func (c *Client) getTools(reg *tools.Registry) ollamaapi.Tools {
 	if reg == nil {
 		return nil
@@ -395,13 +411,14 @@ func (c *Client) getTools(reg *tools.Registry) ollamaapi.Tools {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	if cached, ok := c.toolCache[reg]; ok {
-		return cached
+	count := reg.Len()
+	if cached, ok := c.toolCache[reg]; ok && cached.count == count {
+		return cached.tools
 	}
 
-	cached := buildTools(reg)
-	c.toolCache[reg] = cached
-	return cached
+	built := buildTools(reg)
+	c.toolCache[reg] = cachedTools{count: len(built), tools: built}
+	return built
 }
 
 // buildTools converts the registry into the Ollama tool schema format.

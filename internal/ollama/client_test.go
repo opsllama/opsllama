@@ -493,6 +493,77 @@ func TestChat_ToolSchemaMemoization_Concurrent(t *testing.T) {
 	require.Equal(t, int32(1), atomic.LoadInt32(&schemaCalls))
 }
 
+func toolNamesFromRequest(t *testing.T, raw []byte) []string {
+	t.Helper()
+	var req struct {
+		Tools []struct {
+			Function struct {
+				Name string `json:"name"`
+			} `json:"function"`
+		} `json:"tools"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &req))
+	names := make([]string, 0, len(req.Tools))
+	for _, tool := range req.Tools {
+		names = append(names, tool.Function.Name)
+	}
+	return names
+}
+
+func TestChat_ToolSchemaCacheInvalidatedOnRegister(t *testing.T) {
+	srvURL, getBody := newCapturingChatServer(t)
+	t.Setenv("OLLAMA_HOST", srvURL)
+
+	client, err := ollama.New("test-model", ollama.Options{})
+	require.NoError(t, err)
+
+	reg := tools.NewRegistry()
+	msgs := []ollamaapi.Message{{Role: "user", Content: "test"}}
+
+	// Empty registry is cached with count 0.
+	_, err = client.Chat(context.Background(), msgs, reg, false)
+	require.NoError(t, err)
+	require.Empty(t, toolNamesFromRequest(t, getBody()))
+
+	// Register first tool: cache must invalidate and send tool_a.
+	var schemaCallsA int32
+	reg.Register(trackingTool{name: "tool_a", schemaCalls: &schemaCallsA})
+	_, err = client.Chat(context.Background(), msgs, reg, false)
+	require.NoError(t, err)
+	require.Equal(t, []string{"tool_a"}, toolNamesFromRequest(t, getBody()))
+	require.Equal(t, int32(1), atomic.LoadInt32(&schemaCallsA))
+
+	// Unchanged registry: cache hit must not rebuild schemas.
+	_, err = client.Chat(context.Background(), msgs, reg, false)
+	require.NoError(t, err)
+	require.Equal(t, []string{"tool_a"}, toolNamesFromRequest(t, getBody()))
+	require.Equal(t, int32(1), atomic.LoadInt32(&schemaCallsA))
+
+	// Register second tool: cache must invalidate and send both tools.
+	var schemaCallsB int32
+	reg.Register(trackingTool{name: "tool_b", schemaCalls: &schemaCallsB})
+	_, err = client.Chat(context.Background(), msgs, reg, false)
+	require.NoError(t, err)
+	require.Equal(t, []string{"tool_a", "tool_b"}, toolNamesFromRequest(t, getBody()))
+	require.Equal(t, int32(2), atomic.LoadInt32(&schemaCallsA))
+	require.Equal(t, int32(1), atomic.LoadInt32(&schemaCallsB))
+
+	// Unchanged registry again: concurrent callers must hit cache and observe both tools.
+	var wg sync.WaitGroup
+	for i := 0; i < 10; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, chatErr := client.Chat(context.Background(), msgs, reg, false)
+			assert.NoError(t, chatErr)
+		}()
+	}
+	wg.Wait()
+	require.Equal(t, []string{"tool_a", "tool_b"}, toolNamesFromRequest(t, getBody()))
+	require.Equal(t, int32(2), atomic.LoadInt32(&schemaCallsA))
+	require.Equal(t, int32(1), atomic.LoadInt32(&schemaCallsB))
+}
+
 func TestChat_NilRegistry(t *testing.T) {
 	turns := []testfakes.OllamaTurn{{Content: "ok"}}
 	client := newTestClient(t, turns)
