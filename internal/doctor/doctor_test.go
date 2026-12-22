@@ -83,18 +83,36 @@ func (f fakeProm) Check(context.Context) error {
 }
 
 type fakeMCP struct {
-	path    string
-	pathErr error
-	results []doctor.MCPServerResult
-	err     error
+	path        string
+	pathErr     error
+	names       []string
+	loadErr     error
+	checkFn     func(ctx context.Context, name string) (int, error)
+	toolCounts  map[string]int
+	serverErrs  map[string]error
+	hadDeadline map[string]bool
 }
 
-func (f fakeMCP) ConfigPath() (string, error) {
+func (f *fakeMCP) ConfigPath() (string, error) {
 	return f.path, f.pathErr
 }
 
-func (f fakeMCP) CheckServers(context.Context, string) ([]doctor.MCPServerResult, error) {
-	return f.results, f.err
+func (f *fakeMCP) LoadServers(string) ([]string, error) {
+	return f.names, f.loadErr
+}
+
+func (f *fakeMCP) CheckServer(ctx context.Context, name string) (int, error) {
+	if f.hadDeadline != nil {
+		_, ok := ctx.Deadline()
+		f.hadDeadline[name] = ok
+	}
+	if f.checkFn != nil {
+		return f.checkFn(ctx, name)
+	}
+	if err := f.serverErrs[name]; err != nil {
+		return 0, err
+	}
+	return f.toolCounts[name], nil
 }
 
 type errWriterStub struct {
@@ -511,38 +529,66 @@ func TestRun_PrometheusAndMCPPaths(t *testing.T) {
 
 		rPathErr := doctor.Run(context.Background(), doctor.Options{
 			Cfg: &config.Config{EnableMCP: true},
-			MCP: fakeMCP{pathErr: errors.New("stat failed")},
+			MCP: &fakeMCP{pathErr: errors.New("stat failed")},
 		})
 		require.Equal(t, doctor.StatusFail, findCheck(t, rPathErr, "mcp", "config").Status)
 
 		rNoPath := doctor.Run(context.Background(), doctor.Options{
 			Cfg: &config.Config{EnableMCP: true},
-			MCP: fakeMCP{},
+			MCP: &fakeMCP{},
 		})
 		require.Contains(t, findCheck(t, rNoPath, "mcp", "config").Detail, "no MCP config")
 
 		rLoadErr := doctor.Run(context.Background(), doctor.Options{
 			Cfg: &config.Config{EnableMCP: true},
-			MCP: fakeMCP{path: "/tmp/mcp.json", err: errors.New("invalid json")},
+			MCP: &fakeMCP{path: "/tmp/mcp.json", loadErr: errors.New("invalid json")},
 		})
 		require.Contains(t, findCheck(t, rLoadErr, "mcp", "config").Detail, "invalid json")
 	})
 
-	t.Run("MCP reports per-server pass and fail", func(t *testing.T) {
+	t.Run("MCP reports per-server pass and fail with per-server deadline", func(t *testing.T) {
+		deadlines := make(map[string]bool)
 		r := doctor.Run(context.Background(), doctor.Options{
 			Cfg: &config.Config{EnableMCP: true},
-			MCP: fakeMCP{
-				path: "/tmp/mcp.json",
-				results: []doctor.MCPServerResult{
-					{Name: "grafana", ToolCount: 5},
-					{Name: "pagerduty", Err: errors.New("dial failed")},
-				},
+			MCP: &fakeMCP{
+				path:        "/tmp/mcp.json",
+				names:       []string{"grafana", "pagerduty"},
+				toolCounts:  map[string]int{"grafana": 5},
+				serverErrs:  map[string]error{"pagerduty": errors.New("dial failed")},
+				hadDeadline: deadlines,
 			},
+			PerCheckTimeout: 2 * time.Second,
 		})
 		require.Equal(t, doctor.StatusPass, findCheck(t, r, "mcp", "config").Status)
 		require.Equal(t, doctor.StatusPass, findCheck(t, r, "mcp", "grafana").Status)
 		require.Contains(t, findCheck(t, r, "mcp", "grafana").Detail, "5 tools")
 		require.Equal(t, doctor.StatusFail, findCheck(t, r, "mcp", "pagerduty").Status)
+		require.True(t, deadlines["grafana"])
+		require.True(t, deadlines["pagerduty"])
+	})
+
+	t.Run("MCP slow server times out without blocking next server", func(t *testing.T) {
+		r := doctor.Run(context.Background(), doctor.Options{
+			Cfg: &config.Config{EnableMCP: true},
+			MCP: &fakeMCP{
+				path:  "/tmp/mcp.json",
+				names: []string{"stalled", "healthy"},
+				checkFn: func(ctx context.Context, name string) (int, error) {
+					if name == "stalled" {
+						<-ctx.Done()
+						return 0, ctx.Err()
+					}
+					return 3, nil
+				},
+			},
+			PerCheckTimeout: 20 * time.Millisecond,
+		})
+		stalled := findCheck(t, r, "mcp", "stalled")
+		require.Equal(t, doctor.StatusFail, stalled.Status)
+		require.Contains(t, stalled.Detail, "deadline exceeded")
+		healthy := findCheck(t, r, "mcp", "healthy")
+		require.Equal(t, doctor.StatusPass, healthy.Status)
+		require.Contains(t, healthy.Detail, "3 tools")
 	})
 }
 

@@ -157,7 +157,9 @@ func defaultDoctorOptions(ctx context.Context, cfg *config.Config) (doctor.Optio
 	}
 
 	cleanup := func() {
-		ollamaClient.Close()
+		if ollamaClient != nil {
+			ollamaClient.Close()
+		}
 	}
 	return opts, cleanup
 }
@@ -266,30 +268,39 @@ func (a *prometheusProbeAdapter) Check(ctx context.Context) error {
 type mcpProbeAdapter struct {
 	explicitPath string
 	proxyURL     string
+	servers      map[string]mcpclient.ServerConfig
 }
 
 func (a *mcpProbeAdapter) ConfigPath() (string, error) {
 	return mcpclient.ResolveConfigPath(a.explicitPath)
 }
 
-func (a *mcpProbeAdapter) CheckServers(ctx context.Context, path string) ([]doctor.MCPServerResult, error) {
+func (a *mcpProbeAdapter) LoadServers(path string) ([]string, error) {
 	servers, err := mcpclient.LoadConfig(path)
 	if err != nil {
 		return nil, err
 	}
-	results := make([]doctor.MCPServerResult, 0, len(servers))
+	a.servers = make(map[string]mcpclient.ServerConfig, len(servers))
+	names := make([]string, 0, len(servers))
 	for _, srv := range servers {
-		mgr, cerr := mcpclient.Connect(ctx, []mcpclient.ServerConfig{srv}, a.proxyURL, nil)
-		if cerr != nil {
-			results = append(results, doctor.MCPServerResult{Name: srv.Name, Err: cerr})
-			continue
-		}
-		toolCount := len(mgr.Tools())
-		if closeErr := mgr.Close(); closeErr != nil {
-			results = append(results, doctor.MCPServerResult{Name: srv.Name, ToolCount: toolCount, Err: closeErr})
-			continue
-		}
-		results = append(results, doctor.MCPServerResult{Name: srv.Name, ToolCount: toolCount})
+		a.servers[srv.Name] = srv
+		names = append(names, srv.Name)
 	}
-	return results, nil
+	return names, nil
+}
+
+func (a *mcpProbeAdapter) CheckServer(ctx context.Context, name string) (int, error) {
+	srv, ok := a.servers[name]
+	if !ok {
+		return 0, fmt.Errorf("mcp server %q not loaded", name)
+	}
+	mgr, cerr := mcpclient.Connect(ctx, []mcpclient.ServerConfig{srv}, a.proxyURL, nil)
+	if cerr != nil {
+		return 0, cerr
+	}
+	toolCount := len(mgr.Tools())
+	if closeErr := mgr.Close(); closeErr != nil {
+		return toolCount, closeErr
+	}
+	return toolCount, nil
 }

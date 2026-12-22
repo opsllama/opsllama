@@ -85,17 +85,12 @@ type PrometheusProbe interface {
 	Check(ctx context.Context) error
 }
 
-// MCPServerResult captures the connection check outcome for one MCP server.
-type MCPServerResult struct {
-	Name      string
-	ToolCount int
-	Err       error
-}
-
-// MCPProbe resolves the MCP config file and checks each configured server.
+// MCPProbe resolves the MCP config file, loads configured server names, and
+// checks each server individually under a caller-supplied context deadline.
 type MCPProbe interface {
 	ConfigPath() (string, error)
-	CheckServers(ctx context.Context, path string) ([]MCPServerResult, error)
+	LoadServers(path string) ([]string, error)
+	CheckServer(ctx context.Context, name string) (toolCount int, err error)
 }
 
 // Options supplies the resolved configuration and injectable probes for Run.
@@ -158,7 +153,7 @@ func Run(ctx context.Context, opts Options) Report {
 	checkAWS(ctx, &r, opts, timeout)
 	checkKubernetes(ctx, &r, opts, timeout)
 	checkPrometheus(ctx, &r, opts, timeout)
-	checkMCP(ctx, &r, opts)
+	checkMCP(ctx, &r, opts, timeout)
 	r.finalize()
 	return r
 }
@@ -679,7 +674,7 @@ func prometheusErrorHint(err error) string {
 	return "Verify --prometheus-url is reachable from this host and check --proxy."
 }
 
-func checkMCP(ctx context.Context, r *Report, opts Options) {
+func checkMCP(ctx context.Context, r *Report, opts Options, timeout time.Duration) {
 	cfg := opts.Cfg
 	if !cfg.EnableMCP {
 		if strings.TrimSpace(cfg.MCPConfig) != "" {
@@ -721,7 +716,7 @@ func checkMCP(ctx context.Context, r *Report, opts Options) {
 		return
 	}
 
-	results, err := opts.MCP.CheckServers(ctx, path)
+	names, err := opts.MCP.LoadServers(path)
 	if err != nil {
 		r.add(Check{
 			Group: "mcp", Name: "config", Status: StatusFail, Required: true,
@@ -732,18 +727,21 @@ func checkMCP(ctx context.Context, r *Report, opts Options) {
 	}
 	r.add(Check{Group: "mcp", Name: "config", Status: StatusPass, Required: true, Detail: path})
 
-	for _, res := range results {
-		if res.Err != nil {
+	for _, name := range names {
+		cctx, cancel := withTimeout(ctx, timeout)
+		toolCount, cerr := opts.MCP.CheckServer(cctx, name)
+		cancel()
+		if cerr != nil {
 			r.add(Check{
-				Group: "mcp", Name: res.Name, Status: StatusFail, Required: true,
-				Detail: tools.ScrubRedact(res.Err.Error()),
+				Group: "mcp", Name: name, Status: StatusFail, Required: true,
+				Detail: tools.ScrubRedact(cerr.Error()),
 				Hint:   "Check the server URL/command, credentials/env vars, and network access.",
 			})
 			continue
 		}
 		r.add(Check{
-			Group: "mcp", Name: res.Name, Status: StatusPass, Required: true,
-			Detail: fmt.Sprintf("connected (%d tools discovered)", res.ToolCount),
+			Group: "mcp", Name: name, Status: StatusPass, Required: true,
+			Detail: fmt.Sprintf("connected (%d tools discovered)", toolCount),
 		})
 	}
 }

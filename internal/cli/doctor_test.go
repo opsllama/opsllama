@@ -209,10 +209,11 @@ func TestDefaultDoctorOptions_AndAdapters(t *testing.T) {
 	path, err := opts.MCP.ConfigPath()
 	require.NoError(t, err)
 	require.Equal(t, mcpFile, path)
-	results, err := opts.MCP.CheckServers(context.Background(), path)
+	names, err := opts.MCP.LoadServers(path)
 	require.NoError(t, err)
-	require.Len(t, results, 1)
-	require.Error(t, results[0].Err)
+	require.Equal(t, []string{"broken"}, names)
+	_, err = opts.MCP.CheckServer(context.Background(), "broken")
+	require.Error(t, err)
 }
 
 func TestSortedKubeClusters(t *testing.T) {
@@ -295,13 +296,16 @@ func TestDoctorAdapters_AWSAndMCP(t *testing.T) {
 	require.NoError(t, os.WriteFile(mcpFile, []byte(`{"mcpServers":{"demo":{"url":"`+mcpHTTP.URL+`"}}}`), 0o600))
 
 	adapter := &mcpProbeAdapter{explicitPath: mcpFile}
-	results, err := adapter.CheckServers(context.Background(), mcpFile)
+	names, err := adapter.LoadServers(mcpFile)
 	require.NoError(t, err)
-	require.Len(t, results, 1)
-	require.NoError(t, results[0].Err)
-	require.Equal(t, "demo", results[0].Name)
-	require.Equal(t, 1, results[0].ToolCount)
+	require.Equal(t, []string{"demo"}, names)
+	toolCount, err := adapter.CheckServer(context.Background(), "demo")
+	require.NoError(t, err)
+	require.Equal(t, 1, toolCount)
 
-	_, err = adapter.CheckServers(context.Background(), filepath.Join(t.TempDir(), "missing.json"))
+	_, err = adapter.CheckServer(context.Background(), "unknown")
+	require.ErrorContains(t, err, "not loaded")
+
+	_, err = adapter.LoadServers(filepath.Join(t.TempDir(), "missing.json"))
 	require.Error(t, err)
 }
