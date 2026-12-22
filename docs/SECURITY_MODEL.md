@@ -10,12 +10,18 @@ To report a vulnerability, see [SECURITY.md](../SECURITY.md).
   execution (`os/exec`, `syscall.Exec`) is forbidden in the tool and agent
   packages by `forbidigo` in [`.golangci.yml`](../.golangci.yml), which CI
   enforces. Kubeconfig `exec` plugins are never executed: only the exact
-  `gke-gcloud-auth-plugin` entry (no extra arguments or custom `env`) is
-  recognised and replaced in-process with a token source backed by Google
-  Application Default Credentials; every other `exec` block, `auth-provider`
-  block, and `proxy-url` entry on the selected context is rejected
+  `gke-gcloud-auth-plugin` entry (no extra arguments or custom `env`) and
+  strictly validated forms of `aws eks get-token --cluster-name <name>` and
+  `aws-iam-authenticator token -i <name>` (optional `--region`, `--profile`,
+  `--output json`, and `AWS_PROFILE` / `AWS_REGION` / `AWS_DEFAULT_REGION` in
+  `env`; `--role-arn` / `-r` / `--role` are explicitly rejected) are recognised
+  and replaced in-process with token sources backed by Google Application
+  Default Credentials or presigned AWS STS `GetCallerIdentity` tokens. Every
+  other `exec` block, unknown flag, `auth-provider` block, and `proxy-url`
+  entry on the selected context is rejected
   ([`internal/clients/kubeconfig.go`](../internal/clients/kubeconfig.go),
-  [`internal/clients/gke_token.go`](../internal/clients/gke_token.go)). Entries
+  [`internal/clients/gke_token.go`](../internal/clients/gke_token.go),
+  [`internal/clients/eks_exec.go`](../internal/clients/eks_exec.go)). Entries
   for other contexts in the file are not used or checked.
 - **Read-only by default.** Write tools (rollout restart, rollout undo, Helm
   rollback) are not registered unless their flag is set
@@ -73,7 +79,7 @@ To report a vulnerability, see [SECURITY.md](../SECURITY.md).
 |--------|---------|------------|
 | Prompt injection through observed data | A pod log tells the model to delete a deployment | No delete tools exist; write tools are opt-in and scoped to named namespaces; MCP write tools need explicit opt-in |
 | Credential leakage to the model or logs | A token printed in a container log | Scrubbing before model input and logging; secrets file instead of command-line flags |
-| Code execution via configuration | A kubeconfig `exec` plugin, a skill with a script | Exec plugins rejected; skills are Markdown only; no process execution in tools |
+| Code execution via configuration | A kubeconfig `exec` plugin, a skill with a script | Exec plugins never executed (only recognised GKE/EKS forms are replaced in-process; all others rejected); skills are Markdown only; no process execution in tools |
 | Data exfiltration to a third party | Cluster data sent to a hosted model | No hosted model clients; warning for a non-local Ollama host; OTLP only to a configured endpoint |
 | Runaway or costly runs | A model looping on the same call | Breakers, budgets and forced final report |
 | Path traversal through tool arguments | `read_skill` asked for `../../etc/passwd` | Skill names must match a strict pattern and are looked up in memory; skill files resolved through symlinks must stay inside their root ([`internal/skills`](../internal/skills/)) |
@@ -118,7 +124,7 @@ To report a vulnerability, see [SECURITY.md](../SECURITY.md).
 
 | Weakness | Where it is countered |
 |----------|-----------------------|
-| CWE-78 OS command injection | No process execution in tools or the agent (`forbidigo`); kubeconfig exec plugins rejected |
+| CWE-78 OS command injection | No process execution in tools or the agent (`forbidigo`); kubeconfig exec plugins never executed (unrecognised forms rejected) |
 | CWE-22 Path traversal | Skill name pattern and root containment in [`internal/skills`](../internal/skills/) |
 | CWE-200, CWE-532 Information exposure, secrets in logs | [`internal/sanitize`](../internal/sanitize/) on model input, logs and audit; audit events omit payloads |
 | CWE-732 Incorrect permission assignment | `0600` checks on the secrets and audit files |

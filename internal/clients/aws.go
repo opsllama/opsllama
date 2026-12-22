@@ -190,11 +190,11 @@ type AWSClients struct {
 	Config         aws.Config
 }
 
-// NewAWSClients loads AWS config from the shared credential chain and
-// constructs the EKS client. Profile and region may be empty strings
-// to use SDK defaults. When proxyURL is set it takes precedence over
-// HTTPS_PROXY for AWS SDK HTTP calls.
-func NewAWSClients(ctx context.Context, profile, region, proxyURL string) (*AWSClients, error) {
+// loadAWSConfig loads AWS SDK v2 config from the shared credential chain with
+// optional profile, region, and proxy overrides. When proxyURL is set it takes
+// precedence over HTTPS_PROXY while preserving custom CA bundles configured via
+// AWS_CA_BUNDLE or ca_bundle in the profile.
+func loadAWSConfig(ctx context.Context, profile, region, proxyURL string) (aws.Config, error) {
 	var opts []func(*config.LoadOptions) error
 
 	if profile != "" {
@@ -206,7 +206,7 @@ func NewAWSClients(ctx context.Context, profile, region, proxyURL string) (*AWSC
 	if proxyURL != "" {
 		configure, err := httpproxy.TransportOption(proxyURL)
 		if err != nil {
-			return nil, fmt.Errorf("aws: proxy transport: %w", err)
+			return aws.Config{}, fmt.Errorf("aws: proxy transport: %w", err)
 		}
 		// The SDK adds a custom CA bundle (AWS_CA_BUNDLE or ca_bundle in the
 		// profile) only to its own BuildableClient, so set the proxy through
@@ -218,14 +218,25 @@ func NewAWSClients(ctx context.Context, profile, region, proxyURL string) (*AWSC
 
 	cfg, err := config.LoadDefaultConfig(ctx, opts...)
 	if err != nil {
-		return nil, fmt.Errorf("aws: load config: %w", err)
+		return aws.Config{}, fmt.Errorf("aws: load config: %w", err)
+	}
+	if cfg.Region == "" {
+		return aws.Config{}, errors.New("aws: region is required; set --region, AWS_REGION, or configure it in your AWS profile")
+	}
+	return cfg, nil
+}
+
+// NewAWSClients loads AWS config from the shared credential chain and
+// constructs the EKS client. Profile and region may be empty strings
+// to use SDK defaults. When proxyURL is set it takes precedence over
+// HTTPS_PROXY for AWS SDK HTTP calls.
+func NewAWSClients(ctx context.Context, profile, region, proxyURL string) (*AWSClients, error) {
+	cfg, err := loadAWSConfig(ctx, profile, region, proxyURL)
+	if err != nil {
+		return nil, err
 	}
 
 	otelaws.AppendMiddlewares(&cfg.APIOptions)
-
-	if cfg.Region == "" {
-		return nil, errors.New("aws: region is required; set --region, AWS_REGION, or configure it in your AWS profile")
-	}
 
 	return &AWSClients{
 		EKS:            eks.NewFromConfig(cfg),

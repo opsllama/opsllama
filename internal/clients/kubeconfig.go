@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -265,10 +266,12 @@ func NewKubeClientsInCluster() (*KubeClients, error) {
 // NewKubeClientsFromKubeconfig builds Kubernetes clients from an existing
 // kubeconfig, enforcing safety rules on the selected context: unrecognised
 // exec plugins, auth-provider blocks, and proxy-url entries are rejected.
-// The exact gke-gcloud-auth-plugin exec configuration (no extra args or env) is
-// handled in-process via Google Application Default Credentials without
-// executing any external binary; proxyURL applies only to the OAuth2 token
-// exchange. Entries for other contexts are ignored.
+// Recognised credential plugins are handled in-process without executing any
+// external binary: the exact gke-gcloud-auth-plugin entry (no extra args or
+// env) via Google Application Default Credentials, and exact forms of
+// "aws eks get-token" and "aws-iam-authenticator token" via presigned AWS STS
+// tokens. proxyURL applies only to the token/AWS SDK HTTP clients, not
+// Kubernetes API traffic. Entries for other contexts are ignored.
 func NewKubeClientsFromKubeconfig(ctx context.Context, kubeconfigPath, contextName, proxyURL string) (*KubeClients, error) {
 	loader := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(
 		&clientcmd.ClientConfigLoadingRules{ExplicitPath: kubeconfigPath},
@@ -285,9 +288,12 @@ func NewKubeClientsFromKubeconfig(ctx context.Context, kubeconfigPath, contextNa
 	}
 
 	var restCfg *rest.Config
-	if resolved.useGKEAuth {
+	switch {
+	case resolved.useGKEAuth:
 		restCfg, err = buildGKERestConfig(ctx, &rawCfg, resolved, contextName, proxyURL)
-	} else {
+	case resolved.eksExec != nil:
+		restCfg, err = buildEKSRestConfig(ctx, &rawCfg, resolved, contextName, proxyURL)
+	default:
 		restCfg, err = loader.ClientConfig()
 		if err != nil {
 			err = fmt.Errorf("kube: build rest config: %w", err)
@@ -305,17 +311,25 @@ func NewKubeClientsFromKubeconfig(ctx context.Context, kubeconfigPath, contextNa
 	return kc, nil
 }
 
-func buildGKERestConfig(ctx context.Context, rawCfg *clientcmdapi.Config, resolved resolvedKubeContext, contextName, proxyURL string) (*rest.Config, error) {
+func stripExecAndBuildRestConfig(rawCfg *clientcmdapi.Config, userName, contextName string) (*rest.Config, error) {
 	// Strip the exec block before passing the config to client-go so it can
-	// never spawn gke-gcloud-auth-plugin.
+	// never spawn an external credential plugin.
 	cfgCopy := rawCfg.DeepCopy()
-	cfgCopy.AuthInfos[resolved.userName].Exec = nil
+	cfgCopy.AuthInfos[userName].Exec = nil
 	restCfg, err := clientcmd.NewDefaultClientConfig(
 		*cfgCopy,
 		&clientcmd.ConfigOverrides{CurrentContext: contextName},
 	).ClientConfig()
 	if err != nil {
 		return nil, fmt.Errorf("kube: build rest config: %w", err)
+	}
+	return restCfg, nil
+}
+
+func buildGKERestConfig(ctx context.Context, rawCfg *clientcmdapi.Config, resolved resolvedKubeContext, contextName, proxyURL string) (*rest.Config, error) {
+	restCfg, err := stripExecAndBuildRestConfig(rawCfg, resolved.userName, contextName)
+	if err != nil {
+		return nil, err
 	}
 
 	src, err := newGKETokenSource(ctx, proxyURL)
@@ -334,6 +348,30 @@ func buildGKERestConfig(ctx context.Context, rawCfg *clientcmdapi.Config, resolv
 	return restCfg, nil
 }
 
+func buildEKSRestConfig(ctx context.Context, rawCfg *clientcmdapi.Config, resolved resolvedKubeContext, contextName, proxyURL string) (*rest.Config, error) {
+	restCfg, err := stripExecAndBuildRestConfig(rawCfg, resolved.userName, contextName)
+	if err != nil {
+		return nil, err
+	}
+
+	awsCfg, err := awsConfigLoader(ctx, resolved.eksExec.profile, resolved.eksExec.effectiveRegion(os.Getenv), proxyURL)
+	if err != nil {
+		return nil, fmt.Errorf("kube: load AWS config for EKS cluster %q: %w", resolved.eksExec.clusterName, err)
+	}
+
+	// Generate the first token now so presign/credential failures surface at
+	// connect time; later requests renew it before the 15-minute lifetime ends.
+	src := newEKSTokenSource(awsCfg, resolved.eksExec.clusterName)
+	if _, err := src.token(ctx); err != nil {
+		return nil, err
+	}
+
+	restCfg.WrapTransport = func(rt http.RoundTripper) http.RoundTripper {
+		return &bearerTransport{src: src, inner: rt}
+	}
+	return restCfg, nil
+}
+
 type resolvedKubeContext struct {
 	name        string
 	clusterName string
@@ -341,6 +379,7 @@ type resolvedKubeContext struct {
 	cluster     *clientcmdapi.Cluster
 	authInfo    *clientcmdapi.AuthInfo
 	useGKEAuth  bool
+	eksExec     *eksExecConfig
 }
 
 func resolveKubeContext(cfg *clientcmdapi.Config, contextName string) (resolvedKubeContext, error) {
@@ -388,13 +427,24 @@ func validateKubeconfig(cfg *clientcmdapi.Config, contextName string) (resolvedK
 	}
 	if resolved.authInfo != nil {
 		if resolved.authInfo.Exec != nil {
-			if !isGKEExecPlugin(resolved.authInfo.Exec) {
-				return resolvedKubeContext{}, fmt.Errorf("kube: user %q uses exec plugin which is not allowed; use --cluster/--region instead", resolved.userName)
+			if isGKEExecPlugin(resolved.authInfo.Exec) {
+				if hasOtherAuthCredentials(resolved.authInfo) {
+					return resolvedKubeContext{}, fmt.Errorf("kube: user %q combines gke-gcloud-auth-plugin with other credentials, which is ambiguous; remove the extra credential fields", resolved.userName)
+				}
+				resolved.useGKEAuth = true
+			} else {
+				eksCfg, ok, err := parseEKSExecPlugin(resolved.authInfo.Exec)
+				if err != nil {
+					return resolvedKubeContext{}, fmt.Errorf("kube: user %q %w", resolved.userName, err)
+				}
+				if !ok {
+					return resolvedKubeContext{}, fmt.Errorf("kube: user %q uses exec plugin which is not allowed; use --cluster/--region instead", resolved.userName)
+				}
+				if hasOtherAuthCredentials(resolved.authInfo) {
+					return resolvedKubeContext{}, fmt.Errorf("kube: user %q combines %s with other credentials, which is ambiguous; remove the extra credential fields", resolved.userName, execCommandBase(resolved.authInfo.Exec.Command))
+				}
+				resolved.eksExec = &eksCfg
 			}
-			if hasOtherAuthCredentials(resolved.authInfo) {
-				return resolvedKubeContext{}, fmt.Errorf("kube: user %q combines gke-gcloud-auth-plugin with other credentials, which is ambiguous; remove the extra credential fields", resolved.userName)
-			}
-			resolved.useGKEAuth = true
 		}
 		if resolved.authInfo.AuthProvider != nil {
 			return resolvedKubeContext{}, fmt.Errorf("kube: user %q uses deprecated auth-provider which is not allowed; use --cluster/--region instead", resolved.userName)

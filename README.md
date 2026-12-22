@@ -51,7 +51,7 @@ Cloud clusters need one more step, because opsllama refuses to run the login plu
 
 | Cluster | How to connect |
 | --- | --- |
-| Amazon EKS | Pass `--cluster <name> --region <region>` with AWS credentials. Do not use the kubeconfig from `aws eks update-kubeconfig`. [IAM actions needed](docs/permissions.md#aws-iam). |
+| Amazon EKS | Use the kubeconfig from `aws eks update-kubeconfig` (`aws eks get-token` or `aws-iam-authenticator`), or pass `--cluster <name> --region <region>` with AWS credentials. opsllama signs and refreshes STS tokens in-process without running the binary. [Details](docs/permissions.md#gke-aks-and-exec-based-kubeconfigs) · [IAM actions needed](docs/permissions.md#aws-iam). |
 | Google GKE | Use the kubeconfig from `gcloud container clusters get-credentials` with Google Application Default Credentials. opsllama handles `gke-gcloud-auth-plugin` in-process without running it. [Details](docs/permissions.md#gke-aks-and-exec-based-kubeconfigs). |
 | AKS, other `exec`-plugin kubeconfigs | Use a short-lived token kubeconfig, or run opsllama in the cluster with the [Helm chart](docs/deploying.md). AKS `kubelogin` is planned for a later release. [Steps](docs/permissions.md#gke-aks-and-exec-based-kubeconfigs). |
 

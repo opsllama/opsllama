@@ -4,7 +4,7 @@ Why the model cannot run commands, where your data goes, what gets redacted, and
 
 ## No shell, only typed tools
 
-Every tool is a typed Go client with a JSON schema for its arguments. Process execution (`os/exec`, `syscall`) is banned in tool and agent code by static analysis in CI, so there is no path from model output to a shell, and kubeconfig `exec` plugins are never executed (only the exact `gke-gcloud-auth-plugin` entry with no extra arguments or `env` is handled in-process via Google ADC; all other `exec` blocks are rejected). Skills are read as Markdown only and cannot run scripts.
+Every tool is a typed Go client with a JSON schema for its arguments. Process execution (`os/exec`, `syscall`) is banned in tool and agent code by static analysis in CI, so there is no path from model output to a shell, and kubeconfig `exec` plugins are never executed (only exact `gke-gcloud-auth-plugin`, `aws eks get-token --cluster-name <name>`, and `aws-iam-authenticator token -i <name>` entries are handled in-process via Google ADC or presigned AWS STS tokens; all other `exec` blocks and unknown flags are rejected). Skills are read as Markdown only and cannot run scripts.
 
 ## Where data goes
 
