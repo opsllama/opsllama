@@ -1119,6 +1119,22 @@ func TestLoop_Prewarm(t *testing.T) {
 		}
 	}
 
+	var prewarmWg sync.WaitGroup
+	releasePrewarm := make(chan struct{})
+	var releaseOnce sync.Once
+	closeRelease := func() {
+		releaseOnce.Do(func() { close(releasePrewarm) })
+	}
+
+	hasLogMessage := func(h *testfakes.CaptureHandler, want string) bool {
+		for _, rec := range h.Records() {
+			if rec.Message == want {
+				return true
+			}
+		}
+		return false
+	}
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/version", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -1157,6 +1173,8 @@ func TestLoop_Prewarm(t *testing.T) {
 
 		w.Header().Set("Content-Type", "application/x-ndjson")
 		if isPrewarm {
+			prewarmWg.Add(1)
+			defer prewarmWg.Done()
 			atomic.AddInt32(&prewarmCalls, 1)
 			signalPrewarmSeen()
 			if systemPrompt == "fail" {
@@ -1168,16 +1186,13 @@ func TestLoop_Prewarm(t *testing.T) {
 				_, _ = w.Write([]byte("{\"done\":true}\n"))
 				return
 			}
-			// Simulate loading time / wait to be cancelled
+			// Block deterministically until the run cancels the pre-warm request
+			// (or test cleanup releases the handler if the test exits early).
 			select {
-			case <-time.After(100 * time.Millisecond):
-				// Completed successfully if not cancelled
 			case <-r.Context().Done():
 				atomic.AddInt32(&prewarmCancelled, 1)
-				return
+			case <-releasePrewarm:
 			}
-			_, _ = w.Write([]byte("{\"message\":{\"role\":\"assistant\",\"content\":\"acknowledged\"}}\n"))
-			_, _ = w.Write([]byte("{\"done\":true}\n"))
 			return
 		}
 
@@ -1211,7 +1226,10 @@ func TestLoop_Prewarm(t *testing.T) {
 	})
 
 	srv := httptest.NewServer(mux)
-	defer srv.Close()
+	// Register cleanups so releasePrewarm closes (LIFO) before srv.Close waits
+	// for any active handlers to return.
+	t.Cleanup(srv.Close)
+	t.Cleanup(closeRelease)
 
 	t.Setenv("OLLAMA_HOST", srv.URL)
 
@@ -1221,12 +1239,17 @@ func TestLoop_Prewarm(t *testing.T) {
 	reg := tools.NewRegistry()
 	reg.Register(agent.FinalReportTool{})
 
-	// Test case 1: Prewarm enabled - Cancellation path
-	{
+	resetSubcase := func(expectPrewarm bool) {
+		prewarmWg.Wait()
 		atomic.StoreInt32(&prewarmCalls, 0)
 		atomic.StoreInt32(&realCalls, 0)
 		atomic.StoreInt32(&prewarmCancelled, 0)
-		armPrewarmGate(true)
+		armPrewarmGate(expectPrewarm)
+	}
+
+	// Test case 1: Prewarm enabled - Cancellation path
+	{
+		resetSubcase(true)
 
 		cfg := agent.RunConfig{
 			Task:         "test task",
@@ -1246,22 +1269,23 @@ func TestLoop_Prewarm(t *testing.T) {
 		require.Eventually(t, func() bool {
 			return atomic.LoadInt32(&prewarmCancelled) >= int32(1)
 		}, 10*time.Second, 5*time.Millisecond, "pre-warm request was not cancelled")
+		// Wait for the active pre-warm handler to exit before asserting final state.
+		prewarmWg.Wait()
 		// Real call must have been made
 		require.Equal(t, int32(1), atomic.LoadInt32(&realCalls))
 	}
 
 	// Test case 2: Prewarm enabled - Success path
 	{
-		atomic.StoreInt32(&prewarmCalls, 0)
-		atomic.StoreInt32(&realCalls, 0)
-		atomic.StoreInt32(&prewarmCancelled, 0)
-		armPrewarmGate(true)
+		resetSubcase(true)
+		logger, captureH := testfakes.NewCaptureLogger()
 
 		cfg := agent.RunConfig{
 			Task:         "test task",
 			SystemPrompt: "success",
 			Budget:       minBudget(),
 			Prewarm:      true,
+			Logger:       logger,
 		}
 
 		report, err := agent.Run(context.Background(), cfg, client, reg, buildDeps())
@@ -1271,22 +1295,24 @@ func TestLoop_Prewarm(t *testing.T) {
 		// Prewarm must have been triggered and completed successfully without cancellation
 		require.GreaterOrEqual(t, atomic.LoadInt32(&prewarmCalls), int32(1))
 		require.Equal(t, int32(0), atomic.LoadInt32(&prewarmCancelled))
+		require.Eventually(t, func() bool {
+			return hasLogMessage(captureH, "async Ollama model pre-warming completed successfully")
+		}, 10*time.Second, 5*time.Millisecond, "pre-warm success log was not emitted")
 		// Real call must have been made
 		require.Equal(t, int32(1), atomic.LoadInt32(&realCalls))
 	}
 
 	// Test case 3: Prewarm enabled - Failure path
 	{
-		atomic.StoreInt32(&prewarmCalls, 0)
-		atomic.StoreInt32(&realCalls, 0)
-		atomic.StoreInt32(&prewarmCancelled, 0)
-		armPrewarmGate(true)
+		resetSubcase(true)
+		logger, captureH := testfakes.NewCaptureLogger()
 
 		cfg := agent.RunConfig{
 			Task:         "test task",
 			SystemPrompt: "fail",
 			Budget:       minBudget(),
 			Prewarm:      true,
+			Logger:       logger,
 		}
 
 		report, err := agent.Run(context.Background(), cfg, client, reg, buildDeps())
@@ -1296,16 +1322,16 @@ func TestLoop_Prewarm(t *testing.T) {
 		// Prewarm must have been triggered and failed
 		require.GreaterOrEqual(t, atomic.LoadInt32(&prewarmCalls), int32(1))
 		require.Equal(t, int32(0), atomic.LoadInt32(&prewarmCancelled))
+		require.Eventually(t, func() bool {
+			return hasLogMessage(captureH, "async Ollama model pre-warming failed")
+		}, 10*time.Second, 5*time.Millisecond, "pre-warm failure log was not emitted")
 		// Real call must have been made
 		require.Equal(t, int32(1), atomic.LoadInt32(&realCalls))
 	}
 
 	// Test case 4: Prewarm disabled (default)
 	{
-		atomic.StoreInt32(&prewarmCalls, 0)
-		atomic.StoreInt32(&realCalls, 0)
-		atomic.StoreInt32(&prewarmCancelled, 0)
-		armPrewarmGate(false)
+		resetSubcase(false)
 
 		cfg := agent.RunConfig{
 			Task:         "test task",
