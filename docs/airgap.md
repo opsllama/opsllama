@@ -164,7 +164,7 @@ When **limited** outbound connectivity exists (e.g. a corporate forward proxy or
 
 ### `--proxy` flag (recommended)
 
-Use **`--proxy`** / `OPSLLAMA_PROXY` to set a proxy URL for outbound HTTP clients. It takes precedence over `HTTPS_PROXY` and applies to Datadog, New Relic, Prometheus, OTLP over HTTP (`http/protobuf`), AWS SDK calls, and Google OAuth2 token requests for GKE kubeconfigs (`gke-gcloud-auth-plugin`). It does **not** affect Kubernetes API traffic or OTLP over gRPC.
+Use **`--proxy`** / `OPSLLAMA_PROXY` to set a proxy URL for outbound HTTP clients. It takes precedence over `HTTPS_PROXY` and applies to Datadog, New Relic, Prometheus, OTLP over HTTP (`http/protobuf`), AWS SDK calls (including EKS kubeconfig auth), and Google OAuth2 token requests for GKE kubeconfigs (`gke-gcloud-auth-plugin`). It does **not** affect Kubernetes API traffic or OTLP over gRPC.
 
 Supported schemes: `http`, `https`, and `socks5`.
 

@@ -28,6 +28,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -35,6 +36,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
@@ -1017,6 +1019,270 @@ func TestNewKubeClientsFromKubeconfig_GKEExecPlugin_WithOtherCredentials_Rejecte
 			f := writeKubeconfig(t, gkeKubeconfigYAML("https://127.0.0.1:6443", tc.extraUser))
 			_, err := clients.NewKubeClientsFromKubeconfig(context.Background(), f, "", "")
 			require.ErrorContains(t, err, "combines gke-gcloud-auth-plugin with other credentials")
+		})
+	}
+}
+
+func TestNewKubeClientsFromKubeconfig_EKSExecPlugin_OverTheWire(t *testing.T) {
+	// Ensure no external aws or aws-iam-authenticator binary can be invoked.
+	t.Setenv("PATH", "")
+
+	awsDir := t.TempDir()
+	credsFile := filepath.Join(awsDir, "credentials")
+	configFile := filepath.Join(awsDir, "config")
+	require.NoError(t, os.WriteFile(credsFile, []byte(`[default]
+aws_access_key_id = AKIDDEFAULT
+aws_secret_access_key = secretdefault
+
+[prod-sso]
+aws_access_key_id = AKIDPRODSO
+aws_secret_access_key = secretprod
+aws_session_token = sessionprod
+`), 0o600))
+	require.NoError(t, os.WriteFile(configFile, []byte(`[default]
+region = us-east-1
+
+[profile prod-sso]
+region = eu-west-1
+`), 0o600))
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", credsFile)
+	t.Setenv("AWS_CONFIG_FILE", configFile)
+	t.Setenv("AWS_PROFILE", "")
+	t.Setenv("AWS_REGION", "")
+	t.Setenv("AWS_DEFAULT_REGION", "")
+	t.Setenv("AWS_ACCESS_KEY_ID", "")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "")
+	t.Setenv("AWS_SESSION_TOKEN", "")
+
+	var (
+		authMu   sync.Mutex
+		seenAuth []string
+		apiHits  atomic.Int64
+	)
+	_, leafCert := generateCustomCAAndLeaf(t)
+	kubeSrv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth := r.Header.Get("Authorization")
+		authMu.Lock()
+		seenAuth = append(seenAuth, auth)
+		authMu.Unlock()
+		// Reject the first token once to verify automatic 401 refresh.
+		// SigV4 X-Amz-Date has 1s granularity, so wait for the next second so
+		// the regenerated presigned URL differs from the rejected token.
+		if apiHits.Add(1) == 1 {
+			nextSec := time.Now().Truncate(time.Second).Add(time.Second + 5*time.Millisecond)
+			time.Sleep(time.Until(nextSec))
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"apiVersion":"v1","kind":"NamespaceList","items":[{"metadata":{"name":"default"}}]}`))
+	}))
+	kubeSrv.TLS = &tls.Config{
+		MinVersion:   tls.VersionTLS12,
+		Certificates: []tls.Certificate{leafCert},
+	}
+	kubeSrv.StartTLS()
+	t.Cleanup(kubeSrv.Close)
+
+	decodeTokenURL := func(t *testing.T, authHeader string) *url.URL {
+		t.Helper()
+		const prefix = "Bearer k8s-aws-v1."
+		require.True(t, strings.HasPrefix(authHeader, prefix), "expected EKS bearer prefix, got %q", authHeader)
+		raw, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(authHeader, prefix))
+		require.NoError(t, err)
+		u, err := url.Parse(string(raw))
+		require.NoError(t, err)
+		return u
+	}
+
+	t.Run("aws eks update-kubeconfig with AWS_PROFILE env and 401 refresh", func(t *testing.T) {
+		apiHits.Store(0)
+		authMu.Lock()
+		seenAuth = nil
+		authMu.Unlock()
+
+		kcYAML := `apiVersion: v1
+kind: Config
+clusters:
+- name: arn:aws:eks:us-west-2:123456789012:cluster/prod
+  cluster:
+    server: ` + kubeSrv.URL + `
+    insecure-skip-tls-verify: true
+contexts:
+- name: eks-prod
+  context:
+    cluster: arn:aws:eks:us-west-2:123456789012:cluster/prod
+    user: arn:aws:eks:us-west-2:123456789012:cluster/prod
+current-context: eks-prod
+users:
+- name: arn:aws:eks:us-west-2:123456789012:cluster/prod
+  user:
+    exec:
+      apiVersion: client.authentication.k8s.io/v1beta1
+      command: aws
+      args:
+      - --region
+      - us-west-2
+      - eks
+      - get-token
+      - --cluster-name
+      - prod
+      - --output
+      - json
+      env:
+      - name: AWS_PROFILE
+        value: prod-sso
+`
+		f := writeKubeconfig(t, kcYAML)
+		kc, err := clients.NewKubeClientsFromKubeconfig(context.Background(), f, "", "")
+		require.NoError(t, err)
+		require.Equal(t, "arn:aws:eks:us-west-2:123456789012:cluster/prod", kc.ClusterName)
+		require.Nil(t, kc.RESTConfig.ExecProvider, "exec provider must be stripped so client-go cannot execute aws")
+
+		nsList, err := kc.Kube.CoreV1().Namespaces().List(context.Background(), metav1.ListOptions{})
+		require.NoError(t, err)
+		require.Len(t, nsList.Items, 1)
+
+		authMu.Lock()
+		gotAuth := append([]string(nil), seenAuth...)
+		authMu.Unlock()
+		require.Len(t, gotAuth, 2, "401 response should trigger token regeneration and one retry")
+
+		u := decodeTokenURL(t, gotAuth[0])
+		require.Equal(t, "sts.us-west-2.amazonaws.com", u.Host)
+		require.Equal(t, "GetCallerIdentity", u.Query().Get("Action"))
+		require.Equal(t, "60", u.Query().Get("X-Amz-Expires"))
+		require.Contains(t, strings.Split(u.Query().Get("X-Amz-SignedHeaders"), ";"), "x-k8s-aws-id")
+		require.True(t, strings.HasPrefix(u.Query().Get("X-Amz-Credential"), "AKIDPRODSO/"), "expected prod-sso profile credentials")
+		require.Equal(t, "sessionprod", u.Query().Get("X-Amz-Security-Token"))
+	})
+
+	t.Run("aws-iam-authenticator token with --cluster-id= and profile region", func(t *testing.T) {
+		apiHits.Store(1) // return 200 on first request
+		authMu.Lock()
+		seenAuth = nil
+		authMu.Unlock()
+
+		kcYAML := `apiVersion: v1
+kind: Config
+clusters:
+- name: iam-cluster
+  cluster:
+    server: ` + kubeSrv.URL + `
+    insecure-skip-tls-verify: true
+contexts:
+- name: iam-ctx
+  context:
+    cluster: iam-cluster
+    user: iam-user
+current-context: iam-ctx
+users:
+- name: iam-user
+  user:
+    exec:
+      apiVersion: client.authentication.k8s.io/v1beta1
+      command: /usr/local/bin/aws-iam-authenticator
+      args:
+      - token
+      - --cluster-id=iam-prod
+      env:
+      - name: AWS_PROFILE
+        value: prod-sso
+`
+		f := writeKubeconfig(t, kcYAML)
+		kc, err := clients.NewKubeClientsFromKubeconfig(context.Background(), f, "", "")
+		require.NoError(t, err)
+		require.Nil(t, kc.RESTConfig.ExecProvider)
+
+		_, err = kc.Kube.CoreV1().Namespaces().List(context.Background(), metav1.ListOptions{})
+		require.NoError(t, err)
+
+		authMu.Lock()
+		gotAuth := append([]string(nil), seenAuth...)
+		authMu.Unlock()
+		require.Len(t, gotAuth, 1)
+
+		u := decodeTokenURL(t, gotAuth[0])
+		require.Equal(t, "sts.eu-west-1.amazonaws.com", u.Host)
+		require.True(t, strings.HasPrefix(u.Query().Get("X-Amz-Credential"), "AKIDPRODSO/"))
+	})
+}
+
+func TestNewKubeClientsFromKubeconfig_EKSExecPlugin_ValidationErrors(t *testing.T) {
+	cases := []struct {
+		name      string
+		command   string
+		args      string
+		extraEnv  string
+		extraUser string
+		wantErr   string
+	}{
+		{
+			name:    "aws role-arn rejected with actionable hint",
+			command: "aws",
+			args:    `["eks", "get-token", "--cluster-name", "prod", "--role-arn", "arn:aws:iam::123456789012:role/eks"]`,
+			wantErr: "role_arn",
+		},
+		{
+			name:    "aws-iam-authenticator -r rejected with actionable hint",
+			command: "aws-iam-authenticator",
+			args:    `["token", "-i", "prod", "-r", "arn:aws:iam::123456789012:role/eks"]`,
+			wantErr: "role_arn",
+		},
+		{
+			name:    "aws unknown flag rejected with exec plugin error",
+			command: "aws",
+			args:    `["eks", "get-token", "--cluster-name", "prod", "--unknown-flag"]`,
+			wantErr: "exec plugin which is not allowed",
+		},
+		{
+			name:     "aws disallowed env rejected with exec plugin error",
+			command:  "aws",
+			args:     `["eks", "get-token", "--cluster-name", "prod"]`,
+			extraEnv: "      env:\n      - name: AWS_CONFIG_FILE\n        value: /tmp/evil\n",
+			wantErr:  "exec plugin which is not allowed",
+		},
+		{
+			name:      "aws combined with static token rejected",
+			command:   "aws",
+			args:      `["eks", "get-token", "--cluster-name", "prod"]`,
+			extraUser: "    token: static-tok\n",
+			wantErr:   "combines aws with other credentials",
+		},
+		{
+			name:      "aws-iam-authenticator path combined with static token rejected",
+			command:   "/usr/local/bin/aws-iam-authenticator",
+			args:      `["token", "-i", "prod"]`,
+			extraUser: "    token: static-tok\n",
+			wantErr:   "combines aws-iam-authenticator with other credentials",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			kcYAML := `apiVersion: v1
+kind: Config
+clusters:
+- name: eks-cluster
+  cluster:
+    server: https://127.0.0.1:6443
+contexts:
+- name: eks-ctx
+  context:
+    cluster: eks-cluster
+    user: eks-user
+current-context: eks-ctx
+users:
+- name: eks-user
+  user:
+` + tc.extraUser + `    exec:
+      apiVersion: client.authentication.k8s.io/v1beta1
+      command: ` + tc.command + `
+      args: ` + tc.args + `
+` + tc.extraEnv
+			f := writeKubeconfig(t, kcYAML)
+			_, err := clients.NewKubeClientsFromKubeconfig(context.Background(), f, "", "")
+			require.ErrorContains(t, err, tc.wantErr)
 		})
 	}
 }

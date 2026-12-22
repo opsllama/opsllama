@@ -13,7 +13,8 @@
 // limitations under the License.
 
 // Package clients constructs AWS EKS and Kubernetes API clients. Kubeconfig
-// loading enforces safety rules (no exec plugins, no auth-provider, no
-// proxy-url). EKS authentication uses an in-process STS presign token so
-// --profile and --region are honoured consistently.
+// loading enforces safety rules (no arbitrary exec plugins, no auth-provider,
+// no proxy-url). Recognised GKE and EKS exec plugin forms are handled
+// in-process without running any external binary. EKS authentication uses an
+// in-process STS presign token so profile and region are honoured consistently.
 package clients

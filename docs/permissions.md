@@ -297,12 +297,18 @@ Actions for the remaining flags:
 
 ## GKE, AKS and exec-based kubeconfigs
 
-opsllama never executes kubeconfig `exec` plugins or legacy `auth-provider` blocks. Only the exact `gke-gcloud-auth-plugin` entry (no extra `args` or custom `env`) is recognised: opsllama ignores the binary and fetches bearer tokens in-process from Google Application Default Credentials (`GOOGLE_APPLICATION_CREDENTIALS`, `gcloud auth application-default login`, or the GCE/GKE metadata server). Every other `exec` plugin (including `aws eks get-token` and AKS `kubelogin`, planned for a later release), every `auth-provider` block, and any `proxy-url` on the selected cluster entry are rejected. Only the selected context's user and cluster entries are checked; other contexts in the same file are ignored.
+opsllama never executes kubeconfig `exec` plugins or legacy `auth-provider` blocks. Only three exact plugin forms are recognised and replaced in-process:
+
+- **`gke-gcloud-auth-plugin`** (exact command name, no extra `args` or custom `env`): opsllama ignores the binary and fetches bearer tokens in-process from Google Application Default Credentials (`GOOGLE_APPLICATION_CREDENTIALS`, `gcloud auth application-default login`, or the GCE/GKE metadata server).
+- **`aws eks get-token --cluster-name <name>`** (bare command or absolute path, including `.exe`; both `--flag value` and `--flag=value`): optional `--region`, `--profile`, and `--output json` (before or after `eks get-token`), and `AWS_PROFILE`, `AWS_REGION`, or `AWS_DEFAULT_REGION` in `env`. Tokens are generated and refreshed in-process via presigned AWS STS `GetCallerIdentity` requests. `--role-arn` is rejected with an actionable error (configure `role_arn` and `source_profile` in your AWS profile instead).
+- **`aws-iam-authenticator token -i <name>`** (or `--cluster-id <name>`; bare command or absolute path, including `.exe`; both flag forms): optional `--region`, and `AWS_PROFILE`, `AWS_REGION`, or `AWS_DEFAULT_REGION` in `env`. `-r` / `--role` is rejected with an actionable error.
+
+Every other `exec` plugin (including AKS `kubelogin`, planned for a later release), unknown flags, disallowed `env` variables, every `auth-provider` block, and any `proxy-url` on the selected cluster entry are rejected. Only the selected context's user and cluster entries are checked; other contexts in the same file are ignored.
 
 That leaves these ways to connect:
 
 - Google GKE: use the kubeconfig written by `gcloud container clusters get-credentials` with Google Application Default Credentials configured. No `gke-gcloud-auth-plugin` binary is needed or executed.
-- Amazon EKS: skip the kubeconfig and pass `--cluster <name> --region <region>`.
+- Amazon EKS: use the kubeconfig written by `aws eks update-kubeconfig` (or `aws-iam-authenticator token -i <name>`), or skip the kubeconfig and pass `--cluster <name> --region <region>`. No `aws` or `aws-iam-authenticator` binary is needed or executed.
 - Any platform (including AKS until `kubelogin` support lands): run opsllama in the cluster with the [Helm chart](deploying.md). The pod's ServiceAccount is used automatically.
 - Any platform, from your workstation: make a kubeconfig that holds a short-lived ServiceAccount token.
 

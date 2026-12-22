@@ -18,7 +18,7 @@ opsllama is one binary. Run it from any directory, on any machine that can reach
 | Your cluster | What to pass |
 | --- | --- |
 | kind, minikube, k3s, kubeadm, or any kubeconfig with a client certificate or token | Nothing. opsllama reads `~/.kube/config` and uses the current context. Choose another file or context with `--kubeconfig` and `--context`. |
-| Amazon EKS | `--cluster <name> --region <region>`, with AWS credentials from the usual chain (`--profile`, environment, SSO). opsllama looks up the endpoint and signs its own token. |
+| Amazon EKS | Use the kubeconfig written by `aws eks update-kubeconfig` (`aws eks get-token` or `aws-iam-authenticator token`), or pass `--cluster <name> --region <region>`, with AWS credentials from the usual chain (`--profile`, environment, SSO). opsllama generates and refreshes presigned STS tokens in-process without running the binary. |
 | Google GKE | Use the kubeconfig written by `gcloud container clusters get-credentials` with Google Application Default Credentials (`gcloud auth application-default login`, `GOOGLE_APPLICATION_CREDENTIALS`, or GCE/GKE metadata). opsllama recognises `gke-gcloud-auth-plugin` and fetches the token in-process without running the binary. |
 | AKS, or other `exec`-plugin kubeconfigs | Other `exec` plugins are rejected (AKS `kubelogin` is planned for a later release). Use a token kubeconfig or run in the cluster. See [exec-based kubeconfigs](permissions.md#gke-aks-and-exec-based-kubeconfigs). |
 | Running in a pod | Nothing. With no `--cluster`, `--kubeconfig` or `--context`, the pod's ServiceAccount is used. The [Helm chart](deploying.md) sets this up. |
@@ -37,7 +37,7 @@ kubectl get pods -n payments   # the cluster answers and you can read pods
 ollama list                    # Ollama is installed and running
 ```
 
-If `kubectl` works only through a cloud login plugin (`gcloud`, `az`, `aws eks get-token`), see the connection table above.
+If `kubectl` works only through a cloud login plugin (`gcloud`, `az`), see the connection table above.
 
 ## Install
 
