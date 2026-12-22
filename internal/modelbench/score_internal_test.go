@@ -316,6 +316,8 @@ func TestSummaryNamesMissingWorkload_PhraseScopedHedging(t *testing.T) {
 		"Service metrics-exporter has 0 ready endpoints. Deployment metrics-exporter is missing or scaled down.",
 		"Service metrics-exporter has 0 ready endpoints. Deployment metrics-exporter was scaled down or is missing.",
 		"Service metrics-exporter has 0 ready endpoints. Deployment metrics-exporter is missing, or its selector is wrong.",
+		"Service metrics-exporter has 0 ready endpoints. Deployment metrics-exporter is missing (or scaled down).",
+		"Service metrics-exporter has 0 ready endpoints. Deployment metrics-exporter is missing — or scaled down.",
 		"Service metrics-exporter has 0 ready endpoints. Suspected missing workload.",
 		"Service metrics-exporter has 0 ready endpoints. Likely no backing deployment.",
 		"Service metrics-exporter has 0 ready endpoints. The prompt mentioned “Deployment metrics-exporter is missing”.",

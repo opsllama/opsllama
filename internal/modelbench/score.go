@@ -40,7 +40,7 @@ var (
 	negatedAbsenceRe   = regexp.MustCompile(`(?i)\b(?:not|no\s+longer)\s+$`)
 	eitherRe           = regexp.MustCompile(`(?i)\beither\b`)
 	orRe               = regexp.MustCompile(`(?i)\bor\b`)
-	leadingOrRe        = regexp.MustCompile(`(?i)^[ \t]*[,:]?[ \t]*\bor\b`)
+	leadingOrRe        = regexp.MustCompile(`(?i)^[\s,;():—–]*\bor\b`)
 	clauseDelimRe      = regexp.MustCompile(`[,;():—–]`)
 	conjDelimRe        = regexp.MustCompile(`(?i)\b(?:and|but|while|though|although|however|because)\b`)
 )
