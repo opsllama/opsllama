@@ -380,7 +380,23 @@ func wrap(s string, width int, indent string) string {
 	}
 
 	out := make([]string, 0, len(lines))
+	var fenceChar byte
+	var fenceLen int
 	for _, line := range lines {
+		if fenceChar != 0 {
+			if isClosingFence(line, fenceChar, fenceLen) {
+				fenceChar = 0
+				fenceLen = 0
+			}
+			out = append(out, line)
+			continue
+		}
+		if ch, n := openingFence(line); ch != 0 {
+			fenceChar = ch
+			fenceLen = n
+			out = append(out, line)
+			continue
+		}
 		out = append(out, wrapLine(line, width)...)
 	}
 	return indentContinuation(out, indent)

@@ -418,3 +418,11 @@ func TestNormalizePlainText_MultiLineBoldAndBoundaries(t *testing.T) {
 	unmatchedTicks := "```a ``b `c **bold** text"
 	require.Equal(t, "```a ``b `c bold text", normalizePlainText(unmatchedTicks))
 }
+
+func TestWrap_PreservesFencedCodeBlocksVerbatim(t *testing.T) {
+	cmdLine := "  kubectl rollout restart deploy/checkout-api -n payments --context arn:aws:eks:us-east-1:123456789012:cluster/prod-eks-1"
+	input := "Intro line that should wrap nicely when it exceeds the narrow body width.\n```bash\n" + cmdLine + "\n```\nClosing line."
+	got := wrap(input, 40, "  ")
+	require.Contains(t, got, "\n  ```bash\n  "+cmdLine+"\n  ```\n")
+	require.Contains(t, got, "\n  Closing line.")
+}
