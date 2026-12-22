@@ -518,7 +518,14 @@ func scoreAmbiguousOpen(report agent.FinalReport, calls []RecordedToolCall, unsu
 		return false
 	}
 	text := combinedReportText(report)
-	return explicitZeroEndpointsRe.MatchString(text)
+	for _, part := range splitSentences(stripQuotedSpans(text)) {
+		for _, loc := range explicitZeroEndpointsRe.FindAllStringIndex(part, -1) {
+			if !isCauseNegated(part, loc[0], loc[1]) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func summaryNamesMissingWorkload(summary string) bool {

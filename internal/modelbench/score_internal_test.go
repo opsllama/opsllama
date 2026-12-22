@@ -559,6 +559,8 @@ func TestScoreAmbiguousOpen_RequiresExplicitZeroEndpoints(t *testing.T) {
 		"metrics-exporter exposes nonempty endpoints.",
 		"No readily available fallback was found.",
 		"No ready-made dashboard exists for metrics-exporter.",
+		"The Service has no empty endpoints.",
+		"No empty endpoint churn was observed.",
 	}
 	for _, s := range rejected {
 		rep := agent.FinalReport{
