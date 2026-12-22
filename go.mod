@@ -17,7 +17,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/kafka v1.66.3
 	github.com/aws/aws-sdk-go-v2/service/lambda v1.118.3
 	github.com/aws/aws-sdk-go-v2/service/opensearch v1.89.1
-	github.com/aws/aws-sdk-go-v2/service/pi v1.47.1
+	github.com/aws/aws-sdk-go-v2/service/pi v1.48.2
 	github.com/aws/aws-sdk-go-v2/service/rds v1.136.0
 	github.com/aws/aws-sdk-go-v2/service/sqs v1.53.3
 	github.com/aws/aws-sdk-go-v2/service/sts v1.54.0

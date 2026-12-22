@@ -118,8 +118,8 @@ github.com/aws/aws-sdk-go-v2/service/lambda v1.118.3 h1:fM3LkWj64odqajWXgUhusQwr
 github.com/aws/aws-sdk-go-v2/service/lambda v1.118.3/go.mod h1:xSb89mhkz1Rm9ryvDfjiAwHE1xZENyiGLWY1wJLXxaY=
 github.com/aws/aws-sdk-go-v2/service/opensearch v1.89.1 h1:tp7vx9sgngi++stbN8j9MZ0rlgWe3FLH2VnQ1AqpChw=
 github.com/aws/aws-sdk-go-v2/service/opensearch v1.89.1/go.mod h1:3LpwvFg71++0f1XEqhywqUix2SKtd5nwtvoTa6uXzuI=
-github.com/aws/aws-sdk-go-v2/service/pi v1.47.1 h1:/Bkx7WnJ8ESKASiLXatBYiI969x8Vkl7f1YwHXuzuqA=
-github.com/aws/aws-sdk-go-v2/service/pi v1.47.1/go.mod h1:amJIVYAPw2VKNrIYTtJuRsv7M3fH1wsek7FsdyzQHjQ=
+github.com/aws/aws-sdk-go-v2/service/pi v1.48.2 h1:BtOhVM05zcwoI6hKUAh/10JRw3wmNfwFAxDSOkLR/lY=
+github.com/aws/aws-sdk-go-v2/service/pi v1.48.2/go.mod h1:akm7dgtVRrDN+0AnqQP3WqgDYFq70w3GO6MkA9SucTo=
 github.com/aws/aws-sdk-go-v2/service/rds v1.136.0 h1:RwksDPSJ9gJI4l+FvdDc0YfsGR3plqIKheuyAphWyp0=
 github.com/aws/aws-sdk-go-v2/service/rds v1.136.0/go.mod h1:hc7jT+fVlBr6jYuOM1uDQwynlPavUJBOZFs/7GMm9wc=
 github.com/aws/aws-sdk-go-v2/service/route53 v1.73.3 h1:Y8qDPkYt9KuytX9ENGOF2aAQWOSkkG+dCUFte3IlVfQ=
