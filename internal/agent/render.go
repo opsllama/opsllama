@@ -36,9 +36,8 @@ const (
 )
 
 var (
-	mdHeadingRe    = regexp.MustCompile(`^ {0,3}#{1,6}[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$`)
-	mdBoldRe       = regexp.MustCompile(`\*\*([^\s*](?:[^*\n]*[^\s*])?)\*\*`)
-	mdInlineCodeRe = regexp.MustCompile("`[^`\n]*`")
+	mdHeadingRe = regexp.MustCompile(`^ {0,3}#{1,6}[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$`)
+	mdFenceRe   = regexp.MustCompile("^ {0,3}(`{3,}|~{3,})")
 )
 
 // errWriter wraps an io.Writer and accumulates the first write error,
@@ -218,12 +217,26 @@ func renderWithWidth(w io.Writer, r FinalReport, jsonMode bool, termWidth int) e
 }
 
 // normalizePlainText strips common Markdown heading and bold markers so the
-// plain-text Summary matches other report fields without altering identifiers,
-// paths, inline code spans, globs, or bullets.
+// plain-text Summary matches other report fields without altering fenced code
+// blocks, identifiers, paths, inline code spans, globs, or bullets.
 func normalizePlainText(s string) string {
 	s = strings.ReplaceAll(s, "\r\n", "\n")
 	lines := strings.Split(s, "\n")
+	var fenceChar byte
+	var fenceLen int
 	for i, line := range lines {
+		if fenceChar != 0 {
+			if isClosingFence(line, fenceChar, fenceLen) {
+				fenceChar = 0
+				fenceLen = 0
+			}
+			continue
+		}
+		if ch, n := openingFence(line); ch != 0 {
+			fenceChar = ch
+			fenceLen = n
+			continue
+		}
 		if m := mdHeadingRe.FindStringSubmatch(line); m != nil {
 			line = strings.TrimSpace(m[1])
 		}
@@ -232,26 +245,94 @@ func normalizePlainText(s string) string {
 	return strings.Join(lines, "\n")
 }
 
+func openingFence(line string) (byte, int) {
+	m := mdFenceRe.FindStringSubmatch(line)
+	if m == nil {
+		return 0, 0
+	}
+	marker := m[1]
+	if marker[0] == '`' && strings.ContainsRune(line[len(m[0]):], '`') {
+		return 0, 0
+	}
+	return marker[0], len(marker)
+}
+
+func isClosingFence(line string, ch byte, minLen int) bool {
+	m := mdFenceRe.FindStringSubmatch(line)
+	if m == nil || m[1][0] != ch || len(m[1]) < minLen {
+		return false
+	}
+	return strings.TrimSpace(line[len(m[0]):]) == ""
+}
+
 func stripBoldOutsideCode(line string) string {
 	if !strings.Contains(line, "**") {
 		return line
 	}
-	if !strings.Contains(line, "`") {
-		return mdBoldRe.ReplaceAllString(line, "$1")
+	var drop []int
+	openIdx := -1
+	for i := 0; i < len(line); {
+		if line[i] == '`' {
+			if end := matchCodeSpan(line, i); end > i {
+				i = end
+				continue
+			}
+			i++
+			continue
+		}
+		if line[i] == '*' && i+1 < len(line) && line[i+1] == '*' {
+			if openIdx >= 0 && i > openIdx+2 && !isSpaceByte(line[i-1]) {
+				drop = append(drop, openIdx, i)
+				openIdx = -1
+				i += 2
+				continue
+			}
+			if i+2 < len(line) && !isSpaceByte(line[i+2]) {
+				openIdx = i
+			}
+			i += 2
+			continue
+		}
+		i++
 	}
-	locs := mdInlineCodeRe.FindAllStringIndex(line, -1)
-	if len(locs) == 0 {
-		return mdBoldRe.ReplaceAllString(line, "$1")
+	if len(drop) == 0 {
+		return line
 	}
 	var sb strings.Builder
 	pos := 0
-	for _, loc := range locs {
-		sb.WriteString(mdBoldRe.ReplaceAllString(line[pos:loc[0]], "$1"))
-		sb.WriteString(line[loc[0]:loc[1]])
-		pos = loc[1]
+	for _, idx := range drop {
+		sb.WriteString(line[pos:idx])
+		pos = idx + 2
 	}
-	sb.WriteString(mdBoldRe.ReplaceAllString(line[pos:], "$1"))
+	sb.WriteString(line[pos:])
 	return sb.String()
+}
+
+func matchCodeSpan(line string, start int) int {
+	end := start
+	for end < len(line) && line[end] == '`' {
+		end++
+	}
+	tickLen := end - start
+	for i := end; i < len(line); {
+		if line[i] != '`' {
+			i++
+			continue
+		}
+		runEnd := i
+		for runEnd < len(line) && line[runEnd] == '`' {
+			runEnd++
+		}
+		if runEnd-i == tickLen {
+			return runEnd
+		}
+		i = runEnd
+	}
+	return 0
+}
+
+func isSpaceByte(b byte) bool {
+	return b == ' ' || b == '\t'
 }
 
 func wrap(s string, width int, indent string) string {

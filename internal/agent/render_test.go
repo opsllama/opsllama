@@ -359,9 +359,16 @@ func TestNormalizePlainText(t *testing.T) {
 		{name: "bold stripped", in: "**checkout-api** is crash-looping", want: "checkout-api is crash-looping"},
 		{name: "bold heading stripped", in: "## **Key Findings**", want: "Key Findings"},
 		{name: "bold inside inline code preserved", in: "Run `echo **raw**` and check **pod-a**", want: "Run `echo **raw**` and check pod-a"},
+		{name: "bold wrapping inline code stripped", in: "**Crash-looping `checkout-api` restarted 3 times**", want: "Crash-looping `checkout-api` restarted 3 times"},
+		{name: "bold directly around inline code stripped", in: "**`checkout-api`** failed", want: "`checkout-api` failed"},
+		{name: "bold containing single asterisk stripped", in: "**a *b* c**", want: "a *b* c"},
+		{name: "double backtick code span preserves bold", in: "Use ``echo `**raw**` `` and **pod-a**", want: "Use ``echo `**raw**` `` and pod-a"},
 		{name: "unmatched backtick still strips bold", in: "See `unclosed **checkout-api**", want: "See `unclosed checkout-api"},
 		{name: "spaced asterisks unchanged", in: "2 * 3 * 4 and ** spaced **", want: "2 * 3 * 4 and ** spaced **"},
 		{name: "k8s names paths globs underscores preserved", in: "k8s_list_pods on default/api-*.svc.cluster.local __name__", want: "k8s_list_pods on default/api-*.svc.cluster.local __name__"},
+		{name: "fenced code block preserves comments and bold", in: "## Before\n```bash\n# keep this comment intact\n**keep**\n```\n## After", want: "Before\n```bash\n# keep this comment intact\n**keep**\n```\nAfter"},
+		{name: "tilde fence ignores mismatched closing fence", in: "~~~~\n# inside\n~~~\n~~~~\n## Outside", want: "~~~~\n# inside\n~~~\n~~~~\nOutside"},
+		{name: "backtick info string with backtick is not a fence", in: "```inline``` **bold**", want: "```inline``` bold"},
 		{name: "multiline with bullets and crlf", in: "## Overview\r\n\r\n- **api-0**: 3 restarts\r\n### Details\r\nAll healthy.", want: "Overview\n\n- api-0: 3 restarts\nDetails\nAll healthy."},
 	}
 	for _, tc := range tests {
