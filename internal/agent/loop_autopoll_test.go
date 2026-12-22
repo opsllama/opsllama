@@ -103,11 +103,27 @@ var pollToolStub = stubTool{
 	},
 }
 
+// fakeTimerClock satisfies tools.Clocker and the optional timerClock seam in
+// loop.go so auto-poll wait tests run deterministically without sleeping.
+type fakeTimerClock struct {
+	now        time.Time
+	timerCalls atomic.Int32
+}
+
+func (c *fakeTimerClock) Now() time.Time { return c.now }
+
+func (c *fakeTimerClock) NewTimer(_ time.Duration) (<-chan time.Time, func()) {
+	c.timerCalls.Add(1)
+	ch := make(chan time.Time, 1)
+	ch <- c.now
+	return ch, func() {}
+}
+
 // runWatchAndResolvePoll is a helper used by TestLoop_AutoPoll_ResolvesToFinalResult
 // and TestLoop_AutoPoll_ShortTimerFires. It sets up a watch_tool that returns
 // OutcomePending with the given nextPollAfter timestamp and a job store that
 // immediately returns a done result, then runs the full agent loop.
-func runWatchAndResolvePoll(t *testing.T, nextPollAfter string) (agent.FinalReport, error) {
+func runWatchAndResolvePoll(t *testing.T, nextPollAfter string, clock tools.Clocker) (agent.FinalReport, error) {
 	t.Helper()
 	const opID = "test-op-id"
 
@@ -132,17 +148,20 @@ func runWatchAndResolvePoll(t *testing.T, nextPollAfter string) (agent.FinalRepo
 	reg.Register(pollToolStub)
 	reg.Register(agent.FinalReportTool{})
 
+	deps := buildAsyncDeps(store)
+	deps.Clock = clock
+
 	return runLoop(t, []testfakes.OllamaTurn{
 		{ToolCalls: []testfakes.OllamaToolCall{{Name: "watch_tool", Arguments: map[string]any{}}}},
 		{ToolCalls: []testfakes.OllamaToolCall{{Name: "final_report", Arguments: goodFinalReport()}}},
-	}, reg, buildAsyncDeps(store), minBudget())
+	}, reg, deps, minBudget())
 }
 
 func TestLoop_AutoPoll_ResolvesToFinalResult(t *testing.T) {
 	// watch_tool returns OutcomePending; k8s_poll_operation resolves to OutcomeOK.
 	// The model should never see OutcomePending. Uses a past timestamp so the
 	// auto-poll loop does not need to wait.
-	report, err := runWatchAndResolvePoll(t, pastPollAfter())
+	report, err := runWatchAndResolvePoll(t, pastPollAfter(), tools.RealClocker{})
 	require.NoError(t, err)
 	require.Equal(t, agent.StatusNoFindings, report.Status)
 }
@@ -369,18 +388,16 @@ func TestLoop_AutoPoll_PollToolExecError(t *testing.T) {
 }
 
 func TestLoop_AutoPoll_ShortTimerFires(t *testing.T) {
-	// watch_tool returns OutcomePending with a next_poll_after 100 ms in the
-	// future. The auto-poll loop must wait for the timer (case <-timer.C) rather
-	// than skipping the wait because the timestamp is already past.
-	if testing.Short() {
-		t.Skip("skipping 100 ms timer test in -short mode")
-	}
-	// Compute the future timestamp just before the loop runs so it is still
-	// in the future when resolvePending evaluates it.
-	future := time.Now().Add(100 * time.Millisecond).UTC().Format(time.RFC3339)
-	report, err := runWatchAndResolvePoll(t, future)
+	// watch_tool returns OutcomePending with a future next_poll_after relative
+	// to the injected clock. The auto-poll loop must wait on the timer channel
+	// (case <-timerC) rather than skipping the wait.
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	clock := &fakeTimerClock{now: t0}
+	future := t0.Add(10 * time.Second).UTC().Format(time.RFC3339)
+	report, err := runWatchAndResolvePoll(t, future, clock)
 	require.NoError(t, err)
 	require.Equal(t, agent.StatusNoFindings, report.Status)
+	require.Equal(t, int32(1), clock.timerCalls.Load())
 }
 
 // Ensure guard is imported (used by minBudget which is defined in loop_test.go).

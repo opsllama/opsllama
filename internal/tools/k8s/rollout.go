@@ -246,13 +246,27 @@ func watchRolloutAsync(ctx context.Context, a WatchRolloutStatusArgs, deps tools
 	}, nil
 }
 
+// tickerClock is optionally implemented by a tools.Clocker (typically in tests)
+// to replace real wall-clock polling ticks with a deterministic channel.
+type tickerClock interface {
+	NewTicker(d time.Duration) (<-chan time.Time, func())
+}
+
+func newPollTicker(clock tools.Clocker, d time.Duration) (<-chan time.Time, func()) {
+	if tc, ok := clock.(tickerClock); ok {
+		return tc.NewTicker(d)
+	}
+	t := time.NewTicker(d)
+	return t.C, t.Stop
+}
+
 // asyncRolloutFn returns the goroutine body passed to Jobs.Submit. It polls
 // the rollout status until ready, timed out, or the goroutine context is cancelled.
 func asyncRolloutFn(a WatchRolloutStatusArgs, deps tools.Deps) func(context.Context) (tools.Envelope, error) {
 	return func(goroutineCtx context.Context) (tools.Envelope, error) {
 		deadline := deps.Clock.Now().Add(time.Duration(a.TimeoutSecs) * time.Second)
-		ticker := time.NewTicker(time.Duration(a.PollIntervalSecs) * time.Second)
-		defer ticker.Stop()
+		ticks, stop := newPollTicker(deps.Clock, time.Duration(a.PollIntervalSecs)*time.Second)
+		defer stop()
 		for {
 			r, des, cur, rerr := rolloutReady(goroutineCtx, deps, a.Kind, a.Namespace, a.Name)
 			if rerr != nil {
@@ -278,19 +292,19 @@ func asyncRolloutFn(a WatchRolloutStatusArgs, deps tools.Deps) func(context.Cont
 			select {
 			case <-goroutineCtx.Done():
 				return tools.Envelope{}, goroutineCtx.Err()
-			case <-ticker.C:
+			case <-ticks:
 			}
 		}
 	}
 }
 
 // watchRolloutSync is the blocking fallback used when deps.Jobs is nil.
-// time.NewTicker uses real wall-clock time; deps.Clock.Now() is used only
-// to evaluate the deadline so tests can control timeout behaviour.
+// It uses time.NewTicker by default, or tickerClock.NewTicker when deps.Clock
+// implements it so tests can drive poll ticks deterministically.
 func watchRolloutSync(ctx context.Context, a WatchRolloutStatusArgs, deps tools.Deps) (tools.Envelope, error) {
 	deadline := deps.Clock.Now().Add(time.Duration(a.TimeoutSecs) * time.Second)
-	ticker := time.NewTicker(time.Duration(a.PollIntervalSecs) * time.Second)
-	defer ticker.Stop()
+	ticks, stop := newPollTicker(deps.Clock, time.Duration(a.PollIntervalSecs)*time.Second)
+	defer stop()
 	for {
 		ready, desired, current, err := rolloutReady(ctx, deps, a.Kind, a.Namespace, a.Name)
 		if err != nil {
@@ -312,7 +326,7 @@ func watchRolloutSync(ctx context.Context, a WatchRolloutStatusArgs, deps tools.
 		select {
 		case <-ctx.Done():
 			return tools.Envelope{}, ctx.Err()
-		case <-ticker.C:
+		case <-ticks:
 		}
 	}
 }

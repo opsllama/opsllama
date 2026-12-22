@@ -17,18 +17,52 @@ package k8s_test
 import (
 	"context"
 	"errors"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
 	appsv1 "k8s.io/api/apps/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	k8sfake "k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/opsllama/opsllama/internal/tools"
 	k8stools "github.com/opsllama/opsllama/internal/tools/k8s"
 )
+
+// fakeTickerClock satisfies tools.Clocker and the optional tickerClock seam in
+// rollout.go so rollout polling tests run deterministically without sleeping.
+type fakeTickerClock struct {
+	mu          sync.Mutex
+	base        time.Time
+	nowCalls    int
+	advanceAt   int // 1-indexed Now() call from which base+advanceBy is returned (0 = never)
+	advanceBy   time.Duration
+	tickerCalls atomic.Int32
+	stopped     atomic.Bool
+}
+
+func (c *fakeTickerClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.nowCalls++
+	if c.advanceAt > 0 && c.nowCalls >= c.advanceAt {
+		return c.base.Add(c.advanceBy)
+	}
+	return c.base
+}
+
+func (c *fakeTickerClock) NewTicker(_ time.Duration) (<-chan time.Time, func()) {
+	c.tickerCalls.Add(1)
+	ch := make(chan time.Time, 1)
+	ch <- c.base
+	return ch, func() { c.stopped.Store(true) }
+}
 
 // notReadyDeps returns deps with a fake Deployment that has 0 ready replicas.
 func notReadyDeps(t *testing.T) tools.Deps {
@@ -92,13 +126,17 @@ func TestWatchRolloutStatus_AsyncPath_ReadyImmediately_Sync(t *testing.T) {
 }
 
 func TestWatchRolloutStatus_SyncFallback_WhenJobsNil(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping slow sync-fallback test in short mode")
-	}
-	// deps.Jobs is nil → falls through to blocking loop; since timeout is 1s
-	// and the rollout never becomes ready, expect OutcomeError after timeout.
+	// deps.Jobs is nil → falls through to blocking loop; clock stays before the
+	// deadline on the first poll, consumes one instant tick, then advances past
+	// the deadline so expect OutcomeError without wall-clock waiting.
 	deps := notReadyDeps(t)
 	deps.Jobs = nil // force sync path
+	clock := &fakeTickerClock{
+		base:      time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+		advanceAt: 3,
+		advanceBy: 2 * time.Second,
+	}
+	deps.Clock = clock
 
 	tool := k8stools.WatchRolloutStatusTool{}
 	args, _ := tool.Validate([]byte(`{"namespace":"default","kind":"Deployment","name":"web","timeout_seconds":1,"poll_interval_seconds":1}`))
@@ -106,7 +144,10 @@ func TestWatchRolloutStatus_SyncFallback_WhenJobsNil(t *testing.T) {
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
 	require.Equal(t, tools.OutcomeError, env.Outcome, "sync fallback: timeout should produce OutcomeError")
+	require.Contains(t, env.Summary, "not complete after")
 	require.Nil(t, env.OperationID)
+	require.Equal(t, int32(1), clock.tickerCalls.Load())
+	require.True(t, clock.stopped.Load())
 }
 
 // capturingJobStore records that Submit was called and returns a fixed id.
@@ -132,13 +173,15 @@ func (c *capturingJobStore) Close() {}
 // use it to mutate fake objects.
 type syncJobStore struct {
 	preAction func()
+	lastEnv   tools.Envelope
+	lastErr   error
 }
 
 func (s *syncJobStore) Submit(ctx context.Context, fn func(context.Context) (tools.Envelope, error), interval time.Duration) (string, time.Time, error) {
 	if s.preAction != nil {
 		s.preAction()
 	}
-	_, _ = fn(ctx) // run synchronously for coverage; result not used by Execute
+	s.lastEnv, s.lastErr = fn(ctx)
 	return "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", time.Now().Add(interval), nil
 }
 
@@ -249,14 +292,17 @@ func TestWatchRolloutStatus_AsyncFn_BecomesReady(t *testing.T) {
 }
 
 // TestWatchRolloutStatus_AsyncFn_Timeout covers the deadline expiry branch inside
-// asyncRolloutFn. Uses timeout_seconds=1 so the ticker fires once (~1 s) and
-// the deadline is exceeded on the second iteration.
+// asyncRolloutFn after receiving a poll tick.
 func TestWatchRolloutStatus_AsyncFn_Timeout(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping 1-second async timeout test in short mode")
-	}
 	deps := notReadyDeps(t)
-	deps.Jobs = &syncJobStore{}
+	store := &syncJobStore{}
+	deps.Jobs = store
+	clock := &fakeTickerClock{
+		base:      time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+		advanceAt: 3,
+		advanceBy: 2 * time.Second,
+	}
+	deps.Clock = clock
 
 	tool := k8stools.WatchRolloutStatusTool{}
 	args, failEnv := tool.Validate([]byte(`{"namespace":"default","kind":"Deployment","name":"web","timeout_seconds":1,"poll_interval_seconds":1}`))
@@ -266,6 +312,11 @@ func TestWatchRolloutStatus_AsyncFn_Timeout(t *testing.T) {
 	require.NoError(t, err)
 	// Submit succeeded → Execute returns OutcomePending.
 	require.Equal(t, tools.OutcomePending, env.Outcome)
+	require.NoError(t, store.lastErr)
+	require.Equal(t, tools.OutcomeError, store.lastEnv.Outcome)
+	require.Contains(t, store.lastEnv.Summary, "not complete after")
+	require.Equal(t, int32(1), clock.tickerCalls.Load())
+	require.True(t, clock.stopped.Load())
 }
 
 // TestWatchRolloutStatus_AsyncFn_SubmitError covers the submitErr != nil branch
@@ -287,34 +338,34 @@ func TestWatchRolloutStatus_AsyncFn_SubmitError(t *testing.T) {
 // ─── watchRolloutSync coverage ────────────────────────────────────────────────
 
 // TestWatchRolloutStatus_SyncLoop_BecomesReady covers the `if ready` return
-// inside watchRolloutSync. A goroutine updates the Deployment to ready while
-// the sync loop is blocked waiting for the ticker (~1 s).
+// inside watchRolloutSync after waiting on a poll tick.
 func TestWatchRolloutStatus_SyncLoop_BecomesReady(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping 1-second sync ready test in short mode")
-	}
 	desired := int32(2)
 	kube := k8sfake.NewSimpleClientset(&appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default"},
 		Spec:       appsv1.DeploymentSpec{Replicas: &desired},
 		Status:     appsv1.DeploymentStatus{ReadyReplicas: 0, UpdatedReplicas: 1},
 	})
+	var gets atomic.Int32
+	kube.PrependReactor("get", "deployments", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		// GET #1 is Execute's fast-path check; GET #2 is the first loop check;
+		// GET #3 follows the instant poll tick and observes the ready Deployment.
+		if gets.Add(1) >= 3 {
+			return true, &appsv1.Deployment{
+				ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default"},
+				Spec:       appsv1.DeploymentSpec{Replicas: &desired},
+				Status: appsv1.DeploymentStatus{
+					Replicas: 2, ReadyReplicas: 2, UpdatedReplicas: 2, AvailableReplicas: 2,
+				},
+			}, nil
+		}
+		return false, nil, nil
+	})
+
 	deps := makeFullDeps(kube)
 	deps.Jobs = nil // force sync path
-
-	go func() {
-		time.Sleep(50 * time.Millisecond)
-		readyDep := &appsv1.Deployment{
-			ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default"},
-			Spec:       appsv1.DeploymentSpec{Replicas: &desired},
-			Status: appsv1.DeploymentStatus{
-				Replicas: 2, ReadyReplicas: 2, UpdatedReplicas: 2, AvailableReplicas: 2,
-			},
-		}
-		_, _ = kube.AppsV1().Deployments("default").Update(
-			context.Background(), readyDep, metav1.UpdateOptions{},
-		)
-	}()
+	clock := &fakeTickerClock{base: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	deps.Clock = clock
 
 	tool := k8stools.WatchRolloutStatusTool{}
 	args, failEnv := tool.Validate([]byte(`{"namespace":"default","kind":"Deployment","name":"web","timeout_seconds":5,"poll_interval_seconds":1}`))
@@ -323,30 +374,32 @@ func TestWatchRolloutStatus_SyncLoop_BecomesReady(t *testing.T) {
 	env, err := tool.Execute(context.Background(), args, deps)
 	require.NoError(t, err)
 	require.Equal(t, tools.OutcomeOK, env.Outcome)
+	require.Equal(t, int32(3), gets.Load())
+	require.Equal(t, int32(1), clock.tickerCalls.Load())
+	require.True(t, clock.stopped.Load())
 }
 
 // TestWatchRolloutStatus_SyncLoop_KubeError covers the err != nil return inside
-// watchRolloutSync. A goroutine deletes the Deployment while the sync loop is
-// blocked waiting for the ticker.
+// watchRolloutSync after waiting on a poll tick.
 func TestWatchRolloutStatus_SyncLoop_KubeError(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping 1-second sync error test in short mode")
-	}
 	desired := int32(3)
 	kube := k8sfake.NewSimpleClientset(&appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "default"},
 		Spec:       appsv1.DeploymentSpec{Replicas: &desired},
 		Status:     appsv1.DeploymentStatus{ReadyReplicas: 0},
 	})
+	var gets atomic.Int32
+	kube.PrependReactor("get", "deployments", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		if gets.Add(1) >= 3 {
+			return true, nil, apierrors.NewNotFound(appsv1.Resource("deployments"), "web")
+		}
+		return false, nil, nil
+	})
+
 	deps := makeFullDeps(kube)
 	deps.Jobs = nil // force sync path
-
-	go func() {
-		time.Sleep(50 * time.Millisecond)
-		_ = kube.AppsV1().Deployments("default").Delete(
-			context.Background(), "web", metav1.DeleteOptions{},
-		)
-	}()
+	clock := &fakeTickerClock{base: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+	deps.Clock = clock
 
 	tool := k8stools.WatchRolloutStatusTool{}
 	args, failEnv := tool.Validate([]byte(`{"namespace":"default","kind":"Deployment","name":"web","timeout_seconds":5,"poll_interval_seconds":1}`))
@@ -356,4 +409,7 @@ func TestWatchRolloutStatus_SyncLoop_KubeError(t *testing.T) {
 	require.NoError(t, err)
 	// not-found maps to OutcomeNotFound
 	require.Equal(t, tools.OutcomeNotFound, env.Outcome)
+	require.Equal(t, int32(3), gets.Load())
+	require.Equal(t, int32(1), clock.tickerCalls.Load())
+	require.True(t, clock.stopped.Load())
 }

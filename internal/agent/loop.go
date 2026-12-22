@@ -1748,7 +1748,7 @@ func (s *runState) resolvePending(
 		if parseErr != nil {
 			break // malformed timestamp; surface pending envelope as-is
 		}
-		if serr := sleepUntil(ctx, nextPoll); serr != nil {
+		if serr := sleepUntil(ctx, s.deps.Clock, nextPoll); serr != nil {
 			return tools.Envelope{}, nil, polled, serr
 		}
 		if cerr := s.budget.CheckToolCall(); cerr != nil {
@@ -1787,21 +1787,36 @@ func (s *runState) resolvePending(
 	return env, nil, polled, nil
 }
 
-func sleepUntil(ctx context.Context, until time.Time) error {
-	delay := time.Until(until)
+// timerClock is optionally implemented by a tools.Clocker (typically in tests)
+// to replace real wall-clock sleep timers with a deterministic channel.
+type timerClock interface {
+	NewTimer(d time.Duration) (<-chan time.Time, func())
+}
+
+func newWaitTimer(clock tools.Clocker, d time.Duration) (<-chan time.Time, func()) {
+	if tc, ok := clock.(timerClock); ok {
+		return tc.NewTimer(d)
+	}
+	timer := time.NewTimer(d)
+	// Go 1.23+ guarantees Stop prevents further sends on timer.C without draining.
+	return timer.C, func() { timer.Stop() }
+}
+
+func sleepUntil(ctx context.Context, clock tools.Clocker, until time.Time) error {
+	now := time.Now()
+	if clock != nil {
+		now = clock.Now()
+	}
+	delay := until.Sub(now)
 	if delay <= 0 {
 		return nil
 	}
-	timer := time.NewTimer(delay)
+	timerC, stop := newWaitTimer(clock, delay)
 	select {
 	case <-ctx.Done():
-		// Reclaim system resource and prevent leaks in case we were cancelled
-		// following the safe stop pattern for time.Timer.
-		if !timer.Stop() {
-			<-timer.C
-		}
+		stop()
 		return ctx.Err()
-	case <-timer.C:
+	case <-timerC:
 		return nil
 	}
 }
