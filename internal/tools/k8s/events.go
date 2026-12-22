@@ -150,38 +150,41 @@ func eventsV1ToEntries(items []eventsv1.Event, limit int) []eventEntry {
 	return out
 }
 
+func coreEventToEntry(e *corev1.Event) eventEntry {
+	entry := eventEntry{
+		Namespace: e.Namespace,
+		Regarding: fmt.Sprintf("%s/%s", e.InvolvedObject.Kind, e.InvolvedObject.Name),
+		Reason:    e.Reason,
+		Note:      e.Message,
+		Type:      e.Type,
+		Count:     e.Count,
+	}
+	if !e.FirstTimestamp.IsZero() {
+		t := e.FirstTimestamp.Time
+		entry.FirstTime = &t
+	}
+	if !e.LastTimestamp.IsZero() {
+		t := e.LastTimestamp.Time
+		entry.LastTime = &t
+	}
+	// When neither FirstTimestamp nor LastTimestamp is set, some callers
+	// (e.g. GetNodeEventsTool via nodeEventEffectiveTime) sort by
+	// CreationTimestamp. Surface it so that sort key is visible in the
+	// output instead of the entry having no timestamp field at all.
+	if entry.FirstTime == nil && entry.LastTime == nil && !e.CreationTimestamp.IsZero() {
+		t := e.CreationTimestamp.Time
+		entry.CreatedAt = &t
+	}
+	return entry
+}
+
 func coreEventsToEntries(items []corev1.Event, limit int) []eventEntry {
 	var out []eventEntry
 	for i := range items {
 		if i >= limit {
 			break
 		}
-		e := &items[i]
-		entry := eventEntry{
-			Namespace: e.Namespace,
-			Regarding: fmt.Sprintf("%s/%s", e.InvolvedObject.Kind, e.InvolvedObject.Name),
-			Reason:    e.Reason,
-			Note:      e.Message,
-			Type:      e.Type,
-			Count:     e.Count,
-		}
-		if !e.FirstTimestamp.IsZero() {
-			t := e.FirstTimestamp.Time
-			entry.FirstTime = &t
-		}
-		if !e.LastTimestamp.IsZero() {
-			t := e.LastTimestamp.Time
-			entry.LastTime = &t
-		}
-		// When neither FirstTimestamp nor LastTimestamp is set, some callers
-		// (e.g. GetNodeEventsTool via nodeEventEffectiveTime) sort by
-		// CreationTimestamp. Surface it so that sort key is visible in the
-		// output instead of the entry having no timestamp field at all.
-		if entry.FirstTime == nil && entry.LastTime == nil && !e.CreationTimestamp.IsZero() {
-			t := e.CreationTimestamp.Time
-			entry.CreatedAt = &t
-		}
-		out = append(out, entry)
+		out = append(out, coreEventToEntry(&items[i]))
 	}
 	return out
 }
@@ -231,15 +234,22 @@ func (ListWarningEventsTool) Execute(ctx context.Context, args any, deps tools.D
 	if env != nil {
 		return *env, nil
 	}
-	coreList, err := deps.Kube.CoreV1().Events(a.Namespace).List(ctx, metav1.ListOptions{
-		FieldSelector: "type=Warning",
-		Limit:         int64(a.Limit),
-	})
+	entries, listTruncated, err := paginateLimited(
+		a.Limit,
+		resourcePageSize,
+		func(opts metav1.ListOptions) (*corev1.EventList, error) {
+			opts.FieldSelector = "type=Warning"
+			return deps.Kube.CoreV1().Events(a.Namespace).List(ctx, opts)
+		},
+		func(l *corev1.EventList) string { return l.Continue },
+		func(l *corev1.EventList) []corev1.Event { return l.Items },
+		coreEventToEntry,
+	)
 	if err != nil {
 		return tools.TryMapKubeError(err)
 	}
-	entries := coreEventsToEntries(coreList.Items, a.Limit)
-	data, truncated := tools.TruncateForModel(entries, deps.Limits.MaxToolBytes)
+	data, modelTruncated := tools.TruncateForModel(entries, deps.Limits.MaxToolBytes)
+	truncated := listTruncated || modelTruncated
 	sum := fmt.Sprintf("%d warning event(s) in namespace %q", len(entries), coalesceNS(a.Namespace))
 	if truncated {
 		sum += truncatedSuffix
