@@ -218,31 +218,53 @@ func renderWithWidth(w io.Writer, r FinalReport, jsonMode bool, termWidth int) e
 
 // normalizePlainText strips common Markdown heading and bold markers so the
 // plain-text Summary matches other report fields without altering fenced code
-// blocks, identifiers, paths, inline code spans, globs, or bullets.
+// blocks, identifiers, paths, inline code spans, globs, or bullets. Bold pairs
+// are matched across contiguous non-blank paragraph lines (matching CommonMark
+// soft breaks) without crossing blank lines, headings, or fenced code blocks.
 func normalizePlainText(s string) string {
 	s = strings.ReplaceAll(s, "\r\n", "\n")
 	lines := strings.Split(s, "\n")
+	var out []string
+	var para []string
+	flushPara := func() {
+		if len(para) == 0 {
+			return
+		}
+		out = append(out, stripBoldOutsideCode(strings.Join(para, "\n")))
+		para = para[:0]
+	}
 	var fenceChar byte
 	var fenceLen int
-	for i, line := range lines {
+	for _, line := range lines {
 		if fenceChar != 0 {
 			if isClosingFence(line, fenceChar, fenceLen) {
 				fenceChar = 0
 				fenceLen = 0
 			}
+			out = append(out, line)
 			continue
 		}
 		if ch, n := openingFence(line); ch != 0 {
+			flushPara()
 			fenceChar = ch
 			fenceLen = n
+			out = append(out, line)
+			continue
+		}
+		if strings.TrimSpace(line) == "" {
+			flushPara()
+			out = append(out, line)
 			continue
 		}
 		if m := mdHeadingRe.FindStringSubmatch(line); m != nil {
-			line = strings.TrimSpace(m[1])
+			flushPara()
+			out = append(out, stripBoldOutsideCode(strings.TrimSpace(m[1])))
+			continue
 		}
-		lines[i] = stripBoldOutsideCode(line)
+		para = append(para, line)
 	}
-	return strings.Join(lines, "\n")
+	flushPara()
+	return strings.Join(out, "\n")
 }
 
 func openingFence(line string) (byte, int) {
@@ -332,7 +354,7 @@ func matchCodeSpan(line string, start int) int {
 }
 
 func isSpaceByte(b byte) bool {
-	return b == ' ' || b == '\t'
+	return b == ' ' || b == '\t' || b == '\n'
 }
 
 func wrap(s string, width int, indent string) string {

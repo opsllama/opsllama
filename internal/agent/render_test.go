@@ -400,3 +400,17 @@ func TestRender_NormalizesSummaryInTextOnly(t *testing.T) {
 	require.NoError(t, json.Unmarshal(jsonBuf.Bytes(), &got))
 	require.Equal(t, rawSummary, got.Summary)
 }
+
+func TestNormalizePlainText_MultiLineBoldAndBoundaries(t *testing.T) {
+	// Spanning two lines in the same paragraph strips both markers.
+	got := normalizePlainText("**Pods affected:\ncheckout-api-0 and checkout-api-1**\nNext: check dashboards")
+	require.Equal(t, "Pods affected:\ncheckout-api-0 and checkout-api-1\nNext: check dashboards", got)
+
+	// Spanning across a blank line (separate paragraphs) does not pair.
+	crossPara := "**unclosed paragraph one\n\nparagraph two**"
+	require.Equal(t, crossPara, normalizePlainText(crossPara))
+
+	// Unclosed bold in a heading does not pair with the following paragraph.
+	headingUnclosed := "## **Heading\nbody**"
+	require.Equal(t, "**Heading\nbody**", normalizePlainText(headingUnclosed))
+}
