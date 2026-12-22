@@ -153,4 +153,25 @@ func TestApplySecrets_KebabCaseOverride(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Equal(t, "kebab-dd-secret", v.GetString("datadog-headers"))
+	require.True(t, config.OverriddenSecrets["datadog-headers"])
+}
+
+func TestApplySecrets_EnvKeyTakesPrecedenceOverKebabKey(t *testing.T) {
+	config.ExportResetOverriddenSecrets()
+	t.Cleanup(config.ExportResetOverriddenSecrets)
+	tmpDir := t.TempDir()
+	secretsPath := filepath.Join(tmpDir, "secrets.env")
+
+	content := "datadog-headers = kebab-dd-secret\nDATADOG_HEADERS = env-dd-secret\n"
+	require.NoError(t, os.WriteFile(secretsPath, []byte(content), 0o600))
+
+	v := viper.New()
+	v.Set("secrets-file", secretsPath)
+	v.Set("datadog-headers", "original-dd")
+
+	err := config.ApplySecrets(v)
+	require.NoError(t, err)
+
+	require.Equal(t, "env-dd-secret", v.GetString("datadog-headers"))
+	require.True(t, config.OverriddenSecrets["datadog-headers"])
 }
