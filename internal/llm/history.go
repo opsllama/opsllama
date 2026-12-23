@@ -26,10 +26,7 @@ const (
 	closeToolCallTag = "</tool_call>"
 )
 
-var (
-	emptyJSONObject = json.RawMessage("{}")
-	jsonNullLiteral = []byte("null")
-)
+var jsonNullLiteral = []byte("null")
 
 // AppendAssistantAndToolResults appends the assistant turn and its matching
 // role="tool" result messages to msgs, returning the updated slice.
@@ -140,7 +137,7 @@ func collectUsedToolCallIDs(history []Message, current []ToolCall) map[string]st
 func NormalizeToolArguments(raw json.RawMessage) json.RawMessage {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, jsonNullLiteral) {
-		return emptyJSONObject
+		return json.RawMessage("{}")
 	}
 	return raw
 }
@@ -165,18 +162,22 @@ func ContainsRawToolCallText(content string) bool {
 		if strings.HasPrefix(strings.TrimLeft(lower[after:], " \t\n\r"), "{") {
 			return true
 		}
-		if closeCursor >= 0 && closeCursor < after {
-			if rel := strings.Index(lower[after:], closeToolCallTag); rel >= 0 {
-				closeCursor = after + rel
-			} else {
-				closeCursor = -1
-			}
-		}
+		closeCursor = advanceCloseToolCallCursor(lower, after, closeCursor)
 		if closeCursor >= after && strings.Contains(lower[after:closeCursor], "{") {
 			return true
 		}
 		offset = after
 	}
+}
+
+func advanceCloseToolCallCursor(lower string, after, closeCursor int) int {
+	if closeCursor < 0 || closeCursor >= after {
+		return closeCursor
+	}
+	if rel := strings.Index(lower[after:], closeToolCallTag); rel >= 0 {
+		return after + rel
+	}
+	return -1
 }
 
 func stripMarkdownCode(s string) string {

@@ -271,6 +271,11 @@ func TestContainsRawToolCallText(t *testing.T) {
 			content: "<tool_call>just text</tool_call>",
 			want:    false,
 		},
+		{
+			name:    "multiple unclosed tags without json body",
+			content: "<tool_call>one <tool_call>two",
+			want:    false,
+		},
 	}
 
 	for _, tc := range cases {

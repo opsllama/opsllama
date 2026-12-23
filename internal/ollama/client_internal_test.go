@@ -628,8 +628,12 @@ func (t *internalStubTool) Execute(_ context.Context, _ any, _ tools.Deps) (tool
 }
 
 func TestBuildTools_NilRegistry(t *testing.T) {
-	tools := buildTools(nil)
-	require.Nil(t, tools)
+	require.Nil(t, buildOllamaTools(nil))
+	require.Nil(t, toOllamaMessages(nil))
+
+	client, err := New("test-model", Options{})
+	require.NoError(t, err)
+	require.Nil(t, client.getTools(nil))
 }
 
 func TestClient_GetTools_Concurrency(t *testing.T) {

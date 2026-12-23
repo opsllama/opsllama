@@ -500,13 +500,6 @@ func buildOllamaTools(schemas []llm.ToolSchema) ollamaapi.Tools {
 	return out
 }
 
-func buildTools(reg *tools.Registry) ollamaapi.Tools {
-	if reg == nil {
-		return nil
-	}
-	return buildOllamaTools(llm.BuildToolSchemas(reg))
-}
-
 // streamChunkCountsTowardHook reports whether a stream chunk should invoke
 // OnStreamChunk. Empty terminal done markers are excluded so consumers can
 // distinguish single-chunk tool turns from multi-chunk streams.
