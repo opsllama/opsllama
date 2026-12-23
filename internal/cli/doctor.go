@@ -38,7 +38,6 @@ import (
 	mcpclient "github.com/opsllama/opsllama/internal/clients/mcp"
 	"github.com/opsllama/opsllama/internal/config"
 	"github.com/opsllama/opsllama/internal/doctor"
-	"github.com/opsllama/opsllama/internal/ollama"
 	"github.com/opsllama/opsllama/internal/tools"
 )
 
@@ -126,14 +125,11 @@ func defaultDoctorOptions(ctx context.Context, cfg *config.Config) (doctor.Optio
 		return opts, func() {}
 	}
 
-	if cfg.OllamaHost != "" {
-		_ = os.Setenv("OLLAMA_HOST", cfg.OllamaHost)
-	}
-	ollamaClient, ollamaErr := ollama.New(cfg.Model, ollama.Options{NumCtx: cfg.NumCtx})
-	if ollamaErr != nil {
-		opts.OllamaErr = ollamaErr
+	llmClient, llmErr := newLLMClient(cfg)
+	if llmErr != nil {
+		opts.OllamaErr = llmErr
 	} else {
-		opts.Ollama = ollamaClient
+		opts.Ollama = llmClient
 	}
 
 	// Use resolveKubernetes (not connectKubernetes) so doctor itself executes
@@ -164,8 +160,8 @@ func defaultDoctorOptions(ctx context.Context, cfg *config.Config) (doctor.Optio
 	}
 
 	cleanup := func() {
-		if ollamaClient != nil {
-			ollamaClient.Close()
+		if llmClient != nil {
+			llmClient.Close()
 		}
 	}
 	return opts, cleanup

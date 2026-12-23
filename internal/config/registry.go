@@ -79,6 +79,9 @@ const (
 // table while keeping the dynamic Fields() generator under the function length threshold.
 var baseFields = []Field{
 	// Model
+	{Key: "backend", Kind: KindString, Default: BackendOllama, Group: groupModel, Desc: "LLM backend runtime: ollama, vllm, or llamacpp"},
+	{Key: "llm-host", Kind: KindString, Default: "", Group: groupModel, Desc: "LLM server base URL (defaults: vllm=http://localhost:8000, llamacpp=http://localhost:8080, ollama=--ollama-host/OLLAMA_HOST/http://localhost:11434)"},
+	{Key: "llm-api-key", Kind: KindString, Default: "", Group: groupModel, Desc: "Optional Bearer token for LLM server authentication (prefer --secrets-file or OPSLLAMA_LLM_API_KEY)", Secret: true},
 	{Key: "model", Kind: KindString, Default: DefaultModel, Group: groupModel, Desc: "Ollama model name"},
 	{Key: "ollama-host", Kind: KindString, Default: "http://localhost:11434", Group: groupModel, Desc: "Ollama server URL"},
 	{Key: "enable-thinking", Kind: KindBool, Default: false, Group: groupModel, Desc: "Enable thinking for all turns (default: off for tool turns, on for final)"},

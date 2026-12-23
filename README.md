@@ -4,7 +4,7 @@
 
 # opsllama
 
-**opsllama** is a Go CLI for SREs and platform engineers that investigates Kubernetes and AWS incidents with a local model served by Ollama. The model works only through typed, read-only API tools, and each run ends with a schema-validated report that ties its evidence to the tool calls that produced it.
+**opsllama** is a Go CLI for SREs and platform engineers that investigates Kubernetes and AWS incidents with a local or self-hosted model served by Ollama, vLLM, or llama.cpp. The model works only through typed, read-only API tools, and each run ends with a schema-validated report that ties its evidence to the tool calls that produced it.
 
 <p align="center">
   <a href="https://github.com/opsllama/opsllama/actions/workflows/ci.yml"><img src="https://github.com/opsllama/opsllama/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
@@ -107,6 +107,20 @@ opsllama "Why are pods in the 'payments' namespace failing?" --namespace payment
 ```
 
 This run is read-only. For EKS, add `--cluster prod-east --region us-east-1`. For another kubeconfig or context, add `--kubeconfig` and `--context`. If Ollama runs on another host, add `--ollama-host http://<host>:11434`.
+
+To use a self-hosted **vLLM** or **llama.cpp** server instead of Ollama:
+
+```bash
+# vLLM (start server with --enable-auto-tool-choice --tool-call-parser <parser>)
+opsllama "Why are pods in 'payments' failing?" --namespace payments \
+  --backend vllm --llm-host http://localhost:8000 --model Qwen/Qwen3-8B
+
+# llama.cpp (start llama-server with --jinja)
+opsllama "Why are pods in 'payments' failing?" --namespace payments \
+  --backend llamacpp --llm-host http://localhost:8080 --model qwen3.5
+```
+
+Commercial cloud LLM APIs (OpenAI, Anthropic, Azure OpenAI, Gemini, Mistral, Cohere, Bedrock, etc.) are blocked by opsllama's local-first host policy.
 
 **6. Read the report**
 

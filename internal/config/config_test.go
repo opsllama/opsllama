@@ -691,3 +691,110 @@ func TestLoad_SecretsFile_NotExist(t *testing.T) {
 	_, err := config.Load(v)
 	require.Error(t, err)
 }
+
+func TestConfig_BackendValidationAndDefaults(t *testing.T) {
+	t.Setenv("OLLAMA_HOST", "")
+
+	v := newViper()
+	cfg, err := config.Load(v)
+	require.NoError(t, err)
+	require.Equal(t, config.BackendOllama, cfg.Backend)
+	require.Equal(t, config.DefaultOllamaHost, cfg.EffectiveLLMHost())
+
+	vv := newViper()
+	vv.Set("backend", "vllm")
+	cfgV, err := config.Load(vv)
+	require.NoError(t, err)
+	require.Equal(t, config.BackendVLLM, cfgV.Backend)
+	require.Equal(t, config.DefaultVLLMHost, cfgV.EffectiveLLMHost())
+
+	vl := newViper()
+	vl.Set("backend", "llamacpp")
+	cfgL, err := config.Load(vl)
+	require.NoError(t, err)
+	require.Equal(t, config.BackendLlamaCpp, cfgL.Backend)
+	require.Equal(t, config.DefaultLlamaCppHost, cfgL.EffectiveLLMHost())
+
+	// Explicit --llm-host overrides default.
+	vl.Set("llm-host", "http://gpu-01.internal:9000/v1")
+	cfgLH, err := config.Load(vl)
+	require.NoError(t, err)
+	require.Equal(t, "http://gpu-01.internal:9000/v1", cfgLH.EffectiveLLMHost())
+
+	// Invalid backend rejected.
+	vi := newViper()
+	vi.Set("backend", "openai")
+	_, err = config.Load(vi)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), `invalid --backend "openai"`)
+
+	// Invalid --llm-host URLs rejected.
+	for _, bad := range []string{"ftp://localhost:8000", "http:///nohost", "http://localhost:8000?a=1", "http://localhost:8000#frag"} {
+		vb := newViper()
+		vb.Set("backend", "vllm")
+		vb.Set("llm-host", bad)
+		_, err = config.Load(vb)
+		require.Error(t, err, "expected error for llm-host %q", bad)
+	}
+}
+
+func TestConfig_OllamaHostConflictWithNonOllamaBackend(t *testing.T) {
+	t.Setenv("OPSLLAMA_OLLAMA_HOST", "")
+
+	// Non-default ollama-host with vllm fails.
+	v := newViper()
+	v.Set("backend", "vllm")
+	v.Set("ollama-host", "http://gpu:11434")
+	_, err := config.Load(v)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "--ollama-host cannot be used with --backend vllm")
+
+	// Explicit default ollama-host with llamacpp fails.
+	cfgExp := config.Parse(newViper())
+	cfgExp.Backend = config.BackendLlamaCpp
+	cfgExp.OllamaHost = config.DefaultOllamaHost
+	cfgExp.OllamaHostExplicit = true
+	err = cfgExp.Validate()
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "--ollama-host cannot be used with --backend llamacpp")
+
+	// Both --llm-host and explicit --ollama-host with ollama fails.
+	cfgBoth := config.Parse(newViper())
+	cfgBoth.Backend = config.BackendOllama
+	cfgBoth.LLMHost = "http://localhost:11434"
+	cfgBoth.OllamaHost = "http://gpu:11434"
+	cfgBoth.OllamaHostExplicit = true
+	err = cfgBoth.Validate()
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "--llm-host and --ollama-host cannot both be set")
+
+	// Untouched default ollama-host with vllm succeeds.
+	vu := newViper()
+	vu.Set("backend", "vllm")
+	_, err = config.Load(vu)
+	require.NoError(t, err)
+}
+
+func TestConfig_LLMAPIKeySecretRedactionAndSecretsFile(t *testing.T) {
+	config.ExportResetOverriddenSecrets()
+	t.Cleanup(config.ExportResetOverriddenSecrets)
+
+	require.True(t, config.IsSecret("llm-api-key"))
+
+	tmpDir := t.TempDir()
+	secretsPath := filepath.Join(tmpDir, "secrets.env")
+	require.NoError(t, os.WriteFile(secretsPath, []byte("LLM_API_KEY=sk-local-secret-42\n"), 0o600))
+
+	v := newViper()
+	v.Set("secrets-file", secretsPath)
+	require.NoError(t, config.ApplySecrets(v))
+
+	cfg := config.Parse(v)
+	require.Equal(t, "sk-local-secret-42", cfg.LLMAPIKey)
+	require.True(t, config.OverriddenSecrets["llm-api-key"])
+
+	rs := config.ResolveAll(v, nil, nil)
+	resolved := resolvedByKey(rs, "llm-api-key")
+	require.Equal(t, "[REDACTED]", resolved.Value)
+	require.Equal(t, config.SourceSecretsFile, resolved.Source)
+}

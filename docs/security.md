@@ -8,7 +8,7 @@ Every tool is a typed Go client with a JSON schema for its arguments. Process ex
 
 ## Where data goes
 
-opsllama talks only to Ollama; it has no client for hosted LLM APIs, and CI fails if one is added to the dependencies. By default Ollama is `http://localhost:11434`. If you point `--ollama-host` or `OLLAMA_HOST` elsewhere, cluster metadata and redacted logs travel over the network to that host, and opsllama warns at startup. Use only hosts you control, over TLS or a private network.
+opsllama talks only to self-hosted Ollama, vLLM, or llama.cpp endpoints via zero external LLM SDKs; CI fails if a commercial LLM SDK is added to the dependencies. The built-in host policy in `internal/llm/openaicompat/host_policy.go` refuses commercial cloud LLM APIs (OpenAI, Azure OpenAI, Anthropic, Gemini, Mistral, Cohere, OpenRouter, Together, Groq, Fireworks, DeepSeek, and AWS Bedrock Runtime) before opening a socket. By default Ollama is `http://localhost:11434`, vLLM is `http://localhost:8000`, and llama.cpp is `http://localhost:8080`. If you point `--ollama-host`, `OLLAMA_HOST`, or `--llm-host` elsewhere, cluster metadata and redacted logs travel over the network to that host, and opsllama warns at startup. Use only hosts you control, over TLS or a private network.
 
 The CLI sends no analytics. Telemetry goes only to an OTLP endpoint you configure.
 

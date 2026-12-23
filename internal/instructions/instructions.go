@@ -39,6 +39,8 @@ var CandidateFiles = []string{
 // the top of an instruction file. Pointer types for numerics let callers
 // distinguish "not set" from an explicit zero value.
 type FrontMatter struct {
+	Backend       string   `yaml:"backend"`
+	LLMHost       string   `yaml:"llm-host"`
 	Model         string   `yaml:"model"`
 	OllamaHost    string   `yaml:"ollama-host"`
 	MaxIterations *int     `yaml:"max-iterations"`

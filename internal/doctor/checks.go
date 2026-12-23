@@ -159,20 +159,66 @@ func withTimeout(ctx context.Context, timeout time.Duration) (context.Context, c
 	return context.WithTimeout(ctx, timeout)
 }
 
+func llmGroup(cfg *config.Config) string {
+	if cfg != nil && cfg.Backend != "" && cfg.Backend != config.BackendOllama {
+		return cfg.Backend
+	}
+	return config.BackendOllama
+}
+
+func llmServerUnreachableHint(group string) string {
+	switch group {
+	case config.BackendVLLM:
+		return "Start vLLM (`vllm serve <model>`) or verify --llm-host and network connectivity."
+	case config.BackendLlamaCpp:
+		return "Start llama-server (`llama-server -m <model> --jinja`) or verify --llm-host and network connectivity."
+	default:
+		return "Start Ollama (`ollama serve`) or verify --ollama-host and network connectivity."
+	}
+}
+
+func llmToolSupportUnknownHint(group string) string {
+	switch group {
+	case config.BackendVLLM:
+		return "Ensure vLLM was started with --enable-auto-tool-choice and --tool-call-parser <parser> for your model."
+	case config.BackendLlamaCpp:
+		return "Ensure llama-server was started with --jinja for native tool calling."
+	default:
+		return "Verify your model and runtime support tool calling."
+	}
+}
+
+func llmContextSourceHint(group string) string {
+	switch group {
+	case config.BackendVLLM:
+		return "/v1/models"
+	case config.BackendLlamaCpp:
+		return "/props"
+	default:
+		return "/api/show"
+	}
+}
+
 func checkOllama(ctx context.Context, r *Report, opts Options, timeout time.Duration) {
 	cfg := opts.Cfg
+	group := llmGroup(cfg)
 	if opts.OllamaErr != nil || opts.Ollama == nil {
 		detail := "Ollama client could not be initialized"
+		initHint := "Check --ollama-host and ensure the URL is valid."
+		if group != config.BackendOllama {
+			detail = group + " client could not be initialized"
+			initHint = "Check --llm-host and ensure the URL is valid."
+		}
 		if opts.OllamaErr != nil {
 			detail = tools.ScrubRedact(opts.OllamaErr.Error())
 		}
 		r.add(Check{
-			Group: "ollama", Name: "server", Status: StatusFail, Required: true,
+			Group: group, Name: "server", Status: StatusFail, Required: true,
 			Detail: detail,
-			Hint:   "Check --ollama-host and ensure the URL is valid.",
+			Hint:   initHint,
 		})
-		r.add(Check{Group: "ollama", Name: "model", Status: StatusSkip, Required: true, Detail: "skipped: Ollama server unavailable"})
-		r.add(Check{Group: "ollama", Name: "num-ctx", Status: StatusSkip, Required: true, Detail: "skipped: Ollama server unavailable"})
+		r.add(Check{Group: group, Name: "model", Status: StatusSkip, Required: true, Detail: fmt.Sprintf("skipped: %s server unavailable", group)})
+		r.add(Check{Group: group, Name: "num-ctx", Status: StatusSkip, Required: true, Detail: fmt.Sprintf("skipped: %s server unavailable", group)})
 		return
 	}
 
@@ -181,16 +227,20 @@ func checkOllama(ctx context.Context, r *Report, opts Options, timeout time.Dura
 	cancel()
 	if err != nil {
 		r.add(Check{
-			Group: "ollama", Name: "server", Status: StatusFail, Required: true,
+			Group: group, Name: "server", Status: StatusFail, Required: true,
 			Detail: tools.ScrubRedact(err.Error()),
-			Hint:   "Start Ollama (`ollama serve`) or verify --ollama-host and network connectivity.",
+			Hint:   llmServerUnreachableHint(group),
 		})
-		r.add(Check{Group: "ollama", Name: "model", Status: StatusSkip, Required: true, Detail: "skipped: Ollama server unreachable"})
-		r.add(Check{Group: "ollama", Name: "num-ctx", Status: StatusSkip, Required: true, Detail: "skipped: Ollama server unreachable"})
+		r.add(Check{Group: group, Name: "model", Status: StatusSkip, Required: true, Detail: fmt.Sprintf("skipped: %s server unreachable", group)})
+		r.add(Check{Group: group, Name: "num-ctx", Status: StatusSkip, Required: true, Detail: fmt.Sprintf("skipped: %s server unreachable", group)})
 		return
 	}
 
-	host := scrubURL(cfg.OllamaHost)
+	rawHost := cfg.OllamaHost
+	if group != config.BackendOllama || strings.TrimSpace(cfg.LLMHost) != "" {
+		rawHost = cfg.EffectiveLLMHost()
+	}
+	host := scrubURL(rawHost)
 	detail := host
 	if ver != "" {
 		if detail != "" {
@@ -199,56 +249,61 @@ func checkOllama(ctx context.Context, r *Report, opts Options, timeout time.Dura
 			detail = "version " + ver
 		}
 	}
-	r.add(Check{Group: "ollama", Name: "server", Status: StatusPass, Required: true, Detail: detail})
+	r.add(Check{Group: group, Name: "server", Status: StatusPass, Required: true, Detail: detail})
 
-	checkOllamaModel(ctx, r, opts, timeout)
+	checkOllamaModel(ctx, r, opts, group, timeout)
 }
 
-func checkOllamaModel(ctx context.Context, r *Report, opts Options, timeout time.Duration) {
+func checkOllamaModel(ctx context.Context, r *Report, opts Options, group string, timeout time.Duration) {
 	cfg := opts.Cfg
 	cctx, cancel := withTimeout(ctx, timeout)
 	info, err := opts.Ollama.InspectModel(cctx)
 	cancel()
 	if err != nil {
-		hint := "Verify --model and check Ollama server logs."
+		hint := fmt.Sprintf("Verify --model and check %s server logs.", group)
 		detail := tools.ScrubRedact(err.Error())
 		if errors.Is(err, llm.ErrModelNotFound) {
-			detail = fmt.Sprintf("model %q is not pulled", cfg.Model)
-			hint = fmt.Sprintf("Pull it with `ollama pull %s`.", cfg.Model)
+			if group == config.BackendOllama {
+				detail = fmt.Sprintf("model %q is not pulled", cfg.Model)
+				hint = fmt.Sprintf("Pull it with `ollama pull %s`.", cfg.Model)
+			} else {
+				detail = fmt.Sprintf("model %q is not served by %s", cfg.Model, group)
+				hint = fmt.Sprintf("Verify --model matches an ID returned by %s/v1/models.", scrubURL(cfg.EffectiveLLMHost()))
+			}
 		}
-		r.add(Check{Group: "ollama", Name: "model", Status: StatusFail, Required: true, Detail: detail, Hint: hint})
-		r.add(Check{Group: "ollama", Name: "num-ctx", Status: StatusSkip, Required: true, Detail: "skipped: model unavailable"})
+		r.add(Check{Group: group, Name: "model", Status: StatusFail, Required: true, Detail: detail, Hint: hint})
+		r.add(Check{Group: group, Name: "num-ctx", Status: StatusSkip, Required: true, Detail: "skipped: model unavailable"})
 		return
 	}
 
 	switch {
 	case info.ToolSupport == llm.ToolSupportYes || (info.ToolSupport == llm.ToolSupportUnknown && slices.Contains(info.Capabilities, "tools")):
 		r.add(Check{
-			Group: "ollama", Name: "model", Status: StatusPass, Required: true,
+			Group: group, Name: "model", Status: StatusPass, Required: true,
 			Detail: cfg.Model + " (tools supported)",
 		})
 	case info.ToolSupport == llm.ToolSupportNo || (info.ToolSupport == llm.ToolSupportUnknown && len(info.Capabilities) > 0):
 		r.add(Check{
-			Group: "ollama", Name: "model", Status: StatusFail, Required: true,
+			Group: group, Name: "model", Status: StatusFail, Required: true,
 			Detail: fmt.Sprintf("%s does not support tool calling (capabilities: %v)", cfg.Model, info.Capabilities),
 			Hint:   "Select a model with tool-calling support (for example qwen3.8:27b or qwen3.5:4b-q4_K_M).",
 		})
 	default:
 		r.add(Check{
-			Group: "ollama", Name: "model", Status: StatusWarn, Required: false,
+			Group: group, Name: "model", Status: StatusWarn, Required: false,
 			Detail: cfg.Model + " (tool calling support unverified by runtime)",
-			Hint:   "Verify your model and runtime support tool calling.",
+			Hint:   llmToolSupportUnknownHint(group),
 		})
 	}
 
-	checkNumCtx(r, cfg.NumCtx, info)
+	checkNumCtx(r, group, cfg.NumCtx, info)
 }
 
-func checkNumCtx(r *Report, requested int, info OllamaInfo) {
+func checkNumCtx(r *Report, group string, requested int, info OllamaInfo) {
 	if requested == 0 {
 		r.add(Check{
-			Group: "ollama", Name: "num-ctx", Status: StatusSkip, Required: false,
-			Detail: "using Ollama server default (--num-ctx 0)",
+			Group: group, Name: "num-ctx", Status: StatusSkip, Required: false,
+			Detail: fmt.Sprintf("using %s server default (--num-ctx 0)", group),
 		})
 		return
 	}
@@ -256,22 +311,22 @@ func checkNumCtx(r *Report, requested int, info OllamaInfo) {
 	limit, source := resolveContextLimit(info)
 	if limit == 0 {
 		r.add(Check{
-			Group: "ollama", Name: "num-ctx", Status: StatusWarn, Required: false,
-			Detail: fmt.Sprintf("requested %d tokens; model context length unavailable from /api/show", requested),
-			Hint:   "Confirm your model supports at least this context length in Ollama.",
+			Group: group, Name: "num-ctx", Status: StatusWarn, Required: false,
+			Detail: fmt.Sprintf("requested %d tokens; model context length unavailable from %s", requested, llmContextSourceHint(group)),
+			Hint:   fmt.Sprintf("Confirm your model supports at least this context length in %s.", group),
 		})
 		return
 	}
 	if requested > limit {
 		r.add(Check{
-			Group: "ollama", Name: "num-ctx", Status: StatusFail, Required: true,
+			Group: group, Name: "num-ctx", Status: StatusFail, Required: true,
 			Detail: fmt.Sprintf("requested %d exceeds %s (%d)", requested, source, limit),
 			Hint:   fmt.Sprintf("Set --num-ctx %d or lower, or choose a model with a larger context window.", limit),
 		})
 		return
 	}
 	r.add(Check{
-		Group: "ollama", Name: "num-ctx", Status: StatusPass, Required: true,
+		Group: group, Name: "num-ctx", Status: StatusPass, Required: true,
 		Detail: fmt.Sprintf("requested %d <= %s (%d)", requested, source, limit),
 	})
 }

@@ -64,6 +64,20 @@ func LogWarning(format string, args ...any) {
 const (
 	DefaultModel                     = "qwen3.8:27b"
 	contextSummarizationThresholdKey = "context-summarization-threshold"
+
+	// BackendOllama selects the native Ollama client.
+	BackendOllama = "ollama"
+	// BackendVLLM selects the OpenAI-compatible client with the vLLM profile.
+	BackendVLLM = "vllm"
+	// BackendLlamaCpp selects the OpenAI-compatible client with the llama.cpp profile.
+	BackendLlamaCpp = "llamacpp"
+
+	// DefaultOllamaHost is the default Ollama server base URL.
+	DefaultOllamaHost = "http://localhost:11434"
+	// DefaultVLLMHost is the default vLLM server base URL.
+	DefaultVLLMHost = "http://localhost:8000"
+	// DefaultLlamaCppHost is the default llama.cpp server base URL.
+	DefaultLlamaCppHost = "http://localhost:8080"
 )
 
 // Inference parameter defaults.
@@ -79,10 +93,14 @@ const (
 // Config holds the full resolved runtime configuration for a run.
 // Precedence: CLI flag → environment variable → config file → compiled default.
 type Config struct {
-	Model          string
-	OllamaHost     string
-	EnableThinking bool
-	Prewarm        bool
+	Backend            string
+	LLMHost            string
+	LLMAPIKey          string
+	OllamaHostExplicit bool
+	Model              string
+	OllamaHost         string
+	EnableThinking     bool
+	Prewarm            bool
 
 	NumCtx        int
 	NumPredict    int
@@ -189,11 +207,24 @@ func Parse(v *viper.Viper) *Config {
 	}
 
 	rawCluster := v.GetString("cluster")
+	backend := strings.ToLower(strings.TrimSpace(v.GetString("backend")))
+	if backend == "" {
+		backend = BackendOllama
+	}
+	ollamaHost := v.GetString("ollama-host")
+	ollamaHostTrimmed := strings.TrimSpace(ollamaHost)
+	ollamaHostExplicit := os.Getenv("OPSLLAMA_OLLAMA_HOST") != "" ||
+		(ollamaHostTrimmed != "" && ollamaHostTrimmed != DefaultOllamaHost)
+
 	cfg := &Config{
-		Model:          v.GetString("model"),
-		OllamaHost:     v.GetString("ollama-host"),
-		EnableThinking: v.GetBool("enable-thinking"),
-		Prewarm:        v.GetBool("prewarm"),
+		Backend:            backend,
+		LLMHost:            strings.TrimSpace(v.GetString("llm-host")),
+		LLMAPIKey:          strings.TrimSpace(v.GetString("llm-api-key")),
+		OllamaHostExplicit: ollamaHostExplicit,
+		Model:              v.GetString("model"),
+		OllamaHost:         ollamaHost,
+		EnableThinking:     v.GetBool("enable-thinking"),
+		Prewarm:            v.GetBool("prewarm"),
 
 		NumCtx:        v.GetInt("num-ctx"),
 		NumPredict:    v.GetInt("num-predict"),
@@ -341,6 +372,7 @@ func (c *Config) Validate() error {
 	}
 
 	var errs []string
+	c.validateLLM(&errs)
 	c.validateBudget(&errs)
 	c.validateLogging(&errs)
 	c.validatePrometheus(&errs)
@@ -552,6 +584,73 @@ func validateTelemetryTarget(name, rawURL string, errs *[]string) {
 		*errs = append(*errs, fmt.Sprintf("invalid --%s-url: url must not contain userinfo/credentials", name))
 	case u.RawQuery != "" || u.Fragment != "":
 		*errs = append(*errs, fmt.Sprintf("invalid --%s-url: url must not contain query parameters or fragments", name))
+	}
+}
+
+func (c *Config) validateLLM(errs *[]string) {
+	c.Backend = strings.ToLower(strings.TrimSpace(c.Backend))
+	if c.Backend == "" {
+		c.Backend = BackendOllama
+	}
+	switch c.Backend {
+	case BackendOllama, BackendVLLM, BackendLlamaCpp:
+	default:
+		*errs = append(*errs, fmt.Sprintf("invalid --backend %q: must be one of \"ollama\", \"vllm\", \"llamacpp\"", c.Backend))
+	}
+
+	ollamaHostSet := c.OllamaHostExplicit || (strings.TrimSpace(c.OllamaHost) != "" && strings.TrimSpace(c.OllamaHost) != DefaultOllamaHost)
+	if c.Backend != BackendOllama && ollamaHostSet {
+		*errs = append(*errs, fmt.Sprintf("--ollama-host cannot be used with --backend %s; use --llm-host instead", c.Backend))
+	}
+	if c.Backend == BackendOllama && strings.TrimSpace(c.LLMHost) != "" && ollamaHostSet {
+		*errs = append(*errs, "--llm-host and --ollama-host cannot both be set with --backend ollama; use one or the other")
+	}
+
+	rawLLMHost := strings.TrimSpace(c.LLMHost)
+	if rawLLMHost == "" {
+		return
+	}
+	u, err := url.Parse(rawLLMHost)
+	switch {
+	case err != nil:
+		*errs = append(*errs, fmt.Sprintf("invalid --llm-host: %s", err))
+	case u.Scheme != "http" && u.Scheme != "https":
+		*errs = append(*errs, fmt.Sprintf("--llm-host must use http or https scheme (got %q)", u.Scheme))
+	case u.Host == "":
+		*errs = append(*errs, fmt.Sprintf("invalid --llm-host: missing host (got %q)", rawLLMHost))
+	case u.RawQuery != "" || u.Fragment != "":
+		*errs = append(*errs, "invalid --llm-host: url must not contain query parameters or fragments")
+	}
+}
+
+// EffectiveLLMHost resolves the backend server base URL for the configured
+// backend while preserving existing OLLAMA_HOST behavior for Ollama.
+func (c *Config) EffectiveLLMHost() string {
+	b := strings.ToLower(strings.TrimSpace(c.Backend))
+	if b == "" {
+		b = BackendOllama
+	}
+	if host := strings.TrimSpace(c.LLMHost); host != "" {
+		return host
+	}
+	switch b {
+	case BackendVLLM:
+		return DefaultVLLMHost
+	case BackendLlamaCpp:
+		return DefaultLlamaCppHost
+	default:
+		ollamaHost := strings.TrimSpace(c.OllamaHost)
+		explicit := c.OllamaHostExplicit || (ollamaHost != "" && ollamaHost != DefaultOllamaHost)
+		if explicit && ollamaHost != "" {
+			return ollamaHost
+		}
+		if envHost := strings.TrimSpace(os.Getenv("OLLAMA_HOST")); envHost != "" {
+			return envHost
+		}
+		if ollamaHost != "" {
+			return ollamaHost
+		}
+		return DefaultOllamaHost
 	}
 }
 
