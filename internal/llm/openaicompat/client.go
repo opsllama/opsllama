@@ -32,8 +32,9 @@ import (
 )
 
 const (
-	maxErrorBodyBytes = 4096
-	redactedToken     = "[REDACTED]"
+	maxErrorBodyBytes     = 4096
+	maxNonStreamBodyBytes = 16 * 1024 * 1024
+	redactedToken         = "[REDACTED]"
 )
 
 var _ llm.Client = (*Client)(nil)
@@ -626,7 +627,7 @@ func (c *Client) chatNonStream(
 	defer func() { _ = resp.Body.Close() }()
 
 	var parsed chatResponse
-	if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxNonStreamBodyBytes)).Decode(&parsed); err != nil {
 		return llm.TurnResult{}, fmt.Errorf("openaicompat: decode chat response: %w", c.scrubErr(err))
 	}
 	return mapChatResponse(parsed, thinkingOn)
@@ -663,14 +664,18 @@ func mapWireToolCalls(wireCalls []wireToolCall) ([]llm.ToolCall, error) {
 	}
 	out := make([]llm.ToolCall, 0, len(wireCalls))
 	for i, tc := range wireCalls {
+		name := strings.TrimSpace(tc.Function.Name)
+		if name == "" {
+			return nil, fmt.Errorf("openaicompat: tool call at index %d has missing function name", i)
+		}
 		args := normalizedArgs(tc.Function.Arguments)
 		if !json.Valid(args) {
-			return nil, fmt.Errorf("openaicompat: tool call %q (index %d) has invalid JSON arguments", tc.Function.Name, i)
+			return nil, fmt.Errorf("openaicompat: tool call %q (index %d) has invalid JSON arguments", name, i)
 		}
 		out = append(out, llm.ToolCall{
 			ID:        normalizedCallID(tc.ID, i),
 			Index:     i,
-			Name:      tc.Function.Name,
+			Name:      name,
 			Arguments: args,
 		})
 	}

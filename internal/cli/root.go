@@ -976,21 +976,31 @@ func (t *promHeaderTransport) RoundTrip(req *http.Request) (*http.Response, erro
 
 func warnSensitiveFlags(cmd *cobra.Command, logger *slog.Logger) {
 	for _, flagName := range []string{flagLLMAPIKey, flagPrometheusHeaders, flagDatadogHeaders, flagNewRelicHeaders, flagOTelHeaders} {
-		if cmd.Flags().Changed(flagName) {
-			if val, err := cmd.Flags().GetString(flagName); err == nil && val != "" {
-				logger.Warn("sensitive flag passed directly on CLI (risk of process-table exposure); use --secrets-file instead", "flag", flagName)
-			}
+		if !cmd.Flags().Changed(flagName) {
+			continue
+		}
+		if val, err := cmd.Flags().GetString(flagName); err == nil && val != "" {
+			logger.Warn("sensitive flag passed directly on CLI (risk of process-table exposure); use --secrets-file instead", "flag", flagName)
 		}
 	}
 	for _, hostFlag := range []string{"ollama-host", "llm-host"} {
-		if cmd.Flags().Changed(hostFlag) {
-			if val, err := cmd.Flags().GetString(hostFlag); err == nil && val != "" {
-				if u, perr := url.Parse(val); perr == nil && u.User != nil {
-					logger.Warn("sensitive flag passed directly on CLI ("+hostFlag+" contains embedded credentials; risk of process-table and environment exposure)", "flag", hostFlag)
-				}
-			}
-		}
+		warnHostFlagCredentials(cmd, hostFlag, logger)
 	}
+}
+
+func warnHostFlagCredentials(cmd *cobra.Command, hostFlag string, logger *slog.Logger) {
+	if !cmd.Flags().Changed(hostFlag) {
+		return
+	}
+	val, err := cmd.Flags().GetString(hostFlag)
+	if err != nil || val == "" {
+		return
+	}
+	u, perr := url.Parse(val)
+	if perr != nil || u.User == nil {
+		return
+	}
+	logger.Warn("sensitive flag passed directly on CLI ("+hostFlag+" contains embedded credentials; risk of process-table and environment exposure)", "flag", hostFlag)
 }
 
 func warnIfExternalOllamaHost(raw string, logger *slog.Logger) {

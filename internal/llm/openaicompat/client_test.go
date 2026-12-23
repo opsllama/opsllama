@@ -610,4 +610,11 @@ func TestClient_TransportNonCloneableAndModelsNon200(t *testing.T) {
 	}, true)
 	require.NoError(t, err)
 	require.Equal(t, "assistant", res.Message.Role)
+
+	// Missing function name in non-streaming tool call returns explicit error.
+	_, err = mapWireToolCalls([]wireToolCall{
+		{ID: "c0", Type: "function", Function: wireToolCallFunc{Name: "   ", Arguments: "{}"}},
+	})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "tool call at index 0 has missing function name")
 }
