@@ -297,6 +297,7 @@ func TestRootCmd_HasRequiredFlags(t *testing.T) {
 	f := root.Flags()
 
 	expected := []string{
+		"backend", "llm-host", "llm-api-key",
 		"model", "ollama-host", "enable-thinking",
 		"num-ctx", "num-predict", "temperature", "top-k", "top-p", "repeat-penalty", "seed",
 		"cluster", "region", "profile", "kubeconfig", "context", "namespace",

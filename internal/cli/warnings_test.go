@@ -121,3 +121,57 @@ func TestWarnIfExternalOllamaHost(t *testing.T) {
 		})
 	}
 }
+
+func TestWarnSensitiveFlags_LLMAPIKeyAndLLMHost(t *testing.T) {
+	tests := []struct {
+		name      string
+		setFlags  []string
+		wantWarns []string
+	}{
+		{
+			name:      "llm-api-key set",
+			setFlags:  []string{"--llm-api-key", "tok-secret"},
+			wantWarns: []string{"llm-api-key"},
+		},
+		{
+			name:      "llm-host without userinfo",
+			setFlags:  []string{"--llm-host", "http://localhost:8000"},
+			wantWarns: nil,
+		},
+		{
+			name:      "llm-host malformed URL skipped",
+			setFlags:  []string{"--llm-host", "http://[::1]:namedport"},
+			wantWarns: nil,
+		},
+		{
+			name:      "llm-host empty skipped",
+			setFlags:  []string{"--llm-host", ""},
+			wantWarns: nil,
+		},
+		{
+			name:      "llm-host with embedded userinfo",
+			setFlags:  []string{"--llm-host", "http://user:pass@vllm.local:8000"},
+			wantWarns: []string{"llm-host"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := newTestCmd(t, tt.setFlags...)
+			var buf bytes.Buffer
+			logger := slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+
+			warnSensitiveFlags(cmd, logger)
+
+			output := buf.String()
+			if len(tt.wantWarns) == 0 {
+				require.Empty(t, output)
+				return
+			}
+			for _, flag := range tt.wantWarns {
+				require.Contains(t, output, flag)
+				require.Contains(t, output, "sensitive flag passed directly on CLI")
+			}
+		})
+	}
+}

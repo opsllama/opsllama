@@ -10,7 +10,7 @@ opsllama is one binary. Run it from any directory, on any machine that can reach
 | --- | --- |
 | A cluster it can log in to | See the table below. If `kubectl get pods` works with a certificate or token kubeconfig, opsllama uses the same file and context, as long as that file is `~/.kube/config` or you pass it with `--kubeconfig`. |
 | Read-only RBAC | The identity needs `get`, `list` and `watch` on pods, logs, events, nodes and workloads. [Permissions](permissions.md) has the ClusterRole. A cluster-admin kubeconfig on a test cluster already covers it. |
-| Ollama and a model | Ollama on the same machine or on a GPU host you control, with a model that supports tool calling. [Models and hardware](models-and-hardware.md) lists tested models and memory needs. |
+| Ollama, vLLM, or llama.cpp and a model | A self-hosted inference server on the same machine or a GPU host you control, with a model that supports tool calling. Select the runtime with `--backend` (`ollama` default, `vllm`, or `llamacpp`). For vLLM, start the server with `--enable-auto-tool-choice --tool-call-parser <parser>`. For llama.cpp, start `llama-server` with `--jinja`. [Models and hardware](models-and-hardware.md) lists tested models and memory needs. |
 | AWS credentials (optional) | Only for EKS (`--cluster`) and the AWS service tools (`--enable-cloudwatch`, `--enable-rds` and the rest). [Permissions](permissions.md#aws-iam) lists the IAM actions. |
 
 ### How opsllama connects to the cluster
@@ -40,11 +40,17 @@ opsllama doctor --cluster prod-east --region us-east-1 --namespace payments
 
 # Machine-readable output
 opsllama doctor --namespace payments --json
+
+# Self-hosted vLLM (requires --enable-auto-tool-choice --tool-call-parser on server)
+opsllama doctor --backend vllm --llm-host http://localhost:8000 --model Qwen/Qwen3-8B --namespace payments
+
+# Self-hosted llama.cpp (requires --jinja on llama-server)
+opsllama doctor --backend llamacpp --llm-host http://localhost:8080 --model qwen3.5 --namespace payments
 ```
 
 `opsllama doctor` never calls the model. It prints a pass/warn/fail/skip table with fix hints for:
 
-- **Ollama**: server reachability (`/api/version`), model availability and tool-calling support, and whether `--num-ctx` fits within the model's context length.
+- **LLM backend (`ollama` / `vllm` / `llamacpp`)**: server reachability, version string, model availability and tool-calling support (warns with required startup flags when unverified by runtime), and whether `--num-ctx` fits within the model's context length.
 - **Kubernetes**: API server reachability, authentication (distinguishing HTTP 401 from 403), and read access for the always-on tools via `SelfSubjectAccessReview` (scoped to `--namespace` when set).
 - **AWS**: region and credential resolution via `sts:GetCallerIdentity`, plus `eks:DescribeCluster` when `--cluster` is set (skipped in kubeconfig mode without `--region`).
 - **Enabled integrations**: Prometheus reachability/authentication and MCP server initialization/tool discovery.

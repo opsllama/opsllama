@@ -6,8 +6,11 @@ Every CLI flag with its environment variable, type and default, grouped by area.
 
 | Flag | Environment variable | Type | Default | Description |
 | --- | --- | --- | --- | --- |
-| `--model` | `OPSLLAMA_MODEL` | string | `qwen3.8:27b` | Ollama model name (any tool-calling local Ollama model works) |
-| `--ollama-host` | `OPSLLAMA_OLLAMA_HOST` | string | `http://localhost:11434` | Ollama server URL; remote hosts outside localhost emit a warning |
+| `--backend` | `OPSLLAMA_BACKEND` | string | `ollama` | LLM backend runtime: `ollama`, `vllm`, or `llamacpp` |
+| `--llm-host` | `OPSLLAMA_LLM_HOST` | string | `""` | LLM server base URL (defaults: `vllm` → `http://localhost:8000`, `llamacpp` → `http://localhost:8080`, `ollama` → `--ollama-host` / `OLLAMA_HOST` / `http://localhost:11434`). Cannot be combined with an explicit `--ollama-host` when `--backend ollama`. |
+| `--llm-api-key` | `OPSLLAMA_LLM_API_KEY` | string | `""` | Optional Bearer token for LLM server authentication (prefer `--secrets-file` with `LLM_API_KEY=...` or `OPSLLAMA_LLM_API_KEY`) (secret) |
+| `--model` | `OPSLLAMA_MODEL` | string | `qwen3.8:27b` | Model name served by the configured backend (must support tool calling) |
+| `--ollama-host` | `OPSLLAMA_OLLAMA_HOST` | string | `http://localhost:11434` | Ollama server URL; remote hosts outside localhost emit a warning. Cannot be used with `--backend vllm` or `--backend llamacpp` (use `--llm-host` instead). |
 | `--enable-thinking` | `OPSLLAMA_ENABLE_THINKING` | bool | `false` | Enable thinking for all turns (default: off on tool turns, on for final report) |
 | `--instructions` | `OPSLLAMA_INSTRUCTIONS` | string | `""` | Path to agent instruction file (auto-discovers `OLLAMA.md`, `CLAUDE.md`, `GEMINI.md`, `AGENTS.md`, `AGENT.md`) |
 | `--skills-dir` | `OPSLLAMA_SKILLS_DIR` | string | `""` | Comma-separated directories containing `<name>/SKILL.md` runbooks (auto-discovers `.opsllama/skills` and `~/.config/opsllama/skills`) |

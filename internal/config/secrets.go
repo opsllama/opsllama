@@ -34,6 +34,7 @@ var canonicalKeys = []struct {
 	kebabKey string
 }{
 	{"DATADOG_HEADERS", "datadog-headers"},
+	{"LLM_API_KEY", "llm-api-key"},
 	{"NEWRELIC_HEADERS", "newrelic-headers"},
 	{"OTEL_HEADERS", "otel-headers"},
 	{"PROMETHEUS_HEADERS", "prometheus-headers"},

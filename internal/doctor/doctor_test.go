@@ -767,3 +767,133 @@ func TestRun_OllamaToolSupportStates(t *testing.T) {
 		})
 	}
 }
+
+func TestDoctor_VLLMAndLlamaCppProfiles(t *testing.T) {
+	t.Run("vllm tool support unknown warns with vllm hint and checks num-ctx", func(t *testing.T) {
+		r := doctor.Run(context.Background(), doctor.Options{
+			Cfg: &config.Config{
+				Backend: config.BackendVLLM,
+				LLMHost: "http://vllm.local:8000",
+				Model:   "Qwen/Qwen3-8B",
+				NumCtx:  16384,
+			},
+			Ollama: fakeOllama{
+				version: "0.8.5",
+				info: doctor.OllamaInfo{
+					ToolSupport:          llm.ToolSupportUnknown,
+					ServingContextLength: 32768,
+				},
+			},
+			KubeClusters: []doctor.KubeCluster{{Kube: allowAllKube(t, "v1.32.0")}},
+		})
+		srv := findCheck(t, r, "vllm", "server")
+		require.Equal(t, doctor.StatusPass, srv.Status)
+		require.Contains(t, srv.Detail, "http://vllm.local:8000")
+
+		mdl := findCheck(t, r, "vllm", "model")
+		require.Equal(t, doctor.StatusWarn, mdl.Status)
+		require.False(t, mdl.Required)
+		require.Contains(t, mdl.Hint, "--enable-auto-tool-choice")
+
+		ctxChk := findCheck(t, r, "vllm", "num-ctx")
+		require.Equal(t, doctor.StatusPass, ctxChk.Status)
+		require.True(t, r.OK)
+	})
+
+	t.Run("vllm model not found and num-ctx unavailable", func(t *testing.T) {
+		r := doctor.Run(context.Background(), doctor.Options{
+			Cfg: &config.Config{
+				Backend: config.BackendVLLM,
+				LLMHost: "http://vllm.local:8000",
+				Model:   "missing",
+			},
+			Ollama:       fakeOllama{version: "0.8.5", inspectErr: llm.ErrModelNotFound},
+			KubeClusters: []doctor.KubeCluster{{Kube: allowAllKube(t, "v1.32.0")}},
+		})
+		mdl := findCheck(t, r, "vllm", "model")
+		require.Equal(t, doctor.StatusFail, mdl.Status)
+		require.Contains(t, mdl.Detail, "not served by vllm")
+		require.Contains(t, mdl.Hint, "/v1/models")
+
+		r2 := doctor.Run(context.Background(), doctor.Options{
+			Cfg: &config.Config{
+				Backend: config.BackendVLLM,
+				LLMHost: "http://vllm.local:8000",
+				Model:   "m",
+				NumCtx:  8192,
+			},
+			Ollama:       fakeOllama{version: "0.8.5", info: doctor.OllamaInfo{ToolSupport: llm.ToolSupportUnknown}},
+			KubeClusters: []doctor.KubeCluster{{Kube: allowAllKube(t, "v1.32.0")}},
+		})
+		ctxChk := findCheck(t, r2, "vllm", "num-ctx")
+		require.Equal(t, doctor.StatusWarn, ctxChk.Status)
+		require.Contains(t, ctxChk.Detail, "/v1/models")
+	})
+
+	t.Run("llamacpp tool support unknown warns with jinja hint and num-ctx unavailable mentions props", func(t *testing.T) {
+		r := doctor.Run(context.Background(), doctor.Options{
+			Cfg: &config.Config{
+				Backend: config.BackendLlamaCpp,
+				LLMHost: "http://llama.local:8080",
+				Model:   "qwen3.5",
+				NumCtx:  8192,
+			},
+			Ollama:       fakeOllama{version: "b5123", info: doctor.OllamaInfo{ToolSupport: llm.ToolSupportUnknown}},
+			KubeClusters: []doctor.KubeCluster{{Kube: allowAllKube(t, "v1.32.0")}},
+		})
+		srv := findCheck(t, r, "llamacpp", "server")
+		require.Equal(t, doctor.StatusPass, srv.Status)
+		require.Contains(t, srv.Detail, "http://llama.local:8080")
+
+		mdl := findCheck(t, r, "llamacpp", "model")
+		require.Equal(t, doctor.StatusWarn, mdl.Status)
+		require.False(t, mdl.Required)
+		require.Contains(t, mdl.Hint, "--jinja")
+
+		ctxChk := findCheck(t, r, "llamacpp", "num-ctx")
+		require.Equal(t, doctor.StatusWarn, ctxChk.Status)
+		require.Contains(t, ctxChk.Detail, "/props")
+	})
+
+	t.Run("ollama env-only OLLAMA_HOST displayed truthfully in server check", func(t *testing.T) {
+		t.Setenv("OLLAMA_HOST", "http://gpu-box:11434")
+		r := doctor.Run(context.Background(), doctor.Options{
+			Cfg: &config.Config{
+				Backend:    config.BackendOllama,
+				OllamaHost: config.DefaultOllamaHost,
+				Model:      "qwen3.8:27b",
+			},
+			Ollama:       fakeOllama{version: "0.40.25", info: doctor.OllamaInfo{ToolSupport: llm.ToolSupportYes}},
+			KubeClusters: []doctor.KubeCluster{{Kube: allowAllKube(t, "v1.32.0")}},
+		})
+		srv := findCheck(t, r, "ollama", "server")
+		require.Equal(t, doctor.StatusPass, srv.Status)
+		require.Contains(t, srv.Detail, "http://gpu-box:11434")
+		require.NotContains(t, srv.Detail, "localhost:11434")
+	})
+
+	t.Run("non-ollama init error and unreachable hints for vllm and llamacpp", func(t *testing.T) {
+		rInit := doctor.Run(context.Background(), doctor.Options{
+			Cfg:          &config.Config{Backend: config.BackendVLLM, Model: "m"},
+			KubeClusters: []doctor.KubeCluster{{Kube: allowAllKube(t, "v1.32.0")}},
+		})
+		chkInit := findCheck(t, rInit, "vllm", "server")
+		require.Equal(t, doctor.StatusFail, chkInit.Status)
+		require.Contains(t, chkInit.Detail, "vllm client could not be initialized")
+		require.Contains(t, chkInit.Hint, "--llm-host")
+
+		rVLLM := doctor.Run(context.Background(), doctor.Options{
+			Cfg:          &config.Config{Backend: config.BackendVLLM, Model: "m"},
+			Ollama:       fakeOllama{versionErr: errors.New("down")},
+			KubeClusters: []doctor.KubeCluster{{Kube: allowAllKube(t, "v1.32.0")}},
+		})
+		require.Contains(t, findCheck(t, rVLLM, "vllm", "server").Hint, "vllm serve")
+
+		rLlama := doctor.Run(context.Background(), doctor.Options{
+			Cfg:          &config.Config{Backend: config.BackendLlamaCpp, Model: "m"},
+			Ollama:       fakeOllama{versionErr: errors.New("down")},
+			KubeClusters: []doctor.KubeCluster{{Kube: allowAllKube(t, "v1.32.0")}},
+		})
+		require.Contains(t, findCheck(t, rLlama, "llamacpp", "server").Hint, "llama-server")
+	})
+}

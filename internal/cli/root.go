@@ -48,7 +48,6 @@ import (
 	"github.com/opsllama/opsllama/internal/instructions"
 	"github.com/opsllama/opsllama/internal/jobs"
 	"github.com/opsllama/opsllama/internal/llm"
-	"github.com/opsllama/opsllama/internal/ollama"
 	"github.com/opsllama/opsllama/internal/prompt"
 	"github.com/opsllama/opsllama/internal/registry"
 	"github.com/opsllama/opsllama/internal/skills"
@@ -61,6 +60,7 @@ import (
 )
 
 const (
+	flagLLMAPIKey         = "llm-api-key" //nolint:gosec // G101: CLI flag name, not a credential.
 	flagPrometheusHeaders = "prometheus-headers"
 	flagDatadogHeaders    = "datadog-headers"
 	flagNewRelicHeaders   = "newrelic-headers"
@@ -132,6 +132,9 @@ Example:
 func registerFlags(root *cobra.Command) {
 	f := root.Flags()
 
+	f.String("backend", config.BackendOllama, `LLM backend runtime: "ollama", "vllm", or "llamacpp"`)
+	f.String("llm-host", "", "LLM server base URL (defaults: vllm=http://localhost:8000, llamacpp=http://localhost:8080, ollama=--ollama-host/OLLAMA_HOST/http://localhost:11434)")
+	f.String("llm-api-key", "", "Optional Bearer token for LLM server authentication (prefer --secrets-file or OPSLLAMA_LLM_API_KEY)")
 	f.String("model", config.DefaultModel, "Ollama model name")
 	f.String("ollama-host", "http://localhost:11434", "Ollama server URL")
 	f.Bool("enable-thinking", false, "Enable thinking for all turns (default: off for tool turns, on for final)")
@@ -233,6 +236,10 @@ func registerFlags(root *cobra.Command) {
 func resolveRunConfig(cmd *cobra.Command, v *viper.Viper) (*config.Config, *instructions.File, error) {
 	cfg := config.Parse(v)
 
+	if cmd.Flags().Changed("ollama-host") {
+		cfg.OllamaHostExplicit = true
+	}
+
 	instr, err := instructions.Load(v.GetString("instructions"))
 	if err != nil {
 		return nil, nil, fmt.Errorf("instructions: %w", err)
@@ -278,7 +285,7 @@ func initRunContext(
 		return nil, fmt.Errorf("proxy: %w", err)
 	}
 
-	ollamaClient, err := newOllamaClient(ctx, cfg, logger)
+	ollamaClient, err := connectLLMClient(ctx, cfg, logger)
 	if err != nil {
 		return nil, err
 	}
@@ -389,8 +396,10 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 		return err
 	}
 
-	if cfg.OllamaHost != "" {
-		_ = os.Setenv("OLLAMA_HOST", cfg.OllamaHost)
+	if cfg.Backend == "" || cfg.Backend == config.BackendOllama {
+		if host := cfg.EffectiveLLMHost(); host != "" {
+			_ = os.Setenv("OLLAMA_HOST", host)
+		}
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -428,7 +437,7 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 		logger.Info("loaded secrets file", "path", cfg.SecretsFile)
 	}
 	warnSensitiveFlags(cmd, logger)
-	warnIfExternalOllamaHost(cfg.OllamaHost, logger)
+	warnIfExternalLLMHost(cfg.Backend, cfg.EffectiveLLMHost(), logger)
 
 	rc, err := initRunContext(ctx, cfg, runID, instr, tel, logger)
 	if err != nil {
@@ -484,43 +493,6 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 		return fmt.Errorf("render: %w", err)
 	}
 	return nil
-}
-
-func newOllamaClient(ctx context.Context, cfg *config.Config, logger *slog.Logger) (llm.Client, error) {
-	c, err := ollama.New(cfg.Model, llm.Options{
-		EnableThinkingAllTurns: cfg.EnableThinking,
-		NumCtx:                 cfg.NumCtx,
-		NumPredict:             cfg.NumPredict,
-		Temperature:            &cfg.Temperature,
-		TopK:                   &cfg.TopK,
-		TopP:                   &cfg.TopP,
-		RepeatPenalty:          nonZeroFloat64Ptr(cfg.RepeatPenalty),
-		Seed:                   cfg.Seed,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("ollama: %w", err)
-	}
-	logger.Info("checking Ollama server")
-	if err := c.Ping(ctx); err != nil {
-		c.Close()
-		return nil, err
-	}
-	logger.Info("checking model tool capability", "model", cfg.Model)
-	if err := c.CheckToolCapability(ctx); err != nil {
-		c.Close()
-		return nil, err
-	}
-	logger.Info(
-		"model inference params",
-		"num_ctx", cfg.NumCtx, "num_ctx_overridden", cfg.NumCtx != 0,
-		"num_predict", cfg.NumPredict,
-		"temperature", cfg.Temperature,
-		"top_k", cfg.TopK,
-		"top_p", cfg.TopP,
-		"repeat_penalty", cfg.RepeatPenalty, "repeat_penalty_overridden", cfg.RepeatPenalty != 0,
-		"seed", cfg.Seed, "seed_overridden", cfg.Seed != 0,
-	)
-	return c, nil
 }
 
 func buildToolRegistry(cfg *config.Config, logger *slog.Logger) *tools.Registry {
@@ -788,11 +760,18 @@ func applyFrontMatter(cmd *cobra.Command, cfg *config.Config, fm instructions.Fr
 // applyModelFrontMatter applies the model/host front-matter overrides that are
 // not explicitly set on the command line.
 func applyModelFrontMatter(changed func(string) bool, cfg *config.Config, fm instructions.FrontMatter) {
+	if fm.Backend != "" && !changed("backend") {
+		cfg.Backend = strings.ToLower(strings.TrimSpace(fm.Backend))
+	}
+	if fm.LLMHost != "" && !changed("llm-host") {
+		cfg.LLMHost = strings.TrimSpace(fm.LLMHost)
+	}
 	if fm.Model != "" && !changed("model") {
 		cfg.Model = fm.Model
 	}
 	if fm.OllamaHost != "" && !changed("ollama-host") {
 		cfg.OllamaHost = fm.OllamaHost
+		cfg.OllamaHostExplicit = true
 	}
 }
 
@@ -996,20 +975,32 @@ func (t *promHeaderTransport) RoundTrip(req *http.Request) (*http.Response, erro
 }
 
 func warnSensitiveFlags(cmd *cobra.Command, logger *slog.Logger) {
-	for _, flagName := range []string{flagPrometheusHeaders, flagDatadogHeaders, flagNewRelicHeaders, flagOTelHeaders} {
-		if cmd.Flags().Changed(flagName) {
-			if val, err := cmd.Flags().GetString(flagName); err == nil && val != "" {
-				logger.Warn("sensitive flag passed directly on CLI (risk of process-table exposure); use --secrets-file instead", "flag", flagName)
-			}
+	for _, flagName := range []string{flagLLMAPIKey, flagPrometheusHeaders, flagDatadogHeaders, flagNewRelicHeaders, flagOTelHeaders} {
+		if !cmd.Flags().Changed(flagName) {
+			continue
+		}
+		if val, err := cmd.Flags().GetString(flagName); err == nil && val != "" {
+			logger.Warn("sensitive flag passed directly on CLI (risk of process-table exposure); use --secrets-file instead", "flag", flagName)
 		}
 	}
-	if cmd.Flags().Changed("ollama-host") {
-		if val, err := cmd.Flags().GetString("ollama-host"); err == nil && val != "" {
-			if u, perr := url.Parse(val); perr == nil && u.User != nil {
-				logger.Warn("sensitive flag passed directly on CLI (ollama-host contains embedded credentials; risk of process-table and environment exposure)", "flag", "ollama-host")
-			}
-		}
+	for _, hostFlag := range []string{"ollama-host", "llm-host"} {
+		warnHostFlagCredentials(cmd, hostFlag, logger)
 	}
+}
+
+func warnHostFlagCredentials(cmd *cobra.Command, hostFlag string, logger *slog.Logger) {
+	if !cmd.Flags().Changed(hostFlag) {
+		return
+	}
+	val, err := cmd.Flags().GetString(hostFlag)
+	if err != nil || val == "" {
+		return
+	}
+	u, perr := url.Parse(val)
+	if perr != nil || u.User == nil {
+		return
+	}
+	logger.Warn("sensitive flag passed directly on CLI ("+hostFlag+" contains embedded credentials; risk of process-table and environment exposure)", "flag", hostFlag)
 }
 
 func warnIfExternalOllamaHost(raw string, logger *slog.Logger) {
