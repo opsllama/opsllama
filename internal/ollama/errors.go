@@ -21,13 +21,15 @@ import (
 	"strings"
 
 	ollamaapi "github.com/ollama/ollama/api"
+
+	"github.com/opsllama/opsllama/internal/llm"
 )
 
 // Sentinel errors for programmatic inspection via errors.Is.
 var (
-	ErrUnreachable   = errors.New("ollama: server unreachable")
-	ErrModelNotFound = errors.New("ollama: model not found")
-	ErrNoToolSupport = errors.New("ollama: model does not support tool calling")
+	ErrUnreachable   = llm.ErrUnreachable
+	ErrModelNotFound = llm.ErrModelNotFound
+	ErrNoToolSupport = llm.ErrNoToolSupport
 )
 
 func isModelNotFound(err error) bool {

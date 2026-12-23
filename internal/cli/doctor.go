@@ -133,7 +133,7 @@ func defaultDoctorOptions(ctx context.Context, cfg *config.Config) (doctor.Optio
 	if ollamaErr != nil {
 		opts.OllamaErr = ollamaErr
 	} else {
-		opts.Ollama = &ollamaProbeAdapter{client: ollamaClient}
+		opts.Ollama = ollamaClient
 	}
 
 	// Use resolveKubernetes (not connectKubernetes) so doctor itself executes
@@ -220,26 +220,6 @@ func buildDoctorAWSProbe(ctx context.Context, cfg *config.Config, existing *clie
 		STS:    &stsProbeAdapter{client: sts.NewFromConfig(awsClients.Config)},
 		EKS:    &eksProbeAdapter{clients: awsClients},
 	}
-}
-
-type ollamaProbeAdapter struct {
-	client *ollama.Client
-}
-
-func (a *ollamaProbeAdapter) Version(ctx context.Context) (string, error) {
-	return a.client.Version(ctx)
-}
-
-func (a *ollamaProbeAdapter) InspectModel(ctx context.Context) (doctor.OllamaInfo, error) {
-	info, err := a.client.InspectModel(ctx)
-	if err != nil {
-		return doctor.OllamaInfo{}, err
-	}
-	return doctor.OllamaInfo{
-		Capabilities:         info.Capabilities,
-		ServingContextLength: info.ServingContextLength,
-		ModelContextLength:   info.ModelContextLength,
-	}, nil
 }
 
 type stsProbeAdapter struct {

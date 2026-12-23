@@ -27,6 +27,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/opsllama/opsllama/internal/agent"
+	"github.com/opsllama/opsllama/internal/llm"
 	"github.com/opsllama/opsllama/internal/modelbench"
 	"github.com/opsllama/opsllama/internal/ollama"
 	"github.com/opsllama/opsllama/internal/skills"
@@ -525,7 +526,7 @@ func TestQueryOllamaMeta_AndRunBenchmarkWithFakeServer(t *testing.T) {
 		Catalog:     cat,
 		Trials:      1,
 		NumCtx:      8192,
-		ClientFactory: func(string, ollama.Options) (*ollama.Client, error) {
+		ClientFactory: func(string, llm.Options) (llm.Client, error) {
 			return nil, errors.New("connection refused")
 		},
 		OnModelDone: func(modelbench.BenchmarkReport) { checkpoints++ },

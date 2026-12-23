@@ -27,12 +27,12 @@ import (
 	"sync"
 	"time"
 
-	ollamaapi "github.com/ollama/ollama/api"
 	metricsfake "k8s.io/metrics/pkg/client/clientset/versioned/fake"
 
 	"github.com/opsllama/opsllama/internal/agent"
 	"github.com/opsllama/opsllama/internal/audit"
 	"github.com/opsllama/opsllama/internal/guard"
+	"github.com/opsllama/opsllama/internal/llm"
 	"github.com/opsllama/opsllama/internal/ollama"
 	"github.com/opsllama/opsllama/internal/prompt"
 	"github.com/opsllama/opsllama/internal/registry"
@@ -50,7 +50,7 @@ type BenchmarkConfig struct {
 	NumCtx              int
 	NumPredict          int
 	MaxDurationPerTrial time.Duration
-	ClientFactory       func(model string, opts ollama.Options) (*ollama.Client, error)
+	ClientFactory       func(model string, opts llm.Options) (llm.Client, error)
 	OnTrialDone         func(TrialResult)
 	OnModelDone         func(BenchmarkReport)
 }
@@ -58,21 +58,13 @@ type BenchmarkConfig struct {
 // QueryOllamaMeta queries the local Ollama server version and resolves digests
 // and metadata for the requested model tags.
 func QueryOllamaMeta(ctx context.Context, models []string) (string, []ModelMeta, error) {
-	api, err := ollamaapi.ClientFromEnvironment()
+	ver, listed, err := ollama.ListModels(ctx)
 	if err != nil {
-		return "", nil, fmt.Errorf("create ollama api client: %w", err)
-	}
-	ver, err := api.Version(ctx)
-	if err != nil {
-		return "", nil, fmt.Errorf("query ollama version: %w", err)
-	}
-	listed, err := api.List(ctx)
-	if err != nil {
-		return ver, nil, fmt.Errorf("list ollama models: %w", err)
+		return ver, nil, err
 	}
 
-	byName := make(map[string]ollamaapi.ListModelResponse, len(listed.Models)*2)
-	for _, m := range listed.Models {
+	byName := make(map[string]ollama.ListedModel, len(listed)*2)
+	for _, m := range listed {
 		byName[m.Name] = m
 		byName[m.Model] = m
 	}
@@ -84,15 +76,15 @@ func QueryOllamaMeta(ctx context.Context, models []string) (string, []ModelMeta,
 			if found.Digest != "" {
 				meta.Digest = found.Digest
 			}
-			meta.ParameterSize = found.Details.ParameterSize
-			meta.Quantization = found.Details.QuantizationLevel
+			meta.ParameterSize = found.ParameterSize
+			meta.Quantization = found.Quantization
 		}
 		metas = append(metas, meta)
 	}
 	return ver, metas, nil
 }
 
-func lookupListedModel(byName map[string]ollamaapi.ListModelResponse, name string) (ollamaapi.ListModelResponse, bool) {
+func lookupListedModel(byName map[string]ollama.ListedModel, name string) (ollama.ListedModel, bool) {
 	if m, ok := byName[name]; ok {
 		return m, true
 	}
@@ -101,7 +93,7 @@ func lookupListedModel(byName map[string]ollamaapi.ListModelResponse, name strin
 			return m, true
 		}
 	}
-	return ollamaapi.ListModelResponse{}, false
+	return ollama.ListedModel{}, false
 }
 
 // RunBenchmark executes Trials iterations of every scenario for each model and
@@ -117,12 +109,14 @@ func RunBenchmark(ctx context.Context, cfg BenchmarkConfig) (BenchmarkReport, er
 	}
 	newClient := cfg.ClientFactory
 	if newClient == nil {
-		newClient = ollama.New
+		newClient = func(model string, opts llm.Options) (llm.Client, error) {
+			return ollama.New(model, opts)
+		}
 	}
 
 	var allTrials []TrialResult
 	for _, modelMeta := range cfg.Models {
-		client, err := newClient(modelMeta.Name, ollama.Options{
+		client, err := newClient(modelMeta.Name, llm.Options{
 			NumCtx:     cfg.NumCtx,
 			NumPredict: cfg.NumPredict,
 		})
@@ -174,7 +168,7 @@ var ollamaOutagePoll = 5 * time.Second
 // isInfraFailure reports whether a trial failed because Ollama itself failed
 // (crash, dropped connection), not because the model produced a bad report.
 func isInfraFailure(report agent.FinalReport, err error) bool {
-	if err != nil && errors.Is(err, ollama.ErrUnreachable) {
+	if err != nil && errors.Is(err, llm.ErrUnreachable) {
 		return true
 	}
 	return report.Status == agent.StatusBlocked &&
@@ -199,7 +193,7 @@ func isModelOutputError(msg string) bool {
 // error so outages are never scored as model results.
 func runTrialWithRecovery(
 	ctx context.Context,
-	client *ollama.Client,
+	client llm.Client,
 	cat *skills.Catalog,
 	sc Scenario,
 	trial int,
@@ -229,7 +223,7 @@ func runTrialWithRecovery(
 	}
 }
 
-func waitForOllama(ctx context.Context, client *ollama.Client) error {
+func waitForOllama(ctx context.Context, client llm.Client) error {
 	deadline := time.Now().Add(ollamaOutageWait)
 	for {
 		err := client.Ping(ctx)
@@ -250,21 +244,14 @@ func waitForOllama(ctx context.Context, client *ollama.Client) error {
 // unloadModel asks Ollama to release a model's memory so the next model has
 // the full GPU. It is best effort and ignores errors.
 func unloadModel(ctx context.Context, model string) {
-	api, err := ollamaapi.ClientFromEnvironment()
-	if err != nil {
-		return
-	}
-	_ = api.Generate(ctx, &ollamaapi.GenerateRequest{
-		Model:     model,
-		KeepAlive: &ollamaapi.Duration{Duration: 0},
-	}, func(ollamaapi.GenerateResponse) error { return nil })
+	ollama.UnloadModel(ctx, model)
 }
 
 // RunSingleTrial executes one isolated agent run for sc and returns the raw
 // final report together with its scored TrialResult.
 func RunSingleTrial(
 	ctx context.Context,
-	client *ollama.Client,
+	client llm.Client,
 	cat *skills.Catalog,
 	sc Scenario,
 	trial int,
@@ -479,7 +466,7 @@ func checkpoint(cfg BenchmarkConfig, trials []TrialResult) BenchmarkReport {
 	return rep
 }
 
-func ctxWindow(c *ollama.Client) int {
+func ctxWindow(c llm.Client) int {
 	if c == nil {
 		return 0
 	}

@@ -19,21 +19,22 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
-	"sync"
 
 	ollamaapi "github.com/ollama/ollama/api"
 	ollamaenv "github.com/ollama/ollama/envconfig"
 	ollamamodel "github.com/ollama/ollama/types/model"
 
 	"github.com/opsllama/opsllama/internal/errwrap"
+	"github.com/opsllama/opsllama/internal/llm"
 	"github.com/opsllama/opsllama/internal/tools"
 )
 
-type cachedTools struct {
-	count int
-	tools ollamaapi.Tools
-}
+var _ llm.Client = (*Client)(nil)
+
+// Options configures the Ollama client.
+type Options = llm.Options
 
 // Client wraps the Ollama API client with SRE-agent-specific logic.
 type Client struct {
@@ -42,45 +43,7 @@ type Client struct {
 	ownsTransport bool
 	model         string
 	opts          Options
-
-	mu        sync.Mutex
-	toolCache map[*tools.Registry]cachedTools
-}
-
-// Options configures the Ollama client.
-type Options struct {
-	// EnableThinkingAllTurns controls whether thinking is enabled for tool-driven turns.
-	// When false (default), thinking is enabled only on the final synthesis turn.
-	EnableThinkingAllTurns bool
-
-	// NumCtx is the context window size in tokens. 0 means use the server default.
-	NumCtx int
-	// NumPredict caps tokens generated per turn. 0 means use the server default.
-	NumPredict int
-	// Temperature, TopK, and TopP use pointer types so that nil means
-	// "do not override the server default" while a pointer to 0 means
-	// "explicitly set to zero" (e.g. Temperature=0 for greedy decoding, TopK=0 to
-	// disable top-k sampling).
-	Temperature *float64
-	TopK        *int
-	TopP        *float64
-	// RepeatPenalty uses the same pointer type; nil means "do not override the
-	// server default". Pass a non-nil pointer to send a specific value to Ollama.
-	RepeatPenalty *float64
-	// Seed is the random seed. 0 means use a random seed (server default).
-	Seed int
-}
-
-// TokenUsage tracks token consumption for a single turn.
-type TokenUsage struct {
-	PromptEvalCount int
-	EvalCount       int
-}
-
-// TurnResult is the assembled result of one streaming /api/chat call.
-type TurnResult struct {
-	Message ollamaapi.Message
-	Usage   TokenUsage
+	toolCache     *llm.SchemaCache[ollamaapi.Tools]
 }
 
 // newHTTPClient returns an HTTP client and reports whether its transport is
@@ -105,7 +68,7 @@ func New(model string, opts Options) (*Client, error) {
 		ownsTransport: ownsTransport,
 		model:         model,
 		opts:          opts,
-		toolCache:     make(map[*tools.Registry]cachedTools),
+		toolCache:     llm.NewSchemaCache(buildOllamaTools),
 	}, nil
 }
 
@@ -119,6 +82,9 @@ func (c *Client) Close() {
 	}
 	c.httpClient.CloseIdleConnections()
 }
+
+// Backend returns the canonical backend identifier.
+func (c *Client) Backend() string { return "ollama" }
 
 // Model returns the model name this client is configured to use.
 func (c *Client) Model() string { return c.model }
@@ -145,30 +111,28 @@ func (c *Client) Version(ctx context.Context) (string, error) {
 	return ver, nil
 }
 
-// ModelInfo holds metadata returned by Ollama /api/show without loading the model.
-type ModelInfo struct {
-	Capabilities         []string
-	ServingContextLength int
-	ModelContextLength   int
-}
-
 // InspectModel queries /api/show for the configured model and returns its
 // capabilities and known context length limits.
-func (c *Client) InspectModel(ctx context.Context) (ModelInfo, error) {
+func (c *Client) InspectModel(ctx context.Context) (llm.ModelInfo, error) {
 	resp, err := c.api.Show(ctx, &ollamaapi.ShowRequest{Model: c.model})
 	if err != nil {
 		showErr := fmt.Errorf("ollama: show model %q: %w", c.model, err)
 		if isModelNotFound(err) {
-			return ModelInfo{}, errwrap.WithSentinel(ErrModelNotFound, showErr)
+			return llm.ModelInfo{}, errwrap.WithSentinel(ErrModelNotFound, showErr)
 		}
-		return ModelInfo{}, showErr
+		return llm.ModelInfo{}, showErr
 	}
 	caps := make([]string, len(resp.Capabilities))
 	for i, cap := range resp.Capabilities {
 		caps[i] = string(cap)
 	}
-	return ModelInfo{
+	toolSupport := llm.ToolSupportNo
+	if slices.Contains(caps, string(ollamamodel.CapabilityTools)) {
+		toolSupport = llm.ToolSupportYes
+	}
+	return llm.ModelInfo{
 		Capabilities:         caps,
+		ToolSupport:          toolSupport,
 		ServingContextLength: resp.ServingContextLength,
 		ModelContextLength:   extractContextLength(resp.ModelInfo),
 	}, nil
@@ -235,8 +199,8 @@ func (c *Client) CheckToolCapability(ctx context.Context) error {
 // from reg are cached per registry and invalidated when reg.Len() changes;
 // mutating an already-registered tool in place is unsupported, and concurrent
 // calls to reg.Register require external synchronization.
-func (c *Client) Chat(ctx context.Context, msgs []ollamaapi.Message, reg *tools.Registry, isFinalTurn bool) (TurnResult, error) {
-	return c.ChatWithOptions(ctx, msgs, reg, isFinalTurn, ChatOptions{})
+func (c *Client) Chat(ctx context.Context, msgs []llm.Message, reg *tools.Registry, isFinalTurn bool) (llm.TurnResult, error) {
+	return c.ChatWithOptions(ctx, msgs, reg, isFinalTurn, llm.ChatOptions{})
 }
 
 // ChatWithOptions sends a chat request and returns the assembled message + usage.
@@ -249,11 +213,11 @@ func (c *Client) Chat(ctx context.Context, msgs []ollamaapi.Message, reg *tools.
 // reg.Register require external synchronization.
 func (c *Client) ChatWithOptions(
 	ctx context.Context,
-	msgs []ollamaapi.Message,
+	msgs []llm.Message,
 	reg *tools.Registry,
 	isFinalTurn bool,
-	opts ChatOptions,
-) (TurnResult, error) {
+	opts llm.ChatOptions,
+) (llm.TurnResult, error) {
 	result, err := c.chatStream(ctx, msgs, reg, isFinalTurn, opts)
 	// Avoid re-executing tools that were already dispatched before a stream error.
 	if err != nil && opts.OnToolCall == nil && shouldNonStreamFallback(err) {
@@ -262,10 +226,10 @@ func (c *Client) ChatWithOptions(
 	return result, err
 }
 
-func (c *Client) buildChatRequest(msgs []ollamaapi.Message, reg *tools.Registry, isFinalTurn bool, stream bool) *ollamaapi.ChatRequest {
+func (c *Client) buildChatRequest(msgs []llm.Message, reg *tools.Registry, isFinalTurn bool, stream bool) *ollamaapi.ChatRequest {
 	req := &ollamaapi.ChatRequest{
 		Model:    c.model,
-		Messages: msgs,
+		Messages: toOllamaMessages(msgs),
 		Tools:    c.getTools(reg),
 		Stream:   boolPtr(stream),
 	}
@@ -305,11 +269,11 @@ func (c *Client) buildChatRequest(msgs []ollamaapi.Message, reg *tools.Registry,
 
 func (c *Client) chatStream(
 	ctx context.Context,
-	msgs []ollamaapi.Message,
+	msgs []llm.Message,
 	reg *tools.Registry,
 	isFinalTurn bool,
-	opts ChatOptions,
-) (TurnResult, error) {
+	opts llm.ChatOptions,
+) (llm.TurnResult, error) {
 	thinkingOn := isFinalTurn || c.opts.EnableThinkingAllTurns
 	req := c.buildChatRequest(msgs, reg, isFinalTurn, true)
 
@@ -324,10 +288,12 @@ func (c *Client) chatStream(
 
 	var assembled ollamaapi.Message
 	var content strings.Builder
-	var usage TokenUsage
+	var usage llm.TokenUsage
 	var onComplete func(ollamaapi.ToolCall) error
 	if dispatch != nil {
-		onComplete = dispatch.onComplete
+		onComplete = func(tc ollamaapi.ToolCall) error {
+			return dispatch.onComplete(fromOllamaToolCall(tc))
+		}
 	}
 	accumulator := newToolCallAccumulator(onComplete)
 
@@ -366,33 +332,34 @@ func (c *Client) chatStream(
 		if dispatch != nil {
 			dispatch.abort()
 			if waitErr := dispatch.wait(); waitErr != nil {
-				return TurnResult{}, fmt.Errorf("ollama: tool dispatch: %w", waitErr)
+				return llm.TurnResult{}, fmt.Errorf("ollama: tool dispatch: %w", waitErr)
 			}
 		}
-		return TurnResult{}, fmt.Errorf("ollama: chat: %w", err)
+		return llm.TurnResult{}, fmt.Errorf("ollama: chat: %w", err)
 	}
 
 	if dispatch != nil {
 		if waitErr := dispatch.wait(); waitErr != nil {
-			return TurnResult{}, fmt.Errorf("ollama: tool dispatch: %w", waitErr)
+			return llm.TurnResult{}, fmt.Errorf("ollama: tool dispatch: %w", waitErr)
 		}
 	}
 
 	assembled.Content = content.String()
+	out := fromOllamaMessage(assembled)
 	if !thinkingOn {
-		assembled = stripThinking(assembled)
+		out = llm.StripThinking(out)
 	}
 
-	return TurnResult{Message: assembled, Usage: usage}, nil
+	return llm.TurnResult{Message: out, Usage: usage}, nil
 }
 
 func (c *Client) chatNonStream(
 	ctx context.Context,
-	msgs []ollamaapi.Message,
+	msgs []llm.Message,
 	reg *tools.Registry,
 	isFinalTurn bool,
-	opts ChatOptions,
-) (TurnResult, error) {
+	opts llm.ChatOptions,
+) (llm.TurnResult, error) {
 	thinkingOn := isFinalTurn || c.opts.EnableThinkingAllTurns
 	req := c.buildChatRequest(msgs, reg, isFinalTurn, false)
 
@@ -403,7 +370,7 @@ func (c *Client) chatNonStream(
 	}
 
 	var assembled ollamaapi.Message
-	var usage TokenUsage
+	var usage llm.TokenUsage
 	var content strings.Builder
 
 	err := c.api.Chat(ctx, req, func(r ollamaapi.ChatResponse) error {
@@ -419,123 +386,118 @@ func (c *Client) chatNonStream(
 		return nil
 	})
 	if err != nil {
-		return TurnResult{}, fmt.Errorf("ollama: chat (non-streaming): %w", err)
+		return llm.TurnResult{}, fmt.Errorf("ollama: chat (non-streaming): %w", err)
 	}
 
 	assembled.Content = content.String()
 
 	if dispatch != nil && len(assembled.ToolCalls) > 0 {
-		accumulator := newToolCallAccumulator(dispatch.onComplete)
+		onComplete := func(tc ollamaapi.ToolCall) error {
+			return dispatch.onComplete(fromOllamaToolCall(tc))
+		}
+		accumulator := newToolCallAccumulator(onComplete)
 		if err := accumulator.ingest(assembled.ToolCalls, true); err != nil {
-			return TurnResult{}, fmt.Errorf("ollama: tool dispatch: %w", err)
+			return llm.TurnResult{}, fmt.Errorf("ollama: tool dispatch: %w", err)
 		}
 		if waitErr := dispatch.wait(); waitErr != nil {
-			return TurnResult{}, fmt.Errorf("ollama: tool dispatch: %w", waitErr)
+			return llm.TurnResult{}, fmt.Errorf("ollama: tool dispatch: %w", waitErr)
 		}
 		assembled.ToolCalls = accumulator.assembled()
 	}
 
+	out := fromOllamaMessage(assembled)
 	if !thinkingOn {
-		assembled = stripThinking(assembled)
+		out = llm.StripThinking(out)
 	}
 
-	return TurnResult{Message: assembled, Usage: usage}, nil
+	return llm.TurnResult{Message: out, Usage: usage}, nil
 }
 
-// AppendAssistantAndToolResults appends the assistant turn and each tool
-// result to the message history, ready for the next chat call.
-func AppendAssistantAndToolResults(
-	msgs []ollamaapi.Message,
-	assistant ollamaapi.Message,
-	results []ToolResult,
-	isFinalTurn bool,
-	enableThinkingAllTurns bool,
-) []ollamaapi.Message {
-	if !isFinalTurn && !enableThinkingAllTurns {
-		assistant = stripThinking(assistant)
+func toOllamaMessages(msgs []llm.Message) []ollamaapi.Message {
+	if len(msgs) == 0 {
+		return nil
 	}
-	msgs = append(msgs, assistant)
-	for _, r := range results {
-		raw, _ := json.Marshal(r.Envelope)
-		msgs = append(msgs, ollamaapi.Message{
-			Role:    "tool",
-			Content: string(raw),
-		})
+	out := make([]ollamaapi.Message, len(msgs))
+	for i, m := range msgs {
+		om := ollamaapi.Message{
+			Role:       m.Role,
+			Content:    m.Content,
+			ToolCallID: m.ToolCallID,
+			ToolName:   m.ToolName,
+		}
+		if len(m.ToolCalls) > 0 {
+			om.ToolCalls = make([]ollamaapi.ToolCall, len(m.ToolCalls))
+			for j, tc := range m.ToolCalls {
+				args := ollamaapi.NewToolCallFunctionArguments()
+				if len(tc.Arguments) > 0 {
+					_ = json.Unmarshal(tc.Arguments, &args)
+				}
+				om.ToolCalls[j] = ollamaapi.ToolCall{
+					ID: tc.ID,
+					Function: ollamaapi.ToolCallFunction{
+						Index:     tc.Index,
+						Name:      tc.Name,
+						Arguments: args,
+					},
+				}
+			}
+		}
+		out[i] = om
 	}
-	return msgs
+	return out
 }
 
-// ToolResult pairs an Envelope with the tool call that produced it,
-// ready for history appending via AppendAssistantAndToolResults.
-type ToolResult struct {
-	Envelope tools.Envelope
+func fromOllamaMessage(msg ollamaapi.Message) llm.Message {
+	out := llm.Message{
+		Role:       msg.Role,
+		Content:    msg.Content,
+		ToolCallID: msg.ToolCallID,
+		ToolName:   msg.ToolName,
+	}
+	if len(msg.ToolCalls) > 0 {
+		out.ToolCalls = make([]llm.ToolCall, len(msg.ToolCalls))
+		for i, tc := range msg.ToolCalls {
+			out.ToolCalls[i] = fromOllamaToolCall(tc)
+		}
+	}
+	return out
 }
 
-// getTools retrieves the memoized tools slice for the given registry,
-// constructing it if not cached or if the registry tool count has changed.
-// Because tools.Registry is append-only (no unregister or replace), comparing
-// reg.Len() detects every new registration in O(1) with zero allocations on a
-// cache hit. Mutating an already-registered tool in place is unsupported, and
-// concurrent calls to reg.Register require external synchronization. The
-// returned slice is read-only and must not be mutated by callers.
+func fromOllamaToolCall(tc ollamaapi.ToolCall) llm.ToolCall {
+	raw, _ := json.Marshal(tc.Function.Arguments)
+	return llm.ToolCall{
+		ID:        tc.ID,
+		Index:     tc.Function.Index,
+		Name:      tc.Function.Name,
+		Arguments: llm.NormalizeToolArguments(raw),
+	}
+}
+
+// getTools retrieves the memoized tools slice for the given registry.
 func (c *Client) getTools(reg *tools.Registry) ollamaapi.Tools {
-	if reg == nil {
-		return nil
-	}
-
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	count := reg.Len()
-	if cached, ok := c.toolCache[reg]; ok && cached.count == count {
-		return cached.tools
-	}
-
-	built := buildTools(reg)
-	c.toolCache[reg] = cachedTools{count: len(built), tools: built}
-	return built
+	return c.toolCache.Get(reg)
 }
 
-// buildTools converts the registry into the Ollama tool schema format.
-func buildTools(reg *tools.Registry) ollamaapi.Tools {
-	if reg == nil {
+func buildOllamaTools(schemas []llm.ToolSchema) ollamaapi.Tools {
+	if len(schemas) == 0 {
 		return nil
 	}
-	out := make(ollamaapi.Tools, 0, reg.Len())
-	for _, t := range reg.All() {
+	out := make(ollamaapi.Tools, 0, len(schemas))
+	for _, s := range schemas {
 		var params ollamaapi.ToolFunctionParameters
-		if s := t.Schema(); len(s) > 0 {
-			_ = json.Unmarshal(s, &params)
+		if len(s.Parameters) > 0 {
+			_ = json.Unmarshal(s.Parameters, &params)
 		}
 		out = append(out, ollamaapi.Tool{
 			Type: "function",
 			Function: ollamaapi.ToolFunction{
-				Name:        t.Name(),
-				Description: t.Description(),
+				Name:        s.Name,
+				Description: s.Description,
 				Parameters:  params,
 			},
 		})
 	}
 	return out
-}
-
-// stripThinking removes <think>…</think> blocks from message content.
-func stripThinking(msg ollamaapi.Message) ollamaapi.Message {
-	content := msg.Content
-	for {
-		start := strings.Index(content, "<think>")
-		if start < 0 {
-			break
-		}
-		end := strings.Index(content[start:], "</think>")
-		if end < 0 {
-			content = content[:start]
-			break
-		}
-		content = content[:start] + content[start+end+len("</think>"):]
-	}
-	msg.Content = strings.TrimSpace(content)
-	return msg
 }
 
 // streamChunkCountsTowardHook reports whether a stream chunk should invoke

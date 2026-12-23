@@ -18,9 +18,7 @@ import (
 	"context"
 	"sync"
 
-	ollamaapi "github.com/ollama/ollama/api"
-
-	"github.com/opsllama/opsllama/internal/ollama"
+	"github.com/opsllama/opsllama/internal/llm"
 	"github.com/opsllama/opsllama/internal/tools"
 )
 
@@ -41,7 +39,7 @@ type incrementalToolBatch struct {
 	dispatched   bool
 	invalid      bool
 	streamChunks int
-	pending      []ollamaapi.ToolCall
+	pending      []llm.ToolCall
 }
 
 func newIncrementalToolBatch(s *runState, toolCtx context.Context) *incrementalToolBatch {
@@ -71,7 +69,7 @@ func (b *incrementalToolBatch) beginChunk() error {
 
 func (b *incrementalToolBatch) flushPending() error {
 	b.mu.Lock()
-	pending := append([]ollamaapi.ToolCall(nil), b.pending...)
+	pending := append([]llm.ToolCall(nil), b.pending...)
 	b.pending = nil
 	b.mu.Unlock()
 	for _, tc := range pending {
@@ -82,7 +80,7 @@ func (b *incrementalToolBatch) flushPending() error {
 	return nil
 }
 
-func (b *incrementalToolBatch) onToolCall(ctx context.Context, tc ollamaapi.ToolCall) error {
+func (b *incrementalToolBatch) onToolCall(ctx context.Context, tc llm.ToolCall) error {
 	if err := ctx.Err(); err != nil {
 		b.cancelTools()
 		return err
@@ -90,7 +88,7 @@ func (b *incrementalToolBatch) onToolCall(ctx context.Context, tc ollamaapi.Tool
 	if err := b.toolCtx.Err(); err != nil {
 		return err
 	}
-	if tc.Function.Name == finalReportTool {
+	if tc.Name == finalReportTool {
 		b.mu.Lock()
 		b.invalid = true
 		b.mu.Unlock()
@@ -121,8 +119,8 @@ func (b *incrementalToolBatch) onToolCall(ctx context.Context, tc ollamaapi.Tool
 	return b.executeToolCall(tc)
 }
 
-func (b *incrementalToolBatch) executeToolCall(tc ollamaapi.ToolCall) error {
-	if tools.InvalidatesToolCache(tc.Function.Name) {
+func (b *incrementalToolBatch) executeToolCall(tc llm.ToolCall) error {
+	if tools.InvalidatesToolCache(tc.Name) {
 		b.state.toolCache.invalidateAll()
 	}
 	env, terminal, err := b.state.runOneToolCall(b.toolCtx, tc)
@@ -130,7 +128,7 @@ func (b *incrementalToolBatch) executeToolCall(tc ollamaapi.ToolCall) error {
 		return err
 	}
 
-	idx := normalizedToolIndex(tc.Function.Index)
+	idx := normalizedToolIndex(tc.Index)
 
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -151,15 +149,15 @@ func (b *incrementalToolBatch) hasDispatchedOutcomes() bool {
 	return b.dispatched && len(b.byIndex) > 0 && !b.invalid
 }
 
-func (b *incrementalToolBatch) executedCalls(calls []ollamaapi.ToolCall) []ollamaapi.ToolCall {
+func (b *incrementalToolBatch) executedCalls(calls []llm.ToolCall) []llm.ToolCall {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	out := make([]ollamaapi.ToolCall, 0, len(calls))
+	out := make([]llm.ToolCall, 0, len(calls))
 	for _, tc := range calls {
-		if tc.Function.Name == finalReportTool {
+		if tc.Name == finalReportTool {
 			continue
 		}
-		idx := normalizedToolIndex(tc.Function.Index)
+		idx := normalizedToolIndex(tc.Index)
 		if _, ok := b.byIndex[idx]; ok {
 			out = append(out, tc)
 		}
@@ -180,19 +178,19 @@ func (b *incrementalToolBatch) terminalReport() *FinalReport {
 	return b.terminal
 }
 
-func (b *incrementalToolBatch) toolResults(calls []ollamaapi.ToolCall) []ollama.ToolResult {
+func (b *incrementalToolBatch) toolResults(calls []llm.ToolCall) []llm.ToolResult {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	out := make([]ollama.ToolResult, 0, len(calls))
+	out := make([]llm.ToolResult, 0, len(calls))
 	for _, tc := range calls {
-		if tc.Function.Name == finalReportTool {
+		if tc.Name == finalReportTool {
 			continue
 		}
-		o, ok := b.byIndex[normalizedToolIndex(tc.Function.Index)]
+		o, ok := b.byIndex[normalizedToolIndex(tc.Index)]
 		if !ok {
 			continue
 		}
-		out = append(out, ollama.ToolResult{Envelope: o.envelope})
+		out = append(out, llm.ToolResult{ToolCallID: tc.ID, ToolName: tc.Name, Envelope: o.envelope})
 	}
 	return out
 }

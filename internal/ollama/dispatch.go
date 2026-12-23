@@ -21,45 +21,27 @@ import (
 	"strings"
 	"sync"
 
-	ollamaapi "github.com/ollama/ollama/api"
+	"github.com/opsllama/opsllama/internal/llm"
 )
 
 const toolDispatchQueueSize = 64
 
-// ToolCallHandler is invoked for each complete tool call detected during a
-// streaming chat response. Chat waits for all handlers before returning.
-type ToolCallHandler func(ctx context.Context, tc ollamaapi.ToolCall) error
-
-// StreamChunkHook is invoked before each substantive streaming chunk (content,
-// tool calls, or non-terminal frames). Empty terminal done markers are skipped.
-type StreamChunkHook func() error
-
-// ChatOptions configures optional behaviour for ChatWithOptions.
-type ChatOptions struct {
-	// OnToolCall, when set, is called as soon as each tool call is fully
-	// decoded from the stream. Handlers run serially to match the agent loop's
-	// sequential tool-state contract; Chat blocks until every handler returns.
-	OnToolCall ToolCallHandler
-	// OnStreamChunk, when set, is called before each stream chunk is ingested.
-	OnStreamChunk StreamChunkHook
-}
-
 type asyncToolDispatch struct {
 	ctx       context.Context
 	cancel    context.CancelFunc
-	handler   ToolCallHandler
-	jobs      chan ollamaapi.ToolCall
+	handler   llm.ToolCallHandler
+	jobs      chan llm.ToolCall
 	done      chan struct{}
 	closeOnce sync.Once
 	mu        sync.Mutex
 	err       error
 }
 
-func newAsyncToolDispatch(parent context.Context, handler ToolCallHandler) *asyncToolDispatch {
+func newAsyncToolDispatch(parent context.Context, handler llm.ToolCallHandler) *asyncToolDispatch {
 	return newAsyncToolDispatchSized(parent, handler, toolDispatchQueueSize)
 }
 
-func newAsyncToolDispatchSized(parent context.Context, handler ToolCallHandler, queueSize int) *asyncToolDispatch {
+func newAsyncToolDispatchSized(parent context.Context, handler llm.ToolCallHandler, queueSize int) *asyncToolDispatch {
 	if handler == nil {
 		return &asyncToolDispatch{handler: nil}
 	}
@@ -68,7 +50,7 @@ func newAsyncToolDispatchSized(parent context.Context, handler ToolCallHandler, 
 		ctx:     ctx,
 		cancel:  cancel,
 		handler: handler,
-		jobs:    make(chan ollamaapi.ToolCall, queueSize),
+		jobs:    make(chan llm.ToolCall, queueSize),
 		done:    make(chan struct{}),
 	}
 	go d.worker()
@@ -95,7 +77,7 @@ func (d *asyncToolDispatch) worker() {
 	}
 }
 
-func (d *asyncToolDispatch) onComplete(tc ollamaapi.ToolCall) error {
+func (d *asyncToolDispatch) onComplete(tc llm.ToolCall) error {
 	if d.handler == nil {
 		return nil
 	}

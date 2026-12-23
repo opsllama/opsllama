@@ -26,6 +26,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/opsllama/opsllama/internal/agent"
+	"github.com/opsllama/opsllama/internal/llm"
 	"github.com/opsllama/opsllama/internal/ollama"
 )
 
@@ -101,7 +102,7 @@ func newOutageServer(t *testing.T, recoverOnPing bool) (*httptest.Server, *atomi
 }
 
 func TestIsInfraFailure(t *testing.T) {
-	require.True(t, isInfraFailure(agent.FinalReport{}, ollama.ErrUnreachable))
+	require.True(t, isInfraFailure(agent.FinalReport{}, llm.ErrUnreachable))
 	require.True(t, isInfraFailure(agent.FinalReport{
 		Status: agent.StatusBlocked, Summary: "Ollama returned an error: connection reset",
 	}, nil))
