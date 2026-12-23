@@ -24,13 +24,13 @@ import (
 	"testing"
 	"time"
 
-	ollamaapi "github.com/ollama/ollama/api"
 	// assert (not require) is required for assertions made inside spawned
 	// goroutines: require calls FailNow, which is runtime.Goexit and must only
 	// run on the test goroutine. See TestClient_GetTools_Concurrency.
 	"github.com/stretchr/testify/assert" //nolint:depguard
 	"github.com/stretchr/testify/require"
 
+	"github.com/opsllama/opsllama/internal/llm"
 	"github.com/opsllama/opsllama/internal/tools"
 )
 
@@ -58,11 +58,11 @@ func TestChatStream_IngestErrorAfterHandlerFailure(t *testing.T) {
 
 	_, err = client.chatStream(
 		context.Background(),
-		[]ollamaapi.Message{{Role: "user", Content: "go"}},
+		[]llm.Message{{Role: "user", Content: "go"}},
 		tools.NewRegistry(),
 		false,
-		ChatOptions{
-			OnToolCall: func(_ context.Context, _ ollamaapi.ToolCall) error {
+		llm.ChatOptions{
+			OnToolCall: func(_ context.Context, _ llm.ToolCall) error {
 				return context.Canceled
 			},
 		},
@@ -100,11 +100,11 @@ func TestChatNonStream_TwoToolIngestError(t *testing.T) {
 
 	_, err = client.chatNonStream(
 		context.Background(),
-		[]ollamaapi.Message{{Role: "user", Content: "go"}},
+		[]llm.Message{{Role: "user", Content: "go"}},
 		nil,
 		false,
-		ChatOptions{
-			OnToolCall: func(_ context.Context, _ ollamaapi.ToolCall) error {
+		llm.ChatOptions{
+			OnToolCall: func(_ context.Context, _ llm.ToolCall) error {
 				return context.Canceled
 			},
 		},
@@ -134,11 +134,11 @@ func TestChatStream_StreamErrorAfterAsyncDispatchFailure(t *testing.T) {
 
 	_, err = client.chatStream(
 		context.Background(),
-		[]ollamaapi.Message{{Role: "user", Content: "go"}},
+		[]llm.Message{{Role: "user", Content: "go"}},
 		tools.NewRegistry(),
 		false,
-		ChatOptions{
-			OnToolCall: func(_ context.Context, _ ollamaapi.ToolCall) error {
+		llm.ChatOptions{
+			OnToolCall: func(_ context.Context, _ llm.ToolCall) error {
 				return context.Canceled
 			},
 			OnStreamChunk: func() error {
@@ -187,10 +187,10 @@ func TestChatWithOptions_FallbackToNonStream(t *testing.T) {
 
 	result, err := client.ChatWithOptions(
 		context.Background(),
-		[]ollamaapi.Message{{Role: "user", Content: "go"}},
+		[]llm.Message{{Role: "user", Content: "go"}},
 		nil,
 		false,
-		ChatOptions{},
+		llm.ChatOptions{},
 	)
 	require.NoError(t, err)
 	require.Equal(t, "fallback ok", result.Message.Content)
@@ -216,14 +216,14 @@ func TestChatStream_WithoutHandlerReassemblesToolCalls(t *testing.T) {
 
 	result, err := client.chatStream(
 		context.Background(),
-		[]ollamaapi.Message{{Role: "user", Content: "go"}},
+		[]llm.Message{{Role: "user", Content: "go"}},
 		tools.NewRegistry(),
 		false,
-		ChatOptions{},
+		llm.ChatOptions{},
 	)
 	require.NoError(t, err)
 	require.Len(t, result.Message.ToolCalls, 1)
-	require.Equal(t, "echo", result.Message.ToolCalls[0].Function.Name)
+	require.Equal(t, "echo", result.Message.ToolCalls[0].Name)
 }
 
 func TestChatStream_WithoutHandlerReassemblesMultiChunkToolCalls(t *testing.T) {
@@ -247,17 +247,17 @@ func TestChatStream_WithoutHandlerReassemblesMultiChunkToolCalls(t *testing.T) {
 
 	result, err := client.chatStream(
 		context.Background(),
-		[]ollamaapi.Message{{Role: "user", Content: "go"}},
+		[]llm.Message{{Role: "user", Content: "go"}},
 		tools.NewRegistry(),
 		true,
-		ChatOptions{},
+		llm.ChatOptions{},
 	)
 	require.NoError(t, err)
 	require.Len(t, result.Message.ToolCalls, 1)
-	require.Equal(t, "echo", result.Message.ToolCalls[0].Function.Name)
-	v, ok := result.Message.ToolCalls[0].Function.Arguments.Get("k")
-	require.True(t, ok)
-	require.Equal(t, "v", v)
+	require.Equal(t, "echo", result.Message.ToolCalls[0].Name)
+	var args map[string]any
+	require.NoError(t, json.Unmarshal(result.Message.ToolCalls[0].Arguments, &args))
+	require.Equal(t, "v", args["k"])
 }
 
 func TestChatNonStream_IngestError(t *testing.T) {
@@ -291,11 +291,11 @@ func TestChatNonStream_IngestError(t *testing.T) {
 
 	_, err = client.chatNonStream(
 		context.Background(),
-		[]ollamaapi.Message{{Role: "user", Content: "go"}},
+		[]llm.Message{{Role: "user", Content: "go"}},
 		nil,
 		false,
-		ChatOptions{
-			OnToolCall: func(_ context.Context, _ ollamaapi.ToolCall) error {
+		llm.ChatOptions{
+			OnToolCall: func(_ context.Context, _ llm.ToolCall) error {
 				return context.Canceled
 			},
 		},
@@ -347,16 +347,16 @@ func TestChatNonStream_DispatchesTools(t *testing.T) {
 
 	result, err := client.chatNonStream(
 		context.Background(),
-		[]ollamaapi.Message{{Role: "user", Content: "go"}},
+		[]llm.Message{{Role: "user", Content: "go"}},
 		tools.NewRegistry(),
 		false,
-		ChatOptions{
+		llm.ChatOptions{
 			// assert, not require: OnToolCall is invoked from the async
 			// dispatch worker goroutine (see newAsyncToolDispatch), where
 			// require's FailNow would runtime.Goexit off the test goroutine
 			// and mask the failure.
-			OnToolCall: func(_ context.Context, tc ollamaapi.ToolCall) error {
-				assert.Equal(t, "echo", tc.Function.Name)
+			OnToolCall: func(_ context.Context, tc llm.ToolCall) error {
+				assert.Equal(t, "echo", tc.Name)
 				dispatched.Add(1)
 				return nil
 			},
@@ -395,11 +395,11 @@ func TestChatStream_DoneFlushErrorAfterHandlerFailure(t *testing.T) {
 
 	_, err = client.chatStream(
 		context.Background(),
-		[]ollamaapi.Message{{Role: "user", Content: "go"}},
+		[]llm.Message{{Role: "user", Content: "go"}},
 		tools.NewRegistry(),
 		false,
-		ChatOptions{
-			OnToolCall: func(_ context.Context, _ ollamaapi.ToolCall) error {
+		llm.ChatOptions{
+			OnToolCall: func(_ context.Context, _ llm.ToolCall) error {
 				return context.Canceled
 			},
 		},
@@ -428,11 +428,11 @@ func TestChatStream_IngestFailsOnDoneFlush(t *testing.T) {
 
 	_, err = client.chatStream(
 		context.Background(),
-		[]ollamaapi.Message{{Role: "user", Content: "go"}},
+		[]llm.Message{{Role: "user", Content: "go"}},
 		tools.NewRegistry(),
 		false,
-		ChatOptions{
-			OnToolCall: func(_ context.Context, _ ollamaapi.ToolCall) error {
+		llm.ChatOptions{
+			OnToolCall: func(_ context.Context, _ llm.ToolCall) error {
 				return context.Canceled
 			},
 		},
@@ -462,12 +462,12 @@ func TestChatStream_DoneChunkFlushesZeroArgTool(t *testing.T) {
 
 	_, err = client.chatStream(
 		context.Background(),
-		[]ollamaapi.Message{{Role: "user", Content: "go"}},
+		[]llm.Message{{Role: "user", Content: "go"}},
 		tools.NewRegistry(),
 		false,
-		ChatOptions{
-			OnToolCall: func(_ context.Context, tc ollamaapi.ToolCall) error {
-				if tc.Function.Name == "ping" {
+		llm.ChatOptions{
+			OnToolCall: func(_ context.Context, tc llm.ToolCall) error {
+				if tc.Name == "ping" {
 					dispatched.Add(1)
 				}
 				return nil
@@ -496,10 +496,10 @@ func TestChatNonStream_ChatError(t *testing.T) {
 
 	_, err = client.chatNonStream(
 		context.Background(),
-		[]ollamaapi.Message{{Role: "user", Content: "go"}},
+		[]llm.Message{{Role: "user", Content: "go"}},
 		nil,
 		false,
-		ChatOptions{},
+		llm.ChatOptions{},
 	)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "non-streaming")
@@ -524,11 +524,11 @@ func TestChatStream_StreamHookErrorWithToolHandler(t *testing.T) {
 
 	_, err = client.chatStream(
 		context.Background(),
-		[]ollamaapi.Message{{Role: "user", Content: "go"}},
+		[]llm.Message{{Role: "user", Content: "go"}},
 		nil,
 		false,
-		ChatOptions{
-			OnToolCall: func(_ context.Context, _ ollamaapi.ToolCall) error { return nil },
+		llm.ChatOptions{
+			OnToolCall: func(_ context.Context, _ llm.ToolCall) error { return nil },
 			OnStreamChunk: func() error {
 				return context.Canceled
 			},
@@ -558,11 +558,11 @@ func TestChatStream_DispatchErrorDuringStream(t *testing.T) {
 
 	_, err = client.chatStream(
 		context.Background(),
-		[]ollamaapi.Message{{Role: "user", Content: "go"}},
+		[]llm.Message{{Role: "user", Content: "go"}},
 		tools.NewRegistry(),
 		false,
-		ChatOptions{
-			OnToolCall: func(_ context.Context, _ ollamaapi.ToolCall) error {
+		llm.ChatOptions{
+			OnToolCall: func(_ context.Context, _ llm.ToolCall) error {
 				return context.Canceled
 			},
 		},
@@ -602,11 +602,11 @@ func TestChatNonStream_DispatchWaitError(t *testing.T) {
 
 	_, err = client.chatNonStream(
 		context.Background(),
-		[]ollamaapi.Message{{Role: "user", Content: "go"}},
+		[]llm.Message{{Role: "user", Content: "go"}},
 		nil,
 		false,
-		ChatOptions{
-			OnToolCall: func(_ context.Context, _ ollamaapi.ToolCall) error {
+		llm.ChatOptions{
+			OnToolCall: func(_ context.Context, _ llm.ToolCall) error {
 				return context.Canceled
 			},
 		},

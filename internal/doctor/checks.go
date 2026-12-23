@@ -31,18 +31,14 @@ import (
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/opsllama/opsllama/internal/config"
-	"github.com/opsllama/opsllama/internal/ollama"
+	"github.com/opsllama/opsllama/internal/llm"
 	"github.com/opsllama/opsllama/internal/tools"
 )
 
 const defaultCheckTimeout = 15 * time.Second
 
-// OllamaInfo holds metadata returned by the Ollama /api/show endpoint.
-type OllamaInfo struct {
-	Capabilities         []string
-	ServingContextLength int
-	ModelContextLength   int
-}
+// OllamaInfo holds metadata returned by the LLM runtime model inspection endpoint.
+type OllamaInfo = llm.ModelInfo
 
 // OllamaProbe performs non-generative Ollama health and metadata checks.
 type OllamaProbe interface {
@@ -216,7 +212,7 @@ func checkOllamaModel(ctx context.Context, r *Report, opts Options, timeout time
 	if err != nil {
 		hint := "Verify --model and check Ollama server logs."
 		detail := tools.ScrubRedact(err.Error())
-		if errors.Is(err, ollama.ErrModelNotFound) {
+		if errors.Is(err, llm.ErrModelNotFound) {
 			detail = fmt.Sprintf("model %q is not pulled", cfg.Model)
 			hint = fmt.Sprintf("Pull it with `ollama pull %s`.", cfg.Model)
 		}
@@ -225,16 +221,23 @@ func checkOllamaModel(ctx context.Context, r *Report, opts Options, timeout time
 		return
 	}
 
-	if !slices.Contains(info.Capabilities, "tools") {
+	switch {
+	case info.ToolSupport == llm.ToolSupportYes || (info.ToolSupport == llm.ToolSupportUnknown && slices.Contains(info.Capabilities, "tools")):
+		r.add(Check{
+			Group: "ollama", Name: "model", Status: StatusPass, Required: true,
+			Detail: cfg.Model + " (tools supported)",
+		})
+	case info.ToolSupport == llm.ToolSupportNo || (info.ToolSupport == llm.ToolSupportUnknown && len(info.Capabilities) > 0):
 		r.add(Check{
 			Group: "ollama", Name: "model", Status: StatusFail, Required: true,
 			Detail: fmt.Sprintf("%s does not support tool calling (capabilities: %v)", cfg.Model, info.Capabilities),
 			Hint:   "Select a model with tool-calling support (for example qwen3.8:27b or qwen3.5:4b-q4_K_M).",
 		})
-	} else {
+	default:
 		r.add(Check{
-			Group: "ollama", Name: "model", Status: StatusPass, Required: true,
-			Detail: cfg.Model + " (tools supported)",
+			Group: "ollama", Name: "model", Status: StatusWarn, Required: false,
+			Detail: cfg.Model + " (tool calling support unverified by runtime)",
+			Hint:   "Verify your model and runtime support tool calling.",
 		})
 	}
 

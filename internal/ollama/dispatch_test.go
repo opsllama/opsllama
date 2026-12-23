@@ -16,14 +16,16 @@ package ollama
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	ollamaapi "github.com/ollama/ollama/api"
 	"github.com/stretchr/testify/require"
+
+	"github.com/opsllama/opsllama/internal/llm"
 )
 
 func TestShouldNonStreamFallback(t *testing.T) {
@@ -39,21 +41,19 @@ func TestShouldNonStreamFallback(t *testing.T) {
 }
 
 func TestAsyncToolDispatch_WaitsForHandlers(t *testing.T) {
-	dispatch := newAsyncToolDispatch(context.Background(), func(_ context.Context, _ ollamaapi.ToolCall) error {
+	dispatch := newAsyncToolDispatch(context.Background(), func(_ context.Context, _ llm.ToolCall) error {
 		return nil
 	})
-	tc := ollamaapi.ToolCall{Function: ollamaapi.ToolCallFunction{Name: "x"}}
-	tc.Function.Arguments.Set("k", "v")
+	tc := llm.ToolCall{Name: "x", Arguments: json.RawMessage(`{"k":"v"}`)}
 	require.NoError(t, dispatch.onComplete(tc))
 	require.NoError(t, dispatch.wait())
 }
 
 func TestAsyncToolDispatch_PropagatesHandlerError(t *testing.T) {
-	dispatch := newAsyncToolDispatch(context.Background(), func(_ context.Context, _ ollamaapi.ToolCall) error {
+	dispatch := newAsyncToolDispatch(context.Background(), func(_ context.Context, _ llm.ToolCall) error {
 		return context.Canceled
 	})
-	tc := ollamaapi.ToolCall{Function: ollamaapi.ToolCallFunction{Name: "x"}}
-	tc.Function.Arguments.Set("k", "v")
+	tc := llm.ToolCall{Name: "x", Arguments: json.RawMessage(`{"k":"v"}`)}
 	require.NoError(t, dispatch.onComplete(tc))
 	err := dispatch.wait()
 	require.Error(t, err)
@@ -62,12 +62,12 @@ func TestAsyncToolDispatch_PropagatesHandlerError(t *testing.T) {
 
 func TestAsyncToolDispatch_NilHandler(t *testing.T) {
 	dispatch := newAsyncToolDispatch(context.Background(), nil)
-	require.NoError(t, dispatch.onComplete(ollamaapi.ToolCall{}))
+	require.NoError(t, dispatch.onComplete(llm.ToolCall{}))
 	require.NoError(t, dispatch.wait())
 }
 
 func TestAsyncToolDispatch_ShutdownClosesWorker(t *testing.T) {
-	dispatch := newAsyncToolDispatch(context.Background(), func(_ context.Context, _ ollamaapi.ToolCall) error {
+	dispatch := newAsyncToolDispatch(context.Background(), func(_ context.Context, _ llm.ToolCall) error {
 		return nil
 	})
 	require.NoError(t, dispatch.shutdown())
@@ -76,11 +76,10 @@ func TestAsyncToolDispatch_ShutdownClosesWorker(t *testing.T) {
 
 func TestAsyncToolDispatch_OnCompleteAfterHandlerError(t *testing.T) {
 	handlerErr := errors.New("handler failed")
-	dispatch := newAsyncToolDispatch(context.Background(), func(_ context.Context, _ ollamaapi.ToolCall) error {
+	dispatch := newAsyncToolDispatch(context.Background(), func(_ context.Context, _ llm.ToolCall) error {
 		return handlerErr
 	})
-	tc := ollamaapi.ToolCall{Function: ollamaapi.ToolCallFunction{Name: "x"}}
-	tc.Function.Arguments.Set("k", "v")
+	tc := llm.ToolCall{Name: "x", Arguments: json.RawMessage(`{"k":"v"}`)}
 	require.NoError(t, dispatch.onComplete(tc))
 	require.Error(t, dispatch.wait())
 
@@ -94,14 +93,13 @@ func TestAsyncToolDispatch_WorkerSkipsJobsAfterCancel(t *testing.T) {
 	var calls atomic.Int32
 	hold := make(chan struct{})
 	started := make(chan struct{}, 1)
-	dispatch := newAsyncToolDispatchSized(ctx, func(_ context.Context, _ ollamaapi.ToolCall) error {
+	dispatch := newAsyncToolDispatchSized(ctx, func(_ context.Context, _ llm.ToolCall) error {
 		calls.Add(1)
 		started <- struct{}{}
 		<-hold
 		return nil
 	}, 1)
-	tc := ollamaapi.ToolCall{Function: ollamaapi.ToolCallFunction{Name: "x"}}
-	tc.Function.Arguments.Set("k", "v")
+	tc := llm.ToolCall{Name: "x", Arguments: json.RawMessage(`{"k":"v"}`)}
 
 	require.NoError(t, dispatch.onComplete(tc))
 	select {
@@ -120,13 +118,12 @@ func TestAsyncToolDispatch_DrainsQueueAfterHandlerError(t *testing.T) {
 	var calls atomic.Int32
 	handlerErr := errors.New("boom")
 	hold := make(chan struct{})
-	dispatch := newAsyncToolDispatch(context.Background(), func(_ context.Context, _ ollamaapi.ToolCall) error {
+	dispatch := newAsyncToolDispatch(context.Background(), func(_ context.Context, _ llm.ToolCall) error {
 		calls.Add(1)
 		<-hold
 		return handlerErr
 	})
-	tc := ollamaapi.ToolCall{Function: ollamaapi.ToolCallFunction{Name: "x"}}
-	tc.Function.Arguments.Set("k", "v")
+	tc := llm.ToolCall{Name: "x", Arguments: json.RawMessage(`{"k":"v"}`)}
 	require.NoError(t, dispatch.onComplete(tc))
 	require.NoError(t, dispatch.onComplete(tc))
 	require.NoError(t, dispatch.onComplete(tc))
@@ -140,13 +137,12 @@ func TestAsyncToolDispatch_OnCompleteAfterCancelWithFullQueue(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	started := make(chan struct{}, 1)
 	hold := make(chan struct{})
-	dispatch := newAsyncToolDispatchSized(ctx, func(_ context.Context, _ ollamaapi.ToolCall) error {
+	dispatch := newAsyncToolDispatchSized(ctx, func(_ context.Context, _ llm.ToolCall) error {
 		started <- struct{}{}
 		<-hold
 		return nil
 	}, 0)
-	tc := ollamaapi.ToolCall{Function: ollamaapi.ToolCallFunction{Name: "x"}}
-	tc.Function.Arguments.Set("k", "v")
+	tc := llm.ToolCall{Name: "x", Arguments: json.RawMessage(`{"k":"v"}`)}
 
 	require.NoError(t, dispatch.onComplete(tc))
 	select {
@@ -171,11 +167,10 @@ func TestAsyncToolDispatch_OnCompleteAfterCancelWithFullQueue(t *testing.T) {
 }
 
 func TestAsyncToolDispatch_ShutdownWaitsForWorker(t *testing.T) {
-	dispatch := newAsyncToolDispatch(context.Background(), func(_ context.Context, _ ollamaapi.ToolCall) error {
+	dispatch := newAsyncToolDispatch(context.Background(), func(_ context.Context, _ llm.ToolCall) error {
 		return nil
 	})
-	tc := ollamaapi.ToolCall{Function: ollamaapi.ToolCallFunction{Name: "x"}}
-	tc.Function.Arguments.Set("k", "v")
+	tc := llm.ToolCall{Name: "x", Arguments: json.RawMessage(`{"k":"v"}`)}
 	require.NoError(t, dispatch.onComplete(tc))
 	require.NoError(t, dispatch.shutdown())
 }
@@ -183,13 +178,12 @@ func TestAsyncToolDispatch_ShutdownWaitsForWorker(t *testing.T) {
 func TestAsyncToolDispatch_OnCompleteDoesNotBlock(t *testing.T) {
 	started := make(chan struct{}, 1)
 	release := make(chan struct{})
-	dispatch := newAsyncToolDispatch(context.Background(), func(_ context.Context, _ ollamaapi.ToolCall) error {
+	dispatch := newAsyncToolDispatch(context.Background(), func(_ context.Context, _ llm.ToolCall) error {
 		started <- struct{}{}
 		<-release
 		return nil
 	})
-	tc := ollamaapi.ToolCall{Function: ollamaapi.ToolCallFunction{Name: "x"}}
-	tc.Function.Arguments.Set("k", "v")
+	tc := llm.ToolCall{Name: "x", Arguments: json.RawMessage(`{"k":"v"}`)}
 
 	require.NoError(t, dispatch.onComplete(tc))
 	select {

@@ -30,7 +30,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/cloudwatch"
 	cwtypes "github.com/aws/aws-sdk-go-v2/service/cloudwatch/types"
-	ollamaapi "github.com/ollama/ollama/api"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/metric/noop"
@@ -42,6 +41,7 @@ import (
 	"github.com/opsllama/opsllama/internal/audit"
 	"github.com/opsllama/opsllama/internal/clients"
 	"github.com/opsllama/opsllama/internal/guard"
+	"github.com/opsllama/opsllama/internal/llm"
 	"github.com/opsllama/opsllama/internal/ollama"
 	"github.com/opsllama/opsllama/internal/testfakes"
 	"github.com/opsllama/opsllama/internal/tools"
@@ -474,7 +474,7 @@ func TestChatWithTiming_DelegatesToClient(t *testing.T) {
 
 	s := newBatchTestRunState(t, tools.NewRegistry())
 	s.client = client
-	turn, err := s.chatWithTiming(context.Background(), []ollamaapi.Message{
+	turn, err := s.chatWithTiming(context.Background(), []llm.Message{
 		{Role: "user", Content: "hi"},
 	}, false)
 	require.NoError(t, err)
@@ -485,25 +485,25 @@ func TestExecuteToolBatch_EmptyCalls(t *testing.T) {
 	reg := tools.NewRegistry()
 	s := newBatchTestRunState(t, reg)
 
-	_, done, err := s.executeToolBatch(context.Background(), ollama.TurnResult{
-		Message: ollamaapi.Message{Role: "assistant", ToolCalls: nil},
+	_, done, err := s.executeToolBatch(context.Background(), llm.TurnResult{
+		Message: llm.Message{Role: "assistant", ToolCalls: nil},
 	})
 	require.NoError(t, err)
 	require.False(t, done)
 }
 
 func TestAssistantMessageWithOnlyFinalReport(t *testing.T) {
-	msg := ollamaapi.Message{
+	msg := llm.Message{
 		Content: "wrap-up",
-		ToolCalls: []ollamaapi.ToolCall{
-			{Function: ollamaapi.ToolCallFunction{Index: 0, Name: "echo"}},
-			{Function: ollamaapi.ToolCallFunction{Index: 1, Name: finalReportTool}},
+		ToolCalls: []llm.ToolCall{
+			{Index: 0, Name: "echo"},
+			{Index: 1, Name: finalReportTool},
 		},
 	}
 	out := assistantMessageWithOnlyFinalReport(msg)
 	require.Equal(t, "wrap-up", out.Content)
 	require.Len(t, out.ToolCalls, 1)
-	require.Equal(t, finalReportTool, out.ToolCalls[0].Function.Name)
+	require.Equal(t, finalReportTool, out.ToolCalls[0].Name)
 }
 
 func TestProcessModelTurn_PreservesIncrementalOnMixedFinalReport(t *testing.T) {
@@ -515,21 +515,16 @@ func TestProcessModelTurn_PreservesIncrementalOnMixedFinalReport(t *testing.T) {
 	batch := newIncrementalToolBatch(s, context.Background())
 	require.NoError(t, batch.beginChunk())
 	require.NoError(t, batch.beginChunk())
-	echoTC := ollamaapi.ToolCall{Function: ollamaapi.ToolCallFunction{Index: 0, Name: "echo"}}
-	echoTC.Function.Arguments.Set("x", 1)
+	echoTC := llm.ToolCall{Index: 0, Name: "echo", Arguments: json.RawMessage(`{"x":1}`)}
 	require.NoError(t, batch.executeToolCall(echoTC))
 	s.pendingToolBatch = batch
 
-	finalTC := ollamaapi.ToolCall{Function: ollamaapi.ToolCallFunction{Name: finalReportTool}}
-	finalTC.Function.Arguments.Set("status", "no_findings")
-	finalTC.Function.Arguments.Set("summary", "ok")
-	finalTC.Function.Arguments.Set("next_action", "none")
-	finalTC.Function.Arguments.Set("confidence", "high")
+	finalTC := llm.ToolCall{Name: finalReportTool, Arguments: json.RawMessage(`{"status":"no_findings","summary":"ok","next_action":"none","confidence":"high"}`)}
 
-	turn := ollama.TurnResult{
-		Message: ollamaapi.Message{
+	turn := llm.TurnResult{
+		Message: llm.Message{
 			Role:      "assistant",
-			ToolCalls: []ollamaapi.ToolCall{echoTC, finalTC},
+			ToolCalls: []llm.ToolCall{echoTC, finalTC},
 		},
 	}
 	_, done, err := s.processModelTurn(context.Background(), turn)
@@ -538,6 +533,42 @@ func TestProcessModelTurn_PreservesIncrementalOnMixedFinalReport(t *testing.T) {
 	require.True(t, s.incrementalToolResultsFlushed)
 	require.Nil(t, s.pendingToolBatch)
 	require.GreaterOrEqual(t, len(s.msgs), 2)
+}
+
+func TestProcessModelTurn_MixedFinalReportPreservesToolCallIDPairing(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(streamTestEchoTool{})
+	reg.Register(FinalReportTool{})
+	s := newBatchTestRunState(t, reg)
+
+	batch := newIncrementalToolBatch(s, context.Background())
+	require.NoError(t, batch.beginChunk())
+	require.NoError(t, batch.beginChunk())
+	echoTC := llm.ToolCall{ID: "tc_1", Index: 0, Name: "echo", Arguments: json.RawMessage(`{"x":1}`)}
+	require.NoError(t, batch.executeToolCall(echoTC))
+	s.pendingToolBatch = batch
+
+	finalTC := llm.ToolCall{ID: "tc_final", Index: 1, Name: finalReportTool, Arguments: json.RawMessage(`{"status":"no_findings","summary":"ok","next_action":"none","confidence":"high"}`)}
+
+	turn := llm.TurnResult{
+		Message: llm.Message{
+			Role:      "assistant",
+			ToolCalls: []llm.ToolCall{echoTC, finalTC},
+		},
+	}
+	_, done, err := s.processModelTurn(context.Background(), turn)
+	require.NoError(t, err)
+	require.False(t, done)
+	require.True(t, s.incrementalToolResultsFlushed)
+	require.GreaterOrEqual(t, len(s.msgs), 2)
+	assistantMsg := s.msgs[0]
+	toolMsg := s.msgs[1]
+	require.Len(t, assistantMsg.ToolCalls, 1)
+	require.Equal(t, "tc_1", assistantMsg.ToolCalls[0].ID)
+	require.Equal(t, "echo", assistantMsg.ToolCalls[0].Name)
+	require.Equal(t, "tool", toolMsg.Role)
+	require.Equal(t, "tc_1", toolMsg.ToolCallID)
+	require.Equal(t, "echo", toolMsg.ToolName)
 }
 
 func TestProcessModelTurn_DispatchedButNoMatchingExecutedCalls(t *testing.T) {
@@ -549,19 +580,14 @@ func TestProcessModelTurn_DispatchedButNoMatchingExecutedCalls(t *testing.T) {
 	batch := newIncrementalToolBatch(s, context.Background())
 	require.NoError(t, batch.beginChunk())
 	require.NoError(t, batch.beginChunk())
-	echoTC := ollamaapi.ToolCall{Function: ollamaapi.ToolCallFunction{Index: 0, Name: "echo"}}
-	echoTC.Function.Arguments.Set("x", 1)
+	echoTC := llm.ToolCall{Index: 0, Name: "echo", Arguments: json.RawMessage(`{"x":1}`)}
 	require.NoError(t, batch.executeToolCall(echoTC))
 	s.pendingToolBatch = batch
 
-	finalTC := ollamaapi.ToolCall{Function: ollamaapi.ToolCallFunction{Name: finalReportTool}}
-	finalTC.Function.Arguments.Set("status", "no_findings")
-	finalTC.Function.Arguments.Set("summary", "ok")
-	finalTC.Function.Arguments.Set("next_action", "none")
-	finalTC.Function.Arguments.Set("confidence", "high")
+	finalTC := llm.ToolCall{Name: finalReportTool, Arguments: json.RawMessage(`{"status":"no_findings","summary":"ok","next_action":"none","confidence":"high"}`)}
 
-	_, done, err := s.processModelTurn(context.Background(), ollama.TurnResult{
-		Message: ollamaapi.Message{ToolCalls: []ollamaapi.ToolCall{finalTC}},
+	_, done, err := s.processModelTurn(context.Background(), llm.TurnResult{
+		Message: llm.Message{ToolCalls: []llm.ToolCall{finalTC}},
 	})
 	require.NoError(t, err)
 	require.True(t, done)
@@ -579,14 +605,10 @@ func TestProcessModelTurn_ClearsInvalidBatchOnFinalReport(t *testing.T) {
 	batch.mu.Unlock()
 	s.pendingToolBatch = batch
 
-	finalTC := ollamaapi.ToolCall{Function: ollamaapi.ToolCallFunction{Name: finalReportTool}}
-	finalTC.Function.Arguments.Set("status", "no_findings")
-	finalTC.Function.Arguments.Set("summary", "ok")
-	finalTC.Function.Arguments.Set("next_action", "none")
-	finalTC.Function.Arguments.Set("confidence", "high")
+	finalTC := llm.ToolCall{Name: finalReportTool, Arguments: json.RawMessage(`{"status":"no_findings","summary":"ok","next_action":"none","confidence":"high"}`)}
 
-	_, done, err := s.processModelTurn(context.Background(), ollama.TurnResult{
-		Message: ollamaapi.Message{ToolCalls: []ollamaapi.ToolCall{finalTC}},
+	_, done, err := s.processModelTurn(context.Background(), llm.TurnResult{
+		Message: llm.Message{ToolCalls: []llm.ToolCall{finalTC}},
 	})
 	require.NoError(t, err)
 	require.True(t, done)
@@ -597,17 +619,17 @@ func TestProcessModelTurn_ClearsInvalidBatchOnFinalReport(t *testing.T) {
 func TestRetryFinalNotAlone_IncrementalFlushedAppendsOnlyFinalReport(t *testing.T) {
 	s := newBatchTestRunState(t, tools.NewRegistry())
 	s.incrementalToolResultsFlushed = true
-	turn := ollama.TurnResult{Message: ollamaapi.Message{
-		ToolCalls: []ollamaapi.ToolCall{
-			{Function: ollamaapi.ToolCallFunction{Name: "echo"}},
-			{Function: ollamaapi.ToolCallFunction{Name: finalReportTool}},
+	turn := llm.TurnResult{Message: llm.Message{
+		ToolCalls: []llm.ToolCall{
+			{Name: "echo"},
+			{Name: finalReportTool},
 		},
 	}}
 	_, force := s.retryFinalNotAlone(context.Background(), turn)
 	require.False(t, force)
 	require.Len(t, s.msgs, 2)
 	require.Len(t, s.msgs[0].ToolCalls, 1)
-	require.Equal(t, finalReportTool, s.msgs[0].ToolCalls[0].Function.Name)
+	require.Equal(t, finalReportTool, s.msgs[0].ToolCalls[0].Name)
 	require.True(t, s.needsFinalTurn)
 }
 
@@ -620,8 +642,7 @@ func TestRecoverAndRetryCallModel_DiscardsPendingToolBatch(t *testing.T) {
 	batch := newIncrementalToolBatch(s, context.Background())
 	require.NoError(t, batch.beginChunk())
 	require.NoError(t, batch.beginChunk())
-	tc := ollamaapi.ToolCall{Function: ollamaapi.ToolCallFunction{Index: 0, Name: "echo"}}
-	tc.Function.Arguments.Set("x", 1)
+	tc := llm.ToolCall{Index: 0, Name: "echo", Arguments: json.RawMessage(`{"x":1}`)}
 	require.NoError(t, batch.executeToolCall(tc))
 	s.pendingToolBatch = batch
 	s.incrementalToolResultsFlushed = true
@@ -641,14 +662,13 @@ func TestExecuteToolBatch_IncrementalFastPath(t *testing.T) {
 	batch := newIncrementalToolBatch(s, context.Background())
 	require.NoError(t, batch.beginChunk())
 	require.NoError(t, batch.beginChunk())
-	tc := ollamaapi.ToolCall{Function: ollamaapi.ToolCallFunction{Index: 0, Name: "echo"}}
-	tc.Function.Arguments.Set("k", "v")
+	tc := llm.ToolCall{Index: 0, Name: "echo", Arguments: json.RawMessage(`{"k":"v"}`)}
 	require.NoError(t, batch.executeToolCall(tc))
 	s.pendingToolBatch = batch
 
 	before := len(s.msgs)
-	_, done, err := s.executeToolBatch(context.Background(), ollama.TurnResult{
-		Message: ollamaapi.Message{Role: "assistant", ToolCalls: []ollamaapi.ToolCall{tc}},
+	_, done, err := s.executeToolBatch(context.Background(), llm.TurnResult{
+		Message: llm.Message{Role: "assistant", ToolCalls: []llm.ToolCall{tc}},
 	})
 	require.NoError(t, err)
 	require.False(t, done)
@@ -670,10 +690,10 @@ func TestExecuteToolBatch_GWaitNonContextError(t *testing.T) {
 	}
 	t.Cleanup(func() { toolExecTestHook = nil })
 
-	_, done, err := s.executeToolBatch(context.Background(), ollama.TurnResult{
-		Message: ollamaapi.Message{Role: "assistant", ToolCalls: []ollamaapi.ToolCall{
-			{Function: ollamaapi.ToolCallFunction{Name: "tool_a"}},
-			{Function: ollamaapi.ToolCallFunction{Name: "tool_b"}},
+	_, done, err := s.executeToolBatch(context.Background(), llm.TurnResult{
+		Message: llm.Message{Role: "assistant", ToolCalls: []llm.ToolCall{
+			{Name: "tool_a"},
+			{Name: "tool_b"},
 		}},
 	})
 	require.ErrorIs(t, err, boom)
@@ -708,16 +728,12 @@ func TestExecuteToolBatch_PrefetchesMetricCalls(t *testing.T) {
 	s.deps.State = &tools.ToolState{}
 	s.deps.Limits = tools.Limits{MaxToolBytes: 64 * 1024}
 
-	args := ollamaapi.NewToolCallFunctionArguments()
-	args.Set("db_instance_identifier", "prod-db")
-	args.Set("period", float64(300))
+	rawArgs := json.RawMessage(`{"db_instance_identifier":"prod-db","period":300}`)
 
-	_, done, err := s.executeToolBatch(context.Background(), ollama.TurnResult{
-		Message: ollamaapi.Message{Role: "assistant", ToolCalls: []ollamaapi.ToolCall{{
-			Function: ollamaapi.ToolCallFunction{
-				Name:      "rds_get_connections_metric",
-				Arguments: args,
-			},
+	_, done, err := s.executeToolBatch(context.Background(), llm.TurnResult{
+		Message: llm.Message{Role: "assistant", ToolCalls: []llm.ToolCall{{
+			Name:      "rds_get_connections_metric",
+			Arguments: rawArgs,
 		}}},
 	})
 	require.NoError(t, err)
@@ -736,21 +752,15 @@ func TestExecuteToolBatch_SkipsMetricPrefetchOnCacheHit(t *testing.T) {
 	s.deps.State = &tools.ToolState{}
 	s.deps.Limits = tools.Limits{MaxToolBytes: 64 * 1024}
 
-	args := ollamaapi.NewToolCallFunctionArguments()
-	args.Set("db_instance_identifier", "prod-db")
-	args.Set("period", float64(300))
-	rawArgs, err := json.Marshal(args)
-	require.NoError(t, err)
+	rawArgs := json.RawMessage(`{"db_instance_identifier":"prod-db","period":300}`)
 
-	cacheKey := toolCacheKey("rds_get_connections_metric", json.RawMessage(rawArgs), s.deps.Target)
+	cacheKey := toolCacheKey("rds_get_connections_metric", rawArgs, s.deps.Target)
 	s.toolCache.put(cacheKey, tools.Envelope{Outcome: tools.OutcomeOK, Summary: "cached"})
 
-	_, done, err := s.executeToolBatch(context.Background(), ollama.TurnResult{
-		Message: ollamaapi.Message{Role: "assistant", ToolCalls: []ollamaapi.ToolCall{{
-			Function: ollamaapi.ToolCallFunction{
-				Name:      "rds_get_connections_metric",
-				Arguments: args,
-			},
+	_, done, err := s.executeToolBatch(context.Background(), llm.TurnResult{
+		Message: llm.Message{Role: "assistant", ToolCalls: []llm.ToolCall{{
+			Name:      "rds_get_connections_metric",
+			Arguments: rawArgs,
 		}}},
 	})
 	require.NoError(t, err)
@@ -836,7 +846,7 @@ func TestSummarizeHistory_ContextCanceledNotSummarizationFailed(t *testing.T) {
 	s.cfg.Out = io.Discard // summarizeHistory prints progress to cfg.Out
 	// At least one assistant message at index >= 2 so a split point exists and
 	// summarizeHistory proceeds to the model call.
-	s.msgs = []ollamaapi.Message{
+	s.msgs = []llm.Message{
 		{Role: "system", Content: "sys"},
 		{Role: "user", Content: "task"},
 		{Role: "assistant", Content: "first"},
@@ -858,8 +868,8 @@ func TestSummarizeHistory_ContextCanceledNotSummarizationFailed(t *testing.T) {
 func TestTrackBreakerTurns(t *testing.T) {
 	s := newBatchTestRunState(t, tools.NewRegistry())
 	ctx := context.Background()
-	breakerRes := []ollama.ToolResult{{Envelope: tools.Envelope{Outcome: tools.OutcomeBreakerOpen}}}
-	okRes := []ollama.ToolResult{{Envelope: tools.Envelope{Outcome: tools.OutcomeOK}}}
+	breakerRes := []llm.ToolResult{{Envelope: tools.Envelope{Outcome: tools.OutcomeBreakerOpen}}}
+	okRes := []llm.ToolResult{{Envelope: tools.Envelope{Outcome: tools.OutcomeOK}}}
 
 	// 1 breaker_open turn must not force final_report yet.
 	s.trackBreakerTurns(ctx, breakerRes)
@@ -881,4 +891,10 @@ func TestTrackBreakerTurns(t *testing.T) {
 	require.Len(t, s.msgs, initialMsgs+1)
 	require.Equal(t, "user", s.msgs[len(s.msgs)-1].Role)
 	require.Contains(t, s.msgs[len(s.msgs)-1].Content, "final_report")
+}
+
+func TestBackendDisplayName(t *testing.T) {
+	require.Equal(t, "Ollama", backendDisplayName("ollama"))
+	require.Equal(t, "LLM", backendDisplayName(""))
+	require.Equal(t, "vllm", backendDisplayName("vllm"))
 }

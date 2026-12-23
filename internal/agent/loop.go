@@ -29,8 +29,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	ollamaapi "github.com/ollama/ollama/api"
-
 	"golang.org/x/sync/errgroup"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -39,7 +37,7 @@ import (
 	"github.com/opsllama/opsllama/internal/audit"
 	"github.com/opsllama/opsllama/internal/errwrap"
 	"github.com/opsllama/opsllama/internal/guard"
-	"github.com/opsllama/opsllama/internal/ollama"
+	"github.com/opsllama/opsllama/internal/llm"
 	"github.com/opsllama/opsllama/internal/tools"
 	"github.com/opsllama/opsllama/internal/tools/cloudwatch"
 	"github.com/opsllama/opsllama/internal/tools/preflight"
@@ -71,13 +69,13 @@ type RunConfig struct {
 
 type runState struct {
 	cfg    RunConfig
-	client *ollama.Client
+	client llm.Client
 	reg    *tools.Registry
 	deps   tools.Deps
 	budget *guard.Budget
 	logger *slog.Logger
 
-	msgs                   []ollamaapi.Message
+	msgs                   []llm.Message
 	scope                  Scope
 	am                     *agentMetrics
 	toolCache              *toolResultCache
@@ -101,7 +99,7 @@ type runState struct {
 func Run(
 	ctx context.Context,
 	cfg RunConfig,
-	client *ollama.Client,
+	client llm.Client,
 	reg *tools.Registry,
 	deps tools.Deps,
 ) (FinalReport, error) {
@@ -136,7 +134,7 @@ func Run(
 		var prewarmCtx context.Context
 		prewarmCtx, cancelPrewarm = context.WithCancel(ctx)
 		go func() {
-			prewarmMsgs := []ollamaapi.Message{
+			prewarmMsgs := []llm.Message{
 				{Role: "system", Content: cfg.SystemPrompt},
 				{Role: "user", Content: "acknowledge"},
 			}
@@ -174,7 +172,7 @@ func Run(
 		deps:   deps,
 		budget: budget,
 		logger: logger,
-		msgs: []ollamaapi.Message{
+		msgs: []llm.Message{
 			{Role: "system", Content: cfg.SystemPrompt},
 			{Role: "user", Content: cfg.Task},
 		},
@@ -278,14 +276,14 @@ func (s *runState) handleSummarizeError(ctx context.Context, err error) (FinalRe
 
 func (s *runState) processModelTurn(
 	ctx context.Context,
-	turn ollama.TurnResult,
+	turn llm.TurnResult,
 ) (FinalReport, bool, error) {
 	if hasFinalReportCall(turn.Message.ToolCalls) {
 		if batch := s.pendingToolBatch; batch != nil && batch.hasDispatchedOutcomes() {
 			if calls := batch.executedCalls(turn.Message.ToolCalls); len(calls) > 0 {
 				assistant := turn.Message
 				assistant.ToolCalls = calls
-				s.msgs = ollama.AppendAssistantAndToolResults(
+				s.msgs = llm.AppendAssistantAndToolResults(
 					s.msgs, assistant, batch.toolResults(calls), false, s.cfg.EnableThinking,
 				)
 				s.incrementalToolResultsFlushed = true
@@ -351,7 +349,7 @@ func (s *runState) checkPreCallBudget(ctx context.Context) (FinalReport, bool) {
 	return FinalReport{}, false
 }
 
-func (s *runState) callModel(ctx context.Context) (ollama.TurnResult, *FinalReport, error) {
+func (s *runState) callModel(ctx context.Context) (llm.TurnResult, *FinalReport, error) {
 	isFinalTurn := s.needsFinalTurn
 	s.needsFinalTurn = false
 
@@ -361,14 +359,14 @@ func (s *runState) callModel(ctx context.Context) (ollama.TurnResult, *FinalRepo
 		ctx, span = s.deps.Tracer.Start(ctx, "llm_call")
 		defer span.End()
 		span.SetAttributes(
-			attribute.String("gen_ai.system", "ollama"),
+			attribute.String("gen_ai.system", s.client.Backend()),
 			attribute.String("gen_ai.request.model", s.client.Model()),
 		)
 	}
 
 	s.pendingToolBatch = nil
 	s.incrementalToolResultsFlushed = false
-	var chatOpts ollama.ChatOptions
+	var chatOpts llm.ChatOptions
 	if !isFinalTurn && s.reg.Len() > 0 {
 		batch := newIncrementalToolBatch(s, toolCtx)
 		s.pendingToolBatch = batch
@@ -382,12 +380,12 @@ func (s *runState) callModel(ctx context.Context) (ollama.TurnResult, *FinalRepo
 			batch.cancelTools()
 		}
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return ollama.TurnResult{}, nil, err
+			return llm.TurnResult{}, nil, err
 		}
-		s.logger.ErrorContext(ctx, "ollama chat error", "error", err, "iteration", s.budget.IterationCount())
+		s.logger.ErrorContext(ctx, "ollama chat error", "backend", s.client.Backend(), "error", err, "iteration", s.budget.IterationCount())
 		r := forceReport(StatusBlocked,
-			fmt.Sprintf("Ollama returned an error: %v", err), s.scope)
-		return ollama.TurnResult{}, &r, nil
+			fmt.Sprintf("%s returned an error: %v", backendDisplayName(s.client.Backend()), err), s.scope)
+		return llm.TurnResult{}, &r, nil
 	}
 
 	if span != nil {
@@ -432,13 +430,13 @@ func (s *runState) recoverAndRetryCallModel(
 	ctx context.Context,
 	isFinalTurn bool,
 	tokenErr error,
-) (ollama.TurnResult, *FinalReport, error) {
+) (llm.TurnResult, *FinalReport, error) {
 	s.discardPendingToolBatch()
 
 	if s.cfg.NoContextSummarization || s.cfg.Budget.MaxContextTokens <= 0 {
 		s.am.addBudgetExhausted(ctx, "context_tokens")
 		r := forceReport(StatusBudgetExhausted, tokenErr.Error(), s.scope)
-		return ollama.TurnResult{}, &r, nil
+		return llm.TurnResult{}, &r, nil
 	}
 
 	s.logger.WarnContext(ctx, "context tokens exceeded; attempting history summarisation and retry", "used", s.budget.ActiveContext(), "max", s.cfg.Budget.MaxContextTokens)
@@ -447,7 +445,7 @@ func (s *runState) recoverAndRetryCallModel(
 		s.logger.WarnContext(ctx, "no history available to summarize for recovery")
 		s.am.addBudgetExhausted(ctx, "context_tokens")
 		r := forceReport(StatusBudgetExhausted, tokenErr.Error(), s.scope)
-		return ollama.TurnResult{}, &r, nil
+		return llm.TurnResult{}, &r, nil
 	}
 
 	_, sumErr := s.summarizeHistory(ctx, false)
@@ -456,16 +454,16 @@ func (s *runState) recoverAndRetryCallModel(
 		var budgetErr *guard.BudgetError
 		if errors.Is(sumErr, context.Canceled) || errors.Is(sumErr, context.DeadlineExceeded) || ctx.Err() != nil {
 			if ctx.Err() != nil {
-				return ollama.TurnResult{}, nil, ctx.Err()
+				return llm.TurnResult{}, nil, ctx.Err()
 			}
-			return ollama.TurnResult{}, nil, sumErr
+			return llm.TurnResult{}, nil, sumErr
 		} else if errors.As(sumErr, &budgetErr) {
 			r := forceReport(StatusBudgetExhausted, budgetErr.Error(), s.scope)
-			return ollama.TurnResult{}, &r, nil
+			return llm.TurnResult{}, &r, nil
 		}
 		s.am.addBudgetExhausted(ctx, "context_tokens")
 		r := forceReport(StatusBudgetExhausted, tokenErr.Error(), s.scope)
-		return ollama.TurnResult{}, &r, nil
+		return llm.TurnResult{}, &r, nil
 	}
 
 	s.logger.InfoContext(ctx, "history summarised successfully; retrying agent turn", "iteration", s.budget.IterationCount())
@@ -481,15 +479,15 @@ func (s *runState) hasHistoryToSummarize() bool {
 	return false
 }
 
-func (s *runState) retryCallModel(ctx context.Context, isFinalTurn bool) (ollama.TurnResult, *FinalReport, error) {
+func (s *runState) retryCallModel(ctx context.Context, isFinalTurn bool) (llm.TurnResult, *FinalReport, error) {
 	turn, err := s.chatWithTiming(ctx, s.msgs, isFinalTurn)
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return ollama.TurnResult{}, nil, err
+			return llm.TurnResult{}, nil, err
 		}
-		s.logger.ErrorContext(ctx, "ollama chat error on retry", "error", err, "iteration", s.budget.IterationCount())
-		r := forceReport(StatusBlocked, fmt.Sprintf("Ollama returned an error on retry: %v", err), s.scope)
-		return ollama.TurnResult{}, &r, nil
+		s.logger.ErrorContext(ctx, "ollama chat error on retry", "backend", s.client.Backend(), "error", err, "iteration", s.budget.IterationCount())
+		r := forceReport(StatusBlocked, fmt.Sprintf("%s returned an error on retry: %v", backendDisplayName(s.client.Backend()), err), s.scope)
+		return llm.TurnResult{}, &r, nil
 	}
 
 	tokenErr := s.budget.AddTokens(turn.Usage.PromptEvalCount, turn.Usage.EvalCount)
@@ -497,7 +495,7 @@ func (s *runState) retryCallModel(ctx context.Context, isFinalTurn bool) (ollama
 	if tokenErr != nil {
 		s.am.addBudgetExhausted(ctx, "context_tokens")
 		r := forceReport(StatusBudgetExhausted, tokenErr.Error(), s.scope)
-		return ollama.TurnResult{}, &r, nil
+		return llm.TurnResult{}, &r, nil
 	}
 
 	s.logger.InfoContext(
@@ -511,21 +509,43 @@ func (s *runState) retryCallModel(ctx context.Context, isFinalTurn bool) (ollama
 	return turn, nil, nil
 }
 
+const rawToolCallParserHint = "Model emitted raw <tool_call> text instead of structured tool calls. Check your LLM runtime tool-calling parser/template configuration (e.g. --enable-auto-tool-choice / --tool-call-parser for vLLM, --jinja for llama.cpp, or a tool-capable model template)."
+
 func (s *runState) appendNudgeForFinalReport(
-	ctx context.Context, turn ollama.TurnResult,
+	ctx context.Context, turn llm.TurnResult,
 ) (FinalReport, bool) {
+	rawToolCall := llm.ContainsRawToolCallText(turn.Message.Content)
+	if rawToolCall {
+		s.logger.WarnContext(ctx, "model emitted raw <tool_call> text instead of structured tool calls; check runtime tool-call parser configuration",
+			"backend", s.client.Backend(),
+			"model", s.client.Model(),
+			"iteration", s.budget.IterationCount())
+	}
 	if s.budget.IterationsRemaining() <= 0 {
 		s.logger.WarnContext(ctx, "budget exhausted with no tool calls; synthesising forced report",
 			"iteration", s.budget.IterationCount())
-		summary := runeHead(tools.ScrubRedact(turn.Message.Content), 512)
-		if summary == "" {
-			summary = "Budget exhausted before final_report was called."
+		var summary string
+		if rawToolCall {
+			summary = rawToolCallParserHint
+		} else {
+			summary = runeHead(tools.ScrubRedact(turn.Message.Content), 512)
+			if summary == "" {
+				summary = "Budget exhausted before final_report was called."
+			}
 		}
 		return forceReport(StatusBudgetExhausted, summary, s.scope), true
 	}
+	if rawToolCall {
+		s.msgs = append(s.msgs, turn.Message, llm.Message{
+			Role:    "user",
+			Content: "Raw <tool_call> text cannot be executed. Invoke tools via structured tool calls (or call final_report to complete the session). If structured tool calls are unavailable, check your runtime tool-call parser/template configuration.",
+		})
+		s.needsFinalTurn = true
+		return FinalReport{}, false
+	}
 	s.logger.WarnContext(ctx, "model produced no tool calls; nudging to use final_report",
 		"iteration", s.budget.IterationCount())
-	s.msgs = append(s.msgs, turn.Message, ollamaapi.Message{
+	s.msgs = append(s.msgs, turn.Message, llm.Message{
 		Role:    "user",
 		Content: "Please call the final_report tool to complete the session.",
 	})
@@ -533,20 +553,20 @@ func (s *runState) appendNudgeForFinalReport(
 	return FinalReport{}, false
 }
 
-func hasFinalReportCall(calls []ollamaapi.ToolCall) bool {
+func hasFinalReportCall(calls []llm.ToolCall) bool {
 	for _, tc := range calls {
-		if tc.Function.Name == finalReportTool {
+		if tc.Name == finalReportTool {
 			return true
 		}
 	}
 	return false
 }
 
-func assistantMessageWithOnlyFinalReport(msg ollamaapi.Message) ollamaapi.Message {
+func assistantMessageWithOnlyFinalReport(msg llm.Message) llm.Message {
 	out := msg
-	var onlyFinal []ollamaapi.ToolCall
+	var onlyFinal []llm.ToolCall
 	for _, tc := range msg.ToolCalls {
-		if tc.Function.Name == finalReportTool {
+		if tc.Name == finalReportTool {
 			onlyFinal = append(onlyFinal, tc)
 		}
 	}
@@ -555,7 +575,7 @@ func assistantMessageWithOnlyFinalReport(msg ollamaapi.Message) ollamaapi.Messag
 }
 
 func (s *runState) handleFinalReport(
-	ctx context.Context, turn ollama.TurnResult,
+	ctx context.Context, turn llm.TurnResult,
 ) (FinalReport, bool) {
 	if len(turn.Message.ToolCalls) != 1 {
 		if r, force := s.retryFinalNotAlone(ctx, turn); force {
@@ -623,7 +643,7 @@ func (s *runState) validateReportGrounding(r FinalReport) error {
 }
 
 func (s *runState) retryFinalNotAlone(
-	ctx context.Context, turn ollama.TurnResult,
+	ctx context.Context, turn llm.TurnResult,
 ) (FinalReport, bool) {
 	if s.finalNotAloneRetried {
 		s.logger.WarnContext(ctx, "model repeatedly sent final_report with other tool calls; force-closing",
@@ -637,7 +657,7 @@ func (s *runState) retryFinalNotAlone(
 	if s.incrementalToolResultsFlushed {
 		appendMsg = assistantMessageWithOnlyFinalReport(turn.Message)
 	}
-	s.msgs = append(s.msgs, appendMsg, ollamaapi.Message{
+	s.msgs = append(s.msgs, appendMsg, llm.Message{
 		Role:    "user",
 		Content: "final_report must be the only tool call in the turn. Please retry with only final_report.",
 	})
@@ -646,7 +666,7 @@ func (s *runState) retryFinalNotAlone(
 }
 
 func (s *runState) retryFinalSchema(
-	ctx context.Context, turn ollama.TurnResult, vErr error,
+	ctx context.Context, turn llm.TurnResult, vErr error,
 ) (FinalReport, bool) {
 	if s.finalSchemaRetried {
 		s.logger.WarnContext(ctx, "final_report schema invalid after retry; force-closing",
@@ -657,7 +677,7 @@ func (s *runState) retryFinalSchema(
 	s.finalSchemaRetried = true
 	s.logger.WarnContext(ctx, "final_report schema validation failed; retrying",
 		"error", vErr, "iteration", s.budget.IterationCount())
-	s.msgs = append(s.msgs, turn.Message, ollamaapi.Message{
+	s.msgs = append(s.msgs, turn.Message, llm.Message{
 		Role:    "user",
 		Content: fmt.Sprintf("final_report schema validation failed: %v. Please fix and retry.", vErr),
 	})
@@ -725,12 +745,12 @@ type toolExecOutcome struct {
 
 func (s *runState) executeToolBatch(
 	ctx context.Context,
-	turn ollama.TurnResult,
+	turn llm.TurnResult,
 ) (FinalReport, bool, error) {
 	if batch := s.pendingToolBatch; batch != nil && batch.isUsable() {
 		s.pendingToolBatch = nil
 		results := batch.toolResults(turn.Message.ToolCalls)
-		s.msgs = ollama.AppendAssistantAndToolResults(
+		s.msgs = llm.AppendAssistantAndToolResults(
 			s.msgs, turn.Message, results, false, s.cfg.EnableThinking,
 		)
 		s.trackBreakerTurns(ctx, results)
@@ -739,14 +759,14 @@ func (s *runState) executeToolBatch(
 
 	calls := turn.Message.ToolCalls
 	if len(calls) == 0 {
-		s.msgs = ollama.AppendAssistantAndToolResults(s.msgs, turn.Message, nil, false, s.cfg.EnableThinking)
+		s.msgs = llm.AppendAssistantAndToolResults(s.msgs, turn.Message, nil, false, s.cfg.EnableThinking)
 		return FinalReport{}, false, nil
 	}
 
 	// Invalidate the tool cache before prefetch so we do not issue CloudWatch
 	// reads for calls that will be served from the per-run tool cache.
 	if len(calls) == 1 {
-		if tools.InvalidatesToolCache(calls[0].Function.Name) {
+		if tools.InvalidatesToolCache(calls[0].Name) {
 			s.toolCache.invalidateAll()
 		}
 	} else if batchContainsCacheInvalidatingTool(calls) {
@@ -766,8 +786,8 @@ func (s *runState) executeToolBatch(
 		if terminal != nil {
 			return *terminal, true, nil
 		}
-		results := []ollama.ToolResult{{Envelope: env}}
-		s.msgs = ollama.AppendAssistantAndToolResults(
+		results := []llm.ToolResult{{ToolCallID: calls[0].ID, ToolName: calls[0].Name, Envelope: env}}
+		s.msgs = llm.AppendAssistantAndToolResults(
 			s.msgs, turn.Message, results, false, s.cfg.EnableThinking,
 		)
 		s.trackBreakerTurns(ctx, results)
@@ -789,7 +809,7 @@ func (s *runState) executeToolBatch(
 	}
 	_ = g.Wait()
 
-	toolResults := make([]ollama.ToolResult, len(calls))
+	toolResults := make([]llm.ToolResult, len(calls))
 	for i, tc := range calls {
 		out := outcomes[i]
 		if out.err != nil {
@@ -805,14 +825,14 @@ func (s *runState) executeToolBatch(
 			closeUnfinalizedToolSpans(outcomes[i+1:])
 			return *terminal, true, nil
 		}
-		toolResults[i] = ollama.ToolResult{Envelope: env}
+		toolResults[i] = llm.ToolResult{ToolCallID: tc.ID, ToolName: tc.Name, Envelope: env}
 	}
-	s.msgs = ollama.AppendAssistantAndToolResults(s.msgs, turn.Message, toolResults, false, s.cfg.EnableThinking)
+	s.msgs = llm.AppendAssistantAndToolResults(s.msgs, turn.Message, toolResults, false, s.cfg.EnableThinking)
 	s.trackBreakerTurns(ctx, toolResults)
 	return FinalReport{}, false, nil
 }
 
-func (s *runState) trackBreakerTurns(ctx context.Context, results []ollama.ToolResult) {
+func (s *runState) trackBreakerTurns(ctx context.Context, results []llm.ToolResult) {
 	if len(results) == 0 {
 		return
 	}
@@ -827,7 +847,7 @@ func (s *runState) trackBreakerTurns(ctx context.Context, results []ollama.ToolR
 		s.logger.WarnContext(ctx, "consecutive breaker_open turns; forcing final_report",
 			"iteration", s.budget.IterationCount(),
 			"consecutive_breaker_turns", s.consecutiveBreakerTurns)
-		s.msgs = append(s.msgs, ollamaapi.Message{
+		s.msgs = append(s.msgs, llm.Message{
 			Role:    "user",
 			Content: "Multiple consecutive tool calls were blocked by the repeated-action breaker. Stop calling blocked tools and call final_report now using the evidence already gathered.",
 		})
@@ -836,18 +856,18 @@ func (s *runState) trackBreakerTurns(ctx context.Context, results []ollama.ToolR
 	}
 }
 
-func (s *runState) metricCallsForPrefetch(calls []ollamaapi.ToolCall) []cloudwatch.ToolCallInput {
+func (s *runState) metricCallsForPrefetch(calls []llm.ToolCall) []cloudwatch.ToolCallInput {
 	metricCalls := make([]cloudwatch.ToolCallInput, 0, len(calls))
 	for _, tc := range calls {
 		rawArgs := rawArgsFor(tc)
 		if !s.toolCacheBatchMutation {
-			cacheKey := toolCacheKey(tc.Function.Name, rawArgs, s.deps.Target)
+			cacheKey := toolCacheKey(tc.Name, rawArgs, s.deps.Target)
 			if _, ok := s.toolCache.get(cacheKey); ok {
 				continue
 			}
 		}
 		metricCalls = append(metricCalls, cloudwatch.ToolCallInput{
-			Name:    tc.Function.Name,
+			Name:    tc.Name,
 			RawArgs: rawArgs,
 		})
 	}
@@ -874,7 +894,7 @@ func setToolSpanAttrs(span trace.Span, outcome string, durMs int64) {
 
 func (s *runState) runOneToolCall(
 	ctx context.Context,
-	tc ollamaapi.ToolCall,
+	tc llm.ToolCall,
 ) (tools.Envelope, *FinalReport, error) {
 	out := s.executeToolCall(ctx, tc)
 	if out.err != nil {
@@ -886,8 +906,8 @@ func (s *runState) runOneToolCall(
 	return s.finalizeToolCall(ctx, tc, out)
 }
 
-func (s *runState) executeToolCall(ctx context.Context, tc ollamaapi.ToolCall) toolExecOutcome {
-	toolLabel := tc.Function.Name
+func (s *runState) executeToolCall(ctx context.Context, tc llm.ToolCall) toolExecOutcome {
+	toolLabel := tc.Name
 	rawName := runeHead(toolLabel, 128)
 	if _, ok := s.reg.Lookup(toolLabel); !ok {
 		toolLabel = "__unknown__"
@@ -914,12 +934,12 @@ func (s *runState) executeToolCall(ctx context.Context, tc ollamaapi.ToolCall) t
 	if s.cfg.LogToolBodies && s.logger.Enabled(ctx, slog.LevelDebug) {
 		s.logger.DebugContext(
 			ctx, "tool input",
-			"tool_name", tc.Function.Name,
+			"tool_name", tc.Name,
 			"args", scrubLogBody(string(rawArgs)),
 		)
 	}
 
-	cacheKey := toolCacheKey(tc.Function.Name, rawArgs, s.deps.Target)
+	cacheKey := toolCacheKey(tc.Name, rawArgs, s.deps.Target)
 	toolStart := time.Now()
 	if !s.toolCacheBatchMutation {
 		if cached, ok := s.toolCache.get(cacheKey); ok {
@@ -935,7 +955,7 @@ func (s *runState) executeToolCall(ctx context.Context, tc ollamaapi.ToolCall) t
 		}
 	}
 
-	env, reserved, execErr := executeTool(ctx, tc.Function.Name, rawArgs, s.reg, s.deps, s.budget)
+	env, reserved, execErr := executeTool(ctx, tc.Name, rawArgs, s.reg, s.deps, s.budget)
 	toolDur := time.Since(toolStart)
 	if execErr != nil {
 		setToolSpanAttrs(span, string(tools.OutcomeError), toolDur.Milliseconds())
@@ -979,7 +999,7 @@ func (s *runState) executeToolCall(ctx context.Context, tc ollamaapi.ToolCall) t
 	if s.cfg.LogToolBodies && s.logger.Enabled(ctx, slog.LevelDebug) {
 		s.logger.DebugContext(
 			ctx, "tool output",
-			"tool_name", tc.Function.Name,
+			"tool_name", tc.Name,
 			"outcome", env.Outcome,
 			"summary", tools.ScrubRedact(env.Summary),
 			"data", scrubLogBody(string(env.Data)),
@@ -1000,13 +1020,13 @@ func (s *runState) executeToolCall(ctx context.Context, tc ollamaapi.ToolCall) t
 
 func (s *runState) finalizeToolCall(
 	ctx context.Context,
-	tc ollamaapi.ToolCall,
+	tc llm.ToolCall,
 	out toolExecOutcome,
 ) (tools.Envelope, *FinalReport, error) {
 	env := out.env
 	preBreakerOutcome := env.Outcome
-	if !out.fromCache && !s.toolCacheBatchMutation && cacheableEnvelope(env) && !tools.InvalidatesToolCache(tc.Function.Name) {
-		s.toolCache.put(toolCacheKey(tc.Function.Name, out.rawArgs, s.deps.Target), env)
+	if !out.fromCache && !s.toolCacheBatchMutation && cacheableEnvelope(env) && !tools.InvalidatesToolCache(tc.Name) {
+		s.toolCache.put(toolCacheKey(tc.Name, out.rawArgs, s.deps.Target), env)
 	}
 	env = applyRepeatedCallBreaker(env, tc, out.rawArgs, s.cfg, s.deps, s.budget)
 	setToolSpanAttrs(out.span, string(env.Outcome), out.toolDur.Milliseconds())
@@ -1042,10 +1062,10 @@ func (s *runState) finalizeToolCall(
 	}
 
 	s.updateScopeFromTool(tc, env)
-	s.recordExecutedTool(tc.Function.Name, preBreakerOutcome, env.Outcome)
+	s.recordExecutedTool(tc.Name, preBreakerOutcome, env.Outcome)
 
 	logAttrs := []any{
-		"tool_name", tc.Function.Name,
+		"tool_name", tc.Name,
 		"outcome", env.Outcome,
 		"summary", truncateLogSummary(tools.ScrubRedact(env.Summary)),
 		"retryable", env.Retryable,
@@ -1056,7 +1076,7 @@ func (s *runState) finalizeToolCall(
 		logAttrs = append(logAttrs, "cache_hit", true)
 	}
 	s.logger.InfoContext(ctx, "tool executed", logAttrs...)
-	s.emitToolCallAudit(trace.ContextWithSpan(ctx, out.span), tc.Function.Name, out.rawArgs, env, out.fromCache)
+	s.emitToolCallAudit(trace.ContextWithSpan(ctx, out.span), tc.Name, out.rawArgs, env, out.fromCache)
 	return env, nil, nil
 }
 
@@ -1148,9 +1168,9 @@ func closeUnfinalizedToolSpans(outcomes []toolExecOutcome) {
 	}
 }
 
-func batchContainsCacheInvalidatingTool(calls []ollamaapi.ToolCall) bool {
+func batchContainsCacheInvalidatingTool(calls []llm.ToolCall) bool {
 	for _, tc := range calls {
-		if tools.InvalidatesToolCache(tc.Function.Name) {
+		if tools.InvalidatesToolCache(tc.Name) {
 			return true
 		}
 	}
@@ -1158,26 +1178,26 @@ func batchContainsCacheInvalidatingTool(calls []ollamaapi.ToolCall) bool {
 }
 
 func applyRepeatedCallBreaker(
-	env tools.Envelope, tc ollamaapi.ToolCall, rawArgs json.RawMessage,
+	env tools.Envelope, tc llm.ToolCall, rawArgs json.RawMessage,
 	cfg RunConfig, deps tools.Deps, budget *guard.Budget,
 ) tools.Envelope {
 	errClass := string(env.Outcome)
 	if env.Outcome == tools.OutcomeOK {
 		errClass = ""
 	}
-	key := tools.EquivalentCallKey(tc.Function.Name, rawArgs, deps.Target, errClass)
+	key := tools.EquivalentCallKey(tc.Name, rawArgs, deps.Target, errClass)
 	if !budget.RecordCallKey(key) {
 		return env
 	}
 	return tools.Envelope{
 		Outcome:   tools.OutcomeBreakerOpen,
-		Summary:   fmt.Sprintf("Repeated-action breaker opened for %q — same call+outcome seen more than %d times.", tc.Function.Name, cfg.Budget.MaxRepeatedKey),
+		Summary:   fmt.Sprintf("Repeated-action breaker opened for %q — same call+outcome seen more than %d times.", tc.Name, cfg.Budget.MaxRepeatedKey),
 		Retryable: false,
 	}
 }
 
-func (s *runState) updateScopeFromTool(tc ollamaapi.ToolCall, env tools.Envelope) {
-	if tc.Function.Name == targetPreflightTool && env.Outcome == tools.OutcomeOK && env.Data != nil {
+func (s *runState) updateScopeFromTool(tc llm.ToolCall, env tools.Envelope) {
+	if tc.Name == targetPreflightTool && env.Outcome == tools.OutcomeOK && env.Data != nil {
 		var pr preflight.Result
 		if json.Unmarshal(env.Data, &pr) == nil {
 			s.scope = Scope{
@@ -1190,10 +1210,10 @@ func (s *runState) updateScopeFromTool(tc ollamaapi.ToolCall, env tools.Envelope
 		}
 	}
 	if env.Outcome == tools.OutcomeOK {
-		if !s.scope.LogsAvailable && isLogTool(tc.Function.Name) {
+		if !s.scope.LogsAvailable && isLogTool(tc.Name) {
 			s.scope.LogsAvailable = true
 		}
-		if !s.scope.MetricsAvailable && isMetricTool(tc.Function.Name) {
+		if !s.scope.MetricsAvailable && isMetricTool(tc.Name) {
 			s.scope.MetricsAvailable = true
 		}
 	}
@@ -1354,9 +1374,19 @@ func safeFormat(r any) (s string) {
 	return fmt.Sprintf("%v", r)
 }
 
-func rawArgsFor(tc ollamaapi.ToolCall) json.RawMessage {
-	b, _ := json.Marshal(tc.Function.Arguments)
-	return json.RawMessage(b)
+func rawArgsFor(tc llm.ToolCall) json.RawMessage {
+	return llm.NormalizeToolArguments(tc.Arguments)
+}
+
+func backendDisplayName(backend string) string {
+	switch backend {
+	case "ollama":
+		return "Ollama"
+	case "":
+		return "LLM"
+	default:
+		return backend
+	}
 }
 
 const (
@@ -1462,7 +1492,7 @@ func truncateLogSummary(s string) string {
 	return truncateLogString(s, maxLogSummaryBytes)
 }
 
-func findSummarizationSplitIdx(msgs []ollamaapi.Message) (int, bool) {
+func findSummarizationSplitIdx(msgs []llm.Message) (int, bool) {
 	assistantIndices := make([]int, 0, len(msgs)/2)
 	for i := 2; i < len(msgs); i++ {
 		if msgs[i].Role == "assistant" {
@@ -1483,14 +1513,14 @@ func findSummarizationSplitIdx(msgs []ollamaapi.Message) (int, bool) {
 	return splitIdx, true
 }
 
-func buildSummarizationMessages(toSummarize []ollamaapi.Message) []ollamaapi.Message {
-	msgs := make([]ollamaapi.Message, 0, len(toSummarize)+2)
-	msgs = append(msgs, ollamaapi.Message{
+func buildSummarizationMessages(toSummarize []llm.Message) []llm.Message {
+	msgs := make([]llm.Message, 0, len(toSummarize)+2)
+	msgs = append(msgs, llm.Message{
 		Role:    "system",
 		Content: "You are a helpful SRE assistant. Your task is to produce a compact, highly dense summary of the tool executions and evidence collected so far. Focus on key findings, error messages, and successful commands so the main agent can continue the diagnosis with recovered context budget. Do not lose critical diagnostic findings.",
 	})
 	msgs = append(msgs, toSummarize...)
-	msgs = append(msgs, ollamaapi.Message{
+	msgs = append(msgs, llm.Message{
 		Role:    "user",
 		Content: "Please summarize the tool interactions above into a single compact bulleted list of evidence, findings, and errors.",
 	})
@@ -1570,7 +1600,7 @@ func (s *runState) summarizeHistory(
 		})
 	}
 
-	summaryMsg := ollamaapi.Message{
+	summaryMsg := llm.Message{
 		Role:    "user",
 		Content: "Here is a summary of the older tool interactions and evidence collected so far:\n\n" + summaryText,
 	}
@@ -1633,7 +1663,7 @@ func (s *runState) summarizeHistory(
 //     large, tripping the budget guard on runs that actually fit. Counting all
 //     chars keeps the budget estimate conservative.
 func (s *runState) estimateSummarizedContextSize(
-	summaryMsg ollamaapi.Message,
+	summaryMsg llm.Message,
 	splitIdx int,
 	origActiveContextSize int,
 	evalCount int,
@@ -1646,7 +1676,7 @@ func (s *runState) estimateSummarizedContextSize(
 		}
 	}
 
-	newMsgs := make([]ollamaapi.Message, 0, len(s.msgs))
+	newMsgs := make([]llm.Message, 0, len(s.msgs))
 	newMsgs = append(newMsgs, s.msgs[0:2]...)
 	newMsgs = append(newMsgs, summaryMsg)
 	newMsgs = append(newMsgs, s.msgs[splitIdx:]...)
@@ -1706,18 +1736,18 @@ func (s *runState) cancelPrewarm() {
 
 func (s *runState) chatWithTiming(
 	ctx context.Context,
-	msgs []ollamaapi.Message,
+	msgs []llm.Message,
 	isFinalTurn bool,
-) (ollama.TurnResult, error) {
-	return s.chatWithTimingOpts(ctx, msgs, isFinalTurn, ollama.ChatOptions{})
+) (llm.TurnResult, error) {
+	return s.chatWithTimingOpts(ctx, msgs, isFinalTurn, llm.ChatOptions{})
 }
 
 func (s *runState) chatWithTimingOpts(
 	ctx context.Context,
-	msgs []ollamaapi.Message,
+	msgs []llm.Message,
 	isFinalTurn bool,
-	opts ollama.ChatOptions,
-) (ollama.TurnResult, error) {
+	opts llm.ChatOptions,
+) (llm.TurnResult, error) {
 	s.cancelPrewarm()
 	llmStart := time.Now()
 	turn, err := s.client.ChatWithOptions(ctx, msgs, s.reg, isFinalTurn, opts)
@@ -1725,12 +1755,12 @@ func (s *runState) chatWithTimingOpts(
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
 			if ctx.Err() != nil {
-				return ollama.TurnResult{}, ctx.Err()
+				return llm.TurnResult{}, ctx.Err()
 			}
-			return ollama.TurnResult{}, err
+			return llm.TurnResult{}, err
 		}
 		s.am.recordLLMCall(ctx, llmDur, "error", 0)
-		return ollama.TurnResult{}, err
+		return llm.TurnResult{}, err
 	}
 	s.am.recordLLMCall(ctx, llmDur, "success", turn.Usage.EvalCount)
 	return turn, nil

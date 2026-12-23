@@ -39,7 +39,7 @@ import (
 
 	"github.com/opsllama/opsllama/internal/config"
 	"github.com/opsllama/opsllama/internal/doctor"
-	"github.com/opsllama/opsllama/internal/ollama"
+	"github.com/opsllama/opsllama/internal/llm"
 )
 
 type fakeOllama struct {
@@ -197,7 +197,7 @@ func TestRun_OllamaFailuresAndNumCtxPaths(t *testing.T) {
 	t.Run("unreachable server skips model and num-ctx", func(t *testing.T) {
 		r := doctor.Run(context.Background(), doctor.Options{
 			Cfg:    &config.Config{Model: "m"},
-			Ollama: fakeOllama{versionErr: ollama.ErrUnreachable},
+			Ollama: fakeOllama{versionErr: llm.ErrUnreachable},
 		})
 		require.True(t, r.HasFailure())
 		require.Equal(t, doctor.StatusFail, findCheck(t, r, "ollama", "server").Status)
@@ -217,7 +217,7 @@ func TestRun_OllamaFailuresAndNumCtxPaths(t *testing.T) {
 	t.Run("missing model shows pull hint", func(t *testing.T) {
 		r := doctor.Run(context.Background(), doctor.Options{
 			Cfg:    &config.Config{Model: "qwen3.5:4b", NumCtx: 8192},
-			Ollama: fakeOllama{version: "0.6.0", inspectErr: ollama.ErrModelNotFound},
+			Ollama: fakeOllama{version: "0.6.0", inspectErr: llm.ErrModelNotFound},
 		})
 		chk := findCheck(t, r, "ollama", "model")
 		require.Equal(t, doctor.StatusFail, chk.Status)
@@ -706,4 +706,64 @@ func TestRenderTable_WriteErrorOnSummary(t *testing.T) {
 		Checks: []doctor.Check{{Group: "a", Name: "b", Status: doctor.StatusPass, Detail: "ok"}},
 	})
 	require.ErrorContains(t, err, "summary write failed")
+}
+
+func TestRun_OllamaToolSupportStates(t *testing.T) {
+	cases := []struct {
+		name         string
+		info         doctor.OllamaInfo
+		inspectErr   error
+		wantStatus   doctor.Status
+		wantRequired bool
+		wantOK       bool
+		wantHintSub  string
+	}{
+		{
+			name:         "explicit yes",
+			info:         doctor.OllamaInfo{ToolSupport: llm.ToolSupportYes},
+			wantStatus:   doctor.StatusPass,
+			wantRequired: true,
+			wantOK:       true,
+		},
+		{
+			name:         "explicit no",
+			info:         doctor.OllamaInfo{ToolSupport: llm.ToolSupportNo, Capabilities: []string{"completion"}},
+			wantStatus:   doctor.StatusFail,
+			wantRequired: true,
+			wantOK:       false,
+		},
+		{
+			name:         "unknown with empty capabilities warns non-required",
+			info:         doctor.OllamaInfo{ToolSupport: llm.ToolSupportUnknown},
+			wantStatus:   doctor.StatusWarn,
+			wantRequired: false,
+			wantOK:       true,
+			wantHintSub:  "Verify",
+		},
+		{
+			name:         "model not found shows ollama pull hint",
+			inspectErr:   llm.ErrModelNotFound,
+			wantStatus:   doctor.StatusFail,
+			wantRequired: true,
+			wantOK:       false,
+			wantHintSub:  "ollama pull",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := doctor.Run(context.Background(), doctor.Options{
+				Cfg:          &config.Config{Model: "test-model"},
+				Ollama:       fakeOllama{version: "0.6.5", info: tc.info, inspectErr: tc.inspectErr},
+				KubeClusters: []doctor.KubeCluster{{Kube: allowAllKube(t, "v1.32.0")}},
+			})
+			chk := findCheck(t, r, "ollama", "model")
+			require.Equal(t, tc.wantStatus, chk.Status)
+			require.Equal(t, tc.wantRequired, chk.Required)
+			require.Equal(t, tc.wantOK, r.OK)
+			if tc.wantHintSub != "" {
+				require.Contains(t, chk.Hint, tc.wantHintSub)
+			}
+		})
+	}
 }

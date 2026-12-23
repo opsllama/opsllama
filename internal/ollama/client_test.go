@@ -25,13 +25,13 @@ import (
 	"testing"
 	"time"
 
-	ollamaapi "github.com/ollama/ollama/api"
 	// assert (not require) is required for assertions made inside spawned
 	// goroutines: require calls FailNow, which is runtime.Goexit and must only
 	// run on the test goroutine. See TestChat_ToolSchemaMemoization_Concurrent.
 	"github.com/stretchr/testify/assert" //nolint:depguard
 	"github.com/stretchr/testify/require"
 
+	"github.com/opsllama/opsllama/internal/llm"
 	"github.com/opsllama/opsllama/internal/ollama"
 	"github.com/opsllama/opsllama/internal/testfakes"
 	"github.com/opsllama/opsllama/internal/tools"
@@ -79,7 +79,7 @@ func TestChat_PlainTextResponse(t *testing.T) {
 	}
 	client := newTestClient(t, turns)
 	reg := tools.NewRegistry()
-	msgs := []ollamaapi.Message{{Role: "user", Content: "Check pods"}}
+	msgs := []llm.Message{{Role: "user", Content: "Check pods"}}
 
 	result, err := client.Chat(context.Background(), msgs, reg, false)
 	require.NoError(t, err)
@@ -109,7 +109,7 @@ func TestChat_StreamingRolePreservation(t *testing.T) {
 	require.NoError(t, err)
 
 	reg := tools.NewRegistry()
-	msgs := []ollamaapi.Message{{Role: "user", Content: "Check pods"}}
+	msgs := []llm.Message{{Role: "user", Content: "Check pods"}}
 
 	result, err := client.Chat(context.Background(), msgs, reg, false)
 	require.NoError(t, err)
@@ -131,12 +131,12 @@ func TestChat_ToolCallResponse(t *testing.T) {
 	}
 	client := newTestClient(t, turns)
 	reg := tools.NewRegistry()
-	msgs := []ollamaapi.Message{{Role: "user", Content: "Diagnose pods"}}
+	msgs := []llm.Message{{Role: "user", Content: "Diagnose pods"}}
 
 	result, err := client.Chat(context.Background(), msgs, reg, false)
 	require.NoError(t, err)
 	require.Len(t, result.Message.ToolCalls, 1)
-	require.Equal(t, "k8s_list_unhealthy_pods", result.Message.ToolCalls[0].Function.Name)
+	require.Equal(t, "k8s_list_unhealthy_pods", result.Message.ToolCalls[0].Name)
 }
 
 func TestChat_FinalTurnKeepsThinking(t *testing.T) {
@@ -144,7 +144,7 @@ func TestChat_FinalTurnKeepsThinking(t *testing.T) {
 	turns := []testfakes.OllamaTurn{{Content: thinking}}
 	client := newTestClient(t, turns)
 	reg := tools.NewRegistry()
-	msgs := []ollamaapi.Message{{Role: "user", Content: "summarise"}}
+	msgs := []llm.Message{{Role: "user", Content: "summarise"}}
 
 	// isFinalTurn=true → thinking NOT stripped
 	result, err := client.Chat(context.Background(), msgs, reg, true)
@@ -156,7 +156,7 @@ func TestChat_ToolTurnStripsThinking(t *testing.T) {
 	turns := []testfakes.OllamaTurn{{Content: "<think>internal</think>actual answer"}}
 	client := newTestClient(t, turns)
 	reg := tools.NewRegistry()
-	msgs := []ollamaapi.Message{{Role: "user", Content: "Check it"}}
+	msgs := []llm.Message{{Role: "user", Content: "Check it"}}
 
 	// isFinalTurn=false → thinking stripped
 	result, err := client.Chat(context.Background(), msgs, reg, false)
@@ -173,62 +173,21 @@ func TestChat_EnableThinkingAllTurns(t *testing.T) {
 	require.NoError(t, err)
 
 	reg := tools.NewRegistry()
-	msgs := []ollamaapi.Message{{Role: "user", Content: "Check it"}}
+	msgs := []llm.Message{{Role: "user", Content: "Check it"}}
 	result, err := client.Chat(context.Background(), msgs, reg, false)
 	require.NoError(t, err)
 	// thinking is NOT stripped when EnableThinkingAllTurns=true
 	require.Contains(t, result.Message.Content, "<think>")
 }
 
-// ─── AppendAssistantAndToolResults ───────────────────────────────────────────
-
-func TestAppendAssistantAndToolResults_AppendsTool(t *testing.T) {
-	msgs := []ollamaapi.Message{{Role: "user", Content: "check pods"}}
-	assistant := ollamaapi.Message{Role: "assistant", Content: "calling tool"}
-	results := []ollama.ToolResult{
-		{Envelope: tools.Envelope{Outcome: tools.OutcomeOK, Summary: "0 unhealthy"}},
-	}
-	out := ollama.AppendAssistantAndToolResults(msgs, assistant, results, false, false)
-	require.Len(t, out, 3) // user + assistant + tool
-	require.Equal(t, "assistant", out[1].Role)
-	require.Equal(t, "tool", out[2].Role)
-	require.Contains(t, out[2].Content, `"outcome":"ok"`)
-}
-
-func TestAppendAssistantAndToolResults_FinalTurnPreservesThinking(t *testing.T) {
-	msgs := []ollamaapi.Message{}
-	assistant := ollamaapi.Message{Role: "assistant", Content: "<think>reasoning</think>answer"}
-	out := ollama.AppendAssistantAndToolResults(msgs, assistant, nil, true, false)
-	require.Len(t, out, 1)
-	require.Contains(t, out[0].Content, "<think>")
-}
-
-func TestAppendAssistantAndToolResults_ToolTurnStripsThinking(t *testing.T) {
-	msgs := []ollamaapi.Message{}
-	assistant := ollamaapi.Message{Role: "assistant", Content: "<think>reasoning</think>action"}
-	out := ollama.AppendAssistantAndToolResults(msgs, assistant, nil, false, false)
-	require.Len(t, out, 1)
-	require.Equal(t, "action", out[0].Content)
-	require.NotContains(t, out[0].Content, "<think>")
-}
-
-func TestAppendAssistantAndToolResults_EnableThinkingAllTurns_ToolTurnPreservesThinking(t *testing.T) {
-	msgs := []ollamaapi.Message{}
-	assistant := ollamaapi.Message{Role: "assistant", Content: "<think>reasoning</think>action"}
-	out := ollama.AppendAssistantAndToolResults(msgs, assistant, nil, false, true)
-	require.Len(t, out, 1)
-	require.Contains(t, out[0].Content, "<think>")
-	require.Contains(t, out[0].Content, "action")
-}
-
-// ─── stripThinking edge cases (exercised via Chat/AppendAssistantAndToolResults) ──
+// ─── stripThinking edge cases (exercised via Chat) ───────────────────────────
 
 func TestChat_StripThinking_UnclosedTag(t *testing.T) {
 	// <think> without </think> — should strip from <think> to end of string.
 	turns := []testfakes.OllamaTurn{{Content: "prefix<think>dangling"}}
 	client := newTestClient(t, turns)
 	reg := tools.NewRegistry()
-	result, err := client.Chat(context.Background(), []ollamaapi.Message{{Role: "user", Content: "x"}}, reg, false)
+	result, err := client.Chat(context.Background(), []llm.Message{{Role: "user", Content: "x"}}, reg, false)
 	require.NoError(t, err)
 	require.Equal(t, "prefix", result.Message.Content)
 }
@@ -237,7 +196,7 @@ func TestChat_StripThinking_MultipleBlocks(t *testing.T) {
 	turns := []testfakes.OllamaTurn{{Content: "<think>a</think>mid<think>b</think>end"}}
 	client := newTestClient(t, turns)
 	reg := tools.NewRegistry()
-	result, err := client.Chat(context.Background(), []ollamaapi.Message{{Role: "user", Content: "x"}}, reg, false)
+	result, err := client.Chat(context.Background(), []llm.Message{{Role: "user", Content: "x"}}, reg, false)
 	require.NoError(t, err)
 	require.Equal(t, "midend", result.Message.Content)
 }
@@ -246,7 +205,7 @@ func TestChat_StripThinking_NoThinking(t *testing.T) {
 	turns := []testfakes.OllamaTurn{{Content: "plain answer"}}
 	client := newTestClient(t, turns)
 	reg := tools.NewRegistry()
-	result, err := client.Chat(context.Background(), []ollamaapi.Message{{Role: "user", Content: "x"}}, reg, false)
+	result, err := client.Chat(context.Background(), []llm.Message{{Role: "user", Content: "x"}}, reg, false)
 	require.NoError(t, err)
 	require.Equal(t, "plain answer", result.Message.Content)
 }
@@ -329,7 +288,7 @@ func TestChat_InferenceOptionsSetInRequest(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	_, err = client.Chat(context.Background(), []ollamaapi.Message{{Role: "user", Content: "test"}}, tools.NewRegistry(), true)
+	_, err = client.Chat(context.Background(), []llm.Message{{Role: "user", Content: "test"}}, tools.NewRegistry(), true)
 	require.NoError(t, err)
 
 	var body map[string]any
@@ -346,7 +305,7 @@ func TestChat_InferenceOptionsSetInRequest(t *testing.T) {
 	require.InDelta(t, float64(42), opts["seed"], 0.0001)
 
 	// Non-final tool turn must set top-level think=false (not under options).
-	_, err = client.Chat(context.Background(), []ollamaapi.Message{{Role: "user", Content: "test"}}, tools.NewRegistry(), false)
+	_, err = client.Chat(context.Background(), []llm.Message{{Role: "user", Content: "test"}}, tools.NewRegistry(), false)
 	require.NoError(t, err)
 	var toolTurnBody map[string]any
 	require.NoError(t, json.Unmarshal(getBody(), &toolTurnBody))
@@ -365,7 +324,7 @@ func TestChat_ZeroTemperatureIsIncluded(t *testing.T) {
 	client, err := ollama.New("test-model", ollama.Options{Temperature: float64Ptr(0)})
 	require.NoError(t, err)
 
-	_, err = client.Chat(context.Background(), []ollamaapi.Message{{Role: "user", Content: "x"}}, tools.NewRegistry(), true)
+	_, err = client.Chat(context.Background(), []llm.Message{{Role: "user", Content: "x"}}, tools.NewRegistry(), true)
 	require.NoError(t, err)
 
 	var body map[string]any
@@ -385,7 +344,7 @@ func TestChat_NilInferenceOptionsOmitted(t *testing.T) {
 	client, err := ollama.New("test-model", ollama.Options{})
 	require.NoError(t, err)
 
-	_, err = client.Chat(context.Background(), []ollamaapi.Message{{Role: "user", Content: "test"}}, tools.NewRegistry(), true)
+	_, err = client.Chat(context.Background(), []llm.Message{{Role: "user", Content: "test"}}, tools.NewRegistry(), true)
 	require.NoError(t, err)
 
 	var body map[string]any
@@ -412,7 +371,7 @@ func TestChat_WithToolRegistry(t *testing.T) {
 	// Register a stub tool with a schema — buildTools must not panic.
 	reg.Register(stubTool("my_tool"))
 
-	msgs := []ollamaapi.Message{{Role: "user", Content: "test"}}
+	msgs := []llm.Message{{Role: "user", Content: "test"}}
 	_, err := client.Chat(context.Background(), msgs, reg, false)
 	require.NoError(t, err)
 }
@@ -448,7 +407,7 @@ func TestChat_ToolSchemaMemoization(t *testing.T) {
 	var schemaCalls int32
 	reg.Register(trackingTool{name: "my_tool", schemaCalls: &schemaCalls})
 
-	msgs := []ollamaapi.Message{{Role: "user", Content: "test"}}
+	msgs := []llm.Message{{Role: "user", Content: "test"}}
 
 	// First Chat call: should call Schema() once to parse and build schemas
 	_, err := client.Chat(context.Background(), msgs, reg, false)
@@ -476,7 +435,7 @@ func TestChat_ToolSchemaMemoization_Concurrent(t *testing.T) {
 		delaySchema: 50 * time.Millisecond,
 	})
 
-	msgs := []ollamaapi.Message{{Role: "user", Content: "test"}}
+	msgs := []llm.Message{{Role: "user", Content: "test"}}
 
 	var wg sync.WaitGroup
 	for i := 0; i < 10; i++ {
@@ -518,7 +477,7 @@ func TestChat_ToolSchemaCacheInvalidatedOnRegister(t *testing.T) {
 	require.NoError(t, err)
 
 	reg := tools.NewRegistry()
-	msgs := []ollamaapi.Message{{Role: "user", Content: "test"}}
+	msgs := []llm.Message{{Role: "user", Content: "test"}}
 
 	// Empty registry is cached with count 0.
 	_, err = client.Chat(context.Background(), msgs, reg, false)
@@ -567,7 +526,7 @@ func TestChat_ToolSchemaCacheInvalidatedOnRegister(t *testing.T) {
 func TestChat_NilRegistry(t *testing.T) {
 	turns := []testfakes.OllamaTurn{{Content: "ok"}}
 	client := newTestClient(t, turns)
-	_, err := client.Chat(context.Background(), []ollamaapi.Message{{Role: "user", Content: "test"}}, nil, true)
+	_, err := client.Chat(context.Background(), []llm.Message{{Role: "user", Content: "test"}}, nil, true)
 	require.NoError(t, err)
 }
 
@@ -610,19 +569,19 @@ func TestChatWithOptions_IncrementalToolDispatch(t *testing.T) {
 
 	_, err = client.ChatWithOptions(
 		context.Background(),
-		[]ollamaapi.Message{{Role: "user", Content: "go"}},
+		[]llm.Message{{Role: "user", Content: "go"}},
 		tools.NewRegistry(),
 		false,
-		ollama.ChatOptions{
+		llm.ChatOptions{
 			// assert, not require: OnToolCall is invoked from the async
 			// dispatch worker goroutine (see newAsyncToolDispatch), where
 			// require's FailNow would runtime.Goexit off the test goroutine
 			// and mask the failure.
-			OnToolCall: func(_ context.Context, tc ollamaapi.ToolCall) error {
-				assert.Equal(t, "slow_tool", tc.Function.Name)
-				v, ok := tc.Function.Arguments.Get("namespace")
-				assert.True(t, ok)
-				assert.Equal(t, "default", v)
+			OnToolCall: func(_ context.Context, tc llm.ToolCall) error {
+				assert.Equal(t, "slow_tool", tc.Name)
+				var args map[string]any
+				assert.NoError(t, json.Unmarshal(tc.Arguments, &args)) //nolint:testifylint // runs inside async worker goroutine
+				assert.Equal(t, "default", args["namespace"])
 				dispatched <- struct{}{}
 				return nil
 			},
@@ -678,10 +637,10 @@ func TestChatWithOptions_NonStreamingFallback(t *testing.T) {
 
 	result, err := client.ChatWithOptions(
 		context.Background(),
-		[]ollamaapi.Message{{Role: "user", Content: "go"}},
+		[]llm.Message{{Role: "user", Content: "go"}},
 		nil,
 		false,
-		ollama.ChatOptions{},
+		llm.ChatOptions{},
 	)
 	require.NoError(t, err)
 	require.Equal(t, "fallback ok", result.Message.Content)
@@ -714,11 +673,11 @@ func TestChatWithOptions_NoStreamFallbackWhenToolHandlerSet(t *testing.T) {
 
 	_, err = client.ChatWithOptions(
 		context.Background(),
-		[]ollamaapi.Message{{Role: "user", Content: "go"}},
+		[]llm.Message{{Role: "user", Content: "go"}},
 		nil,
 		false,
-		ollama.ChatOptions{
-			OnToolCall: func(_ context.Context, _ ollamaapi.ToolCall) error { return nil },
+		llm.ChatOptions{
+			OnToolCall: func(_ context.Context, _ llm.ToolCall) error { return nil },
 		},
 	)
 	require.Error(t, err)
@@ -734,11 +693,11 @@ func TestChatWithOptions_DispatchErrorAborts(t *testing.T) {
 
 	_, err := client.ChatWithOptions(
 		context.Background(),
-		[]ollamaapi.Message{{Role: "user", Content: "go"}},
+		[]llm.Message{{Role: "user", Content: "go"}},
 		reg,
 		false,
-		ollama.ChatOptions{
-			OnToolCall: func(_ context.Context, _ ollamaapi.ToolCall) error {
+		llm.ChatOptions{
+			OnToolCall: func(_ context.Context, _ llm.ToolCall) error {
 				return context.Canceled
 			},
 		},
@@ -768,10 +727,10 @@ func TestChatWithOptions_OnStreamChunkWithoutToolHandler(t *testing.T) {
 
 	_, err = client.ChatWithOptions(
 		context.Background(),
-		[]ollamaapi.Message{{Role: "user", Content: "go"}},
+		[]llm.Message{{Role: "user", Content: "go"}},
 		nil,
 		false,
-		ollama.ChatOptions{
+		llm.ChatOptions{
 			OnStreamChunk: func() error {
 				chunks.Add(1)
 				return nil
@@ -800,10 +759,10 @@ func TestChatWithOptions_StreamHookErrorAborts(t *testing.T) {
 
 	_, err = client.ChatWithOptions(
 		context.Background(),
-		[]ollamaapi.Message{{Role: "user", Content: "go"}},
+		[]llm.Message{{Role: "user", Content: "go"}},
 		nil,
 		false,
-		ollama.ChatOptions{
+		llm.ChatOptions{
 			OnStreamChunk: func() error { return context.Canceled },
 		},
 	)

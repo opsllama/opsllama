@@ -47,6 +47,7 @@ import (
 	"github.com/opsllama/opsllama/internal/httpproxy"
 	"github.com/opsllama/opsllama/internal/instructions"
 	"github.com/opsllama/opsllama/internal/jobs"
+	"github.com/opsllama/opsllama/internal/llm"
 	"github.com/opsllama/opsllama/internal/ollama"
 	"github.com/opsllama/opsllama/internal/prompt"
 	"github.com/opsllama/opsllama/internal/registry"
@@ -256,7 +257,7 @@ func resolveRunConfig(cmd *cobra.Command, v *viper.Viper) (*config.Config, *inst
 
 // runContext holds all resources initialised for a single agent run.
 type runContext struct {
-	ollamaClient *ollama.Client
+	ollamaClient llm.Client
 	registry     *tools.Registry
 	deps         tools.Deps
 	auditWriter  *audit.Writer
@@ -485,8 +486,8 @@ func runAsk(cmd *cobra.Command, v *viper.Viper, task string) error {
 	return nil
 }
 
-func newOllamaClient(ctx context.Context, cfg *config.Config, logger *slog.Logger) (*ollama.Client, error) {
-	c, err := ollama.New(cfg.Model, ollama.Options{
+func newOllamaClient(ctx context.Context, cfg *config.Config, logger *slog.Logger) (llm.Client, error) {
+	c, err := ollama.New(cfg.Model, llm.Options{
 		EnableThinkingAllTurns: cfg.EnableThinking,
 		NumCtx:                 cfg.NumCtx,
 		NumPredict:             cfg.NumPredict,
