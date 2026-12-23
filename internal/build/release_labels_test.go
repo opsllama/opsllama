@@ -159,6 +159,14 @@ func TestReleaseOverride_DelegatesViaReleaseAs(t *testing.T) {
 		require.NotRegexp(t, fileMutationRE, code,
 			"%s must delegate file mutations to release-please instead of editing them directly", releaseOverrideFlow)
 	})
+
+	t.Run("looks up open PR via REST pulls API", func(t *testing.T) {
+		t.Parallel()
+		require.Contains(t, code, "repos/${REPO}/pulls",
+			"%s must look up open PRs via repos/${REPO}/pulls to avoid search tokenization of slashed branches", releaseOverrideFlow)
+		require.NotContains(t, code, "gh pr list",
+			"%s must not use gh pr list --head for slashed branch names", releaseOverrideFlow)
+	})
 }
 
 // TestGoreleaser_ReleaseSummaryMatchesReleasePleaseBranch pins goreleaser's PR

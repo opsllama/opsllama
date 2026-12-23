@@ -86,7 +86,7 @@ jobs:
           # tag" is not well defined across a mixed stable/rc set.
           #
           # The manifest is the pipeline's own source of truth -- release-please
-          # maintains it and this workflow rewrites it -- so it always reflects
+          # maintains it and opens the PR that updates it -- so it always reflects
           # the current version, rc lines included.
           # Parsed with sed so the step needs no extra tools. The manifest is a
           # fixed, single-entry document, matching how chart-release.yaml reads
@@ -215,8 +215,12 @@ jobs:
 
           # Deliberately applies only the `release` label — NOT `autorelease: pending`.
           # release-please owns `autorelease: pending` on its own release-please--branches--main PR.
-          if existing="$(gh pr list --repo "$REPO" --head "$branch" --base main --state open \
-                --limit 1 --json number --jq '.[0].number // empty')" \
+          # Use the REST pulls endpoint (not `gh pr list --head`) because GitHub's
+          # search qualifier can tokenize `/` and `.` in `release-override/<VERSION>`.
+          owner="${REPO%%/*}"
+          if existing="$(gh api --method GET "repos/${REPO}/pulls" \
+                -f state=open -f base=main -f head="${owner}:${branch}" \
+                --jq '.[0].number // empty')" \
              && [ -n "$existing" ]; then
             echo "::notice::release-override PR #${existing} already open for ${branch}; updating it"
             gh pr edit "$existing" \
