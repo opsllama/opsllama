@@ -139,6 +139,16 @@ func TestWarnSensitiveFlags_LLMAPIKeyAndLLMHost(t *testing.T) {
 			wantWarns: nil,
 		},
 		{
+			name:      "llm-host malformed URL skipped",
+			setFlags:  []string{"--llm-host", "http://[::1]:namedport"},
+			wantWarns: nil,
+		},
+		{
+			name:      "llm-host empty skipped",
+			setFlags:  []string{"--llm-host", ""},
+			wantWarns: nil,
+		},
+		{
 			name:      "llm-host with embedded userinfo",
 			setFlags:  []string{"--llm-host", "http://user:pass@vllm.local:8000"},
 			wantWarns: []string{"llm-host"},

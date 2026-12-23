@@ -729,13 +729,23 @@ func TestConfig_BackendValidationAndDefaults(t *testing.T) {
 	require.Contains(t, err.Error(), `invalid --backend "openai"`)
 
 	// Invalid --llm-host URLs rejected.
-	for _, bad := range []string{"ftp://localhost:8000", "http:///nohost", "http://localhost:8000?a=1", "http://localhost:8000#frag"} {
+	for _, bad := range []string{"://bad", "ftp://localhost:8000", "http:///nohost", "http://localhost:8000?a=1", "http://localhost:8000#frag"} {
 		vb := newViper()
 		vb.Set("backend", "vllm")
 		vb.Set("llm-host", bad)
 		_, err = config.Load(vb)
 		require.Error(t, err, "expected error for llm-host %q", bad)
 	}
+
+	// EffectiveLLMHost handles empty backend, OLLAMA_HOST fallback, explicit override, and empty OllamaHost.
+	empty := &config.Config{}
+	require.Equal(t, config.DefaultOllamaHost, empty.EffectiveLLMHost())
+
+	t.Setenv("OLLAMA_HOST", "http://env-ollama:11434")
+	require.Equal(t, "http://env-ollama:11434", (&config.Config{Backend: config.BackendOllama, OllamaHost: config.DefaultOllamaHost}).EffectiveLLMHost())
+	require.Equal(t, "http://explicit:11434", (&config.Config{Backend: config.BackendOllama, OllamaHost: "http://explicit:11434", OllamaHostExplicit: true}).EffectiveLLMHost())
+	t.Setenv("OLLAMA_HOST", "")
+	require.Equal(t, config.DefaultOllamaHost, (&config.Config{Backend: config.BackendOllama}).EffectiveLLMHost())
 }
 
 func TestConfig_OllamaHostConflictWithNonOllamaBackend(t *testing.T) {

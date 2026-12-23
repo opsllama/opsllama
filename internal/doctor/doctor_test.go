@@ -854,4 +854,29 @@ func TestDoctor_VLLMAndLlamaCppProfiles(t *testing.T) {
 		require.Equal(t, doctor.StatusWarn, ctxChk.Status)
 		require.Contains(t, ctxChk.Detail, "/props")
 	})
+
+	t.Run("non-ollama init error and unreachable hints for vllm and llamacpp", func(t *testing.T) {
+		rInit := doctor.Run(context.Background(), doctor.Options{
+			Cfg:          &config.Config{Backend: config.BackendVLLM, Model: "m"},
+			KubeClusters: []doctor.KubeCluster{{Kube: allowAllKube(t, "v1.32.0")}},
+		})
+		chkInit := findCheck(t, rInit, "vllm", "server")
+		require.Equal(t, doctor.StatusFail, chkInit.Status)
+		require.Contains(t, chkInit.Detail, "vllm client could not be initialized")
+		require.Contains(t, chkInit.Hint, "--llm-host")
+
+		rVLLM := doctor.Run(context.Background(), doctor.Options{
+			Cfg:          &config.Config{Backend: config.BackendVLLM, Model: "m"},
+			Ollama:       fakeOllama{versionErr: errors.New("down")},
+			KubeClusters: []doctor.KubeCluster{{Kube: allowAllKube(t, "v1.32.0")}},
+		})
+		require.Contains(t, findCheck(t, rVLLM, "vllm", "server").Hint, "vllm serve")
+
+		rLlama := doctor.Run(context.Background(), doctor.Options{
+			Cfg:          &config.Config{Backend: config.BackendLlamaCpp, Model: "m"},
+			Ollama:       fakeOllama{versionErr: errors.New("down")},
+			KubeClusters: []doctor.KubeCluster{{Kube: allowAllKube(t, "v1.32.0")}},
+		})
+		require.Contains(t, findCheck(t, rLlama, "llamacpp", "server").Hint, "llama-server")
+	})
 }

@@ -617,4 +617,103 @@ func TestClient_TransportNonCloneableAndModelsNon200(t *testing.T) {
 	})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "tool call at index 0 has missing function name")
+
+	// Invalid JSON args in mapChatResponse returns error.
+	_, err = mapChatResponse(chatResponse{
+		Choices: []struct {
+			Message struct {
+				Role      string         `json:"role"`
+				Content   string         `json:"content"`
+				ToolCalls []wireToolCall `json:"tool_calls"`
+			} `json:"message"`
+		}{{Message: struct {
+			Role      string         `json:"role"`
+			Content   string         `json:"content"`
+			ToolCalls []wireToolCall `json:"tool_calls"`
+		}{ToolCalls: []wireToolCall{{ID: "c0", Type: "function", Function: wireToolCallFunc{Name: "fn", Arguments: "{bad"}}}}}},
+	}, true)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "invalid JSON arguments")
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestClient_LowLevelErrorBranches(t *testing.T) {
+	// Invalid baseURL triggers newRequest / doGet / fetchModels / fetchLlamaCppProps / postChat errors.
+	cBad := &Client{
+		profile:    ProfileLlamaCpp,
+		baseURL:    "http://[::1]:namedport",
+		model:      "m",
+		httpClient: &http.Client{},
+		toolCache:  llm.NewSchemaCache(buildOpenAITools),
+	}
+	_, err := cBad.newRequest(context.Background(), http.MethodGet, "/x", nil)
+	require.Error(t, err)
+	_, _, err = cBad.doGet(context.Background(), "/x")
+	require.Error(t, err)
+	require.ErrorIs(t, cBad.Ping(context.Background()), llm.ErrUnreachable)
+	_, err = cBad.fetchModels(context.Background())
+	require.ErrorIs(t, err, llm.ErrUnreachable)
+	_, _, err = cBad.fetchLlamaCppProps(context.Background())
+	require.Error(t, err)
+	resp, err := cBad.postChat(context.Background(), chatRequest{Model: "m"})
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
+	require.Error(t, err)
+
+	// Read error in doGet body.
+	cReadErr := &Client{
+		profile: ProfileVLLM,
+		baseURL: "http://127.0.0.1:8000",
+		model:   "m",
+		httpClient: &http.Client{
+			Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Body:       io.NopCloser(errReader{err: io.ErrUnexpectedEOF}),
+				}, nil
+			}),
+		},
+		toolCache: llm.NewSchemaCache(buildOpenAITools),
+	}
+	_, _, err = cReadErr.doGet(context.Background(), "/v1/models")
+	require.Error(t, err)
+
+	resp, err = cReadErr.postChat(context.Background(), chatRequest{Model: "m"})
+	require.NoError(t, err)
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
+
+	cNetErr := &Client{
+		profile: ProfileVLLM,
+		baseURL: "http://127.0.0.1:8000",
+		model:   "m",
+		httpClient: &http.Client{
+			Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+				return nil, io.EOF
+			}),
+		},
+		toolCache: llm.NewSchemaCache(buildOpenAITools),
+	}
+	resp, err = cNetErr.postChat(context.Background(), chatRequest{Model: "m"})
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
+	require.Error(t, err)
+}
+
+func TestBuildHTTPClient_NonCloneableDefaultTransport(t *testing.T) {
+	prev := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = prev })
+	http.DefaultTransport = roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+		return nil, io.EOF
+	})
+	client, owns, err := buildHTTPClient(nil, "")
+	require.NoError(t, err)
+	require.NotNil(t, client)
+	require.False(t, owns)
 }

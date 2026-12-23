@@ -278,12 +278,68 @@ func TestStream_EdgeCasesAndErrors(t *testing.T) {
 		require.ErrorIs(t, err, sentinel)
 	})
 
-	t.Run("nil and out-of-range tool indices append safely", func(t *testing.T) {
+	t.Run("nil and out-of-range tool indices append within cap then error", func(t *testing.T) {
 		t.Parallel()
 		a := newToolCallStreamAssembler(nil)
 		huge := maxToolCallStreamIndex + 10
-		require.Equal(t, 0, a.resolveSlotIndex(nil))
-		require.Equal(t, 0, a.resolveSlotIndex(&huge))
+		idx, err := a.resolveSlotIndex(nil)
+		require.NoError(t, err)
+		require.Equal(t, 0, idx)
+		idx, err = a.resolveSlotIndex(&huge)
+		require.NoError(t, err)
+		require.Equal(t, 0, idx)
+
+		for i := 0; i <= maxToolCallStreamIndex; i++ {
+			require.NoError(t, a.ingest([]streamToolCallDelta{
+				{Index: nil, ID: "id", Function: streamToolCallFuncDelta{Name: "t", Arguments: "{}"}},
+			}))
+		}
+		err = a.ingest([]streamToolCallDelta{
+			{Index: &huge, ID: "overflow", Function: streamToolCallFuncDelta{Name: "t", Arguments: "{}"}},
+		})
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "exceeded maximum")
+	})
+
+	t.Run("dispatchPriorSlots and finalize propagate handler errors and skip empty slots", func(t *testing.T) {
+		t.Parallel()
+		sentinel := errors.New("dispatch fail")
+		idx0, idx1 := 0, 1
+		a := newToolCallStreamAssembler(func(_ llm.ToolCall) error {
+			return sentinel
+		})
+		err := a.ingest([]streamToolCallDelta{
+			{Index: &idx0, ID: "c0", Function: streamToolCallFuncDelta{Name: "t0", Arguments: "{}"}},
+			{Index: &idx1, ID: "c1", Function: streamToolCallFuncDelta{Name: "t1", Arguments: "{}"}},
+		})
+		require.ErrorIs(t, err, sentinel)
+
+		aFinal := newToolCallStreamAssembler(func(_ llm.ToolCall) error {
+			return sentinel
+		})
+		require.NoError(t, aFinal.ingest([]streamToolCallDelta{
+			{Index: &idx0, ID: "c0", Function: streamToolCallFuncDelta{Name: "t0", Arguments: "{}"}},
+		}))
+		_, err = aFinal.finalize()
+		require.ErrorIs(t, err, sentinel)
+
+		// Empty/unnamed slot before a valid slot is skipped cleanly during dispatch.
+		var dispatched []string
+		aSkip := newToolCallStreamAssembler(func(tc llm.ToolCall) error {
+			dispatched = append(dispatched, tc.Name)
+			return nil
+		})
+		idx2 := 2
+		require.NoError(t, aSkip.ingest([]streamToolCallDelta{
+			{Index: &idx1, ID: "c1", Function: streamToolCallFuncDelta{Name: "t1", Arguments: "{}"}},
+			{Index: &idx2, ID: "c2", Function: streamToolCallFuncDelta{Name: "t2", Arguments: "{}"}},
+		}))
+		// Re-ingesting a higher index skips already-dispatched slot 1.
+		idx3 := 3
+		require.NoError(t, aSkip.ingest([]streamToolCallDelta{
+			{Index: &idx3, ID: "c3", Function: streamToolCallFuncDelta{Name: "t3", Arguments: "{}"}},
+		}))
+		require.Equal(t, []string{"t1", "t2"}, dispatched)
 	})
 
 	t.Run("shouldNonStreamFallback", func(t *testing.T) {

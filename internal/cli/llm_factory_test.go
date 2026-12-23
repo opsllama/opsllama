@@ -55,6 +55,14 @@ func TestNewLLMClient_Backends(t *testing.T) {
 	})
 	require.ErrorIs(t, err, openaicompat.ErrBlockedCommercialHost)
 
+	cOllama, err := newLLMClient(&config.Config{
+		Backend: config.BackendOllama,
+		Model:   "qwen3.5:4b",
+	})
+	require.NoError(t, err)
+	defer cOllama.Close()
+	require.Equal(t, "ollama", cOllama.Backend())
+
 	_, err = newLLMClient(&config.Config{
 		Backend: "unknown",
 		Model:   "m",
@@ -88,6 +96,13 @@ func TestConnectLLMClient_VLLM(t *testing.T) {
 		Model:   "missing-model",
 	}, logger)
 	require.Error(t, err)
+
+	_, err = connectLLMClient(context.Background(), &config.Config{
+		Backend: config.BackendVLLM,
+		LLMHost: "https://api.openai.com",
+		Model:   "gpt-4o",
+	}, logger)
+	require.ErrorIs(t, err, openaicompat.ErrBlockedCommercialHost)
 }
 
 func TestWarnIfExternalLLMHost(t *testing.T) {
@@ -99,6 +114,7 @@ func TestWarnIfExternalLLMHost(t *testing.T) {
 	warnIfExternalLLMHost(config.BackendVLLM, "http://127.0.0.1:8000", logger)
 	warnIfExternalLLMHost(config.BackendVLLM, "http://[::1]:8000", logger)
 	warnIfExternalLLMHost(config.BackendVLLM, "http://vllm.local:8000", nil)
+	warnIfExternalLLMHost(config.BackendVLLM, "http://[::1]:namedport", logger)
 	require.Empty(t, buf.String())
 
 	warnIfExternalLLMHost(config.BackendVLLM, "vllm.internal:8000", logger)

@@ -83,24 +83,33 @@ type toolCallSlot struct {
 }
 
 type toolCallStreamAssembler struct {
-	slots           []toolCallSlot
-	skipAllDispatch bool
-	onComplete      func(llm.ToolCall) error
+	slots             []toolCallSlot
+	lastIdx           int
+	firstUndispatched int
+	skipAllDispatch   bool
+	onComplete        func(llm.ToolCall) error
 }
 
 func newToolCallStreamAssembler(onComplete func(llm.ToolCall) error) *toolCallStreamAssembler {
-	return &toolCallStreamAssembler{onComplete: onComplete}
+	return &toolCallStreamAssembler{
+		lastIdx:    -1,
+		onComplete: onComplete,
+	}
 }
 
 func (a *toolCallStreamAssembler) ingest(deltas []streamToolCallDelta) error {
 	for _, d := range deltas {
-		idx := a.resolveSlotIndex(d.Index)
+		idx, err := a.resolveSlotIndex(d.Index)
+		if err != nil {
+			return err
+		}
 		a.ensureSlot(idx)
-		if idx > 0 {
+		if idx != a.lastIdx && idx > a.firstUndispatched {
 			if err := a.dispatchPriorSlots(idx); err != nil {
 				return err
 			}
 		}
+		a.lastIdx = idx
 		slot := &a.slots[idx]
 		slot.index = idx
 		if d.ID != "" {
@@ -119,11 +128,15 @@ func (a *toolCallStreamAssembler) ingest(deltas []streamToolCallDelta) error {
 	return nil
 }
 
-func (a *toolCallStreamAssembler) resolveSlotIndex(idx *int) int {
+func (a *toolCallStreamAssembler) resolveSlotIndex(idx *int) (int, error) {
 	if idx != nil && *idx >= 0 && *idx <= maxToolCallStreamIndex {
-		return *idx
+		return *idx, nil
 	}
-	return len(a.slots)
+	next := len(a.slots)
+	if next > maxToolCallStreamIndex {
+		return 0, fmt.Errorf("openaicompat: tool call stream exceeded maximum of %d slots", maxToolCallStreamIndex+1)
+	}
+	return next, nil
 }
 
 func (a *toolCallStreamAssembler) ensureSlot(idx int) {
@@ -136,9 +149,12 @@ func (a *toolCallStreamAssembler) dispatchPriorSlots(until int) error {
 	if a.skipAllDispatch || a.onComplete == nil {
 		return nil
 	}
-	for j := 0; j < until && j < len(a.slots); j++ {
+	for j := a.firstUndispatched; j < until && j < len(a.slots); j++ {
 		if err := a.tryDispatchSlot(j); err != nil {
 			return err
+		}
+		if j == a.firstUndispatched && a.slots[j].dispatched {
+			a.firstUndispatched++
 		}
 	}
 	return nil
