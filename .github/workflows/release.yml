@@ -31,7 +31,7 @@ jobs:
       packages: write   # push to ghcr.io
       id-token: write   # cosign keyless (OIDC) signing
     outputs:
-      digest: ${{ steps.build.outputs.digest }}
+      digest: ${{ steps.push.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -40,13 +40,6 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-
-      - name: Log in to GitHub Container Registry
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Extract metadata (tags, labels)
         id: meta
@@ -62,16 +55,14 @@ jobs:
             org.opencontainers.image.title=opsllama
             org.opencontainers.image.licenses=Apache-2.0
 
-      - name: Build and push (staging digest)
+      - name: Build multi-arch OCI layout
         id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           platforms: linux/amd64,linux/arm64
-          push: true
-          # Push to a staging tag first; production tags are applied after the
-          # vulnerability scan passes (see "Promote to release tags" step below).
-          tags: ${{ env.IMAGE_GHCR }}:sha-${{ github.sha }}
+          push: false
+          outputs: type=oci,tar=false,dest=${{ runner.temp }}/opsllama-oci
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
             VERSION=${{ github.ref_type == 'tag' && github.ref_name || format('edge-{0}', github.sha) }}
@@ -82,26 +73,19 @@ jobs:
           sbom: false
 
       # Hard gate: a HIGH/CRITICAL finding with a fix available aborts the
-      # release before any public tag is promoted. `ignore-unfixed` keeps that
-      # gate actionable — it drops findings with no released fix, which is what
-      # the Ollama advisories in SECURITY.md are (eight of the nine carry no
-      # fixed version, and the ninth was fixed long before the pinned client),
-      # so the accepted findings documented there do not block a release.
-      # Anything that does need accepting later belongs in .trivyignore with a
-      # justification, not in a relaxed exit-code.
+      # release before logging in to or pushing anything to GHCR. `ignore-unfixed`
+      # keeps that gate actionable — it drops findings with no released fix,
+      # which is what the Ollama advisories in SECURITY.md are (eight of the
+      # nine carry no fixed version, and the ninth was fixed long before the
+      # pinned client), so the accepted findings documented there do not block a
+      # release. Anything that does need accepting later belongs in .trivyignore
+      # with a justification, not in a relaxed exit-code.
       #
-      # Known residual exposure: the staging image is pushed to ghcr.io before
-      # this gate runs, so a build that fails the gate leaves its immutable
-      # :sha-<sha> tag in the registry, unsigned and ungated. It is never
-      # promoted to a release tag and nothing references it, but on a public
-      # package it stays pullable by digest or sha tag.
-      #
-      # Not cleaned up automatically because it cannot be: the GitHub Packages
-      # REST API requires a PAT with read:packages and delete:packages to remove
-      # a package version, and this job authenticates with GITHUB_TOKEN, whose
-      # packages: write scope can push but not delete. Scanning before the push
-      # is not a drop-in alternative either -- buildx cannot --load a multi-arch
-      # index, so it would mean building each platform twice.
+      # The multi-arch image is exported to an unpacked local OCI layout and
+      # scanned per platform before GHCR login/push, so a gate failure never
+      # publishes a manifest or :sha-<sha> tag to GHCR. After Trivy passes,
+      # :sha-<sha> is pushed strictly as the immutable signing and attestation
+      # target prior to public tag promotion.
       #
       # trivy is installed from its release archive rather than via
       # aquasecurity/trivy-action: repository policy permits only actions owned
@@ -109,11 +93,10 @@ jobs:
       # Marketplace, and GitHub rejects anything else before the run starts.
       # internal/build/actions_policy_test.go is authoritative.
       #
-      # Running the CLI also fixes a gap the action had: --platform. Handed a
-      # multi-arch index, trivy resolves a single platform (the runner's amd64),
-      # so an arm64-only HIGH/CRITICAL would not have failed the gate this
-      # pipeline calls a hard gate. Each platform is scanned explicitly, the same
-      # way the SBOM step already loops.
+      # Running the CLI against zero-copy per-platform OCI layout views also
+      # guarantees both linux/amd64 and linux/arm64 are scanned explicitly: in
+      # v0.74.0, `trivy image --input` ignores `--platform` and always selects
+      # the first manifest in a nested OCI index.
       - name: Install trivy
         env:
           TRIVY_VERSION: v0.74.0
@@ -132,22 +115,132 @@ jobs:
           "$RUNNER_TEMP/bin/trivy" --version
 
       - name: Scan image for vulnerabilities
-        env:
-          DIGEST: ${{ steps.build.outputs.digest }}
+        id: scan
         run: |
           set -euo pipefail
+          OCI_DIR="${RUNNER_TEMP}/opsllama-oci"
+
+          # BuildKit writes a top-level index.json containing a single entry
+          # pointing at the multi-arch OCI image index blob.
+          top_count="$(jq '.manifests | length' "${OCI_DIR}/index.json")"
+          if [ "${top_count}" -ne 1 ]; then
+            echo "::error::Expected 1 top-level entry in OCI index.json, found ${top_count}"
+            exit 1
+          fi
+          index_digest="$(jq -r '.manifests[0].digest' "${OCI_DIR}/index.json")"
+          index_media_type="$(jq -r '.manifests[0].mediaType' "${OCI_DIR}/index.json")"
+          case "${index_media_type}" in
+            application/vnd.oci.image.index.v1+json|application/vnd.docker.distribution.manifest.list.v2+json) ;;
+            *)
+              echo "::error::Expected multi-arch image index in OCI layout, got ${index_media_type}"
+              exit 1
+              ;;
+          esac
+          index_blob="${OCI_DIR}/blobs/sha256/${index_digest#sha256:}"
+          if [ ! -f "${index_blob}" ]; then
+            echo "::error::Multi-arch index blob not found: ${index_blob}"
+            exit 1
+          fi
+
+          # Trivy's --input mode ignores --platform and always selects the first
+          # manifest in a nested OCI index. Build a zero-copy single-manifest OCI
+          # layout view per platform (symlinked blobs + single-entry index.json)
+          # so both linux/amd64 and linux/arm64 are scanned explicitly.
+          seen_digests=""
           for platform in linux/amd64 linux/arm64; do
-            echo "::group::trivy ${platform}"
+            os="${platform%/*}"
+            arch="${platform#*/}"
+            matches="$(jq -c --arg os "${os}" --arg arch "${arch}" \
+              '[.manifests[] | select(.platform.os == $os and .platform.architecture == $arch)]' \
+              "${index_blob}")"
+            match_count="$(jq 'length' <<< "${matches}")"
+            if [ "${match_count}" -ne 1 ]; then
+              echo "::error::Expected 1 manifest for ${platform} in ${index_digest}, found ${match_count}"
+              exit 1
+            fi
+            plat_desc="$(jq -c '.[0]' <<< "${matches}")"
+            plat_digest="$(jq -r '.digest' <<< "${plat_desc}")"
+            if [[ ! "${plat_digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "::error::Invalid manifest digest for ${platform}: ${plat_digest}"
+              exit 1
+            fi
+            if [[ "${seen_digests}" == *"|${plat_digest}|"* ]]; then
+              echo "::error::Duplicate manifest digest ${plat_digest} across platforms"
+              exit 1
+            fi
+            seen_digests="${seen_digests}|${plat_digest}|"
+
+            scan_dir="${RUNNER_TEMP}/trivy-scan-${os}-${arch}"
+            rm -rf "${scan_dir}"
+            mkdir -p "${scan_dir}"
+            cp "${OCI_DIR}/oci-layout" "${scan_dir}/oci-layout"
+            ln -s "${OCI_DIR}/blobs" "${scan_dir}/blobs"
+            jq -n --argjson desc "${plat_desc}" \
+              '{schemaVersion: 2, mediaType: "application/vnd.oci.image.index.v1+json", manifests: [$desc]}' \
+              > "${scan_dir}/index.json"
+
+            echo "::group::trivy ${platform} (${plat_digest})"
             trivy image \
-              --platform "${platform}" \
+              --input "${scan_dir}" \
               --format table \
               --exit-code 1 \
               --severity HIGH,CRITICAL \
               --ignore-unfixed \
-              --ignorefile .trivyignore \
-              "${IMAGE_GHCR}@${DIGEST}"
+              --ignorefile .trivyignore
             echo "::endgroup::"
+            rm -rf "${scan_dir}"
           done
+
+          echo "digest=${index_digest}" >> "${GITHUB_OUTPUT}"
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Installed from its release archive with SHA256 verification, matching
+      # trivy and syft (see internal/build/actions_policy_test.go).
+      - name: Install crane
+        env:
+          CRANE_VERSION: v0.22.1
+          CRANE_SHA256_AMD64: 0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0
+          CRANE_SHA256_ARM64: 898c0cff975f898a33e8c4580bdafb0e7c02c7faa33374e946762f97c4ab7110
+        run: |
+          set -euo pipefail
+          ARCH=$(uname -m); [ "$ARCH" = "aarch64" ] && SUF=Linux_arm64 || SUF=Linux_x86_64
+          SHA_VAR="CRANE_SHA256_$([ "$SUF" = "Linux_arm64" ] && echo ARM64 || echo AMD64)"
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl --proto '=https' --tlsv1.2 -fsSLo "$RUNNER_TEMP/crane.tgz" \
+            "https://github.com/google/go-containerregistry/releases/download/${CRANE_VERSION}/go-containerregistry_${SUF}.tar.gz"
+          echo "${!SHA_VAR}  $RUNNER_TEMP/crane.tgz" | sha256sum -c -
+          tar xz -C "$RUNNER_TEMP/bin" -f "$RUNNER_TEMP/crane.tgz" crane
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/bin/crane" version
+
+      # Push the exact scanned multi-arch OCI index to the staging tag.
+      # `crane push` on an OCI layout directory with a single nested index
+      # unwraps index.json and pushes that index directly via remote.WriteIndex,
+      # preserving the exact single-manifest index digest verified above.
+      - name: Push scanned image (staging digest)
+        id: push
+        env:
+          SCANNED_DIGEST: ${{ steps.scan.outputs.digest }}
+        run: |
+          set -euo pipefail
+          pushed_ref="$(crane push "${RUNNER_TEMP}/opsllama-oci" "${IMAGE_GHCR}:sha-${GITHUB_SHA}")"
+          digest="${pushed_ref#*@}"
+          if [[ ! "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::Unexpected digest returned by crane push: ${pushed_ref}"
+            exit 1
+          fi
+          if [ "${digest}" != "${SCANNED_DIGEST}" ]; then
+            echo "::error::Pushed digest (${digest}) does not match scanned OCI index digest (${SCANNED_DIGEST})"
+            exit 1
+          fi
+          echo "Pushed ${pushed_ref}"
+          echo "digest=${digest}" >> "${GITHUB_OUTPUT}"
 
       # ─── Supply-chain metadata, before any public tag exists ──────────────
       # Signing and attestation run against the immutable staging digest, so a
@@ -159,7 +252,7 @@ jobs:
 
       - name: Sign image (keyless)
         env:
-          DIGEST: ${{ steps.build.outputs.digest }}
+          DIGEST: ${{ steps.push.outputs.digest }}
         run: |
           cosign sign --yes "${IMAGE_GHCR}@${DIGEST}"
 
@@ -184,7 +277,7 @@ jobs:
 
       - name: Generate per-platform SBOMs (SPDX JSON)
         env:
-          DIGEST: ${{ steps.build.outputs.digest }}
+          DIGEST: ${{ steps.push.outputs.digest }}
         run: |
           # syft resolves a single platform when handed a multi-arch index, and
           # the runner is linux/amd64 — passing the index digest alone would
@@ -199,7 +292,7 @@ jobs:
 
       - name: Attest SBOMs to image
         env:
-          DIGEST: ${{ steps.build.outputs.digest }}
+          DIGEST: ${{ steps.push.outputs.digest }}
         run: |
           for sbom in opsllama.spdx.linux-*.json; do
             cosign attest --yes --type spdxjson \
@@ -210,7 +303,7 @@ jobs:
       # ─── Promotion to public tags ─────────────────────────────────────────
       - name: Promote GHCR release tags
         env:
-          DIGEST: ${{ steps.build.outputs.digest }}
+          DIGEST: ${{ steps.push.outputs.digest }}
           TAGS: ${{ steps.meta.outputs.tags }}
         run: |
           GHCR_TAGS=$(echo "${TAGS}" | grep "^ghcr\." || true)
