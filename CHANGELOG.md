@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.2.0](https://github.com/opsllama/opsllama/compare/v1.1.0...v1.2.0) (2026-12-23)
+
+
+### Features
+
+* **llm:** add zero-SDK openaicompat client with vllm and llamacpp profiles ([#113](https://github.com/opsllama/opsllama/issues/113), [#129](https://github.com/opsllama/opsllama/issues/129)) ([#585](https://github.com/opsllama/opsllama/issues/585)) ([09c9ef3](https://github.com/opsllama/opsllama/commit/09c9ef3d43a5e9f60457dc030c8a9887b477b1f2))
+* **llm:** introduce runtime-neutral internal/llm abstraction and tool_call_id pairing ([#582](https://github.com/opsllama/opsllama/issues/582)) ([#583](https://github.com/opsllama/opsllama/issues/583)) ([154e687](https://github.com/opsllama/opsllama/commit/154e687ee344a15b6538326755972dc13eea8f07))
+
+
+### Bug Fixes
+
+* **release:** delegate release-override to release-please via Release-As ([#570](https://github.com/opsllama/opsllama/issues/570)) ([#587](https://github.com/opsllama/opsllama/issues/587)) ([640cfe5](https://github.com/opsllama/opsllama/commit/640cfe579ccf27deb459eb58be6e82689718935a))
+* **release:** gate multi-arch container image with Trivy before GHCR push ([#569](https://github.com/opsllama/opsllama/issues/569)) ([#586](https://github.com/opsllama/opsllama/issues/586)) ([03368c3](https://github.com/opsllama/opsllama/commit/03368c319707ec13aaffb756b3aa350663f4f9bd))
+
 ## [1.1.0](https://github.com/opsllama/opsllama/compare/v1.0.3...v1.1.0) (2026-12-22)
 
 
