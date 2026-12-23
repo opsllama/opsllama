@@ -630,7 +630,11 @@ func (c *Client) chatNonStream(
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxNonStreamBodyBytes)).Decode(&parsed); err != nil {
 		return llm.TurnResult{}, fmt.Errorf("openaicompat: decode chat response: %w", c.scrubErr(err))
 	}
-	return mapChatResponse(parsed, thinkingOn)
+	res, err := mapChatResponse(parsed, thinkingOn)
+	if err != nil {
+		return llm.TurnResult{}, c.scrubErr(err)
+	}
+	return res, nil
 }
 
 func mapChatResponse(parsed chatResponse, thinkingOn bool) (llm.TurnResult, error) {

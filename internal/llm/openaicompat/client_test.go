@@ -17,6 +17,7 @@ package openaicompat
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -617,6 +618,25 @@ func TestClient_TransportNonCloneableAndModelsNon200(t *testing.T) {
 	})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "tool call at index 0 has missing function name")
+
+	// chatNonStream scrubs secrets echoed in mapChatResponse errors.
+	const fakeKey = "sk-nonstream-secret-token-123456" //nolint:gosec // synthetic test value
+	scrubSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"c0","type":"function","function":{"name":"bad-%s","arguments":"{not-json"}}]}}]}`, fakeKey)
+	}))
+	t.Cleanup(scrubSrv.Close)
+	sc, err := New(Config{
+		Profile: ProfileVLLM,
+		BaseURL: scrubSrv.URL,
+		Model:   "m",
+		APIKey:  fakeKey,
+	})
+	require.NoError(t, err)
+	t.Cleanup(sc.Close)
+	_, err = sc.chatNonStream(context.Background(), nil, nil, false)
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), fakeKey)
 
 	// Invalid JSON args in mapChatResponse returns error.
 	_, err = mapChatResponse(chatResponse{

@@ -450,6 +450,9 @@ func processStreamChoice(choice streamChoice, state *sseStreamState) error {
 	if choice.Delta.Role != "" {
 		state.role = choice.Delta.Role
 	}
+	// ReasoningContent / Reasoning deltas are intentionally not merged into
+	// Content because llm.Message has no separate Thinking field; they are
+	// still observed by isSubstantiveChoice so liveness hooks stay active.
 	if choice.Delta.Content != "" {
 		state.content.WriteString(choice.Delta.Content)
 	}
