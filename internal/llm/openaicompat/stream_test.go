@@ -407,6 +407,31 @@ func TestStream_EdgeCasesAndErrors(t *testing.T) {
 		require.Len(t, calls, 1)
 		require.Equal(t, "t2", calls[0].Name)
 	})
+
+	t.Run("prior slot with no argument fragments yet not dispatched early", func(t *testing.T) {
+		t.Parallel()
+		var dispatched []llm.ToolCall
+		a := newToolCallStreamAssembler(func(tc llm.ToolCall) error {
+			dispatched = append(dispatched, tc)
+			return nil
+		})
+		idx0, idx1 := 0, 1
+		require.NoError(t, a.ingest([]streamToolCallDelta{
+			{Index: &idx0, ID: "a", Function: streamToolCallFuncDelta{Name: "get_weather", Arguments: ""}},
+			{Index: &idx1, ID: "b", Function: streamToolCallFuncDelta{Name: "list_pods", Arguments: `{}`}},
+		}))
+		require.Empty(t, dispatched)
+
+		require.NoError(t, a.ingest([]streamToolCallDelta{
+			{Index: &idx0, Function: streamToolCallFuncDelta{Arguments: `{"city":"SF"}`}},
+		}))
+		calls, err := a.finalize()
+		require.NoError(t, err)
+		require.Len(t, calls, 2)
+		require.JSONEq(t, `{"city":"SF"}`, string(calls[0].Arguments))
+		require.Len(t, dispatched, 2)
+		require.JSONEq(t, `{"city":"SF"}`, string(dispatched[0].Arguments))
+	})
 }
 
 type errReader struct{ err error }

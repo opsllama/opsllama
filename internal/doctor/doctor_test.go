@@ -855,6 +855,23 @@ func TestDoctor_VLLMAndLlamaCppProfiles(t *testing.T) {
 		require.Contains(t, ctxChk.Detail, "/props")
 	})
 
+	t.Run("ollama env-only OLLAMA_HOST displayed truthfully in server check", func(t *testing.T) {
+		t.Setenv("OLLAMA_HOST", "http://gpu-box:11434")
+		r := doctor.Run(context.Background(), doctor.Options{
+			Cfg: &config.Config{
+				Backend:    config.BackendOllama,
+				OllamaHost: config.DefaultOllamaHost,
+				Model:      "qwen3.8:27b",
+			},
+			Ollama:       fakeOllama{version: "0.40.25", info: doctor.OllamaInfo{ToolSupport: llm.ToolSupportYes}},
+			KubeClusters: []doctor.KubeCluster{{Kube: allowAllKube(t, "v1.32.0")}},
+		})
+		srv := findCheck(t, r, "ollama", "server")
+		require.Equal(t, doctor.StatusPass, srv.Status)
+		require.Contains(t, srv.Detail, "http://gpu-box:11434")
+		require.NotContains(t, srv.Detail, "localhost:11434")
+	})
+
 	t.Run("non-ollama init error and unreachable hints for vllm and llamacpp", func(t *testing.T) {
 		rInit := doctor.Run(context.Background(), doctor.Options{
 			Cfg:          &config.Config{Backend: config.BackendVLLM, Model: "m"},

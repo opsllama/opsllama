@@ -169,6 +169,11 @@ func (a *toolCallStreamAssembler) tryDispatchSlot(idx int) error {
 	if name == "" || name == finalReportToolName {
 		return nil
 	}
+	// Defer slots that have not received any argument fragments yet: an empty
+	// buffer is indistinguishable from arguments that have not started streaming.
+	if slot.args.Len() == 0 {
+		return nil
+	}
 	args := normalizedArgs(slot.args.String())
 	if !json.Valid(args) {
 		return nil

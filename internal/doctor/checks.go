@@ -236,11 +236,7 @@ func checkOllama(ctx context.Context, r *Report, opts Options, timeout time.Dura
 		return
 	}
 
-	rawHost := cfg.OllamaHost
-	if group != config.BackendOllama || strings.TrimSpace(cfg.LLMHost) != "" {
-		rawHost = cfg.EffectiveLLMHost()
-	}
-	host := scrubURL(rawHost)
+	host := scrubURL(cfg.EffectiveLLMHost())
 	detail := host
 	if ver != "" {
 		if detail != "" {
