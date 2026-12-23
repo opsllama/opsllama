@@ -19,11 +19,8 @@ package build
 // When built without ldflags (e.g. `go install ...@latest`), it falls back to the
 // constant below, which release-please keeps in sync with the latest release.
 //
-// Deliberately declared on its own, not folded into the var block below: both
-// release-please's generic updater and release-override.yaml rewrite this line,
-// and the workflow's sed matches the literal `var Version = "`. Inside a var
-// block that pattern no longer matches and a manual release would silently stop
-// bumping the version.
+// Deliberately declared on its own, not folded into the var block below:
+// release-please's generic updater rewrites this annotated line on every release.
 var Version = "1.1.0" // x-release-please-version
 
 var (
