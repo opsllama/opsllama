@@ -170,11 +170,15 @@ describe only the runner's own architecture. Signing and attestation both
 complete against the build digest before any public tag is promoted, so a
 release tag never points at an unsigned image.
 
-The pipeline also pushes an intermediate `:sha-<commit>` tag before the
-vulnerability gate runs. Those staging tags are not signed or attested, and one
-is left behind when a build fails the gate. They are never promoted and nothing
-references them, but they remain pullable, so treat only the tags listed above
-as released artifacts. `cosign verify` fails on a staging tag by design.
+Both `linux/amd64` and `linux/arm64` are built to a local OCI layout and scanned
+by Trivy **before** logging in to or pushing anything to GHCR; a failing scan
+aborts the run without publishing any manifest or `:sha-<commit>` tag. Once the
+vulnerability gate passes, the exact scanned multi-arch index is pushed to an
+intermediate `:sha-<commit>` staging tag for keyless cosign signing and
+per-platform SBOM attestation, and only after signing and attestation succeed
+are the public release tags (`:vX.Y.Z`, `:vX.Y`, `:latest`, `:edge`) promoted.
+Treat only those promoted tags as released artifacts; `cosign verify` fails on
+an unpromoted staging tag by design.
 
 SLSA v1.0 build provenance is attached to version tags only; `:edge` omits it.
 The provenance is attested from this repository's release workflow, not by an
