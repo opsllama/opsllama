@@ -54,8 +54,9 @@ fix: handle empty event list          →  release PR titled "chore: release 0.3
 ## Manual override
 
 For an emergency major bump, a hotfix, or a pre-release line, the
-**release-override** workflow (`.github/workflows/release-override.yaml`) opens the
-same kind of release PR on demand, without waiting for the next push to `main`:
+**release-override** workflow (`.github/workflows/release-override.yaml`)
+delegates the requested version to `release-please` on demand, without waiting
+for the next conventional commit on `main`:
 
 ```bash
 gh workflow run release-override.yaml -f bump=major
@@ -68,28 +69,37 @@ gh workflow run release-override.yaml -f bump=patch -f prerelease=true
 | `prerelease` | `true` \| `false` | `false` | Produce `vX.Y.Z-rc.N` instead of a stable release, picking the next free `rc` number |
 
 It computes the next version from the baseline recorded in
-`.release-please-manifest.json`, which release-please maintains and this
-workflow rewrites. Tags are consulted only to
-pick the next free `rc` number. A baseline that is already a release candidate
-continues its line (`prerelease: true`) or is finalised to its stable core
-(`prerelease: false`); in that state `bump` does not apply, and the run says so.
-A computed version that is not strictly greater than the baseline aborts the
-workflow rather than renumbering the tree downwards.
+`.release-please-manifest.json` (the source of truth maintained by
+`release-please`). Tags are consulted only to pick the next free `rc` number. A
+baseline that is already a release candidate continues its line
+(`prerelease: true`) or is finalised to its stable core (`prerelease: false`);
+in that state `bump` does not apply, and the run says so. A computed version
+that is not strictly greater than the baseline aborts the workflow rather than
+renumbering the tree downwards.
 
-It then rewrites the same annotated lines release-please owns
-(`internal/build.Version`, the chart `version`/`appVersion`, and
-`.release-please-manifest.json`), prepends a CHANGELOG section built from the
-conventional commits since the previous release, and opens a PR carrying
-both `release` and `autorelease: pending`.
+Instead of rewriting version files or imitating a `release-please` PR directly,
+the workflow delegates the release through a two-PR `Release-As` handoff:
 
-Those two labels must stay in sync with the `label` value in
-`release-please-config.json` (a single comma-separated string — release-please
-reads `config["label"]`, not a `labels` array): release-please identifies merged
-release PRs by their labels. `internal/build/release_labels_test.go` asserts
-the two stay in sync. Merging the override PR pushes to `main`, release-please runs,
-recognises the PR, and cuts the tag and GitHub release from the manifest the
-override updated. Without `autorelease: pending`, the PR merges without producing a tag, and the
-manifest ends up ahead of the real tags.
+1. `release-override.yaml` creates a server-side signed empty commit via the
+   GitHub Git Data API (`POST /repos/{repo}/git/commits` without explicit
+   `author`/`committer`) carrying a `Release-As: X.Y.Z` footer on branch
+   `release-override/X.Y.Z`, and opens a PR labelled `release` (deliberately
+   omitting `autorelease: pending`).
+2. Merging that PR lands the `Release-As: X.Y.Z` commit on `main`. If using
+   squash merge, keep the `Release-As: X.Y.Z` footer in the commit message.
+3. `release-please.yaml` runs on the push to `main` and opens or updates the
+   standard `release-please--branches--main` release PR (`chore: release X.Y.Z`),
+   updating `CHANGELOG.md`, `internal/build.Version`, the Helm chart
+   `version`/`appVersion`, and `.release-please-manifest.json` with both
+   `release` and `autorelease: pending`.
+4. Merging the `release-please` PR cuts the `vX.Y.Z` tag and draft GitHub
+   release, triggers all publishers (`goreleaser.yaml`, `release.yml`, and
+   `chart-release.yaml`), and lets `goreleaser.yaml` post its release summary
+   comment on the `release-please--branches--main` PR.
+
+`internal/build/release_labels_test.go` enforces this `Release-As` delegation
+contract (including keeping `autorelease: pending` exclusively on
+`release-please`'s own PR).
 
 ## Release GitHub App
 

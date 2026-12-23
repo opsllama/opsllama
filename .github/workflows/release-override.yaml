@@ -1,9 +1,11 @@
 name: release-override
 
 # Manual release entrypoint for emergency major bumps, hotfixes, or pre-release
-# lines. It opens a release PR with the same content release-please produces
-# (version bump + CHANGELOG + version constants), without waiting for the next
-# push to main.
+# lines. It computes the next semver version from .release-please-manifest.json
+# and opens a signed empty-commit PR carrying a `Release-As: <VERSION>` trailer.
+# Merging that PR hands off cleanly to release-please.yaml, which opens or
+# updates the standard release-please--branches--main PR and owns the tag,
+# changelog, version constants, and draft GitHub release.
 
 on:
   workflow_dispatch:
@@ -32,12 +34,17 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-    name: Open release PR
+    name: Open release-override PR
     runs-on: ubuntu-latest
     env:
       # Resolved at job level because a step-level `if` cannot read secrets.
       HAS_RELEASE_APP: ${{ vars.RELEASE_APP_CLIENT_ID != '' && secrets.RELEASE_APP_PRIVATE_KEY != '' }}
     steps:
+      - name: Warn when the release app is not configured
+        if: env.HAS_RELEASE_APP != 'true'
+        run: |
+          echo "::warning::The release GitHub App is not configured (RELEASE_APP_CLIENT_ID / RELEASE_APP_PRIVATE_KEY) — falling back to GITHUB_TOKEN. Pull requests opened with GITHUB_TOKEN do not trigger CI (so required checks will not report), and the action cannot open a PR at all unless Settings > Actions > General > 'Allow GitHub Actions to create and approve pull requests' is enabled."
+
       # A pull request opened with the release GitHub App's token triggers CI,
       # so the required checks report; one opened with GITHUB_TOKEN does not.
       - name: Mint release token
@@ -156,122 +163,15 @@ jobs:
             echo "prev=v$baseline"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Apply version to files
-        env:
-          VERSION: ${{ steps.ver.outputs.version }}
-          PREV_TAG: ${{ steps.ver.outputs.prev }}
-        run: |
-          set -euo pipefail
-
-          # internal/build/version.go (annotated line).
-          sed -i -E "s/(var Version = \")[^\"]*(\".*x-release-please-version)/\1${VERSION}\2/" \
-            internal/build/version.go
-
-          # Helm chart: version + appVersion (annotated lines).
-          sed -i -E "s/^(version: )[^ ]*( # x-release-please-version)/\1${VERSION}\2/" \
-            charts/opsllama/Chart.yaml
-          sed -i -E "s/^(appVersion: )\"[^\"]*\"( # x-release-please-version)/\1\"${VERSION}\"\2/" \
-            charts/opsllama/Chart.yaml
-
-          # release-please manifest, so the next automated run stays in sync.
-          printf '{\n  ".": "%s"\n}\n' "$VERSION" > .release-please-manifest.json
-
-          # Prepend a CHANGELOG section from conventional commits since last tag.
-          range="HEAD"
-          if git rev-parse -q --verify "refs/tags/${PREV_TAG}" >/dev/null 2>&1; then
-            range="${PREV_TAG}..HEAD"
-          fi
-
-          # Section list mirrors the non-hidden entries of changelog-sections in
-          # release-please-config.json, in the same order and with the same
-          # titles, so a manual release reads identically to an automated one.
-          # Generating only feat/fix dropped perf, revert, docs and build
-          # entirely: a release whose range held only those types produced a
-          # bare "_Manual release_" note with the commits silently missing.
-          # internal/build/changelog_sections_test.go asserts the two lists stay
-          # in sync, since nothing else couples this script to that config.
-          wrote_section=""
-          {
-            echo "## [${VERSION}](https://github.com/${GITHUB_REPOSITORY}/releases/tag/v${VERSION}) ($(date -u +%Y-%m-%d))"
-            echo ""
-            while IFS='|' read -r ctype ctitle; do
-              [ -z "$ctype" ] && continue
-              entries="$(git log "$range" --no-merges --pretty='* %s' \
-                | grep -E "^\* ${ctype}(\(|!|:)" || true)"
-              if [ -n "$entries" ]; then
-                echo "### ${ctitle}"
-                echo ""
-                echo "$entries"
-                echo ""
-                wrote_section=1
-              fi
-            done <<'SECTIONS'
-          feat|Features
-          fix|Bug Fixes
-          perf|Performance Improvements
-          revert|Reverts
-          docs|Documentation
-          build|Build System
-          SECTIONS
-            if [ -z "$wrote_section" ]; then
-              echo "_Manual release (${{ inputs.bump }} bump)._"
-              echo ""
-            fi
-          } > .changelog-new.md
-
-          # Insert the new section after the document preamble -- immediately
-          # before the first existing release heading. Prepending to the whole
-          # file would push the release section above the "# Changelog" title
-          # and bury the title mid-document. Anchoring on the first "## " rather
-          # than a fixed line count keeps this correct regardless of how many
-          # lines the preamble runs to.
-          if [ -f CHANGELOG.md ]; then
-            first_release="$(grep -n '^## ' CHANGELOG.md | head -n1 | cut -d: -f1 || true)"
-            # $(...) strips trailing newlines, so printf re-adds exactly one
-            # blank line: the heading must not abut the preamble or Markdown
-            # stops treating it as a heading.
-            if [ -n "$first_release" ]; then
-              preamble="$(head -n "$((first_release - 1))" CHANGELOG.md)"
-              {
-                printf '%s\n\n' "$preamble"
-                cat .changelog-new.md
-                tail -n "+${first_release}" CHANGELOG.md
-              } > .changelog-merged.md
-            else
-              # No release sections yet: preamble first, then this release.
-              preamble="$(cat CHANGELOG.md)"
-              { printf '%s\n\n' "$preamble"; cat .changelog-new.md; } > .changelog-merged.md
-            fi
-          else
-            { echo "# Changelog"; echo ""; cat .changelog-new.md; } > .changelog-merged.md
-          fi
-          mv .changelog-merged.md CHANGELOG.md
-          rm -f .changelog-new.md
-
-      # Uses the gh CLI rather than a create-pull-request action. Repository
-      # policy permits only actions owned by opsllama, created by GitHub,
-      # or verified in the GitHub Marketplace, all SHA-pinned;
-      # peter-evans/create-pull-request is none of those. gh is preinstalled on
-      # runners and is already used by release-please.yaml.
-      # internal/build/actions_policy_test.go is the authoritative list.
-      #
-      # Both labels are required and must match the `label` value in
-      # release-please-config.json (a single comma-separated string;
-      # release-please reads config["label"], never a `labels` array).
-      # release-please identifies merged release PRs *by these labels*, so
-      # dropping `autorelease: pending` makes this PR invisible to its release
-      # phase: it merges, no tag is created, and the manifest silently drifts
-      # ahead of the real tags. internal/build/release_labels_test.go asserts
-      # the two stay in sync.
-      #
-      # Re-runnable by design. The action this replaced updated an existing PR
-      # for the same head branch; the equivalent here is to reset the branch and
-      # reuse the open PR rather than fail. Merged branches are deleted
-      # automatically, but a retry while the PR is still open must be able to
-      # reclaim the existing branch.
-      - name: Create or update release PR
+      # Uses the GitHub Git Data API and gh CLI rather than local git commit or
+      # a create-pull-request action. Repository policy permits only actions
+      # owned by opsllama, created by GitHub, or verified in the GitHub
+      # Marketplace, all SHA-pinned; internal/build/actions_policy_test.go is
+      # the authoritative list.
+      - name: Create or update Release-As PR
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
           VERSION: ${{ steps.ver.outputs.version }}
           TAG: ${{ steps.ver.outputs.tag }}
           BUMP: ${{ inputs.bump }}
@@ -279,55 +179,58 @@ jobs:
         run: |
           set -euo pipefail
 
-          branch="release-please--manual--${VERSION}"
+          branch="release-override/${VERSION}"
 
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          base_sha="$(gh api "repos/${REPO}/git/ref/heads/main" --jq '.object.sha')"
+          tree_sha="$(gh api "repos/${REPO}/git/commits/${base_sha}" --jq '.tree.sha')"
 
-          # Fetch first so --force-with-lease has a remote-tracking ref to check
-          # against; without one it cannot reconcile a divergent remote branch.
-          git fetch origin "$branch" || true
-          git checkout -B "$branch"
+          commit_msg="$(printf 'chore(release): request %s\n\nTriggered via release-override (bump=%s, prerelease=%s).\n\nRelease-As: %s\n' \
+            "$VERSION" "$BUMP" "$PRERELEASE" "$VERSION")"
 
-          git add -A
-          if git diff --cached --quiet; then
-            echo "::error::no version changes to commit; refusing to open an empty release PR"
-            exit 1
+          # Creating the commit via the Git Data API with the release GitHub App
+          # token and without explicit author/committer fields makes GitHub sign it
+          # automatically (Verified), satisfying main-protection's required_signatures.
+          commit_sha="$(jq -n \
+            --arg message "$commit_msg" \
+            --arg tree "$tree_sha" \
+            --arg parent "$base_sha" \
+            '{message: $message, tree: $tree, parents: [$parent]}' \
+            | gh api --method POST "repos/${REPO}/git/commits" --input - --jq '.sha')"
+
+          if gh api "repos/${REPO}/git/ref/heads/${branch}" >/dev/null 2>&1; then
+            gh api --method PATCH "repos/${REPO}/git/refs/heads/${branch}" \
+              -f sha="$commit_sha" -F force=true >/dev/null
+          else
+            gh api --method POST "repos/${REPO}/git/refs" \
+              -f ref="refs/heads/${branch}" -f sha="$commit_sha" >/dev/null
           fi
-          git commit -m "chore: release ${VERSION}"
-          git push --force-with-lease -u origin "$branch"
 
-          body="Manual release triggered via \`release-override\` (\`bump=${BUMP}\`, \`prerelease=${PRERELEASE}\`).
+          title="chore(release): request ${VERSION}"
+          body="Manual release override triggered via \`release-override\` (\`bump=${BUMP}\`, \`prerelease=${PRERELEASE}\`).
 
-          Merging this PR creates the \`${TAG}\` tag: release-please runs on the
-          resulting push to \`main\`, identifies this as a release PR by its labels,
-          and cuts the tag and GitHub release from the manifest updated here."
+          Merging this PR lands a signed empty commit with \`Release-As: ${VERSION}\` on \`main\`.
+          \`release-please\` then opens or updates the standard \`release-please--branches--main\` PR for \`${TAG}\` (updating \`CHANGELOG.md\`, \`internal/build/version.go\`, \`charts/opsllama/Chart.yaml\`, and \`.release-please-manifest.json\`). Merging that PR cuts the \`${TAG}\` tag and draft GitHub release.
 
-          # --base is applied for the same reason the create path passes it: an
-          # open PR is unique per head+base, so constraining both makes --limit 1
-          # exact rather than relying on gh's default page size, and cannot
-          # select a PR from this head that targets some other base.
-          if existing="$(gh pr list --head "$branch" --base main --state open \
+          > **Note:** If using squash merge, keep the \`Release-As: ${VERSION}\` footer in the commit message."
+
+          # Deliberately applies only the `release` label — NOT `autorelease: pending`.
+          # release-please owns `autorelease: pending` on its own release-please--branches--main PR.
+          if existing="$(gh pr list --repo "$REPO" --head "$branch" --base main --state open \
                 --limit 1 --json number --jq '.[0].number // empty')" \
              && [ -n "$existing" ]; then
-            echo "::notice::release PR #${existing} already open for ${branch}; updating it"
-            # --add-label is re-asserted on the update path, not just at
-            # creation: release-please matches merged release PRs by label, so a
-            # PR whose labels were removed would otherwise stay unlabelled
-            # through a re-run and merge without ever cutting a tag. The action
-            # this replaced re-applied its labels: input when updating.
+            echo "::notice::release-override PR #${existing} already open for ${branch}; updating it"
             gh pr edit "$existing" \
-              --title "chore: release ${VERSION}" \
+              --repo "$REPO" \
+              --title "$title" \
               --body "$body" \
-              --add-label "release" \
-              --add-label "autorelease: pending"
+              --add-label "release"
           else
             gh pr create \
+              --repo "$REPO" \
               --base main \
               --head "$branch" \
-              --title "chore: release ${VERSION}" \
+              --title "$title" \
               --label "release" \
-              --label "autorelease: pending" \
               --assignee devops-thiago \
               --body "$body"
           fi
