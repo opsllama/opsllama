@@ -8,7 +8,7 @@
 #   scripts/bench-models.sh
 #
 # Environment overrides:
-#   OPSLLAMA_BENCH_MODELS         comma-separated Ollama models (default: qwen4:35b-a3b-q4_K_M,qwen3.8:27b,gemma4:26b,gemma4:12b-it-q8_0)
+#   OPSLLAMA_BENCH_MODELS         comma-separated Ollama models (default: qwen4:35b-a3b-q4_K_M,qwen3.8:27b,gemma4:26b,gemma4:12b)
 #   OPSLLAMA_BENCH_TRIALS         trials per scenario per model (default: 3)
 #   OPSLLAMA_BENCH_NUM_CTX        Ollama context window (default: 131072)
 #   OPSLLAMA_BENCH_NUM_PREDICT    max tokens per turn (default: 8192)
@@ -19,7 +19,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-MODELS="${OPSLLAMA_BENCH_MODELS:-qwen4:35b-a3b-q4_K_M,qwen3.8:27b,gemma4:26b,gemma4:12b-it-q8_0}"
+MODELS="${OPSLLAMA_BENCH_MODELS:-qwen4:35b-a3b-q4_K_M,qwen3.8:27b,gemma4:26b,gemma4:12b}"
 TRIALS="${OPSLLAMA_BENCH_TRIALS:-3}"
 NUM_CTX="${OPSLLAMA_BENCH_NUM_CTX:-131072}"
 NUM_PREDICT="${OPSLLAMA_BENCH_NUM_PREDICT:-8192}"

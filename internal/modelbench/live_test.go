@@ -36,7 +36,7 @@ func TestLiveOllama_Benchmark(t *testing.T) {
 		t.Skip("set OPSLLAMA_MODEL_BENCH=1 (or run ./scripts/bench-models.sh) to execute live Ollama benchmark")
 	}
 
-	modelsEnv := envOrDefault("OPSLLAMA_BENCH_MODELS", "qwen4:35b-a3b-q4_K_M,qwen3.8:27b,gemma4:26b,gemma4:12b-it-q8_0")
+	modelsEnv := envOrDefault("OPSLLAMA_BENCH_MODELS", "qwen4:35b-a3b-q4_K_M,qwen3.8:27b,gemma4:26b,gemma4:12b")
 	models := splitComma(modelsEnv)
 	require.NotEmpty(t, models)
 

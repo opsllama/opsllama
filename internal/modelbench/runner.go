@@ -185,7 +185,8 @@ func isModelOutputError(msg string) bool {
 		"invalid arguments in call to tool",
 		"failed to produce valid json",
 		"failed to parse tool call",
-		"invalid tool call")
+		"invalid tool call",
+		"xml syntax error")
 }
 
 // runTrialWithRecovery runs one trial. When Ollama fails mid-trial it waits for
