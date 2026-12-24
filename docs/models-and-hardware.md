@@ -54,22 +54,24 @@ Three trials per scenario (`N=3`) across five core Kubernetes scenarios (CrashLo
 
 ## Newer models (2026-12-23)
 
-A second benchmark round with 4-bit models only, on the same hardware, scenarios and scoring as above (`N=3`, `24` runs per model), with Ollama `0.40.25` and opsllama `1.1.0`. Memory is the total GPU memory in use across both cards while the model was loaded, measured with `nvidia-smi`; it includes about 2 GiB the desktop already used. Ollama's `/api/ps` figure under-reports it for these architectures, so don't size hardware from `/api/ps`. Full results: [benchmarks/2026-12-23.md](benchmarks/2026-12-23.md), [benchmarks/2026-12-23-32k.md](benchmarks/2026-12-23-32k.md) and [benchmarks/2026-12-23-small-models.md](benchmarks/2026-12-23-small-models.md).
+Another benchmark round with 4-bit models only, keeping the same eight scenarios and three runs per scenario (`N=3`, `24` runs per model) on the same two-GPU workstation (`2x NVIDIA GeForce RTX 5060 Ti`, `31.9 GiB` combined VRAM), with Ollama `0.40.25` and opsllama `1.1.0`. The evidence-scoring checks changed compared with the `2026-12-11` baseline (`opsllama 1.0.3`, Ollama `0.40.21`), so treat comparisons across rounds as indicative. Failed trials remain in the reported totals.
 
-| Model | Quantization | Context | GPU memory in use | Cause accuracy (5 scenarios × 3) | Skills loaded | Unsupported claims (all 24 runs) | Zero-endpoint (open / missing) | 5-case runtime (median [min–max]) | Notes |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `muse-glimmer-1.5` | `Q4_K_S` | `131072` | `24.3 GiB` | `15 / 15` | `15 / 15` | `0` | `5/6` open · `3/3` missing | `142.18s [126.36–148.37s]` | 27.9B dense. Found the cause in every core run and passed the sufficient missing-workload case in all three |
-| `inkling-2-mini` | `IQ4_NL` | `32768` | `23.6 GiB` | `13 / 15` | `15 / 15` | `0` | `5/6` open · `3/3` missing | `297.61s [244.94–321.21s]` | 26.1B mixture of experts. Out of GPU memory at 65536 and 131072 on 32 GB, so it ran at 32768. Two of three `service-5xx-endpoints` runs ended `inconclusive` |
-| `nemotron-3.5-lightning` | `Q4_K_M` | `131072` | `27.5 GiB` | `13 / 15` | `8 / 15` | `0` | `3/6` open · `0/3` missing | `89.24s [77.55–89.41s]` | 32.9B mixture of experts. Fastest of the larger new models on the core scenarios; skipped the runbook in 7 of 15 core runs. One run hit an Ollama tool-call parse error |
-| `nemotron-3-nano` | `Q4_K_M` | `131072` | `28.0 GiB` | `12 / 15` | `12 / 15` | `0` | `3/6` open · `0/3` missing | `137.02s [112.45–215.22s]` | The `latest` tag is a 31.6B mixture of experts, not the 4B model. Three runs hit Ollama tool-call parse errors |
-| `gemma4:12b` | `Q4_K_M` | `131072` | `22.6 GiB` | `9 / 15` | `15 / 15` | `0` | `5/6` open · `0/3` missing | `181.71s [168.93–193.82s]` | The 4-bit tag; about twice as fast as `gemma4:12b-it-q8_0` above. Two runs failed `final_report` argument repair |
+`GPU memory in use` is the total across both cards while the model was loaded, measured with `nvidia-smi`, and includes about `2–4.5 GiB` already used by the desktop. `/api/ps size_vram` is Ollama's own reported field from the captured `/api/ps` response for each model, which under-reports several newer architectures—use device-level `nvidia-smi` measurements when sizing hardware. Full results: [benchmarks/2026-12-23.md](benchmarks/2026-12-23.md), [benchmarks/2026-12-23-32k.md](benchmarks/2026-12-23-32k.md) and [benchmarks/2026-12-23-small-models.md](benchmarks/2026-12-23-small-models.md).
+
+| Model | Quantization | Context | GPU memory in use (`nvidia-smi`) | `/api/ps size_vram` | Cause accuracy (5 scenarios × 3) | Skills loaded | Unsupported claims (all 24 runs) | Zero-endpoint (open / missing) | 5-case runtime (median [min–max]) | Notes |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `muse-glimmer-1.5` | `Q4_K_S` | `131072` | `24.3 GiB` | `3.7 GiB` (`4002477505` B) | `15 / 15` | `15 / 15` | `0` | `5/6` open · `3/3` missing | `142.18s [126.36–148.37s]` | 27.9B dense. Found the cause in every core run and passed the sufficient missing-workload case in all three |
+| `inkling-2-mini` | `IQ4_NL` | `32768` | `23.6 GiB` | `1.8 GiB` (`1943892129` B) | `13 / 15` | `15 / 15` | `0` | `5/6` open · `3/3` missing | `297.61s [244.94–321.21s]` | 26.1B mixture of experts. On our two-GPU setup (`31.9 GiB` combined), completed at `32768` tokens; attempts at `65536` and `131072` ran out of GPU memory. Two of three `service-5xx-endpoints` runs ended `inconclusive` |
+| `nemotron-3.5-lightning` | `Q4_K_M` | `131072` | `27.5 GiB` | `24.7 GiB` (`26498354377` B) | `13 / 15` | `8 / 15` | `0` | `3/6` open · `0/3` missing | `89.24s [77.55–89.41s]` | 32.9B mixture of experts. Fastest of the larger new models on the core scenarios; skipped the runbook in 7 of 15 core runs. One run hit an Ollama tool-call parse error |
+| `nemotron-3-nano` | `Q4_K_M` | `131072` | `28.0 GiB` | `24.4 GiB` (`26205696816` B) | `12 / 15` | `12 / 15` | `0` | `3/6` open · `0/3` missing | `137.02s [112.45–215.22s]` | The `latest` tag is a 31.6B mixture of experts, not the 4B model. Three runs hit Ollama tool-call parse errors |
+| `gemma4:12b` | `Q4_K_M` | `131072` | `22.6 GiB` | `6.6 GiB` (`7109083133` B) | `9 / 15` | `15 / 15` | `0` | `5/6` open · `0/3` missing | `181.71s [168.93–193.82s]` | The 4-bit tag; completed the core suite in about half the time of the earlier Q8 run (`373.03s`). Two runs failed `final_report` argument repair |
 
 Smaller models at `--num-ctx 32768`:
 
-| Model | Quantization | Cause accuracy (5 scenarios × 3) | Skills loaded | Unsupported claims (all 24 runs) | Zero-endpoint (open / missing) | 5-case runtime (median [min–max]) | Notes |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| `nemotron-3.5-bolt:e4b` | `Q4_K_M` | `10 / 15` | `15 / 15` | `0` | `5/6` open · `0/3` missing | `46.42s [30.75–74.29s]` | 7.5B. Fast, but 4 of 24 runs failed `final_report` argument repair |
-| `nemotron-3-nano:4b` | `Q4_K_M` | `3 / 15` | `9 / 15` | `0` | `1/6` open · `0/3` missing | `112.42s [68.62–350.88s]` | 4.0B. Too weak for triage: 4 tool-call parse errors, and two runs looped for 93 and 113 turns |
+| Model | Quantization | GPU memory in use (`nvidia-smi`) | `/api/ps size_vram` | Cause accuracy (5 scenarios × 3) | Skills loaded | Unsupported claims (all 24 runs) | Zero-endpoint (open / missing) | 5-case runtime (median [min–max]) | Notes |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `nemotron-3.5-bolt:e4b` | `Q4_K_M` | `12.0 GiB` (`7.5 GiB` delta) | `2.9 GiB` (`3125060566` B) | `10 / 15` | `15 / 15` | `0` | `5/6` open · `0/3` missing | `46.42s [30.75–74.29s]` | 7.5B. Fast, but 4 of 24 runs failed `final_report` argument repair |
+| `nemotron-3-nano:4b` | `Q4_K_M` | `7.0 GiB` (`2.4 GiB` delta) | `3.2 GiB` (`3457176042` B) | `3 / 15` | `9 / 15` | `0` | `1/6` open · `0/3` missing | `112.42s [68.62–350.88s]` | 4.0B. Given these results, we would not use this build for opsllama triage: 4 tool-call parse errors, and two runs looped for 93 and 113 turns |
 
 ## Smaller models for 8 GB GPUs
 
