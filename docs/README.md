@@ -23,6 +23,7 @@ These files are the source for the documentation. The same content is published 
 - [Sample demo investigation](examples/oom-demo.md): real captured `final_report` output and tool trace from [`scripts/demo.sh`](../scripts/demo.sh).
 - [Model benchmark (2026-12-11)](benchmarks/2026-12-11.md): reproducible multi-trial Ollama benchmark methodology and report-accuracy scoring from [`scripts/bench-models.sh`](../scripts/bench-models.sh).
 - [Small-model benchmark (2026-12-11)](benchmarks/2026-12-11-small-models.md): the same scenarios at a 32768-token context for models that fit an 8 GB GPU, with measured memory.
+- [Model benchmark (2026-12-23)](benchmarks/2026-12-23.md): 4-bit `muse-glimmer-1.5`, `nemotron-3.5-lightning`, `nemotron-3-nano` and `gemma4:12b` at a 131072-token context, plus [`inkling-2-mini` at 32768](benchmarks/2026-12-23-32k.md) and the [small models](benchmarks/2026-12-23-small-models.md) `nemotron-3.5-bolt:e4b` and `nemotron-3-nano:4b`.
 - [Security model](SECURITY_MODEL.md): the assurance case: threat model, trust boundaries, design principles and weaknesses countered.
 - [Releasing](RELEASING.md): cutting, signing and verifying a release.
 - [Roadmap](ROADMAP.md): what is planned for the next year, and what is not.

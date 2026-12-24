@@ -257,6 +257,13 @@ func TestIsInfraFailure_ModelOutputErrorsAreNotOutages(t *testing.T) {
 	require.False(t, isInfraFailure(bad, nil))
 	require.True(t, isModelOutputError(bad.Summary))
 
+	badXML := agent.FinalReport{
+		Status:  agent.StatusBlocked,
+		Summary: "Ollama returned an error: ollama: chat: 500 Internal Server Error: XML syntax error on line 6: element <function> closed by </parameter>",
+	}
+	require.False(t, isInfraFailure(badXML, nil))
+	require.True(t, isModelOutputError(badXML.Summary))
+
 	outage := agent.FinalReport{Status: agent.StatusBlocked, Summary: "Ollama returned an error: connection reset by peer"}
 	require.True(t, isInfraFailure(outage, nil))
 }
