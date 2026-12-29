@@ -21,7 +21,7 @@ package build
 //
 // Deliberately declared on its own, not folded into the var block below:
 // release-please's generic updater rewrites this annotated line on every release.
-var Version = "1.1.0" // x-release-please-version
+var Version = "1.2.0" // x-release-please-version
 
 var (
 	// Commit is the git commit the binary was built from, set at build time via
