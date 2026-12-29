@@ -111,16 +111,23 @@ This run is read-only. For EKS, add `--cluster prod-east --region us-east-1`. Fo
 To use a self-hosted **vLLM** or **llama.cpp** server instead of Ollama:
 
 ```bash
-# vLLM (start server with --enable-auto-tool-choice --tool-call-parser <parser>)
+# vLLM: start the server, then run opsllama with the same context size
+vllm serve Qwen/Qwen3-8B --max-model-len 32768 \
+  --enable-auto-tool-choice --tool-call-parser hermes
 opsllama "Why are pods in 'payments' failing?" --namespace payments \
-  --backend vllm --llm-host http://localhost:8000 --model Qwen/Qwen3-8B
+  --backend vllm --llm-host http://localhost:8000 \
+  --model Qwen/Qwen3-8B --num-ctx 32768
 
-# llama.cpp (start llama-server with --jinja)
+# llama.cpp: --alias sets the model ID that --model must match
+llama-server -m /path/to/model.gguf --alias qwen3.5 --jinja -c 32768
 opsllama "Why are pods in 'payments' failing?" --namespace payments \
-  --backend llamacpp --llm-host http://localhost:8080 --model qwen3.5
+  --backend llamacpp --llm-host http://localhost:8080 \
+  --model qwen3.5 --num-ctx 32768
 ```
 
-Commercial cloud LLM APIs (OpenAI, Anthropic, Azure OpenAI, Gemini, Mistral, Cohere, Bedrock, etc.) are blocked by opsllama's local-first host policy.
+`--model` must match an ID from the server's `/v1/models`, and `--num-ctx` should match the server's context: on these backends it does not resize the server. [Getting started](docs/getting-started.md#vllm-and-llamacpp) has the details.
+
+For these two backends, opsllama rejects configured URLs that match a built-in list of commercial LLM API hostnames (OpenAI, Anthropic, Azure OpenAI, Gemini, Mistral, Cohere, Bedrock and others).
 
 **6. Read the report**
 
