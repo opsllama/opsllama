@@ -36,9 +36,10 @@ max-duration: 10m
 
 ## Secrets file
 
-Header values passed as flags are visible in the process list. Put them in a file with exactly `0600` permissions and pass `--secrets-file`; opsllama refuses to start if the permissions are looser. Keys in the file override the matching flags and variables. Secret settings are masked in config dumps and audit output.
+Header values and tokens passed as flags are visible in the process list. Put them in a file with exactly `0600` permissions and pass `--secrets-file`; opsllama refuses to start if the permissions are looser. Keys in the file override the matching flags and variables. Secret settings are masked in config dumps and audit output.
 
 ```env
+LLM_API_KEY=your-server-token
 PROMETHEUS_HEADERS=Authorization=Bearer xxx,X-Scope-OrgID=monitoring
 DATADOG_HEADERS=DD-API-KEY=xxx,DD-APPLICATION-KEY=yyy
 NEWRELIC_HEADERS=API-Key=zzz

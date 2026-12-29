@@ -8,7 +8,7 @@ opsllama works with any Ollama model that supports tool calling; pass its tag to
 
 ## Minimum requirements
 
-The smallest setup that worked well in our benchmark is an 8 GB GPU running `qwen3.5:4b-q4_K_M` at `--num-ctx 32768`. It found the cause in 14 of 15 core runs and used about 4 to 5 GB of GPU memory, which leaves room for the desktop. Smaller models fit, but `qwen3.5:2b-q4_K_M` found the cause in only 4 of 15.
+The smallest configuration we recommend is `qwen3.5:4b-q4_K_M` at `--num-ctx 32768`, which fits an 8 GB GPU. In our benchmark it found the cause in 14 of 15 core runs and used about 4 to 5 GB of GPU memory, which leaves room for the desktop. The benchmark host had two RTX 5060 Ti cards; we measured the memory the model took there rather than running it on an 8 GB card. Smaller models fit, but `qwen3.5:2b-q4_K_M` found the cause in only 4 of 15.
 
 - **Minimum:** an 8 GB GPU with `ollama pull qwen3.5:4b-q4_K_M` and `opsllama --model qwen3.5:4b-q4_K_M --num-ctx 32768`.
 - **Recommended:** 24 GB or more for `qwen3.8:27b` (the default) or `gemma4:26b` at the full 131072-token context. Both found the cause in all 15 core runs.
@@ -18,20 +18,30 @@ The smallest setup that worked well in our benchmark is an 8 GB GPU running `qwe
 
 | Flag | Environment variable | Default |
 | --- | --- | --- |
+| `--backend` | `OPSLLAMA_BACKEND` | `ollama`; also `vllm` or `llamacpp` |
+| `--llm-host` | `OPSLLAMA_LLM_HOST` | `http://localhost:8000` for `vllm`, `http://localhost:8080` for `llamacpp` |
+| `--llm-api-key` | `OPSLLAMA_LLM_API_KEY` | none; Bearer token for vLLM and llama.cpp only (the Ollama backend does not send it) |
 | `--model` | `OPSLLAMA_MODEL` | `qwen3.8:27b` |
 | `--ollama-host` | `OPSLLAMA_OLLAMA_HOST` | `http://localhost:11434` |
 | `--num-ctx` | `OPSLLAMA_NUM_CTX` | `131072` (`0` uses the Ollama server default) |
 | `--num-predict` | `OPSLLAMA_NUM_PREDICT` | `8192` tokens per turn (`0` uses the server default) |
+| `--repeat-penalty` | `OPSLLAMA_REPEAT_PENALTY` | `1.1`; sent to Ollama and llama.cpp, not sent by the vLLM backend |
 | `--enable-thinking` | `OPSLLAMA_ENABLE_THINKING` | `false`: thinking is off on tool turns and on for the final report |
+
+How the settings behave on vLLM and llama.cpp:
+
+- `--num-ctx` does not resize the server's context or GPU memory. Set the context on the server (`--max-model-len` for vLLM, `-c` for llama.cpp) and pass the same value here; `opsllama doctor` fails when it is larger than the server's limit.
+- `--num-predict`: a positive value is sent as `max_tokens`; `0` leaves the field out so the server default applies.
+- `--model` must match an ID from the server's `/v1/models`. llama.cpp uses the model file path unless started with `--alias`.
 
 opsllama talks only to self-hosted Ollama, vLLM or llama.cpp endpoints. Hosted LLM APIs are not supported. If `--ollama-host` or `--llm-host` points at another machine, cluster metadata and redacted logs travel to it over the network; see [Security model](security.md#where-data-goes).
 
 ## Memory sizing
 
-The context window costs memory on top of the model weights. Keep both in GPU memory (or unified memory on Apple Silicon); once Ollama spills to system RAM, each turn slows down sharply.
+The context window costs memory on top of the model weights. Keep both in GPU memory (or unified memory on Apple Silicon); once Ollama spills to system RAM, each turn slows down sharply. These sizes are for Ollama, where `--num-ctx` sets the context the model loads with. On vLLM and llama.cpp, lowering `--num-ctx` does not reduce GPU memory: lower the server context and pass the same value to `--num-ctx`.
 
 - 12B to 27B models at 4-bit: plan for 16 GB to 24 GB, or 24 GB to 32 GB and up with a full 131072-token context.
-- Smaller cards: lower `--num-ctx` to 65536 or 32768, or use `--num-ctx 0` for the Ollama server default.
+- Smaller cards on Ollama: lower `--num-ctx` to 65536 or 32768, or use `--num-ctx 0` for the Ollama server default.
 - Apple Silicon: MLX builds of a model often run faster than the GGUF equivalent in unified memory.
 
 ## Accuracy
