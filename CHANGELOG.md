@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.2.1](https://github.com/opsllama/opsllama/compare/v1.2.0...v1.2.1) (2026-12-29)
+
+
+### Documentation
+
+* fix vLLM and llama.cpp examples, per-backend flag behaviour and security scope ([#595](https://github.com/opsllama/opsllama/issues/595)) ([49788dc](https://github.com/opsllama/opsllama/commit/49788dc807012ad2f2c0605e67509ed61f3283d3))
+
+
+### Build System
+
+* **deps:** bump codecov/codecov-action from 7.1.1 to 7.2.0 in the actions group ([#590](https://github.com/opsllama/opsllama/issues/590)) ([89a4165](https://github.com/opsllama/opsllama/commit/89a4165c5ada519a09708575ec4f01089c45cdd0))
+* **deps:** bump github.com/aws/aws-sdk-go-v2/service/cloudwatch from 1.77.1 to 1.79.3 ([#593](https://github.com/opsllama/opsllama/issues/593)) ([568a0f3](https://github.com/opsllama/opsllama/commit/568a0f3646403c561ad54c1f03fb51ad0b4a383a))
+* **deps:** bump github.com/aws/aws-sdk-go-v2/service/ecs from 1.106.3 to 1.109.2 ([#592](https://github.com/opsllama/opsllama/issues/592)) ([93a6340](https://github.com/opsllama/opsllama/commit/93a634024f8eda997fde7a3a7b59ff2143b4e84c))
+
 ## [1.2.0](https://github.com/opsllama/opsllama/compare/v1.1.0...v1.2.0) (2026-12-29)
 
 
