@@ -8,7 +8,7 @@ Every CLI flag with its environment variable, type and default, grouped by area.
 | --- | --- | --- | --- | --- |
 | `--backend` | `OPSLLAMA_BACKEND` | string | `ollama` | LLM backend runtime: `ollama`, `vllm`, or `llamacpp` |
 | `--llm-host` | `OPSLLAMA_LLM_HOST` | string | `""` | LLM server base URL (defaults: `vllm` → `http://localhost:8000`, `llamacpp` → `http://localhost:8080`, `ollama` → `--ollama-host` / `OLLAMA_HOST` / `http://localhost:11434`). Cannot be combined with an explicit `--ollama-host` when `--backend ollama`. |
-| `--llm-api-key` | `OPSLLAMA_LLM_API_KEY` | string | `""` | Optional Bearer token for LLM server authentication (prefer `--secrets-file` with `LLM_API_KEY=...` or `OPSLLAMA_LLM_API_KEY`) (secret) |
+| `--llm-api-key` | `OPSLLAMA_LLM_API_KEY` | string | `""` | Optional Bearer token for vLLM and llama.cpp server authentication; the Ollama backend does not send it (prefer `--secrets-file` with `LLM_API_KEY=...` or `OPSLLAMA_LLM_API_KEY`) (secret) |
 | `--model` | `OPSLLAMA_MODEL` | string | `qwen3.8:27b` | Model name served by the configured backend (must support tool calling) |
 | `--ollama-host` | `OPSLLAMA_OLLAMA_HOST` | string | `http://localhost:11434` | Ollama server URL; remote hosts outside localhost emit a warning. Cannot be used with `--backend vllm` or `--backend llamacpp` (use `--llm-host` instead). |
 | `--enable-thinking` | `OPSLLAMA_ENABLE_THINKING` | bool | `false` | Enable thinking for all turns (default: off on tool turns, on for final report) |
@@ -20,12 +20,12 @@ Every CLI flag with its environment variable, type and default, grouped by area.
 
 | Flag | Environment variable | Type | Default | Description |
 | --- | --- | --- | --- | --- |
-| `--num-ctx` | `OPSLLAMA_NUM_CTX` | int | `131072` | Context window size in tokens (configurable; 0 = Ollama server default) |
-| `--num-predict` | `OPSLLAMA_NUM_PREDICT` | int | `8192` | Maximum tokens generated per turn (0 = Ollama server default) |
+| `--num-ctx` | `OPSLLAMA_NUM_CTX` | int | `131072` | Context window size in tokens. On Ollama it sets the loaded context (0 = server default). On vLLM and llama.cpp it does not resize the server; match the server context (`--max-model-len`, `-c`) |
+| `--num-predict` | `OPSLLAMA_NUM_PREDICT` | int | `8192` | Maximum tokens generated per turn; sent as `max_tokens` on vLLM and llama.cpp (0 = server default) |
 | `--temperature` | `OPSLLAMA_TEMPERATURE` | float | `0.4` | Sampling temperature from 0.0 to 2.0 (lower is more deterministic) |
 | `--top-k` | `OPSLLAMA_TOP_K` | int | `40` | Top-K tokens to consider per decoding step (0 = disabled) |
 | `--top-p` | `OPSLLAMA_TOP_P` | float | `0.9` | Top-P nucleus sampling probability cutoff |
-| `--repeat-penalty` | `OPSLLAMA_REPEAT_PENALTY` | float | `1.1` | Penalty for repeated token sequences (1.0 = no penalty, 0 = server default) |
+| `--repeat-penalty` | `OPSLLAMA_REPEAT_PENALTY` | float | `1.1` | Penalty for repeated token sequences (1.0 = no penalty, 0 = server default); not sent by the vLLM backend |
 | `--seed` | `OPSLLAMA_SEED` | int | `0` | Random seed for reproducible outputs (0 = random) |
 
 ## Target

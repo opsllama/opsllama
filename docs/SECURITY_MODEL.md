@@ -39,16 +39,19 @@ To report a vulnerability, see [SECURITY.md](../SECURITY.md).
   model, logs or reports. Fuzz tests check that planted AWS keys, GitHub tokens
   and bearer tokens never survive.
 - **Local / self-hosted model only.** opsllama talks only to operator-configured
-  Ollama, vLLM, or llama.cpp endpoints using a zero-SDK stdlib OpenAI-compatible
-  client ([`internal/llm/openaicompat`](../internal/llm/openaicompat/)). It has
+  Ollama, vLLM, or llama.cpp endpoints. Ollama uses the Ollama client library;
+  vLLM and llama.cpp use a Go standard-library OpenAI-compatible client
+  ([`internal/llm/openaicompat`](../internal/llm/openaicompat/)). It has
   no client or SDK for hosted commercial LLM APIs; a build test fails if one is
   added to `go.mod`
   ([`internal/build/outbound_llm_policy_test.go`](../internal/build/outbound_llm_policy_test.go)).
-  `openaicompat.New` enforces a built-in commercial cloud LLM host deny list
+  For the vLLM and llama.cpp backends, `openaicompat.New` rejects configured
+  hostnames on a built-in commercial cloud LLM host deny list
   ([`internal/llm/openaicompat/host_policy.go`](../internal/llm/openaicompat/host_policy.go))
   covering OpenAI, Azure OpenAI, Anthropic, Gemini, Mistral, Cohere, OpenRouter,
-  Together, Groq, Fireworks, DeepSeek, and AWS Bedrock Runtime. Optional Bearer
-  API keys (`--llm-api-key` / `OPSLLAMA_LLM_API_KEY` / `--secrets-file`) are
+  Together, Groq, Fireworks, DeepSeek, and AWS Bedrock Runtime. The check
+  matches hostnames only; it does not establish that an endpoint is
+  operator-owned or private. Optional Bearer API keys for those two backends (`--llm-api-key` / `OPSLLAMA_LLM_API_KEY` / `--secrets-file`) are
   marked secret (redacted in `config show`) and scrubbed from every error
   returned by the client. opsllama warns at startup when the configured LLM host
   is not local.

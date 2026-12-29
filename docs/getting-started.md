@@ -41,11 +41,11 @@ opsllama doctor --cluster prod-east --region us-east-1 --namespace payments
 # Machine-readable output
 opsllama doctor --namespace payments --json
 
-# Self-hosted vLLM (requires --enable-auto-tool-choice --tool-call-parser on server)
-opsllama doctor --backend vllm --llm-host http://localhost:8000 --model Qwen/Qwen3-8B --namespace payments
-
-# Self-hosted llama.cpp (requires --jinja on llama-server)
-opsllama doctor --backend llamacpp --llm-host http://localhost:8080 --model qwen3.5 --namespace payments
+# Self-hosted vLLM or llama.cpp, started as in "Prepare a model" below
+opsllama doctor --backend vllm --llm-host http://localhost:8000 \
+  --model Qwen/Qwen3-8B --num-ctx 32768 --namespace payments
+opsllama doctor --backend llamacpp --llm-host http://localhost:8080 \
+  --model qwen3.5 --num-ctx 32768 --namespace payments
 ```
 
 `opsllama doctor` never calls the model. It prints a pass/warn/fail/skip table with fix hints for:
@@ -116,12 +116,29 @@ docker pull ghcr.io/opsllama/opsllama:latest
 
 Images, archives and the Helm chart are signed. [Releasing](RELEASING.md#verifying-a-release) has the `cosign` and `gh attestation` commands to check them.
 
-## Pull a model
+## Prepare a model
+
+### Ollama
 
 Any Ollama model with tool calling works. The default is `qwen3.8:27b` with a 131072-token context (`--num-ctx`). Lower `--num-ctx` if the model spills out of GPU memory, or pass `--num-ctx 0` to use the Ollama server default. [Models and hardware](models-and-hardware.md) lists the tested models. On an 8 GB GPU, pull `qwen3.5:4b-q4_K_M` and run with `--model qwen3.5:4b-q4_K_M --num-ctx 32768`.
 
 ```bash
 ollama pull qwen3.8:27b
+```
+
+### vLLM and llama.cpp
+
+Start the server with tool calling enabled. Set `--model` to an ID that the server lists at `/v1/models`: vLLM lists the model name it was started with, and llama.cpp lists the model file path unless you start it with `--alias`. These examples assume `--alias qwen3.5`.
+
+Set `--num-ctx` to the context the server was started with. On these backends `--num-ctx` does not resize the server's context or GPU memory, and the `131072` default is larger than many models allow. `Qwen/Qwen3-8B`, for example, supports 40,960 tokens without RoPE scaling, so `opsllama doctor` fails at the default.
+
+```bash
+# vLLM (hermes is the tool-call parser Qwen documents for Qwen3)
+vllm serve Qwen/Qwen3-8B --host 127.0.0.1 --port 8000 \
+  --max-model-len 32768 --enable-auto-tool-choice --tool-call-parser hermes
+
+# llama.cpp (--jinja enables tool calling, --alias sets the model ID)
+llama-server -m /path/to/model.gguf --alias qwen3.5 --jinja -c 32768 --port 8080
 ```
 
 ## Run a first investigation
@@ -137,6 +154,16 @@ opsllama "Why are pods failing in payments?" --namespace payments --json
 # Amazon EKS: no kubeconfig needed
 opsllama "Why are pods failing in payments?" --namespace payments \
   --cluster prod-east --region us-east-1
+
+# Self-hosted vLLM, started as in "Prepare a model"
+opsllama "Why are pods failing in payments?" --namespace payments \
+  --backend vllm --llm-host http://localhost:8000 \
+  --model Qwen/Qwen3-8B --num-ctx 32768
+
+# Self-hosted llama.cpp, started with --alias qwen3.5 --jinja -c 32768
+opsllama "Why are pods failing in payments?" --namespace payments \
+  --backend llamacpp --llm-host http://localhost:8080 \
+  --model qwen3.5 --num-ctx 32768
 ```
 
 [The sample investigation](examples/oom-demo.md) shows a full run and its report.
