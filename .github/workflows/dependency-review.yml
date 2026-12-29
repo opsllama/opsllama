@@ -25,11 +25,15 @@ jobs:
           # LicenseRef-scancode-google-patent-license-golang is the standard Go
           # PATENTS defensive patent grant accompanying BSD-3-Clause on
           # golang.org/x/* modules (compatible with Apache-2.0).
+          # OFL-1.1 (ASF Category B, same tier as MPL-2.0) is pulled only by
+          # github.com/alecthomas/chroma/v2 via the golangci-lint dev tool
+          # directive (embedded Liberation Mono font) and is never compiled into
+          # or bundled with opsllama.
           fail-on-severity: high
           allow-licenses: >-
             MIT, MIT-0, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, 0BSD,
-            Unlicense, Zlib, MPL-2.0, Python-2.0, PSF-2.0, CC0-1.0, CC-BY-4.0,
-            LicenseRef-scancode-google-patent-license-golang
+            Unlicense, Zlib, MPL-2.0, OFL-1.1, Python-2.0, PSF-2.0, CC0-1.0,
+            CC-BY-4.0, LicenseRef-scancode-google-patent-license-golang
           # Post the report on every pull request: licenses, advisories, and the
           # OpenSSF Scorecard of each added or changed dependency, with a warning
           # for any dependency scoring below 3.
