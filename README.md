@@ -175,7 +175,7 @@ The same pages are published at [opsllama.ai/docs](https://opsllama.ai/docs/).
 | [Getting started](docs/getting-started.md) | Requirements, every install method, first run, how to read the report |
 | [How a run works](docs/how-it-works.md) | The agent loop, the guards that bound a run, the audit trail |
 | [Models and hardware](docs/models-and-hardware.md) | Minimum requirements, tested models, memory sizing, model flags |
-| Benchmarks: [2026-12-11](docs/benchmarks/2026-12-11.md) · [small models](docs/benchmarks/2026-12-11-small-models.md) | Per-scenario results, methodology and how to reproduce them |
+| Benchmarks: [2026-12-23](docs/benchmarks/2026-12-23.md) · [2026-12-11](docs/benchmarks/2026-12-11.md) · [small models](docs/benchmarks/2026-12-11-small-models.md) | Per-scenario results, methodology and how to reproduce them |
 | [Permissions](docs/permissions.md) | Kubernetes RBAC, AWS IAM per flag, EKS access entries, GKE and AKS |
 
 | Use it | |
